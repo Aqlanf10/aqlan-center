@@ -35,6 +35,31 @@ interface Statement {
   payments: { id: number; receiptNumber: string; createdAt: string; kind: string; baseAmountMinor: number }[];
 }
 
+interface PortalPlan {
+  id: number;
+  title: string;
+  totalMinor: number;
+  baseCurrency: Currency;
+  status: string;
+  startDate: string;
+  note: string | null;
+  versionNumber: number;
+  consentAt: string | null;
+  portalDecision: "accepted" | "declined" | null;
+  portalDecidedAt: string | null;
+  portalDecisionNote: string | null;
+  items: {
+    id: number;
+    serviceName: string;
+    toothCode: number | null;
+    surfaces: string | null;
+    quantity: number;
+    unitPriceMinor: number;
+    totalMinor: number;
+    status: string;
+  }[];
+}
+
 const STATUS_LABEL: Record<string, string> = {
   open: "غير مسدّدة", paid: "مسدّدة", cancelled: "ملغاة",
 };
@@ -48,21 +73,24 @@ export default function PortalPage() {
   const [busy, setBusy] = useState(false);
   const [appointments, setAppointments] = useState<AppointmentView[]>([]);
   const [statement, setStatement] = useState<Statement | null>(null);
+  const [plans, setPlans] = useState<PortalPlan[]>([]);
   const [intake, setIntake] = useState<(IntakeAnswers & { submittedAt: string }) | null>(null);
   const [editingIntake, setEditingIntake] = useState(false);
 
   const loadMine = useCallback(async () => {
     try {
-      const [appointmentsResponse, statementResponse, intakeResponse] = await Promise.all([
+      const [appointmentsResponse, statementResponse, intakeResponse, plansResponse] = await Promise.all([
         fetch("/api/portal/appointments", { cache: "no-store" }),
         fetch("/api/portal/statement", { cache: "no-store" }),
         fetch("/api/portal/intake", { cache: "no-store" }),
+        fetch("/api/portal/plans", { cache: "no-store" }),
       ]);
       if (appointmentsResponse.ok) {
         setAppointments((await appointmentsResponse.json()).appointments as AppointmentView[]);
       }
       if (statementResponse.ok) setStatement(await statementResponse.json());
       if (intakeResponse.ok) setIntake((await intakeResponse.json()).intake);
+      if (plansResponse.ok) setPlans((await plansResponse.json()).plans as PortalPlan[]);
     } catch {
       setError("تعذّر الاتصال. تحقّق من الشبكة.");
     }
@@ -107,6 +135,7 @@ export default function PortalPage() {
     setMe(null);
     setAppointments([]);
     setStatement(null);
+    setPlans([]);
     setIntake(null);
   };
 
@@ -250,6 +279,8 @@ export default function PortalPage() {
         )}
       </section>
 
+      <TreatmentPlansSection plans={plans} busy={busy} setBusy={setBusy} onReload={loadMine} onError={setError} />
+
       <IntakeSection
         intake={intake}
         editing={editingIntake}
@@ -291,6 +322,197 @@ export default function PortalPage() {
         </section>
       ) : null}
     </main>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function TreatmentPlansSection({
+  plans, busy, setBusy, onReload, onError,
+}: {
+  plans: PortalPlan[];
+  busy: boolean;
+  setBusy: (value: boolean) => void;
+  onReload: () => Promise<void>;
+  onError: (message: string | null) => void;
+}) {
+  const [openPlan, setOpenPlan] = useState<number | null>(null);
+  const [decisionFor, setDecisionFor] = useState<number | null>(null);
+  const [decision, setDecision] = useState<"accepted" | "declined">("accepted");
+  const [signer, setSigner] = useState("");
+  const [note, setNote] = useState("");
+
+  const submitDecision = async (planId: number) => {
+    if (busy) return;
+    setBusy(true);
+    onError(null);
+    try {
+      const response = await fetch("/api/portal/plans/decision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId, decision, signer, note }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) { onError(payload?.message ?? "تعذّر تسجيل القرار."); return; }
+      setDecisionFor(null);
+      setSigner("");
+      setNote("");
+      await onReload();
+    } catch {
+      onError("تعذّر الاتصال. تحقّق من الشبكة.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const visible = plans.filter((plan) => plan.status === "active" || Boolean(plan.consentAt) || Boolean(plan.portalDecision));
+  if (visible.length === 0) return null;
+
+  return (
+    <section className="mb-4" aria-label="خطط علاجي">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-navy-900">خطط علاجي</h2>
+        <span className="text-[10px] font-semibold text-slate-400">يمكنك مراجعة الاتفاق وقبوله من هنا</span>
+      </div>
+      <ul className="space-y-2">
+        {visible.map((plan) => {
+          const accepted = Boolean(plan.consentAt) || plan.portalDecision === "accepted";
+          const declined = plan.portalDecision === "declined";
+          return (
+            <li key={plan.id} className="rounded-2xl border border-slate-200 bg-white p-3">
+              <button
+                type="button"
+                onClick={() => setOpenPlan((current) => current === plan.id ? null : plan.id)}
+                className="flex w-full items-start gap-3 text-right"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-extrabold text-navy-900">{plan.title}</span>
+                  <span className="mt-0.5 block text-[10px] font-semibold text-slate-400">
+                    إصدار {plan.versionNumber} · {friendlyDateLong(plan.startDate)}
+                  </span>
+                </span>
+                <span className="text-left">
+                  <span className="block text-sm font-extrabold text-navy-900">{formatMoney(plan.totalMinor, plan.baseCurrency)}</span>
+                  <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                    accepted ? "bg-success-50 text-success-900"
+                      : declined ? "bg-red-50 text-red-700"
+                      : "bg-warning-50 text-warning-900"
+                  }`}>
+                    {accepted ? "مقبولة" : declined ? "مرفوضة" : "بانتظار قرارك"}
+                  </span>
+                </span>
+              </button>
+
+              {openPlan === plan.id ? (
+                <div className="mt-3 border-t border-slate-100 pt-3">
+                  {plan.items.length > 0 ? (
+                    <ul className="space-y-1.5">
+                      {plan.items.map((item) => (
+                        <li key={item.id} className="flex items-start justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
+                          <span className="min-w-0">
+                            <span className="block font-bold text-slate-700">{item.serviceName}</span>
+                            {item.toothCode ? (
+                              <span className="mt-0.5 block text-[9px] font-semibold text-slate-400">
+                                سن {item.toothCode}{item.surfaces ? ` · ${item.surfaces}` : ""}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="shrink-0 font-bold text-slate-700">{formatMoney(item.totalMinor, plan.baseCurrency)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                      خطة بمبلغ متفق عليه دون بنود تفصيلية.
+                    </p>
+                  )}
+
+                  {plan.note ? <p className="mt-2 text-[10px] leading-5 text-slate-500">{plan.note}</p> : null}
+
+                  {!accepted && !declined && plan.status === "active" ? (
+                    decisionFor === plan.id ? (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="mb-2 flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDecision("accepted")}
+                            className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+                              decision === "accepted" ? "border-success-500 bg-success-50 text-success-900" : "border-slate-200 bg-white text-slate-600"
+                            }`}
+                          >
+                            أوافق
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDecision("declined")}
+                            className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+                              decision === "declined" ? "border-red-400 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-600"
+                            }`}
+                          >
+                            لا أوافق
+                          </button>
+                        </div>
+
+                        {decision === "accepted" ? (
+                          <label className="mb-2 block">
+                            <span className="mb-1 block text-[10px] font-bold text-slate-500">اكتب اسمك الكامل كتوقيع إلكتروني</span>
+                            <input
+                              value={signer}
+                              onChange={(event) => setSigner(event.target.value)}
+                              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-blue"
+                            />
+                          </label>
+                        ) : null}
+                        <textarea
+                          value={note}
+                          onChange={(event) => setNote(event.target.value)}
+                          placeholder={decision === "declined" ? "سبب الرفض أو ما الذي تريد تعديله؟ (اختياري)" : "ملاحظة (اختياري)"}
+                          rows={2}
+                          className="mb-2 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-brand-blue"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void submitDecision(plan.id)}
+                            disabled={busy || (decision === "accepted" && signer.trim().length < 2)}
+                            className="flex-1 rounded-xl bg-navy-900 py-2.5 text-xs font-extrabold text-white disabled:opacity-40"
+                          >
+                            ثبّت قراري
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDecisionFor(null)}
+                            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-600"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { setDecisionFor(plan.id); setDecision("accepted"); }}
+                        className="mt-3 w-full rounded-xl bg-navy-900 py-2.5 text-xs font-extrabold text-white"
+                      >
+                        مراجعة وقبول / رفض الخطة
+                      </button>
+                    )
+                  ) : accepted ? (
+                    <p className="mt-3 rounded-xl bg-success-50 px-3 py-2 text-[11px] font-bold text-success-900">
+                      تم تثبيت موافقتك على هذا الإصدار، ولا يمكن تعديل بنوده بصمت بعد الآن.
+                    </p>
+                  ) : (
+                    <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-[11px] font-bold text-red-700">
+                      سُجّل أنك لا توافق على هذا الإصدار. سيتواصل المركز معك لمراجعته.
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
