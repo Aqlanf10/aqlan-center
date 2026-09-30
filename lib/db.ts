@@ -7949,6 +7949,265 @@ export async function inventoryBalance(itemId: number): Promise<number> {
 
 // ─── الرسائل الداخلية ────────────────────────────────────────────────────────
 
+
+/* ────────────────── مهام الفريق والعملاء المحتملون ────────────────── */
+
+export type StaffTaskStatus = "todo" | "in_progress" | "done" | "cancelled";
+export type StaffTaskPriority = "low" | "normal" | "high" | "urgent";
+
+export interface StaffTask {
+  id: number;
+  title: string;
+  details: string | null;
+  status: StaffTaskStatus;
+  priority: StaffTaskPriority;
+  assignedTo: number | null;
+  assignedName: string | null;
+  patientId: number | null;
+  patientName: string | null;
+  dueDate: string | null;
+  createdBy: number | null;
+  createdByName: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StaffTaskRow {
+  id: number; title: string; details: string | null; status: string; priority: string;
+  assigned_to: number | null; assigned_name: string | null; patient_id: number | null;
+  patient_name: string | null; due_date: Date | null; created_by: number | null;
+  created_by_name: string | null; completed_at: Date | null; created_at: Date; updated_at: Date;
+}
+
+const TASK_SELECT = `
+  SELECT t.id,t.title,t.details,t.status,t.priority,t.assigned_to,
+         au.display_name AS assigned_name,t.patient_id,p.full_name AS patient_name,
+         t.due_date,t.created_by,cu.display_name AS created_by_name,
+         t.completed_at,t.created_at,t.updated_at
+    FROM staff_tasks t
+    LEFT JOIN users au ON au.id=t.assigned_to
+    LEFT JOIN users cu ON cu.id=t.created_by
+    LEFT JOIN patients p ON p.id=t.patient_id`;
+
+const toStaffTask = (row: StaffTaskRow): StaffTask => ({
+  id: row.id,
+  title: row.title,
+  details: row.details,
+  status: row.status as StaffTaskStatus,
+  priority: row.priority as StaffTaskPriority,
+  assignedTo: row.assigned_to,
+  assignedName: row.assigned_name,
+  patientId: row.patient_id,
+  patientName: row.patient_name,
+  dueDate: row.due_date ? dateText(row.due_date) : null,
+  createdBy: row.created_by,
+  createdByName: row.created_by_name,
+  completedAt: row.completed_at ? row.completed_at.toISOString() : null,
+  createdAt: row.created_at.toISOString(),
+  updatedAt: row.updated_at.toISOString(),
+});
+
+export async function activeStaffDirectory(): Promise<{
+  id: number; username: string; displayName: string; role: string;
+}[]> {
+  await ensureSchema();
+  const { rows } = await getPool().query<{
+    id: number; username: string; display_name: string; role: string;
+  }>(
+    `SELECT id,username,display_name,role FROM users WHERE is_active=TRUE ORDER BY display_name,username`,
+  );
+  return rows.map((row) => ({
+    id: row.id, username: row.username, displayName: row.display_name, role: row.role,
+  }));
+}
+
+export async function listStaffTasks(status?: StaffTaskStatus): Promise<StaffTask[]> {
+  await ensureSchema();
+  const { rows } = await getPool().query<StaffTaskRow>(
+    `${TASK_SELECT}
+      WHERE ($1::text IS NULL OR t.status=$1)
+      ORDER BY
+        CASE t.status WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
+        CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+        t.due_date NULLS LAST,t.created_at DESC
+      LIMIT 500`,
+    [status ?? null],
+  );
+  return rows.map(toStaffTask);
+}
+
+export async function createStaffTask(input: {
+  title: string;
+  details: string | null;
+  priority: StaffTaskPriority;
+  assignedTo: number | null;
+  patientId: number | null;
+  dueDate: string | null;
+  createdBy: number;
+}): Promise<StaffTask> {
+  await ensureSchema();
+  const { rows } = await getPool().query<{ id: number }>(
+    `INSERT INTO staff_tasks
+       (title,details,priority,assigned_to,patient_id,due_date,created_by)
+     VALUES($1,$2::text,$3,$4,$5,$6::date,$7) RETURNING id`,
+    [input.title,input.details,input.priority,input.assignedTo,input.patientId,input.dueDate,input.createdBy],
+  );
+  const full = await getPool().query<StaffTaskRow>(`${TASK_SELECT} WHERE t.id=$1`,[rows[0].id]);
+  return toStaffTask(full.rows[0]);
+}
+
+export async function updateStaffTask(input: {
+  id: number;
+  status?: StaffTaskStatus;
+  priority?: StaffTaskPriority;
+  assignedTo?: number | null;
+  dueDate?: string | null;
+  details?: string | null;
+}): Promise<StaffTask | null> {
+  await ensureSchema();
+  const { rowCount } = await getPool().query(
+    `UPDATE staff_tasks SET
+       status=COALESCE($2::text,status),
+       priority=COALESCE($3::text,priority),
+       assigned_to=CASE WHEN $4::boolean THEN $5::integer ELSE assigned_to END,
+       due_date=CASE WHEN $6::boolean THEN $7::date ELSE due_date END,
+       details=CASE WHEN $8::boolean THEN $9::text ELSE details END,
+       completed_at=CASE
+         WHEN $2::text='done' AND status<>'done' THEN NOW()
+         WHEN $2::text IS NOT NULL AND $2::text<>'done' THEN NULL
+         ELSE completed_at END,
+       updated_at=NOW()
+     WHERE id=$1`,
+    [
+      input.id,input.status ?? null,input.priority ?? null,
+      input.assignedTo !== undefined,input.assignedTo ?? null,
+      input.dueDate !== undefined,input.dueDate ?? null,
+      input.details !== undefined,input.details ?? null,
+    ],
+  );
+  if (!rowCount) return null;
+  const { rows } = await getPool().query<StaffTaskRow>(`${TASK_SELECT} WHERE t.id=$1`,[input.id]);
+  return rows[0] ? toStaffTask(rows[0]) : null;
+}
+
+export type LeadStatus = "new" | "contacted" | "qualified" | "converted" | "discarded";
+export interface Lead {
+  id: number;
+  fullName: string;
+  phone: string | null;
+  source: string | null;
+  interest: string | null;
+  status: LeadStatus;
+  note: string | null;
+  nextFollowUp: string | null;
+  patientId: number | null;
+  patientName: string | null;
+  createdBy: number | null;
+  createdByName: string | null;
+  convertedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface LeadRow {
+  id: number; full_name: string; phone: string | null; source: string | null;
+  interest: string | null; status: string; note: string | null; next_follow_up: Date | null;
+  patient_id: number | null; patient_name: string | null; created_by: number | null;
+  created_by_name: string | null; converted_at: Date | null; created_at: Date; updated_at: Date;
+}
+
+const LEAD_SELECT = `
+  SELECT l.id,l.full_name,l.phone,l.source,l.interest,l.status,l.note,l.next_follow_up,
+         l.patient_id,p.full_name AS patient_name,l.created_by,u.display_name AS created_by_name,
+         l.converted_at,l.created_at,l.updated_at
+    FROM leads l
+    LEFT JOIN patients p ON p.id=l.patient_id
+    LEFT JOIN users u ON u.id=l.created_by`;
+
+const toLead = (row: LeadRow): Lead => ({
+  id: row.id,
+  fullName: row.full_name,
+  phone: row.phone,
+  source: row.source,
+  interest: row.interest,
+  status: row.status as LeadStatus,
+  note: row.note,
+  nextFollowUp: row.next_follow_up ? dateText(row.next_follow_up) : null,
+  patientId: row.patient_id,
+  patientName: row.patient_name,
+  createdBy: row.created_by,
+  createdByName: row.created_by_name,
+  convertedAt: row.converted_at ? row.converted_at.toISOString() : null,
+  createdAt: row.created_at.toISOString(),
+  updatedAt: row.updated_at.toISOString(),
+});
+
+export async function listLeads(status?: LeadStatus): Promise<Lead[]> {
+  await ensureSchema();
+  const { rows } = await getPool().query<LeadRow>(
+    `${LEAD_SELECT}
+      WHERE ($1::text IS NULL OR l.status=$1)
+      ORDER BY
+        CASE l.status WHEN 'new' THEN 0 WHEN 'contacted' THEN 1 WHEN 'qualified' THEN 2
+                      WHEN 'converted' THEN 3 ELSE 4 END,
+        l.next_follow_up NULLS LAST,l.created_at DESC
+      LIMIT 500`,
+    [status ?? null],
+  );
+  return rows.map(toLead);
+}
+
+export async function createLead(input: {
+  fullName: string;
+  phone: string | null;
+  source: string | null;
+  interest: string | null;
+  note: string | null;
+  nextFollowUp: string | null;
+  createdBy: number;
+}): Promise<Lead> {
+  await ensureSchema();
+  const { rows } = await getPool().query<{ id: number }>(
+    `INSERT INTO leads(full_name,phone,source,interest,note,next_follow_up,created_by)
+     VALUES($1,$2::text,$3::text,$4::text,$5::text,$6::date,$7) RETURNING id`,
+    [input.fullName,input.phone,input.source,input.interest,input.note,input.nextFollowUp,input.createdBy],
+  );
+  const full = await getPool().query<LeadRow>(`${LEAD_SELECT} WHERE l.id=$1`,[rows[0].id]);
+  return toLead(full.rows[0]);
+}
+
+export async function updateLead(input: {
+  id: number;
+  status?: LeadStatus;
+  note?: string | null;
+  nextFollowUp?: string | null;
+  patientId?: number | null;
+}): Promise<Lead | null> {
+  await ensureSchema();
+  const { rowCount } = await getPool().query(
+    `UPDATE leads SET
+       status=COALESCE($2::text,status),
+       note=CASE WHEN $3::boolean THEN $4::text ELSE note END,
+       next_follow_up=CASE WHEN $5::boolean THEN $6::date ELSE next_follow_up END,
+       patient_id=CASE WHEN $7::boolean THEN $8::integer ELSE patient_id END,
+       converted_at=CASE WHEN $2::text='converted' THEN COALESCE(converted_at,NOW())
+                         WHEN $2::text IS NOT NULL AND $2::text<>'converted' THEN NULL
+                         ELSE converted_at END,
+       updated_at=NOW()
+     WHERE id=$1`,
+    [
+      input.id,input.status ?? null,
+      input.note !== undefined,input.note ?? null,
+      input.nextFollowUp !== undefined,input.nextFollowUp ?? null,
+      input.patientId !== undefined,input.patientId ?? null,
+    ],
+  );
+  if (!rowCount) return null;
+  const { rows } = await getPool().query<LeadRow>(`${LEAD_SELECT} WHERE l.id=$1`,[input.id]);
+  return rows[0] ? toLead(rows[0]) : null;
+}
+
 export interface StaffMessage {
   id: number;
   senderId: number;
