@@ -227,13 +227,19 @@ export default function LabPage() {
   );
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
-      <PageHeader
-        title="أعمال المختبر"
-        subtitle="التراكيب والأجهزة — ما تأخّر أولًا"
-      />
+    <main className="mx-auto max-w-[1320px] p-3 pb-24 sm:p-5">
+      <div className="mb-4 rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.045)] sm:p-5">
+        <p className="text-[10px] font-black text-violet-700">LAB WORKSPACE</p>
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-black tracking-tight text-slate-950">المختبر</h1>
+            <p className="mt-1 text-[10px] font-semibold text-slate-400">التراكيب والأجهزة — التأخير والجودة والتكلفة والطبيب في مكان واحد.</p>
+          </div>
+          <a href="/report" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[9px] font-black text-slate-600">تقرير التشغيل</a>
+        </div>
+      </div>
 
-      <section className="mb-4 grid grid-cols-3 gap-2" aria-label="ملخص المختبر">
+      <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="ملخص المختبر">
         <Stat label="متأخرة" value={summary.late} tone={summary.late > 0 ? "bad" : "calm"} />
         <Stat label="تستحق اليوم" value={summary.dueToday} tone={summary.dueToday > 0 ? "warn" : "calm"} />
         <Stat label="وصلت ولم تُركّب" value={summary.waitingFitting} tone={summary.waitingFitting > 0 ? "warn" : "calm"} />
@@ -254,12 +260,12 @@ export default function LabPage() {
       {!adding ? (
         <button
           onClick={() => setAdding(true)}
-          className="mb-4 w-full rounded-2xl bg-brand-orange py-3 text-sm font-extrabold text-white"
+          className="mb-4 w-full rounded-[18px] bg-slate-950 py-3 text-sm font-extrabold text-white shadow-lg shadow-slate-950/10"
         >
           + أرسلت عملًا للمختبر
         </button>
       ) : (
-        <form onSubmit={submit} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+        <form onSubmit={submit} className="mb-5 rounded-[24px] border border-sky-200 bg-white p-4 shadow-[0_10px_35px_rgba(14,165,233,.05)]">
           <h2 className="mb-3 text-sm font-bold">عمل جديد</h2>
 
           {patient ? (
