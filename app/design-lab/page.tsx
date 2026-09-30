@@ -385,7 +385,7 @@ export default function DesignLabPatientWorkspace() {
                 <input className="h-10 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 pl-16 text-[11px] font-semibold text-slate-700 outline-none transition focus:border-sky-300 focus:bg-white focus:ring-4 focus:ring-sky-100" placeholder="ابحث عن مريض، موعد، تقرير أو إجراء…" />
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[9px] font-black text-slate-400">Ctrl K</span>
               </div>
-              <span className="hidden rounded-full border border-sky-100 bg-sky-50 px-3 py-1.5 text-[9px] font-black text-sky-700 sm:block">نسخة تصميمية · بيانات تجريبية</span>
+              <span className="hidden rounded-full border border-sky-100 bg-sky-50 px-3 py-1.5 text-[9px] font-black text-sky-700 sm:block">AQLAN UI LAB · Prototype</span>
               <button className="relative grid h-10 w-10 place-items-center rounded-2xl border border-slate-200 bg-white">
                 <span className="h-2.5 w-2.5 rounded-full bg-rose-500 ring-4 ring-rose-50" />
               </button>
