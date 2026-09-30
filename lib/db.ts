@@ -122,9 +122,7 @@ export function ensureSchema(): Promise<void> {
       -- Agenda 2.0: التعيين الحقيقي للكرسي والطبيب. لا يُعرض عمودٌ بصريٌّ بلا
       -- حقيقة في قاعدة البيانات؛ الموعد يحمل من سيعالجه وأين سيجلس.
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS chair INTEGER;
-      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS doctor_id INTEGER REFERENCES parties(id);
       CREATE INDEX IF NOT EXISTS appointments_chair_date_idx ON appointments (scheduled_date, chair, scheduled_time);
-      CREATE INDEX IF NOT EXISTS appointments_doctor_date_idx ON appointments (scheduled_date, doctor_id, scheduled_time);
       -- تأكيدُ المريض حضوره من البوابة. عمودٌ لا حالة: «مؤكَّد» ليس حالةً ثالثة
       -- للموعد بل صفةٌ عليه — والحالة تبقى بيد الاستقبال وحدها.
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS patient_confirmed_at TIMESTAMPTZ;
@@ -291,6 +289,10 @@ export function ensureSchema(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS parties_kind_idx ON parties (kind, is_active);
+      -- الطبيب المعيّن للموعد يُضاف بعد إنشاء parties حتى يبقى FK صالحًا في
+      -- قاعدة جديدة أيضًا، لا في قاعدة التطوير الحالية فقط.
+      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS doctor_id INTEGER REFERENCES parties(id);
+      CREATE INDEX IF NOT EXISTS appointments_doctor_date_idx ON appointments (scheduled_date, doctor_id, scheduled_time);
 
       -- الطبيب على مستوى البند لا الفاتورة: فاتورة واحدة قد تحمل عمل طبيبين — كشف
       -- من الأول وحشوة من الثانية — وعمولة كلٍّ على عمله وحده.
