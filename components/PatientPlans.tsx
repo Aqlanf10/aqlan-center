@@ -229,7 +229,7 @@ export function PatientPlans({ patientId }: { patientId: number }) {
                   >
                     رابط المريض
                   </button>
-                  {canManageStatus && plan.status === "active" && plan.consentAt ? (
+                  {canManageStatus && plan.status === "active" && plan.consentAt && plan.totalFromItems ? (
                     <button
                       type="button"
                       onClick={() => void makeVersion(plan)}
