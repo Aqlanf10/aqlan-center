@@ -22,6 +22,8 @@ const NAV: NavItem[] = [
   { href: "/appointments", label: "المواعيد", icon: "calendar", group: "تشغيل" },
   { href: "/patients", label: "المرضى", icon: "user", group: "تشغيل" },
   { href: "/ortho", label: "متابعة التقويم", icon: "tooth", badge: "ortho", group: "سريري" },
+  { href: "/imaging", label: "التصوير والأشعة", icon: "scan", group: "سريري" },
+  { href: "/documents", label: "مركز المستندات", icon: "file", group: "سريري" },
   { href: "/lab", label: "المختبر", icon: "flask", badge: "lab", group: "سريري" },
   { href: "/recall", label: "المتابعة والاستدعاء", icon: "phone", group: "سريري" },
   { href: "/requests", label: "طلبات المرضى", icon: "inbox", badge: "requests", group: "سريري" },
