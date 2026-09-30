@@ -20,7 +20,7 @@ export type AuditAction =
   | "expense.create"
   | "shift.open" | "shift.close"
   | "patient.create" | "patient.update"
-  | "plan.create" | "plan.installment" | "plan.status" | "plan.consent"
+  | "plan.create" | "plan.installment" | "plan.status" | "plan.consent" | "plan.version"
   | "opening_balance.set" | "opening_balance.clear"
   | "fx.revalue"
   | "journal.manual"
@@ -49,6 +49,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "plan.installment": "تحصيل قسط",
   "plan.status": "تغيير حالة خطة",
   "plan.consent": "موافقة على خطة علاج",
+  "plan.version": "إصدار نسخة جديدة من خطة علاج",
   "opening_balance.set": "إثبات رصيد افتتاحي",
   "opening_balance.clear": "حذف رصيد افتتاحي",
   "fx.revalue": "إعادة تقييم عملة",
