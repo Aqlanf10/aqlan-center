@@ -5990,7 +5990,7 @@ export async function clonePlanVersion(input: {
     const { rows: activity } = await client.query<{ done: string; paid: string }>(
       `SELECT
          (SELECT COUNT(*) FROM plan_items WHERE plan_id = $1 AND status = 'done')::text AS done,
-         (SELECT COUNT(*) FROM payments WHERE plan_id = $1 AND reversed_payment_id IS NULL)::text AS paid`,
+         (SELECT COUNT(*) FROM payments WHERE plan_id = $1)::text AS paid`,
       [input.planId],
     );
     if (Number(activity[0]?.done ?? 0) > 0 || Number(activity[0]?.paid ?? 0) > 0) {
