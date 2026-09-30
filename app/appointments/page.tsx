@@ -1,33 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dayLoad, type Appointment } from "@/lib/schedule";
+import { clinicDateString, dayLoad, type Appointment } from "@/lib/schedule";
 import { whatsAppLink } from "@/lib/reminders";
-import { useChairCount } from "@/components/SettingsProvider";
-import { PageHeader } from "@/components/PageHeader";
+import { useChairCount, useClinicTimeZone } from "@/components/SettingsProvider";
+import { Icon } from "@/components/Icon";
 
-/**
- * المواعيد — الشاشة التي تعالج «ينتظرون أيامًا».
- *
- * الحجز في ثلاث خطوات: اختر المريض (أو أنشئه في نفس الحقل)، اختر الوقت والمدة، احجز.
- * والمدة ليست تفصيلًا: شدّ السلك عشر دقائق واللصق ستون، وحجزهما كأنهما نصف ساعة هو
- * السبب المباشر لانهيار يوم عيادة التقويم قبل الظهر.
- */
-
-/** مدد واقعية لعيادة تقويم تعمل عامًا أيضًا — تُختصر النقر وتجعل الطاقة صادقة. */
 const DURATIONS = [
-  { minutes: 15, label: "شدّ سلك — ١٥ د" },
-  { minutes: 30, label: "متابعة — ٣٠ د" },
-  { minutes: 45, label: "حشوة — ٤٥ د" },
-  { minutes: 60, label: "لصق/تركيب — ٦٠ د" },
-  { minutes: 90, label: "إجراء طويل — ٩٠ د" },
+  { minutes: 15, label: "شدّ سلك — 15 د" },
+  { minutes: 30, label: "متابعة — 30 د" },
+  { minutes: 45, label: "حشوة — 45 د" },
+  { minutes: 60, label: "لصق/تركيب — 60 د" },
+  { minutes: 90, label: "إجراء طويل — 90 د" },
 ];
-
-/** تاريخ اليوم بتوقيت الجهاز — والجهاز في العيادة، فتوقيته توقيت العيادة. */
-function todayLocal(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
 
 interface Patient { id: number; patientNumber: string; fullName: string; phone: string | null }
 
@@ -35,14 +20,29 @@ const STATUS_LABEL: Record<string, string> = {
   booked: "محجوز", arrived: "وصل", done: "تم", cancelled: "ملغى", no_show: "لم يحضر",
 };
 
+const STATUS_STYLE: Record<string, string> = {
+  booked: "bg-sky-50 text-sky-700 ring-sky-100",
+  arrived: "bg-violet-50 text-violet-700 ring-violet-100",
+  done: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+  cancelled: "bg-slate-100 text-slate-500 ring-slate-200",
+  no_show: "bg-rose-50 text-rose-700 ring-rose-100",
+};
+
+type ViewMode = "timeline" | "list";
+
 export default function AppointmentsPage() {
   const CHAIRS = useChairCount();
-  const [date, setDate] = useState(todayLocal);
+  const clinicZone = useClinicTimeZone();
+  const clinicToday = useMemo(() => clinicDateString(new Date(), clinicZone), [clinicZone]);
+
+  const [date, setDate] = useState(clinicToday);
   const [items, setItems] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<ViewMode>("timeline");
+  const [statusFilter, setStatusFilter] = useState("all");
   const inFlight = useRef(false);
 
   const [query, setQuery] = useState("");
@@ -69,24 +69,40 @@ export default function AppointmentsPage() {
 
   useEffect(() => { void load(date); }, [date, load]);
 
-  // البحث بعد توقف الكتابة لا مع كل حرف: الاستقبال تكتب اسمًا كاملًا، وطلبٌ لكل حرف
-  // يُثقل الاتصال ويعيد نتائج قديمة بعد الجديدة.
   useEffect(() => {
     if (patient || query.trim().length < 2) { setMatches([]); return; }
     const timer = setTimeout(async () => {
       try {
         const response = await fetch(`/api/patients?q=${encodeURIComponent(query.trim())}`, { cache: "no-store" });
         if (response.ok) setMatches(await response.json());
-      } catch { /* البحث الفاشل يترك القائمة كما هي */ }
+      } catch {
+        // Search remains usable with the previous results.
+      }
     }, 300);
     return () => clearTimeout(timer);
   }, [query, patient]);
 
-  const load_ = useMemo(() => dayLoad(items, date, CHAIRS), [items, date]);
+  const load_ = useMemo(() => dayLoad(items, date, CHAIRS), [items, date, CHAIRS]);
+
+  const filtered = useMemo(() => {
+    return [...items]
+      .filter((item) => statusFilter === "all" || item.status === statusFilter)
+      .sort((a, b) => a.scheduledTime.localeCompare(b.scheduledTime));
+  }, [items, statusFilter]);
+
+  const counts = useMemo(() => ({
+    total: items.length,
+    booked: items.filter((i) => i.status === "booked").length,
+    arrived: items.filter((i) => i.status === "arrived").length,
+    done: items.filter((i) => i.status === "done").length,
+    noShow: items.filter((i) => i.status === "no_show").length,
+  }), [items]);
 
   const act = useCallback(async (run: () => Promise<Response>, after?: () => void) => {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setHint(null);
+    inFlight.current = true;
+    setBusy(true);
+    setHint(null);
     try {
       const response = await run();
       const payload = await response.json().catch(() => null);
@@ -95,13 +111,15 @@ export default function AppointmentsPage() {
         if (payload?.suggestionMessage) setHint(payload.suggestionMessage);
         if (payload?.suggestion) setTime(payload.suggestion);
       } else {
-        setError(null); after?.();
+        setError(null);
+        after?.();
       }
       await load(date);
     } catch {
       setError("تعذّر الاتصال بالخادم.");
     } finally {
-      inFlight.current = false; setBusy(false);
+      inFlight.current = false;
+      setBusy(false);
     }
   }, [date, load]);
 
@@ -111,20 +129,26 @@ export default function AppointmentsPage() {
     if (!target) {
       const name = query.trim();
       if (!name) return;
-      // مريض جديد يُنشأ من نفس الحقل: إجبار الاستقبال على شاشة ثانية لإضافة مريض هو
-      // ما يجعلها تكتب الاسم في ورقة بدل النظام.
       const response = await fetch("/api/patients", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fullName: name, phone: phone.trim() }),
       });
       if (!response.ok) { setError("تعذّر إنشاء المريض."); return; }
       target = await response.json();
       setPatient(target);
     }
+
     await act(() => fetch("/api/appointments", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ patientId: target!.id, date, time, durationMinutes: duration }),
-    }), () => { setPatient(null); setQuery(""); setPhone(""); setMatches([]); });
+    }), () => {
+      setPatient(null);
+      setQuery("");
+      setPhone("");
+      setMatches([]);
+    });
   }, [act, date, duration, patient, phone, query, time]);
 
   const shift = (days: number) => {
@@ -134,146 +158,279 @@ export default function AppointmentsPage() {
   };
 
   return (
-    <main className="mx-auto max-w-4xl p-4 pb-24">
-      <PageHeader
-        title="المواعيد"
-        subtitle="الحجز محكوم بعدد الكراسي — لا يُوعَد بما لا يتسع له اليوم."
-      />
+    <main className="mx-auto max-w-[1480px] p-3 pb-24 sm:p-5">
+      <section className="mb-4 rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.045)]">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-black text-sky-700">AGENDA 2.0</p>
+            <h1 className="mt-0.5 text-xl font-black tracking-tight text-slate-950">المواعيد</h1>
+            <p className="mt-1 text-[10px] font-semibold text-slate-400">إدارة اليوم حسب الطاقة الفعلية للمركز، مع بحث وحجز وحالات مباشرة.</p>
+          </div>
 
-      <div className="mb-4 flex items-center gap-2">
-        <button onClick={() => shift(-1)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold">السابق</button>
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)}
-          className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-center text-sm font-bold outline-none focus:border-brand-blue" />
-        <button onClick={() => shift(1)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold">التالي</button>
-      </div>
-
-      <div className={`mb-4 rounded-2xl border p-3 ${load_.percent >= 90 ? "border-red-300 bg-red-50" : load_.percent >= 70 ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`}>
-        <div className="flex items-center justify-between text-xs font-bold">
-          <span>حِمل اليوم</span>
-          <span>{load_.booked} موعدًا · {Math.round(load_.bookedMinutes / 60 * 10) / 10} من {Math.round(load_.capacityMinutes / 60)} ساعة</span>
-        </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-          <div className={`h-full ${load_.percent >= 90 ? "bg-red-500" : load_.percent >= 70 ? "bg-amber-500" : "bg-emerald-500"}`}
-            style={{ width: `${Math.min(100, load_.percent)}%` }} />
-        </div>
-      </div>
-
-      <form onSubmit={book} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">حجز موعد</h2>
-        <div className="relative">
-          <input
-            value={patient ? patient.fullName : query}
-            onChange={(event) => { setPatient(null); setQuery(event.target.value); }}
-            placeholder="اسم المريض — اكتب للبحث أو لإضافة جديد"
-            aria-label="اسم المريض"
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
-          />
-          {matches.length > 0 && !patient ? (
-            <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
-              {matches.map((match) => (
-                <li key={match.id}>
-                  <button type="button" onClick={() => { setPatient(match); setMatches([]); }}
-                    className="w-full px-3 py-2 text-right text-sm hover:bg-slate-50">
-                    <span className="font-bold">{match.fullName}</span>
-                    <span className="mr-2 text-xs text-slate-400">{match.patientNumber}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          <div className="flex items-center gap-2">
+            <button onClick={() => shift(-1)} className="grid h-10 w-10 place-items-center rounded-2xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50">
+              <Icon name="back" className="h-4 w-4 rotate-180" />
+            </button>
+            <input type="date" value={date} onChange={(event) => setDate(event.target.value)}
+              className="h-10 rounded-2xl border border-slate-200 bg-slate-50 px-3 text-[11px] font-black text-slate-800 outline-none focus:border-sky-300 focus:bg-white" />
+            <button onClick={() => shift(1)} className="grid h-10 w-10 place-items-center rounded-2xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50">
+              <Icon name="back" className="h-4 w-4" />
+            </button>
+            {date !== clinicToday ? (
+              <button onClick={() => setDate(clinicToday)} className="rounded-2xl bg-slate-950 px-3 py-2.5 text-[10px] font-black text-white">اليوم</button>
+            ) : null}
+          </div>
         </div>
 
-        {!patient ? (
-          <input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel"
-            placeholder="الهاتف (لمريض جديد)" aria-label="هاتف المريض"
-            className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue" />
-        ) : null}
-
-        <div className="mt-2 flex flex-wrap gap-2">
-          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} aria-label="وقت الموعد"
-            className="w-32 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue" />
-          <select value={duration} onChange={(event) => setDuration(Number(event.target.value))} aria-label="مدة الموعد"
-            className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue">
-            {DURATIONS.map((option) => (
-              <option key={option.minutes} value={option.minutes}>{option.label}</option>
-            ))}
-          </select>
-          <button type="submit" disabled={busy || (!patient && !query.trim())}
-            className="rounded-xl bg-brand-orange px-5 py-2 text-sm font-bold text-white disabled:opacity-50">
-            احجز
-          </button>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <MetricMini label="إجمالي المواعيد" value={String(counts.total)} note="كل الحالات" tone="slate" />
+          <MetricMini label="القادمون" value={String(counts.booked)} note="محجوزون ولم يصلوا" tone="sky" />
+          <MetricMini label="داخل المركز" value={String(counts.arrived)} note="تم تسجيل الوصول" tone="violet" />
+          <MetricMini label="مكتمل" value={String(counts.done)} note="أُغلقت الزيارة" tone="emerald" />
+          <MetricMini label="لم يحضر" value={String(counts.noShow)} note="يحتاج متابعة" tone="rose" />
         </div>
-      </form>
 
-      {error ? <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p> : null}
-      {hint ? <p className="mb-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-bold text-blue-800">{hint}</p> : null}
-
-      <section aria-label="مواعيد اليوم">
-        <h2 className="mb-2 text-sm font-bold">مواعيد اليوم ({items.length})</h2>
-        {loading ? (
-          <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
-        ) : items.length === 0 ? (
-          <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">لا مواعيد في هذا اليوم.</p>
-        ) : (
-          <ul className="space-y-2">
-            {items.map((item) => (
-              <li key={item.id} className={`rounded-2xl border p-3 ${item.status === "cancelled" || item.status === "no_show" ? "border-slate-200 bg-slate-50 opacity-60" : "border-slate-200 bg-white"}`}>
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="rounded-xl bg-navy-800 px-2.5 py-1 text-xs font-extrabold text-white">{item.scheduledTime}</span>
-                  <div className="min-w-0 flex-1">
-                    <a href={`/patients/${item.patientId}`} className="block truncate text-base font-extrabold underline decoration-slate-300 underline-offset-4">
-                      {item.patientName}
-                    </a>
-                    <p className="text-xs text-slate-500">{item.durationMinutes} دقيقة · {STATUS_LABEL[item.status] ?? item.status}</p>
-                  </div>
-                  {item.status === "booked" || item.status === "no_show" ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      <ReminderButton item={item} onSent={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reminded" }) }))} />
-                    </div>
-                  ) : null}
-                  {item.status === "booked" ? (
-                    <div className="flex gap-1.5">
-                      <button onClick={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "arrive" }) }))}
-                        disabled={busy} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">وصل</button>
-                      <button onClick={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "no_show" }) }))}
-                        disabled={busy} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 disabled:opacity-40">لم يحضر</button>
-                    </div>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className={`mt-4 rounded-2xl border p-3 ${
+          load_.percent >= 90 ? "border-rose-200 bg-rose-50" : load_.percent >= 70 ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-slate-50"
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-black">
+            <span className="text-slate-700">حِمل اليوم</span>
+            <span className="text-slate-500">{load_.booked} موعدًا · {Math.round(load_.bookedMinutes / 60 * 10) / 10} من {Math.round(load_.capacityMinutes / 60)} ساعة كرسي</span>
+          </div>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-white ring-1 ring-slate-200">
+            <div
+              className={`h-full rounded-full transition-all ${load_.percent >= 90 ? "bg-rose-500" : load_.percent >= 70 ? "bg-amber-500" : "bg-emerald-500"}`}
+              style={{ width: `${Math.min(100, load_.percent)}%` }}
+            />
+          </div>
+          <p className="mt-1.5 text-[9px] font-bold text-slate-400">{load_.percent}% من الطاقة المحسوبة على {CHAIRS} كرسي/كراسي.</p>
+        </div>
       </section>
+
+      {error ? <p role="alert" className="mb-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">{error}</p> : null}
+      {hint ? <p className="mb-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-bold text-sky-800">{hint}</p> : null}
+
+      <div className="grid gap-4 xl:grid-cols-[1.35fr_.65fr]">
+        <section className="overflow-hidden rounded-[26px] border border-slate-200/80 bg-white shadow-[0_12px_40px_rgba(15,23,42,.045)]">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+            <div className="flex rounded-2xl bg-slate-100 p-1">
+              <button onClick={() => setView("timeline")}
+                className={`rounded-xl px-3 py-2 text-[10px] font-black ${view === "timeline" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>
+                Timeline
+              </button>
+              <button onClick={() => setView("list")}
+                className={`rounded-xl px-3 py-2 text-[10px] font-black ${view === "list" ? "bg-white text-slate-950 shadow-sm" : "text-slate-500"}`}>
+                قائمة
+              </button>
+            </div>
+
+            <div className="mr-auto flex flex-wrap gap-1">
+              {[
+                ["all","الكل"],["booked","محجوز"],["arrived","وصل"],["done","تم"],["no_show","لم يحضر"]
+              ].map(([key,label]) => (
+                <button key={key} onClick={() => setStatusFilter(key)}
+                  className={`rounded-xl px-2.5 py-1.5 text-[9px] font-black ${
+                    statusFilter === key ? "bg-slate-950 text-white" : "border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                  }`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <p className="p-10 text-center text-xs font-semibold text-slate-400">جارٍ تحميل المواعيد…</p>
+          ) : filtered.length === 0 ? (
+            <div className="p-10 text-center">
+              <Icon name="calendar" className="mx-auto h-8 w-8 text-slate-300" />
+              <p className="mt-3 text-xs font-black text-slate-500">لا توجد مواعيد بهذه التصفية.</p>
+            </div>
+          ) : view === "timeline" ? (
+            <div className="relative p-4">
+              <span className="absolute bottom-6 right-[59px] top-6 w-px bg-slate-200" />
+              <div className="space-y-2">
+                {filtered.map((item) => (
+                  <AppointmentCard key={item.id} item={item} busy={busy} act={act} />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filtered.map((item) => (
+                <AppointmentRow key={item.id} item={item} busy={busy} act={act} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-4">
+          <form onSubmit={book} className="rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.045)]">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-2xl bg-slate-950 text-white">
+                <Icon name="plus" className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-black text-slate-950">حجز سريع</h2>
+                <p className="mt-0.5 text-[9px] font-semibold text-slate-400">مريض موجود أو جديد من نفس الحقل</p>
+              </div>
+            </div>
+
+            <div className="relative mt-4">
+              <label className="mb-1 block text-[9px] font-black text-slate-500">المريض</label>
+              <input
+                value={patient ? patient.fullName : query}
+                onChange={(event) => { setPatient(null); setQuery(event.target.value); }}
+                placeholder="اكتب اسم المريض…"
+                aria-label="اسم المريض"
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold outline-none transition focus:border-sky-300 focus:bg-white focus:ring-4 focus:ring-sky-100"
+              />
+              {matches.length > 0 && !patient ? (
+                <ul className="absolute z-20 mt-1 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                  {matches.map((match) => (
+                    <li key={match.id}>
+                      <button type="button" onClick={() => { setPatient(match); setMatches([]); }}
+                        className="w-full px-3 py-2.5 text-right text-xs hover:bg-slate-50">
+                        <span className="font-black text-slate-900">{match.fullName}</span>
+                        <span className="mr-2 text-[9px] font-bold text-slate-400">{match.patientNumber}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+
+            {!patient ? (
+              <label className="mt-3 block">
+                <span className="mb-1 block text-[9px] font-black text-slate-500">الهاتف — لمريض جديد</span>
+                <input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel"
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs outline-none focus:border-sky-300 focus:bg-white" />
+              </label>
+            ) : (
+              <div className="mt-3 rounded-2xl border border-emerald-100 bg-emerald-50 px-3 py-2">
+                <p className="text-[9px] font-black text-emerald-700">تم اختيار الملف</p>
+                <p className="mt-0.5 text-[10px] font-bold text-slate-700">{patient.patientNumber}</p>
+              </div>
+            )}
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <label>
+                <span className="mb-1 block text-[9px] font-black text-slate-500">الوقت</span>
+                <input type="time" value={time} onChange={(event) => setTime(event.target.value)}
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-black outline-none focus:border-sky-300 focus:bg-white" />
+              </label>
+              <label>
+                <span className="mb-1 block text-[9px] font-black text-slate-500">المدة</span>
+                <select value={duration} onChange={(event) => setDuration(Number(event.target.value))}
+                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-bold outline-none focus:border-sky-300 focus:bg-white">
+                  {DURATIONS.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}
+                </select>
+              </label>
+            </div>
+
+            <button type="submit" disabled={busy || (!patient && !query.trim())}
+              className="mt-4 w-full rounded-2xl bg-slate-950 py-3 text-xs font-black text-white transition hover:bg-slate-800 disabled:opacity-40">
+              تأكيد الحجز
+            </button>
+          </form>
+
+          <div className="rounded-[24px] border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4">
+            <p className="text-[10px] font-black text-sky-700">المرحلة التالية</p>
+            <p className="mt-2 text-[11px] font-bold leading-6 text-slate-700">
+              توزيع المواعيد على كرسي/طبيب وDrag & Drop يحتاج ربطًا صريحًا في بيانات الموعد؛ لن نعرض توزيعًا وهميًا قبل إضافته للنموذج.
+            </p>
+          </div>
+        </aside>
+      </div>
     </main>
   );
 }
 
+function MetricMini({ label, value, note, tone }: { label: string; value: string; note: string; tone: "slate" | "sky" | "violet" | "emerald" | "rose" }) {
+  const styles = {
+    slate: "border-slate-200 bg-slate-50 text-slate-800",
+    sky: "border-sky-100 bg-sky-50 text-sky-800",
+    violet: "border-violet-100 bg-violet-50 text-violet-800",
+    emerald: "border-emerald-100 bg-emerald-50 text-emerald-800",
+    rose: "border-rose-100 bg-rose-50 text-rose-800",
+  };
+  return (
+    <div className={`rounded-2xl border p-3 ${styles[tone]}`}>
+      <p className="text-[9px] font-black opacity-60">{label}</p>
+      <p className="mt-1 text-lg font-black">{value}</p>
+      <p className="mt-1 text-[9px] font-semibold opacity-60">{note}</p>
+    </div>
+  );
+}
 
-/**
- * زر واتساب.
- *
- * رابط حقيقي لا زر ينادي واجهة برمجية: الرابط يفتح واتساب على جهاز الموظفة بالرسالة
- * مكتوبة، فتراها وتضغط إرسال. لا يستطيع أن يفشل صامتًا كما تفشل بوابة رسائل غير مضبوطة.
- *
- * وحين لا يصلح الرقم يظهر السبب بدل زر معطّل بلا تفسير — «بلا رقم» تخبر الاستقبال
- * بما عليها فعله: اسأل المريض عن رقمه.
- */
+function AppointmentCard({ item, busy, act }: {
+  item: Appointment;
+  busy: boolean;
+  act: (run: () => Promise<Response>, after?: () => void) => Promise<void>;
+}) {
+  return (
+    <div className="relative flex gap-3">
+      <div className="relative z-10 flex w-[44px] shrink-0 flex-col items-center pt-3">
+        <span className="rounded-xl bg-slate-950 px-2 py-1.5 text-[9px] font-black text-white">{item.scheduledTime}</span>
+      </div>
+      <div className="min-w-0 flex-1 rounded-[20px] border border-slate-200 bg-white p-3 transition hover:border-sky-200 hover:shadow-sm">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <a href={`/patients/${item.patientId}`} className="block truncate text-xs font-black text-slate-950 hover:text-sky-700">{item.patientName}</a>
+            <p className="mt-1 text-[9px] font-semibold text-slate-400">
+              {item.durationMinutes} دقيقة{item.appointmentType ? ` · ${item.appointmentType}` : ""}
+            </p>
+          </div>
+          <span className={`rounded-full px-2.5 py-1 text-[9px] font-black ring-1 ${STATUS_STYLE[item.status] ?? STATUS_STYLE.cancelled}`}>
+            {STATUS_LABEL[item.status] ?? item.status}
+          </span>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {(item.status === "booked" || item.status === "no_show") ? <ReminderButton item={item} onSent={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "reminded" }) }))} /> : null}
+          {item.status === "booked" ? (
+            <>
+              <button onClick={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "arrive" }) }))}
+                disabled={busy} className="rounded-xl bg-emerald-600 px-3 py-2 text-[9px] font-black text-white disabled:opacity-40">تسجيل الوصول</button>
+              <button onClick={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "no_show" }) }))}
+                disabled={busy} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[9px] font-black text-slate-600 disabled:opacity-40">لم يحضر</button>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AppointmentRow({ item, busy, act }: {
+  item: Appointment;
+  busy: boolean;
+  act: (run: () => Promise<Response>, after?: () => void) => Promise<void>;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+      <span className="w-14 shrink-0 text-[11px] font-black text-slate-950">{item.scheduledTime}</span>
+      <div className="min-w-[150px] flex-1">
+        <a href={`/patients/${item.patientId}`} className="text-[11px] font-black text-slate-900 hover:text-sky-700">{item.patientName}</a>
+        <p className="mt-0.5 text-[9px] font-semibold text-slate-400">{item.durationMinutes} دقيقة</p>
+      </div>
+      <span className={`rounded-full px-2.5 py-1 text-[9px] font-black ring-1 ${STATUS_STYLE[item.status] ?? STATUS_STYLE.cancelled}`}>{STATUS_LABEL[item.status] ?? item.status}</span>
+      {item.status === "booked" ? (
+        <button onClick={() => act(() => fetch(`/api/appointments/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "arrive" }) }))}
+          disabled={busy} className="rounded-xl bg-emerald-600 px-3 py-2 text-[9px] font-black text-white disabled:opacity-40">وصل</button>
+      ) : null}
+    </div>
+  );
+}
+
 function ReminderButton({ item, onSent }: { item: Appointment; onSent: () => void }) {
   const link = whatsAppLink(item, item.status === "no_show" ? "missed" : "upcoming");
   if (!link) {
-    return <span className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-400">بلا رقم</span>;
+    return <span className="rounded-xl bg-slate-100 px-3 py-2 text-[9px] font-bold text-slate-400">بلا رقم</span>;
   }
   const reminded = Boolean(item.reminderSentAt);
   return (
-    <a
-      href={link}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={onSent}
-      className={`rounded-xl px-3 py-2 text-xs font-bold ${reminded ? "border border-emerald-300 bg-emerald-50 text-emerald-700" : "bg-[#25D366] text-white"}`}
-    >
-      {reminded ? "ذُكِّر ✓" : "تذكير واتساب"}
+    <a href={link} target="_blank" rel="noopener noreferrer" onClick={onSent}
+      className={`rounded-xl px-3 py-2 text-[9px] font-black ${reminded ? "border border-emerald-200 bg-emerald-50 text-emerald-700" : "bg-[#25D366] text-white"}`}>
+      {reminded ? "تم التذكير" : "تذكير واتساب"}
     </a>
   );
 }
