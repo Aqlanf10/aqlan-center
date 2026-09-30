@@ -119,6 +119,12 @@ export function ensureSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS appointments_date_idx ON appointments (scheduled_date);
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
+      -- Agenda 2.0: التعيين الحقيقي للكرسي والطبيب. لا يُعرض عمودٌ بصريٌّ بلا
+      -- حقيقة في قاعدة البيانات؛ الموعد يحمل من سيعالجه وأين سيجلس.
+      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS chair INTEGER;
+      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS doctor_id INTEGER REFERENCES parties(id);
+      CREATE INDEX IF NOT EXISTS appointments_chair_date_idx ON appointments (scheduled_date, chair, scheduled_time);
+      CREATE INDEX IF NOT EXISTS appointments_doctor_date_idx ON appointments (scheduled_date, doctor_id, scheduled_time);
       -- تأكيدُ المريض حضوره من البوابة. عمودٌ لا حالة: «مؤكَّد» ليس حالةً ثالثة
       -- للموعد بل صفةٌ عليه — والحالة تبقى بيد الاستقبال وحدها.
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS patient_confirmed_at TIMESTAMPTZ;
@@ -1794,6 +1800,9 @@ interface AppointmentRow {
   scheduled_time: string;
   duration_minutes: number;
   appointment_type: string | null;
+  chair: number | null;
+  doctor_id: number | null;
+  doctor_name: string | null;
   note: string | null;
   status: string;
   reminder_sent_at: Date | null;
@@ -1813,6 +1822,9 @@ function toAppointment(row: AppointmentRow): Appointment {
     scheduledTime: String(row.scheduled_time).slice(0, 5),
     durationMinutes: row.duration_minutes,
     appointmentType: row.appointment_type,
+    chair: row.chair ?? null,
+    doctorId: row.doctor_id ?? null,
+    doctorName: row.doctor_name ?? null,
     note: row.note,
     status: row.status as AppointmentStatus,
     reminderSentAt: row.reminder_sent_at ? row.reminder_sent_at.toISOString() : null,
@@ -1822,9 +1834,12 @@ function toAppointment(row: AppointmentRow): Appointment {
 
 const APPOINTMENT_SELECT = `
   SELECT a.id, a.patient_id, p.full_name, p.phone, a.scheduled_date, a.scheduled_time,
-         a.duration_minutes, a.appointment_type, a.note, a.status, a.reminder_sent_at,
+         a.duration_minutes, a.appointment_type, a.chair, a.doctor_id,
+         d.name AS doctor_name, a.note, a.status, a.reminder_sent_at,
          a.patient_confirmed_at
-    FROM appointments a JOIN patients p ON p.id = a.patient_id`;
+    FROM appointments a
+    JOIN patients p ON p.id = a.patient_id
+    LEFT JOIN parties d ON d.id = a.doctor_id AND d.kind = 'doctor'`;
 
 /**
  * المواعيد التي مضت ولم يُفصل فيها — لشاشة المتابعة.
@@ -2111,13 +2126,20 @@ export async function createAppointment(input: {
   date: string;
   time: string;
   durationMinutes: number;
+  appointmentType?: string | null;
+  chair?: number | null;
+  doctorId?: number | null;
   note: string | null;
 }): Promise<Appointment | null> {
   await ensureSchema();
   const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, note)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [input.patientId, input.date, input.time, input.durationMinutes, input.note],
+    `INSERT INTO appointments
+       (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, chair, doctor_id, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [
+      input.patientId, input.date, input.time, input.durationMinutes,
+      input.appointmentType ?? null, input.chair ?? null, input.doctorId ?? null, input.note,
+    ],
   );
   const { rows: full } = await getPool().query<AppointmentRow>(
     `${APPOINTMENT_SELECT} WHERE a.id = $1`, [rows[0].id],
@@ -2149,6 +2171,53 @@ export async function closePastBooking(
   );
   if (!rowCount) return null;
   const { rows } = await getPool().query<AppointmentRow>(`${APPOINTMENT_SELECT} WHERE a.id = $1`, [id]);
+  return rows[0] ? toAppointment(rows[0]) : null;
+}
+
+/**
+ * نقل أو إعادة تعيين موعد.
+ *
+ * التحقق من التعارض يقع في مسار API قبل هذه الدالة، أما الكتابة هنا فمحدودة بموعد
+ * ما زال قابلًا للجدولة. الموعد المنجز أو الملغى لا يُسحب بالخطأ من تقويم قديم.
+ */
+export async function updateAppointmentSchedule(input: {
+  id: number;
+  date: string;
+  time: string;
+  durationMinutes: number;
+  chair: number | null;
+  doctorId: number | null;
+  appointmentType: string | null;
+}): Promise<Appointment | null> {
+  await ensureSchema();
+  const { rowCount } = await getPool().query(
+    `UPDATE appointments
+        SET scheduled_date = $2::date,
+            scheduled_time = $3::time,
+            duration_minutes = $4,
+            chair = $5,
+            doctor_id = $6,
+            appointment_type = $7::text
+      WHERE id = $1 AND status IN ('booked','arrived')`,
+    [
+      input.id, input.date, input.time, input.durationMinutes,
+      input.chair, input.doctorId, input.appointmentType,
+    ],
+  );
+  if (!rowCount) return null;
+  const { rows } = await getPool().query<AppointmentRow>(
+    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
+    [input.id],
+  );
+  return rows[0] ? toAppointment(rows[0]) : null;
+}
+
+export async function appointmentById(id: number): Promise<Appointment | null> {
+  await ensureSchema();
+  const { rows } = await getPool().query<AppointmentRow>(
+    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
+    [id],
+  );
   return rows[0] ? toAppointment(rows[0]) : null;
 }
 
