@@ -152,7 +152,7 @@ export default function MessagesPage() {
   };
 
   return (
-    <main className="mx-auto max-w-6xl p-4 lg:p-6">
+    <main className="mx-auto max-w-[1480px] p-3 pb-24 sm:p-5 lg:p-6">
       <PageHeader
         title="الرسائل"
         subtitle={totalUnread > 0
@@ -206,7 +206,7 @@ export default function MessagesPage() {
           ))}
         </aside>
 
-        <section className={`${openWith === undefined ? "hidden lg:flex" : "flex"} min-h-[60vh] flex-col rounded-2xl border border-slate-200 bg-white`}>
+        <section className={`${openWith === undefined ? "hidden lg:flex" : "flex"} min-h-[64vh] flex-col rounded-[24px] border border-slate-200/80 bg-white shadow-[0_10px_35px_rgba(15,23,42,.035)]`}>
           {openWith === undefined ? (
             <p className="m-auto p-6 text-center text-xs font-semibold text-slate-400">
               اختر محادثة من القائمة.
@@ -245,7 +245,7 @@ export default function MessagesPage() {
                       ) : null}
                       <div className={`flex ${mine ? "justify-start" : "justify-end"}`}>
                         <div className={`max-w-[80%] rounded-2xl px-3 py-2 ${
-                          mine ? "bg-navy-900 text-white" : "border border-slate-200 bg-slate-50 text-navy-900"
+                          mine ? "bg-slate-950 text-white" : "border border-slate-200 bg-slate-50 text-slate-900"
                         }`}>
                           {/* اسمُ المرسِل في صندوق الفريق وحده: في محادثة اثنين هو معروف */}
                           {!mine && openWith === null ? (
@@ -310,7 +310,7 @@ export default function MessagesPage() {
                 <button
                   onClick={() => void sendText()}
                   disabled={sending || !draft.trim()}
-                  className="shrink-0 rounded-xl bg-navy-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+                  className="shrink-0 rounded-2xl bg-slate-950 px-4 py-2.5 text-[10px] font-black text-white disabled:opacity-40"
                 >
                   إرسال
                 </button>
