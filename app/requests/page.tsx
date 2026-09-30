@@ -144,7 +144,7 @@ export default function RequestsPage() {
   const oldest = useMemo(() => (requests[0] ? minutesSince(requests[0].createdAt, now) : 0), [requests, now]);
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-[1180px] p-3 pb-24 sm:p-5">
       <PageHeader
         title="طلبات المرضى"
         subtitle="وصلت من صفحة الحجز، الأقدم أولًا"
@@ -162,7 +162,7 @@ export default function RequestsPage() {
       ) : null}
 
       {confirmed ? (
-        <div className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 p-4">
+        <div className="mb-4 rounded-[24px] border border-emerald-200 bg-emerald-50/60 p-4 shadow-[0_10px_35px_rgba(16,185,129,.05)]">
           <p className="text-sm font-bold text-emerald-800">تم الحجز. أبلغ المريض الآن:</p>
           {confirmed.link ? (
             <a
@@ -188,7 +188,7 @@ export default function RequestsPage() {
       ) : (
         <ul className="space-y-3">
           {requests.map((request) => (
-            <li key={request.id} className="rounded-2xl border border-slate-200 bg-white p-4">
+            <li key={request.id} className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-[10rem] flex-1">
                   <p className="text-base font-extrabold">{request.fullName}</p>
