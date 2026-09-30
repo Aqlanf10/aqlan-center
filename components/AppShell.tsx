@@ -7,6 +7,7 @@ import { useSession } from "./SessionProvider";
 import { canHandleMoney, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
 import { Icon, Logo, type IconName } from "./Icon";
 import { InstallApp } from "./InstallApp";
+import { CommandPalette } from "./CommandPalette";
 
 interface NavItem {
   href: string;
@@ -219,14 +220,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <p className="text-[10px] font-black text-slate-400">AQLAN CENTER</p>
             <h1 className="truncate text-base font-black tracking-tight text-slate-950">{title}</h1>
           </div>
-          <div className="relative mr-auto w-full max-w-lg">
-            <Icon name="search" className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              aria-label="بحث سريع"
-              placeholder="ابحث عن مريض أو موعد أو تقرير…"
-              className="h-10 w-full rounded-2xl border border-slate-200 bg-slate-50 pr-10 pl-16 text-[11px] font-semibold text-slate-700 outline-none transition focus:border-sky-300 focus:bg-white focus:ring-4 focus:ring-sky-100"
-            />
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[9px] font-black text-slate-400">Ctrl K</span>
+          <div className="mr-auto w-full max-w-lg">
+            <CommandPalette />
           </div>
         </header>
 
@@ -236,6 +231,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="block truncate text-[10px] font-black text-slate-400">{clinicName}</span>
             <span className="block truncate text-[11px] font-black text-slate-950">{title}</span>
           </div>
+          <CommandPalette compact />
           <button onClick={signOut} aria-label="خروج" className="shrink-0 rounded-lg p-1.5 text-slate-400">
             <Icon name="logout" className="h-4 w-4" />
           </button>
