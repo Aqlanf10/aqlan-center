@@ -542,6 +542,14 @@ export function ensureSchema(): Promise<void> {
       -- خطةٌ إجماليّها من بنودها لا من لوحة المفاتيح. تُرفع مرةً عند أول بند ولا
       -- تُخفض: خفضها يعيد الإجمالي إلى رقمٍ يدويٍّ لا سند له.
       ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS total_from_items BOOLEAN NOT NULL DEFAULT FALSE;
+      -- إصدار الاتفاق وقرار المريض من البوابة. الخطة المقبولة لا تُكتب فوقها؛
+      -- التغيير الجوهري يصنع إصدارًا جديدًا ويترك القديم كما وافق عليه المريض.
+      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS version_number INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS supersedes_plan_id INTEGER REFERENCES treatment_plans(id);
+      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decision TEXT;
+      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decided_at TIMESTAMPTZ;
+      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decision_note TEXT;
+      CREATE INDEX IF NOT EXISTS treatment_plans_supersedes_idx ON treatment_plans (supersedes_plan_id);
 
       -- الأشعة والمستندات: **الوصف هنا والملفّ على القرص** — الدستور، المحظور ٨.
       -- صورةٌ بانورامية تُقاس بالميغابايتات، ومئةُ مريضٍ شهريًّا تعني قاعدةً تنتفخ
@@ -5674,6 +5682,11 @@ export interface TreatmentPlan {
   consentAt: string | null;
   consentBy: string | null;
   consentNote: string | null;
+  versionNumber: number;
+  supersedesPlanId: number | null;
+  portalDecision: "accepted" | "declined" | null;
+  portalDecidedAt: string | null;
+  portalDecisionNote: string | null;
 }
 
 /** بندٌ في الخطة: خدمةٌ على سنّ بسعرٍ منسوخ لحظة الاتفاق. */
@@ -5698,13 +5711,15 @@ interface PlanRow {
   title: string; total_minor: string; base_currency: string; status: string;
   start_date: Date; note: string | null; created_at: Date; paid_minor: string;
   total_from_items: boolean; consent_at: Date | null; consent_by: string | null;
-  consent_note: string | null;
+  consent_note: string | null; version_number: number; supersedes_plan_id: number | null;
+  portal_decision: string | null; portal_decided_at: Date | null; portal_decision_note: string | null;
 }
 
 const PLAN_SELECT = `
   SELECT t.id, t.patient_id, p.full_name, p.phone, t.title, t.total_minor, t.base_currency,
          t.status, t.start_date, t.note, t.created_at,
          t.total_from_items, t.consent_at, t.consent_by, t.consent_note,
+         t.version_number, t.supersedes_plan_id, t.portal_decision, t.portal_decided_at, t.portal_decision_note,
          COALESCE((SELECT SUM(CASE WHEN y.kind = 'refund' THEN -y.base_amount_minor ELSE y.base_amount_minor END)
                      FROM payments y WHERE y.plan_id = t.id), 0) AS paid_minor
     FROM treatment_plans t JOIN patients p ON p.id = t.patient_id`;
@@ -5769,6 +5784,12 @@ async function hydratePlans(rows: PlanRow[], today: string): Promise<TreatmentPl
       consentAt: row.consent_at ? row.consent_at.toISOString() : null,
       consentBy: row.consent_by,
       consentNote: row.consent_note,
+      versionNumber: Number(row.version_number || 1),
+      supersedesPlanId: row.supersedes_plan_id ?? null,
+      portalDecision: row.portal_decision === "accepted" || row.portal_decision === "declined"
+        ? row.portal_decision : null,
+      portalDecidedAt: row.portal_decided_at ? row.portal_decided_at.toISOString() : null,
+      portalDecisionNote: row.portal_decision_note ?? null,
     };
   });
 }
@@ -5878,6 +5899,149 @@ export async function setPlanStatus(id: number, status: PlanStatus): Promise<boo
     `UPDATE treatment_plans SET status = $2 WHERE id = $1`, [id, status],
   );
   return (rowCount ?? 0) > 0;
+}
+
+
+/**
+ * قرار المريض من بوابته.
+ *
+ * القبول يستعمل نفس recordPlanConsent التي يستعملها الموظف، فلا يوجد مسار قبول
+ * ثانٍ ينسى قفل البنود أو إضافتها للمخطط. والرفض يُسجّل كقرار ولا يمحو الخطة؛
+ * الطبيب قد يحتاج أن يراجعها مع المريض قبل إلغائها أو إصدار بديل.
+ */
+export async function recordPortalPlanDecision(input: {
+  planId: number;
+  patientId: number;
+  decision: "accepted" | "declined";
+  note: string | null;
+}): Promise<PlanGuard> {
+  await ensureSchema();
+  const { rows } = await getPool().query<{
+    patient_id: number; status: string; consent_at: Date | null;
+  }>(
+    `SELECT patient_id, status, consent_at FROM treatment_plans WHERE id = $1`,
+    [input.planId],
+  );
+  const row = rows[0];
+  if (!row || row.patient_id !== input.patientId) return { ok: false, message: "الخطة غير موجودة في ملفك." };
+  if (row.status !== "active") return { ok: false, message: "هذه الخطة لم تعد جارية." };
+
+  if (input.decision === "accepted") {
+    if (!row.consent_at) {
+      const consent = await recordPlanConsent({
+        planId: input.planId,
+        actor: "المريض عبر البوابة",
+        note: input.note?.trim() || "موافقة إلكترونية عبر بوابة المريض",
+      });
+      if (!consent.ok) return consent;
+    }
+    await getPool().query(
+      `UPDATE treatment_plans
+          SET portal_decision = 'accepted', portal_decided_at = NOW(),
+              portal_decision_note = $2::text
+        WHERE id = $1`,
+      [input.planId, input.note?.trim() || null],
+    );
+    return { ok: true };
+  }
+
+  if (row.consent_at) {
+    return { ok: false, message: "الخطة مقبولة ومقفلة بالفعل؛ راجع المركز لتعديل الاتفاق." };
+  }
+  await getPool().query(
+    `UPDATE treatment_plans
+        SET portal_decision = 'declined', portal_decided_at = NOW(),
+            portal_decision_note = $2::text
+      WHERE id = $1`,
+    [input.planId, input.note?.trim() || null],
+  );
+  return { ok: true };
+}
+
+/**
+ * إصدار جديد لاتفاقٍ مقفول قبل بدء التنفيذ أو التحصيل.
+ *
+ * لو نُفّذ بند أو دُفع مبلغ فلا يجوز نسخ الخطة ثم إلغاء القديمة: ذلك يقطع صلة
+ * العمل أو المال بالاتفاق الذي وقع عليه المريض. حينها يكون التغيير Addendum جديدًا.
+ */
+export async function clonePlanVersion(input: {
+  planId: number;
+  actor: string;
+}): Promise<{ ok: true; id: number; versionNumber: number } | { ok: false; message: string }> {
+  await ensureSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{
+      id: number; patient_id: number; title: string; total_minor: string; base_currency: string;
+      status: string; start_date: Date; note: string | null; consent_at: Date | null;
+      version_number: number; total_from_items: boolean;
+    }>(
+      `SELECT id, patient_id, title, total_minor, base_currency, status, start_date, note,
+              consent_at, version_number, total_from_items
+         FROM treatment_plans WHERE id = $1 FOR UPDATE`,
+      [input.planId],
+    );
+    const source = rows[0];
+    if (!source) { await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة." }; }
+    if (!source.consent_at) { await client.query("ROLLBACK"); return { ok: false, message: "الإصدار الجديد مخصص لاتفاق مقفول؛ عدّل المسودة مباشرة قبل الموافقة." }; }
+    if (source.status !== "active") { await client.query("ROLLBACK"); return { ok: false, message: "لا يمكن إصدار نسخة من خطة غير جارية." }; }
+
+    const { rows: activity } = await client.query<{ done: string; paid: string }>(
+      `SELECT
+         (SELECT COUNT(*) FROM plan_items WHERE plan_id = $1 AND status = 'done')::text AS done,
+         (SELECT COUNT(*) FROM payments WHERE plan_id = $1 AND reversed_payment_id IS NULL)::text AS paid`,
+      [input.planId],
+    );
+    if (Number(activity[0]?.done ?? 0) > 0 || Number(activity[0]?.paid ?? 0) > 0) {
+      await client.query("ROLLBACK");
+      return { ok: false, message: "بدأ تنفيذ أو تحصيل هذه الخطة؛ أنشئ خطة إضافية بدل استبدال الاتفاق القديم." };
+    }
+
+    const versionNumber = Math.max(1, Number(source.version_number || 1)) + 1;
+    const { rows: inserted } = await client.query<{ id: number }>(
+      `INSERT INTO treatment_plans
+         (patient_id, title, total_minor, base_currency, status, start_date, note, created_by,
+          total_from_items, version_number, supersedes_plan_id)
+       VALUES ($1, $2, $3, $4, 'active', CURRENT_DATE, $5, $6, $7, $8, $9)
+       RETURNING id`,
+      [
+        source.patient_id, source.title, source.total_minor, source.base_currency,
+        source.note, input.actor, source.total_from_items, versionNumber, source.id,
+      ],
+    );
+    const newId = inserted[0].id;
+
+    await client.query(
+      `INSERT INTO plan_items
+         (plan_id, service_id, service_name, category, tooth_code, surfaces, quantity,
+          unit_price_minor, status, note, sort_order)
+       SELECT $2, service_id, service_name, category, tooth_code, surfaces, quantity,
+              unit_price_minor, 'planned', note, sort_order
+         FROM plan_items WHERE plan_id = $1 ORDER BY sort_order, id`,
+      [source.id, newId],
+    );
+
+    await client.query(
+      `UPDATE treatment_plans SET status = 'cancelled' WHERE id = $1`,
+      [source.id],
+    );
+    await client.query("COMMIT");
+    void recordAudit({
+      action: "plan.version",
+      entity: "treatment_plans",
+      entityId: newId,
+      entityLabel: `إصدار ${versionNumber} من خطة ${source.id}`,
+      details: { "الإصدار السابق": source.id, "الإصدار الجديد": versionNumber },
+      actor: input.actor,
+    });
+    return { ok: true, id: newId, versionNumber };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /* ────────────────── بنود الخطة السريرية وموافقتها ────────────────── */
