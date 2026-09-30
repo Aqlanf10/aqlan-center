@@ -6030,8 +6030,10 @@ export async function recordPortalPlanDecision(input: {
   await ensureSchema();
   const { rows } = await getPool().query<{
     patient_id: number; status: string; consent_at: Date | null;
+    total_minor: string; total_from_items: boolean;
   }>(
-    `SELECT patient_id, status, consent_at FROM treatment_plans WHERE id = $1`,
+    `SELECT patient_id, status, consent_at, total_minor, total_from_items
+       FROM treatment_plans WHERE id = $1`,
     [input.planId],
   );
   const row = rows[0];
@@ -6039,11 +6041,49 @@ export async function recordPortalPlanDecision(input: {
   if (row.status !== "active") return { ok: false, message: "هذه الخطة لم تعد جارية." };
 
   if (input.decision === "accepted") {
+    const note = input.note?.trim() || "موافقة إلكترونية عبر بوابة المريض";
+
+    /*
+     * الاتفاق المالي (مثل تقويم بمبلغ ثابت مقسّط) لا يملك plan_items أصلًا.
+     * لذلك لا نرسله إلى canConsent السريري الذي يرفض الخطة الفارغة بحق؛ بل نثبت
+     * الموافقة والقرار في UPDATE واحد. والخطة السريرية تبقى على المسار القديم
+     * لأنه يضيف بنودها إلى odontogram ويطبق كل حراسها.
+     */
+    if (!row.consent_at && !row.total_from_items && toMinor(row.total_minor) > 0) {
+      const { rowCount } = await getPool().query(
+        `UPDATE treatment_plans
+            SET consent_at = NOW(), consent_by = 'المريض عبر البوابة',
+                consent_note = $2::text,
+                portal_decision = 'accepted', portal_decided_at = NOW(),
+                portal_decision_note = $2::text
+          WHERE id = $1 AND patient_id = $3 AND status = 'active' AND consent_at IS NULL`,
+        [input.planId, note, input.patientId],
+      );
+      if (!rowCount) {
+        const latest = await getPool().query<{ consent_at: Date | null }>(
+          `SELECT consent_at FROM treatment_plans WHERE id=$1 AND patient_id=$2`,
+          [input.planId, input.patientId],
+        );
+        if (!latest.rows[0]?.consent_at) {
+          return { ok: false, message: "تعذّر تثبيت الموافقة؛ حدّث الصفحة وأعد المحاولة." };
+        }
+      }
+      void recordAudit({
+        action: "plan.consent",
+        entity: "treatment_plans",
+        entityId: input.planId,
+        entityLabel: `خطة رقم ${input.planId}`,
+        details: { "نوع الموافقة": "بوابة المريض", "اتفاق مالي": true },
+        actor: "المريض عبر البوابة",
+      });
+      return { ok: true };
+    }
+
     if (!row.consent_at) {
       const consent = await recordPlanConsent({
         planId: input.planId,
         actor: "المريض عبر البوابة",
-        note: input.note?.trim() || "موافقة إلكترونية عبر بوابة المريض",
+        note,
       });
       if (!consent.ok) return consent;
     }
@@ -6052,7 +6092,7 @@ export async function recordPortalPlanDecision(input: {
           SET portal_decision = 'accepted', portal_decided_at = NOW(),
               portal_decision_note = $2::text
         WHERE id = $1`,
-      [input.planId, input.note?.trim() || null],
+      [input.planId, note],
     );
     return { ok: true };
   }
@@ -6098,6 +6138,10 @@ export async function clonePlanVersion(input: {
     if (!source) { await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة." }; }
     if (!source.consent_at) { await client.query("ROLLBACK"); return { ok: false, message: "الإصدار الجديد مخصص لاتفاق مقفول؛ عدّل المسودة مباشرة قبل الموافقة." }; }
     if (source.status !== "active") { await client.query("ROLLBACK"); return { ok: false, message: "لا يمكن إصدار نسخة من خطة غير جارية." }; }
+    if (!source.total_from_items) {
+      await client.query("ROLLBACK");
+      return { ok: false, message: "الإصدار الجديد هنا للخطة السريرية ببنودها. الاتفاق المالي المقسّط يُنشأ كاتفاق جديد حتى لا تضيع شروط أقساطه." };
+    }
 
     const { rows: activity } = await client.query<{ done: string; paid: string }>(
       `SELECT
