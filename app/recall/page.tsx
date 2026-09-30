@@ -116,7 +116,7 @@ export default function RecallPage() {
   const total = feed.missed.length + feed.lapsed.length;
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-[1320px] p-3 pb-24 sm:p-5">
       <PageHeader
         title="المتابعة والاستدعاء"
         subtitle="من يجب الاتصال به — الأقدم أولًا"
@@ -137,7 +137,7 @@ export default function RecallPage() {
             * المتغيّبين حتى يُقال إنّه غياب. فما دام معلّقًا لا يُتّصل بصاحبه أبدًا.
             */}
           {feed.open.length > 0 ? (
-            <section className="mb-6" aria-label="مواعيد لم تُغلَق">
+            <section className="mb-5 rounded-[24px] border border-amber-200 bg-amber-50/40 p-4" aria-label="مواعيد لم تُغلَق">
               <h2 className="mb-1 text-sm font-bold">
                 مواعيد مضت ولم تُغلَق ({feed.open.length})
               </h2>
@@ -181,7 +181,7 @@ export default function RecallPage() {
             </section>
           ) : null}
 
-          <section className="mb-6" aria-label="متغيّبون">
+          <section className="mb-5 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="متغيّبون">
             <h2 className="mb-2 text-sm font-bold">
               لم يحضروا مواعيدهم ({feed.missed.length})
             </h2>
@@ -199,7 +199,7 @@ export default function RecallPage() {
             )}
           </section>
 
-          <section aria-label="منقطعون">
+          <section className="rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="منقطعون">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold">انقطعوا عن المتابعة ({feed.lapsed.length})</h2>
               <div className="flex gap-1.5">
@@ -207,8 +207,8 @@ export default function RecallPage() {
                   <button
                     key={option}
                     onClick={() => setWeeks(option)}
-                    className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold ${
-                      weeks === option ? "border-navy-800 bg-navy-800 text-white" : "border-slate-200 bg-white text-slate-600"
+                    className={`rounded-xl border px-2.5 py-1.5 text-[9px] font-black transition ${
+                      weeks === option ? "border-slate-950 bg-slate-950 text-white" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
                     }`}
                   >
                     {LAPSE_LABEL[option]}
