@@ -36,6 +36,7 @@ function dateOnly(iso: string): string {
 
 type PrimaryTab = "overview" | "clinical" | "today" | "account" | "files";
 type ClinicalTab = "chart" | "ortho" | "ceph" | "plans" | "rx";
+type FileTab = "gallery" | "documents";
 
 const PRIMARY_TABS: { key: PrimaryTab; label: string; hint: string }[] = [
   { key: "overview", label: "الملخص", hint: "Overview" },
@@ -66,10 +67,11 @@ function initialTabs(): { primary: PrimaryTab; clinical: ClinicalTab } {
 }
 
 function SummaryCard({
-  label, value, note, icon, tone = "sky",
+  label, value, note, icon, tone = "sky", onClick,
 }: {
   label: string; value: string; note: string; icon: IconName;
   tone?: "sky" | "emerald" | "amber" | "violet";
+  onClick?: () => void;
 }) {
   const tones = {
     sky: "bg-sky-50 text-sky-700 ring-sky-100",
@@ -77,8 +79,7 @@ function SummaryCard({
     amber: "bg-amber-50 text-amber-700 ring-amber-100",
     violet: "bg-violet-50 text-violet-700 ring-violet-100",
   };
-  return (
-    <div className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.04)]">
+  const body = (
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[10px] font-black text-slate-400">{label}</p>
@@ -89,7 +90,18 @@ function SummaryCard({
           <Icon name={icon} className="h-[18px] w-[18px]" />
         </span>
       </div>
-    </div>
+  );
+  if (!onClick) {
+    return <div className="rounded-[22px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.04)]">{body}</div>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full rounded-[22px] border border-slate-200/80 bg-white p-4 text-right shadow-[0_10px_35px_rgba(15,23,42,.04)] transition hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-[0_14px_42px_rgba(15,23,42,.07)]"
+    >
+      {body}
+    </button>
   );
 }
 
@@ -103,6 +115,7 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
   const initial = useMemo(() => initialTabs(), []);
   const [tab, setTab] = useState<PrimaryTab>(initial.primary);
   const [clinicalTab, setClinicalTab] = useState<ClinicalTab>(initial.clinical);
+  const [fileTab, setFileTab] = useState<FileTab>("gallery");
   const [editing, setEditing] = useState(false);
 
   const load = useCallback(async () => {
@@ -271,6 +284,7 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
               value={upcoming ? `${friendlyDate(upcoming.scheduledDate)} · ${friendlyTime(upcoming.scheduledTime)}` : "لا يوجد موعد"}
               note={upcoming ? `${shortMinutes(upcoming.durationMinutes)} · ${STATUS_LABEL[upcoming.status] ?? upcoming.status}` : "يحتاج تحديد موعد متابعة"}
               icon="calendar"
+              onClick={() => setTab("today")}
             />
             <SummaryCard
               label="آخر زيارة"
@@ -278,6 +292,7 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
               note={lastVisit?.chair ? `كرسي ${lastVisit.chair}` : "السجل السريري"}
               icon="clock"
               tone="violet"
+              onClick={() => setTab("today")}
             />
             <SummaryCard
               label="خطة العلاج"
@@ -285,6 +300,7 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
               note="المراحل والبنود والتكلفة في مساحة العلاج"
               icon="check"
               tone="emerald"
+              onClick={() => { setTab("clinical"); setClinicalTab("plans"); }}
             />
             <SummaryCard
               label="الحساب"
@@ -292,6 +308,7 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
               note="الفواتير والسندات والرصيد في تبويب الحساب"
               icon="wallet"
               tone="amber"
+              onClick={() => setTab("account")}
             />
           </section>
 
@@ -411,7 +428,31 @@ export default function PatientFilePage({ params }: { params: Promise<{ id: stri
       ) : tab === "account" ? (
         <PatientLedger patientId={patient.id} />
       ) : (
-        <PatientDocuments patientId={patient.id} />
+        <div className="space-y-3">
+          <div className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5">
+            <button
+              type="button"
+              onClick={() => setFileTab("gallery")}
+              className={`min-w-max rounded-xl px-3 py-2 text-[10px] font-black transition ${fileTab === "gallery"
+                ? "bg-sky-50 text-sky-700 ring-1 ring-sky-100"
+                : "text-slate-500 hover:bg-slate-50"}`}
+            >
+              الصور والأشعة
+            </button>
+            <button
+              type="button"
+              onClick={() => setFileTab("documents")}
+              className={`min-w-max rounded-xl px-3 py-2 text-[10px] font-black transition ${fileTab === "documents"
+                ? "bg-violet-50 text-violet-700 ring-1 ring-violet-100"
+                : "text-slate-500 hover:bg-slate-50"}`}
+            >
+              المستندات
+            </button>
+          </div>
+          {fileTab === "gallery"
+            ? <PatientDocuments patientId={patient.id} mode="imaging" />
+            : <PatientDocuments patientId={patient.id} mode="documents" />}
+        </div>
       )}
     </main>
   );
