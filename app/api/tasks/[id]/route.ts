@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  activeStaffDirectory,
   listStaffTasks,
   recordAudit,
   updateStaffTask,
@@ -23,7 +24,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   const current = (await listStaffTasks()).find((task) => task.id === taskId);
   if (!current) return NextResponse.json({ message: "المهمة غير موجودة." }, { status: 404 });
-  if (!isAdmin(session.role) && current.assignedTo !== null && current.assignedTo !== session.userId && current.createdBy !== session.userId) {
+  const manager = isAdmin(session.role) || current.createdBy === session.userId;
+  const assignee = current.assignedTo === session.userId;
+  if (!manager && !assignee) {
     return NextResponse.json({ message: "هذه المهمة ليست مكلّفة لك." }, { status: 403 });
   }
 
@@ -32,6 +35,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+
+  // المكلّف يحدّث سير العمل فقط. إعادة الإسناد أو تغيير الأولوية/الموعد/التفاصيل
+  // قرارُ منشئ المهمة أو المدير؛ وإلا يستطيع أي مكلّف إعادة كتابة التكليف الذي وصله.
+  if (!manager && (
+    source.priority !== undefined ||
+    source.assignedTo !== undefined ||
+    source.dueDate !== undefined ||
+    source.details !== undefined
+  )) {
+    return NextResponse.json({ message: "يمكنك تحديث حالة المهمة فقط؛ تعديل التكليف لمنشئها أو المدير." }, { status: 403 });
+  }
+
   const status = source.status === undefined ? undefined
     : STATUSES.includes(source.status as StaffTaskStatus) ? source.status as StaffTaskStatus : null;
   if (status === null) return NextResponse.json({ message: "حالة المهمة غير صالحة." }, { status: 400 });
@@ -43,6 +58,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     : source.assignedTo === null || source.assignedTo === "" ? null : Number(source.assignedTo);
   if (assignedTo !== undefined && assignedTo !== null && (!Number.isInteger(assignedTo) || assignedTo <= 0)) {
     return NextResponse.json({ message: "الموظف المكلّف غير صالح." }, { status: 400 });
+  }
+  if (assignedTo !== undefined && assignedTo !== null) {
+    const staff = await activeStaffDirectory();
+    if (!staff.some((one) => one.id === assignedTo)) {
+      return NextResponse.json({ message: "الموظف غير موجود أو غير نشط." }, { status: 400 });
+    }
   }
   const dueDate = source.dueDate === undefined ? undefined
     : source.dueDate === null || source.dueDate === "" ? null : String(source.dueDate);
