@@ -13,7 +13,7 @@ interface NavItem {
   label: string;
   icon: IconName;
   badge?: "requests" | "lab" | "inventory" | "ortho" | "messages";
-  needs?: "money" | "admin";
+  needs?: "money" | "admin" | "frontdesk";
   group: "تشغيل" | "سريري" | "إدارة";
 }
 
@@ -21,6 +21,7 @@ const NAV: NavItem[] = [
   { href: "/", label: "لوحة اليوم", icon: "tooth", group: "تشغيل" },
   { href: "/appointments", label: "المواعيد", icon: "calendar", group: "تشغيل" },
   { href: "/patients", label: "المرضى", icon: "user", group: "تشغيل" },
+  { href: "/leads", label: "الاستفسارات", icon: "inbox", needs: "frontdesk", group: "تشغيل" },
   { href: "/ortho", label: "متابعة التقويم", icon: "tooth", badge: "ortho", group: "سريري" },
   { href: "/imaging", label: "التصوير والأشعة", icon: "scan", group: "سريري" },
   { href: "/documents", label: "مركز المستندات", icon: "file", group: "سريري" },
@@ -30,6 +31,7 @@ const NAV: NavItem[] = [
   { href: "/finance", label: "المالية", icon: "wallet", needs: "money", group: "إدارة" },
   { href: "/inventory", label: "المخزون", icon: "box", badge: "inventory", group: "إدارة" },
   { href: "/messages", label: "رسائل الفريق", icon: "chat", badge: "messages", group: "إدارة" },
+  { href: "/tasks", label: "مهام الفريق", icon: "clipboard", group: "إدارة" },
   { href: "/report", label: "التقارير", icon: "chart", group: "إدارة" },
   { href: "/executive", label: "غرفة القيادة", icon: "chart", needs: "admin", group: "إدارة" },
   { href: "/settings", label: "الإعدادات", icon: "settings", needs: "admin", group: "إدارة" },
@@ -53,6 +55,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const nav = NAV.filter((item) =>
     item.needs === "admin" ? isAdmin(session?.role)
       : item.needs === "money" ? canHandleMoney(session?.role)
+      : item.needs === "frontdesk" ? session?.role === "admin" || session?.role === "reception"
       : true);
 
   const [badges, setBadges] = useState<
