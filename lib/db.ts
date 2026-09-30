@@ -1079,6 +1079,47 @@ export function ensureSchema(): Promise<void> {
       );
       ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1;
 
+      -- مهام الفريق: عملٌ له صاحب وموعد وحالة، لا رسالة تُدفن في المحادثة.
+      CREATE TABLE IF NOT EXISTS staff_tasks (
+        id            SERIAL PRIMARY KEY,
+        title         TEXT        NOT NULL,
+        details       TEXT,
+        status        TEXT        NOT NULL DEFAULT 'todo'
+                      CHECK (status IN ('todo','in_progress','done','cancelled')),
+        priority      TEXT        NOT NULL DEFAULT 'normal'
+                      CHECK (priority IN ('low','normal','high','urgent')),
+        assigned_to   INTEGER     REFERENCES users(id) ON DELETE SET NULL,
+        patient_id    INTEGER     REFERENCES patients(id) ON DELETE SET NULL,
+        due_date      DATE,
+        created_by    INTEGER     REFERENCES users(id) ON DELETE SET NULL,
+        completed_at  TIMESTAMPTZ,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS staff_tasks_status_due_idx ON staff_tasks (status, due_date);
+      CREATE INDEX IF NOT EXISTS staff_tasks_assigned_idx ON staff_tasks (assigned_to, status);
+
+      -- العملاء المحتملون قبل أن يصبحوا مرضى: الاستفسار لا يُنشئ ملفًا سريريًا
+      -- مبكرًا، والتحويل يربطه بملف حقيقي بدل نسخ الاسم والهاتف إلى سجلين.
+      CREATE TABLE IF NOT EXISTS leads (
+        id                 SERIAL PRIMARY KEY,
+        full_name          TEXT        NOT NULL,
+        phone              TEXT,
+        source             TEXT,
+        interest           TEXT,
+        status             TEXT        NOT NULL DEFAULT 'new'
+                           CHECK (status IN ('new','contacted','qualified','converted','discarded')),
+        note               TEXT,
+        next_follow_up     DATE,
+        patient_id         INTEGER     REFERENCES patients(id) ON DELETE SET NULL,
+        created_by         INTEGER     REFERENCES users(id) ON DELETE SET NULL,
+        converted_at       TIMESTAMPTZ,
+        created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS leads_status_followup_idx ON leads (status, next_follow_up);
+      CREATE INDEX IF NOT EXISTS leads_phone_idx ON leads (phone);
+
       -- الرسائل الداخلية بين الطاقم.
       --
       -- العيادة تعمل بالنداء من الباب، فيُنسى ما قيل ولا يُعرف غدًا من قاله ولا
