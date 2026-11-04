@@ -37,6 +37,8 @@ interface Statement {
 
 interface PortalPlan {
   id: number;
+  revision: string;
+  installments: { number: number; dueDate: string; amountMinor: number }[];
   title: string;
   totalMinor: number;
   baseCurrency: Currency;
@@ -350,10 +352,17 @@ function TreatmentPlansSection({
       const response = await fetch("/api/portal/plans/decision", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planId, decision, signer, note }),
+        body: JSON.stringify({ planId, decision, signer, note, revision: plans.find((plan) => plan.id === planId)?.revision }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { onError(payload?.message ?? "تعذّر تسجيل القرار."); return; }
+      if (!response.ok) {
+        onError(payload?.message ?? "تعذّر تسجيل القرار.");
+        if (response.status === 409) {
+          setDecisionFor(null); setSigner(""); setNote("");
+          await onReload();
+        }
+        return;
+      }
       setDecisionFor(null);
       setSigner("");
       setNote("");
@@ -426,6 +435,20 @@ function TreatmentPlansSection({
                       خطة بمبلغ متفق عليه دون بنود تفصيلية.
                     </p>
                   )}
+
+                  {plan.installments.length > 0 ? (
+                    <div className="mt-3 rounded-xl bg-slate-50 p-3">
+                      <h3 className="mb-2 text-xs font-bold text-navy-900">جدول الأقساط المتفق عليه</h3>
+                      <ul className="space-y-2 text-[11px]">
+                        {plan.installments.map((installment) => (
+                          <li key={installment.number} className="flex justify-between gap-3">
+                            <span>القسط {installment.number} · {friendlyDateLong(installment.dueDate)}</span>
+                            <strong>{formatMoney(installment.amountMinor, plan.baseCurrency)}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
 
                   {plan.note ? <p className="mt-2 text-[10px] leading-5 text-slate-500">{plan.note}</p> : null}
 

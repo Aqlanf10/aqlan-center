@@ -236,11 +236,17 @@ export function PatientPlans({ patientId }: { patientId: number }) {
                       disabled={busy}
                       className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[10px] font-bold text-sky-700 disabled:opacity-40"
                     >
-                      إصدار جديد
+                      {plan.installments.length > 0 ? "نسخة بنفس شروط الأقساط" : "إصدار جديد"}
                     </button>
                   ) : null}
                 </div>
               </div>
+
+              {plan.installments.length > 0 && !plan.consentAt ? (
+                <p className="mb-2 text-xs text-slate-600">
+                  جدول الأقساط محفوظ كما اتُّفق عليه، وبنود هذه النسخة غير قابلة للتعديل. لتغيير العلاج أو السعر أنشئ اتفاقًا جديدًا مع المريض.
+                </p>
+              ) : null}
 
               {/*
                 * أرقامٌ مختلفة لخطتين مختلفتين — لأن السؤال نفسه مختلف.
@@ -374,7 +380,7 @@ export function PatientPlans({ patientId }: { patientId: number }) {
                   onChanged={() => void load()} onError={setError} />
               ) : null}
 
-              {plan.status === "active" && !plan.consentAt && plan.items.length > 0 ? (
+              {plan.status === "active" && !plan.consentAt && plan.portalDecision !== "declined" && plan.items.length > 0 ? (
                 consentFor === plan.id ? (
                   <ConsentForm plan={plan} base={base}
                     onDone={() => { setConsentFor(null); void load(); }} onError={setError} />
@@ -545,7 +551,7 @@ function PlanItems({ plan, base, onChanged, onError }: {
   const [tooth, setTooth] = useState("");
   const [surfaces, setSurfaces] = useState("");
   const [busy, setBusy] = useState(false);
-  const locked = Boolean(plan.consentAt);
+  const locked = Boolean(plan.consentAt) || plan.installments.length > 0 || plan.portalDecision === "declined";
 
   useEffect(() => {
     if (locked) return;
@@ -725,10 +731,12 @@ function ConsentForm({ plan, base, onDone, onError }: {
         aria-label="كيف وُثّقت الموافقة"
         className="mb-2 w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs" />
 
-      <label className="mb-2 flex items-center gap-2 text-xs font-bold text-emerald-900">
-        <input type="checkbox" disabled={session?.role==='doctor'} checked={split} onChange={(event) => setSplit(event.target.checked)} />
-        قسّطها
-      </label>
+      {plan.installments.length === 0 ? (
+        <label className="mb-2 flex items-center gap-2 text-xs font-bold text-emerald-900">
+          <input type="checkbox" disabled={session?.role==='doctor'} checked={split} onChange={(event) => setSplit(event.target.checked)} />
+          قسّطها
+        </label>
+      ) : <p className="mb-2 text-xs text-emerald-900">الموافقة تشمل جدول الأقساط القائم دون تغيير.</p>}
 
       {split ? (
         <div className="mb-2 flex flex-wrap gap-2">

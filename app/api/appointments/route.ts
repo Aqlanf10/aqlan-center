@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { chairCount } from "@/lib/settings";
-import { createAppointment, getSettings, listAppointmentsByDate, listParties } from "@/lib/db";
+import { AppointmentConflictError, createAppointment, getSettings, listAppointmentsByDate, listParties } from "@/lib/db";
 import { checkSlot, nextFreeTime, occupiesChair, toMinutes, type Appointment } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 
@@ -106,7 +106,14 @@ export async function POST(request: Request) {
       note: note || null,
     });
     return NextResponse.json(created, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({
+        message: error.message,
+        suggestion: error.suggestion,
+        suggestionMessage: error.suggestion ? `أقرب وقت متاح: ${error.suggestion}` : "لا يوجد وقت متاح في هذا اليوم.",
+      }, { status: 409 });
+    }
     return NextResponse.json({ message: "تعذّر حجز الموعد. أعد المحاولة." }, { status: 500 });
   }
 }

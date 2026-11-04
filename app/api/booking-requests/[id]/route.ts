@@ -1,3 +1,4 @@
+import { AppointmentConflictError } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { chairCount } from "@/lib/settings";
 import {
@@ -69,7 +70,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({ message: error.message, suggestion: error.suggestion }, { status: 409 });
+    }
     return NextResponse.json({ message: "تعذّر تنفيذ الإجراء. أعد المحاولة." }, { status: 500 });
   }
 }

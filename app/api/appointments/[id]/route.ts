@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   CLINIC_TIME_ZONE,
+  AppointmentConflictError,
   appointmentById,
   arriveAppointment,
   closePastBooking,
@@ -152,7 +153,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({
+        message: error.message,
+        suggestion: error.suggestion,
+        suggestionMessage: error.suggestion ? `أقرب وقت متاح: ${error.suggestion}` : "لا يوجد وقت متاح في هذا اليوم.",
+      }, { status: 409 });
+    }
     return NextResponse.json({ message: "تعذّر تنفيذ الإجراء. أعد المحاولة." }, { status: 500 });
   }
 }

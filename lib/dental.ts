@@ -113,6 +113,9 @@ export interface ToothRecord {
   recordedBy: string;
   recordedAt: string;
   visitId: number | null;
+  sourcePlanId?: number | null;
+  sourcePlanItemId?: number | null;
+  inactivePlan?: boolean;
 }
 
 export interface ToothState {
@@ -141,7 +144,7 @@ export function buildChart(records: ToothRecord[]): Map<number, ToothState> {
     };
     state.history.push(record);
     if (record.stage === "planned") {
-      state.planned.push(record);
+      if (!record.inactivePlan) state.planned.push(record);
     } else {
       state.current = record;
       state.absent = isAbsent(record.condition);

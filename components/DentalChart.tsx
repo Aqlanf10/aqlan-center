@@ -342,7 +342,7 @@ function ToothPanel({ toothCode, state, canEdit, busy, onSave, onClose }: {
             {[...state.history].reverse().map((row) => (
               <li key={row.id} className="flex flex-wrap gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-[11px]">
                 <span className="font-bold text-navy-900">{CONDITION_LABEL[row.condition]}</span>
-                <span className="text-slate-500">{STAGE_LABEL[row.stage]}</span>
+                <span className="text-slate-500">{row.inactivePlan && row.stage === "planned" ? "خطة ملغاة · سجل سابق" : STAGE_LABEL[row.stage]}</span>
                 {row.surfaces ? <span className="text-slate-400 ltr-nums">{row.surfaces}</span> : null}
                 <span className="mr-auto text-slate-400">
                   {row.recordedBy} · {row.recordedAt.slice(0, 10)}

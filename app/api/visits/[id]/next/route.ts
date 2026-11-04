@@ -1,3 +1,4 @@
+import { AppointmentConflictError } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { chairCount } from "@/lib/settings";
 import { createNextSession, getSettings, listAppointmentsByDate } from "@/lib/db";
@@ -68,7 +69,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return NextResponse.json({ message: "الزيارة غير موجودة." }, { status: 404 });
     }
     return NextResponse.json(created, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppointmentConflictError) {
+      return NextResponse.json({ message: error.message, suggestion: error.suggestion }, { status: 409 });
+    }
     return NextResponse.json({ message: "تعذّر حجز الجلسة. أعد المحاولة." }, { status: 500 });
   }
 }

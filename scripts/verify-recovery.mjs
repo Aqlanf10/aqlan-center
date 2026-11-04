@@ -33,6 +33,11 @@ try {
   const invoice=await db.createInvoice({patientId:p.id,baseCurrency:'YER',discountMinor:0,note:null,createdBy:'test',items:[{serviceId:null,doctorId:null,description:'Treatment',quantity:1,unitPriceMinor:1000}]});
   await db.recordPayment({patientId:p.id,invoiceId:invoice.id,kind:'payment',amountMinor:50,currency:'YER',baseCurrency:'YER',exchangeRate:1,method:'cash',note:null,createdBy:'test'});
   await db.recordExpense({category:'other',partyId:null,payeeText:'Test',amountMinor:20,currency:'YER',baseCurrency:'YER',exchangeRate:1,payableId:null,note:null,createdBy:'test'});
+  const planId=await db.createPlan({patientId:p.id,title:'Recovery versioned agreement',totalMinor:0,baseCurrency:'YER',startDate:'2026-08-30',note:null,createdBy:'test',installments:[]});
+  await db.addPlanItem({planId,serviceId:null,serviceName:'Recovery treatment',category:'restoration',toothCode:16,surfaces:null,quantity:1,unitPriceMinor:1000,note:null});
+  assert.ok((await db.recordPlanConsent({planId,actor:'test',note:null})).ok);
+  const replacement=await db.clonePlanVersion({planId,actor:'test'});
+  assert.ok(replacement.ok);
   origin=new Client(pgConnection(url(prefix)));await origin.connect();
   let table='',injected=false;let sql='';
   const wrapped={query:async(text,values)=>{
@@ -48,6 +53,17 @@ try {
   restored=new Client(pgConnection(url(names[1])));await restored.connect();
   await restored.query(sql);
   check('backup remains restorable during writes',injected);
+  check('SQL restore retains version lineage and linked chart history',(await restored.query('SELECT supersedes_plan_id FROM treatment_plans WHERE id=$1',[replacement.id])).rows[0].supersedes_plan_id===planId);
+  // Deferral must never disable integrity: a missing ancestor is still rejected.
+  await assert.rejects(async()=>{
+    await restored.query('BEGIN; SET CONSTRAINTS ALL DEFERRED');
+    try {
+      await restored.query('UPDATE treatment_plans SET supersedes_plan_id=2147483647 WHERE id=$1',[replacement.id]);
+      await restored.query('COMMIT');
+    } finally { await restored.query('ROLLBACK'); }
+  },/foreign key/i);
+  check('deferred lineage constraints still reject invalid restore data',true);
+
   check('snapshot excludes both later patient and later visit',(await restored.query('SELECT count(*)::int n FROM patients')).rows[0].n===1 && (await restored.query('SELECT count(*)::int n FROM visits')).rows[0].n===0);
   const numbers=[['patient_number_seq','patients','patient_number','P-'],['invoice_number_seq','invoices','invoice_number','INV-'],['receipt_number_seq','payments','receipt_number','R-'],['voucher_number_seq','expenses','voucher_number','V-']];
   for(const [sequence,tableName,column,numberPrefix] of numbers){

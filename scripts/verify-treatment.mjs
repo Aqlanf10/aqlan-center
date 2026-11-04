@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { pgConnection } from '../lib/pgConnection.ts';
 import { patientBalance } from '../lib/money.ts';
 import { hashPassword } from '../lib/auth.ts';
+import { planAgreementRevision } from '../lib/portalPlan.ts';
 const source=process.env.DATABASE_URL;if(!source)throw Error('DATABASE_URL required');
 const name=`treatment_check_${Date.now()}`;const url=new URL(source);url.pathname=`/${name}`;
 const admin=new Client(pgConnection(source));await admin.connect();await admin.query(`CREATE DATABASE ${name}`);
@@ -93,6 +94,7 @@ try {
   check('financial agreement created without clinical items',Boolean(financialPlanId));
   const portalAccepted=await db.recordPortalPlanDecision({
     planId:financialPlanId,patientId:patient.id,decision:'accepted',note:'توقيع مريض اختبار',
+    expectedRevision:planAgreementRevision(await db.getPlan(financialPlanId,today)),
   });
   const acceptedFinancial=await db.getPlan(financialPlanId,today);
   check('portal accepts installment agreement without plan items',
@@ -109,6 +111,8 @@ try {
     const newAtom=await db.getPlan(clinicalVersion.id,today);
     check('clinical version preserves old agreement and reopens consent on new copy',
       oldAtom.status==='cancelled'&&newAtom.status==='active'&&!newAtom.consentAt&&newAtom.versionNumber===2&&newAtom.items.length===oldAtom.items.length);
+    assert.deepEqual(newAtom.installments.map(({number,dueDate,amountMinor})=>({number,dueDate,amountMinor})),oldAtom.installments.map(({number,dueDate,amountMinor})=>({number,dueDate,amountMinor})));
+    check('clinical version preserves the exact installment agreement',newAtom.installments.length===2);
   }
 
   const history=await db.createPatient({fullName:'Long history',phone:null,altPhone:null,gender:'male',birthYear:null,address:null,medicalAlert:null,note:null});

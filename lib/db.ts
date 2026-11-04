@@ -1,4 +1,5 @@
 import { pgConnection } from "./pgConnection";
+import { planAgreementRevision } from "./portalPlan";
 import { CLINIC_ZONE_FALLBACK } from "./clinicZone";
 import { Pool, type PoolClient } from "pg";
 import { toWhatsAppNumber } from "./reminders";
@@ -558,6 +559,16 @@ export function ensureSchema(): Promise<void> {
       ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decided_at TIMESTAMPTZ;
       ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decision_note TEXT;
       CREATE INDEX IF NOT EXISTS treatment_plans_supersedes_idx ON treatment_plans (supersedes_plan_id);
+      -- Keep normal writes immediate, but allow backup replay to validate the
+      -- version self-reference at COMMIT regardless of physical row order.
+      DO $$ DECLARE fk RECORD; BEGIN
+        FOR fk IN SELECT conname FROM pg_constraint
+          WHERE conrelid='treatment_plans'::regclass
+            AND confrelid='treatment_plans'::regclass AND contype='f' AND NOT condeferrable
+        LOOP
+          EXECUTE format('ALTER TABLE treatment_plans ALTER CONSTRAINT %I DEFERRABLE INITIALLY IMMEDIATE', fk.conname);
+        END LOOP;
+      END $$;
 
       -- الأشعة والمستندات: **الوصف هنا والملفّ على القرص** — الدستور، المحظور ٨.
       -- صورةٌ بانورامية تُقاس بالميغابايتات، ومئةُ مريضٍ شهريًّا تعني قاعدةً تنتفخ
@@ -1024,6 +1035,17 @@ export function ensureSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS tooth_conditions_patient_idx
         ON tooth_conditions (patient_id, tooth_code, recorded_at);
+      ALTER TABLE tooth_conditions ADD COLUMN IF NOT EXISTS source_plan_id INTEGER REFERENCES treatment_plans(id);
+      ALTER TABLE tooth_conditions ADD COLUMN IF NOT EXISTS source_plan_item_id INTEGER REFERENCES plan_items(id);
+      CREATE INDEX IF NOT EXISTS tooth_conditions_source_plan_idx ON tooth_conditions(source_plan_id);
+      -- Annotate only records produced by the legacy consent transaction. The
+      -- exact generated note, patient and transaction timestamp establish origin.
+      -- Clinical content and historical rows remain unchanged.
+      UPDATE tooth_conditions c SET source_plan_id=p.id
+        FROM treatment_plans p
+        WHERE c.source_plan_id IS NULL AND c.stage='planned'
+          AND c.patient_id=p.patient_id AND c.recorded_at=p.consent_at
+          AND c.note='من خطة العلاج رقم ' || p.id::text;
 
       -- سجل التدقيق — يُكتب ولا يُعدَّل ولا يُحذف.
       --
@@ -1483,6 +1505,7 @@ export async function createNextSession(input: {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
+    await lockAppointmentSlot(client, { date: input.date, time: input.time, durationMinutes: input.durationMinutes });
     const { rows: visits } = await client.query<{
       id: number; patient_name: string; patient_phone: string | null; patient_id: number | null;
     }>(
@@ -2164,6 +2187,60 @@ export async function confirmAppointmentByPatient(input: {
   }
 }
 
+import { checkSlot, nextFreeTime, occupiesChair, toMinutes } from "./schedule";
+
+/** A scheduling refusal is a conflict, not an infrastructure failure. */
+export class AppointmentConflictError extends Error {
+  constructor(message: string, public readonly suggestion: string | null = null) {
+    super(message);
+    this.name = "AppointmentConflictError";
+  }
+}
+
+/**
+ * Serialize all writers to a destination day, including unassigned appointments:
+ * chair/doctor locks alone cannot protect the shared clinic capacity. The lock is
+ * transaction-scoped and acquired before reading availability (READ COMMITTED).
+ * Moving away only frees capacity, so an old-day lock is unnecessary. Never use
+ * the pool inside this helper: every check and write must share the same client.
+ */
+async function lockAppointmentSlot(client: PoolClient, input: {
+  date: string; time: string; durationMinutes: number;
+  chair?: number | null; doctorId?: number | null; id?: number;
+}): Promise<void> {
+  await client.query(
+    "SELECT pg_advisory_xact_lock(41002, $1::date - DATE '2000-01-01')", [input.date],
+  );
+  const { rows: settings } = await client.query<{ key: string; value: string }>(
+    "SELECT key, value FROM settings",
+  );
+  const chairs = chairCount(withDefaults(Object.fromEntries(settings.map((row) => [row.key, row.value]))));
+  const { rows } = await client.query<AppointmentRow>(
+    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1::date`, [input.date],
+  );
+  const others = rows.map(toAppointment).filter((one) => one.id !== input.id);
+  const verdict = checkSlot(others, input.date, input.time, input.durationMinutes, chairs);
+  if (!verdict.allowed) {
+    throw new AppointmentConflictError(
+      verdict.reason ?? "الوقت غير متاح.",
+      nextFreeTime(others, input.date, input.time, input.durationMinutes, chairs),
+    );
+  }
+  const start = toMinutes(input.time)!;
+  const overlapping = others.filter((one) => {
+    if (!occupiesChair(one.status)) return false;
+    const other = toMinutes(one.scheduledTime);
+    return other !== null && other < start + input.durationMinutes
+      && start < other + Math.max(1, one.durationMinutes);
+  });
+  if (input.chair != null && overlapping.some((one) => one.chair === input.chair)) {
+    throw new AppointmentConflictError(`الكرسي ${input.chair} مشغول في هذا الوقت.`);
+  }
+  if (input.doctorId != null && overlapping.some((one) => one.doctorId === input.doctorId)) {
+    throw new AppointmentConflictError("الطبيب لديه موعد متقاطع في هذا الوقت.");
+  }
+}
+
 export async function createAppointment(input: {
   patientId: number;
   date: string;
@@ -2175,19 +2252,30 @@ export async function createAppointment(input: {
   note: string | null;
 }): Promise<Appointment | null> {
   await ensureSchema();
-  const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO appointments
-       (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, chair, doctor_id, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [
-      input.patientId, input.date, input.time, input.durationMinutes,
-      input.appointmentType ?? null, input.chair ?? null, input.doctorId ?? null, input.note,
-    ],
-  );
-  const { rows: full } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`, [rows[0].id],
-  );
-  return full[0] ? toAppointment(full[0]) : null;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await lockAppointmentSlot(client, input);
+    const { rows } = await client.query<{ id: number }>(
+      `INSERT INTO appointments
+         (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, chair, doctor_id, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [
+        input.patientId, input.date, input.time, input.durationMinutes,
+        input.appointmentType ?? null, input.chair ?? null, input.doctorId ?? null, input.note,
+      ],
+    );
+    const { rows: full } = await client.query<AppointmentRow>(
+      `${APPOINTMENT_SELECT} WHERE a.id = $1`, [rows[0].id],
+    );
+    await client.query("COMMIT");
+    return full[0] ? toAppointment(full[0]) : null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -2220,8 +2308,8 @@ export async function closePastBooking(
 /**
  * نقل أو إعادة تعيين موعد.
  *
- * التحقق من التعارض يقع في مسار API قبل هذه الدالة، أما الكتابة هنا فمحدودة بموعد
- * ما زال قابلًا للجدولة. الموعد المنجز أو الملغى لا يُسحب بالخطأ من تقويم قديم.
+ * Availability and the write share a transaction and destination-day lock.
+ * Closed appointments cannot be moved from a stale calendar.
  */
 export async function updateAppointmentSchedule(input: {
   id: number;
@@ -2233,26 +2321,37 @@ export async function updateAppointmentSchedule(input: {
   appointmentType: string | null;
 }): Promise<Appointment | null> {
   await ensureSchema();
-  const { rowCount } = await getPool().query(
-    `UPDATE appointments
-        SET scheduled_date = $2::date,
-            scheduled_time = $3::time,
-            duration_minutes = $4,
-            chair = $5,
-            doctor_id = $6,
-            appointment_type = $7::text
-      WHERE id = $1 AND status IN ('booked','arrived')`,
-    [
-      input.id, input.date, input.time, input.durationMinutes,
-      input.chair, input.doctorId, input.appointmentType,
-    ],
-  );
-  if (!rowCount) return null;
-  const { rows } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
-    [input.id],
-  );
-  return rows[0] ? toAppointment(rows[0]) : null;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await lockAppointmentSlot(client, input);
+    const { rowCount } = await client.query(
+      `UPDATE appointments
+          SET scheduled_date = $2::date,
+              scheduled_time = $3::time,
+              duration_minutes = $4,
+              chair = $5,
+              doctor_id = $6,
+              appointment_type = $7::text
+        WHERE id = $1 AND status IN ('booked','arrived')`,
+      [
+        input.id, input.date, input.time, input.durationMinutes,
+        input.chair, input.doctorId, input.appointmentType,
+      ],
+    );
+    if (!rowCount) { await client.query("ROLLBACK"); return null; }
+    const { rows } = await client.query<AppointmentRow>(
+      `${APPOINTMENT_SELECT} WHERE a.id = $1`,
+      [input.id],
+    );
+    await client.query("COMMIT");
+    return rows[0] ? toAppointment(rows[0]) : null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function appointmentById(id: number): Promise<Appointment | null> {
@@ -2460,6 +2559,7 @@ export async function confirmBookingRequest(input: {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
+    await lockAppointmentSlot(client, { date: input.date, time: input.time, durationMinutes: input.durationMinutes });
     const { rows: requests } = await client.query<{ full_name: string; phone: string; reason: string | null }>(
       `SELECT full_name, phone, reason FROM booking_requests
         WHERE id = $1 AND status = 'new' FOR UPDATE`,
@@ -4814,7 +4914,7 @@ export async function* snapshotSqlLines(client: Queryable): AsyncGenerator<strin
   const ordered = insertionOrder(tables.map(table => ({
     table, dependsOn: fkRows.filter(row => row.child === table).map(row => String(row.parent)),
   })));
-  yield `-- Aqlan database backup v2; ${new Date().toISOString()}\nBEGIN;\n`;
+  yield `-- Aqlan database backup v2; ${new Date().toISOString()}\nBEGIN;\nSET CONSTRAINTS ALL DEFERRED;\n`;
   for (const table of ordered) {
     const { rows: columnRows } = await client.query(
       "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position", [table],
@@ -5556,6 +5656,7 @@ interface ToothRow {
   id: string; tooth_code: number; condition: string; stage: string;
   surfaces: string | null; note: string | null; visit_id: number | null;
   recorded_by: string; recorded_at: Date;
+  source_plan_id: number | null; source_plan_item_id: number | null; inactive_plan: boolean;
 }
 
 const toToothRecord = (row: ToothRow): ToothRecord => ({
@@ -5568,6 +5669,9 @@ const toToothRecord = (row: ToothRow): ToothRecord => ({
   visitId: row.visit_id,
   recordedBy: row.recorded_by,
   recordedAt: row.recorded_at.toISOString(),
+  sourcePlanId: row.source_plan_id ?? null,
+  sourcePlanItemId: row.source_plan_item_id ?? null,
+  inactivePlan: row.inactive_plan ?? false,
 });
 
 export async function patientChart(patientId: number): Promise<{
@@ -5577,8 +5681,11 @@ export async function patientChart(patientId: number): Promise<{
 }> {
   await ensureSchema();
   const { rows } = await getPool().query<ToothRow>(
-    `SELECT id, tooth_code, condition, stage, surfaces, note, visit_id, recorded_by, recorded_at
-       FROM tooth_conditions WHERE patient_id = $1 ORDER BY recorded_at, id`,
+    `SELECT c.id, c.tooth_code, c.condition, c.stage, c.surfaces, c.note, c.visit_id,
+            c.recorded_by, c.recorded_at, c.source_plan_id, c.source_plan_item_id,
+            COALESCE(p.status = 'cancelled', FALSE) AS inactive_plan
+       FROM tooth_conditions c LEFT JOIN treatment_plans p ON p.id=c.source_plan_id
+      WHERE c.patient_id = $1 ORDER BY c.recorded_at, c.id`,
     [patientId],
   );
   const records = rows.map(toToothRecord);
@@ -5836,9 +5943,9 @@ const PLAN_SELECT = `
                      FROM payments y WHERE y.plan_id = t.id), 0) AS paid_minor
     FROM treatment_plans t JOIN patients p ON p.id = t.patient_id`;
 
-async function hydratePlans(rows: PlanRow[], today: string): Promise<TreatmentPlan[]> {
+async function hydratePlans(rows: PlanRow[], today: string, client: Pool | PoolClient = getPool()): Promise<TreatmentPlan[]> {
   if (rows.length === 0) return [];
-  const { rows: installmentRows } = await getPool().query<{
+  const { rows: installmentRows } = await client.query<{
     id: number; plan_id: number; number: number; due_date: Date; amount_minor: string;
   }>(
     `SELECT id, plan_id, number, due_date, amount_minor FROM plan_installments
@@ -5846,7 +5953,7 @@ async function hydratePlans(rows: PlanRow[], today: string): Promise<TreatmentPl
     [rows.map((row) => row.id)],
   );
 
-  const { rows: itemRows } = await getPool().query<PlanItemRow & { plan_id: number }>(
+  const { rows: itemRows } = await client.query<PlanItemRow & { plan_id: number }>(
     `${PLAN_ITEM_SELECT} WHERE plan_id = ANY($1::int[]) ORDER BY plan_id, sort_order, id`,
     [rows.map((row) => row.id)],
   );
@@ -6026,88 +6133,64 @@ export async function recordPortalPlanDecision(input: {
   patientId: number;
   decision: "accepted" | "declined";
   note: string | null;
+  expectedRevision: string;
 }): Promise<PlanGuard> {
   await ensureSchema();
-  const { rows } = await getPool().query<{
-    patient_id: number; status: string; consent_at: Date | null;
-    total_minor: string; total_from_items: boolean;
-  }>(
-    `SELECT patient_id, status, consent_at, total_minor, total_from_items
-       FROM treatment_plans WHERE id = $1`,
-    [input.planId],
-  );
-  const row = rows[0];
-  if (!row || row.patient_id !== input.patientId) return { ok: false, message: "الخطة غير موجودة في ملفك." };
-  if (row.status !== "active") return { ok: false, message: "هذه الخطة لم تعد جارية." };
-
-  if (input.decision === "accepted") {
-    const note = input.note?.trim() || "موافقة إلكترونية عبر بوابة المريض";
-
-    /*
-     * الاتفاق المالي (مثل تقويم بمبلغ ثابت مقسّط) لا يملك plan_items أصلًا.
-     * لذلك لا نرسله إلى canConsent السريري الذي يرفض الخطة الفارغة بحق؛ بل نثبت
-     * الموافقة والقرار في UPDATE واحد. والخطة السريرية تبقى على المسار القديم
-     * لأنه يضيف بنودها إلى odontogram ويطبق كل حراسها.
-     */
-    if (!row.consent_at && !row.total_from_items && toMinor(row.total_minor) > 0) {
-      const { rowCount } = await getPool().query(
-        `UPDATE treatment_plans
-            SET consent_at = NOW(), consent_by = 'المريض عبر البوابة',
-                consent_note = $2::text,
-                portal_decision = 'accepted', portal_decided_at = NOW(),
-                portal_decision_note = $2::text
-          WHERE id = $1 AND patient_id = $3 AND status = 'active' AND consent_at IS NULL`,
-        [input.planId, note, input.patientId],
-      );
-      if (!rowCount) {
-        const latest = await getPool().query<{ consent_at: Date | null }>(
-          `SELECT consent_at FROM treatment_plans WHERE id=$1 AND patient_id=$2`,
-          [input.planId, input.patientId],
-        );
-        if (!latest.rows[0]?.consent_at) {
-          return { ok: false, message: "تعذّر تثبيت الموافقة؛ حدّث الصفحة وأعد المحاولة." };
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const locked = await lockPlan(client, input.planId);
+    if (!locked || locked.patientId !== input.patientId) {
+      await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة في ملفك." };
+    }
+    if (locked.status !== "active") {
+      await client.query("ROLLBACK"); return { ok: false, message: "هذه الخطة لم تعد جارية." };
+    }
+    // Item and installment writers take this same plan lock. Compare exactly
+    // the displayed agreement before any clinical, financial or decision write.
+    const { rows } = await client.query<PlanRow>(`${PLAN_SELECT} WHERE t.id=$1`, [input.planId]);
+    const [plan] = await hydratePlans(rows, "1970-01-01", client);
+    if (!input.expectedRevision || input.expectedRevision !== planAgreementRevision(plan)) {
+      await client.query("ROLLBACK");
+      return { ok: false, message: "تغيّرت الخطة منذ عرضها. حدّث الصفحة وراجع البنود والأقساط قبل تسجيل قرارك." };
+    }
+    if (plan.consentAt || plan.portalDecision) {
+      await client.query("ROLLBACK"); return { ok: false, message: "سُجّل قرار هذه الخطة بالفعل؛ راجع المركز لتعديل الاتفاق." };
+    }
+    const note = input.note?.trim() || null;
+    if (input.decision === "accepted") {
+      if (plan.totalFromItems) {
+        const result = await recordPlanConsentLocked(client, {
+          planId: plan.id, actor: "المريض عبر البوابة", note,
+        }, locked);
+        if (!result.ok) { await client.query("ROLLBACK"); return result; }
+      } else {
+        if (plan.totalMinor <= 0) {
+          await client.query("ROLLBACK"); return { ok: false, message: "إجمالي الاتفاق غير صالح." };
         }
+        await client.query(
+          `UPDATE treatment_plans SET consent_at=NOW(), consent_by='المريض عبر البوابة', consent_note=$2::text WHERE id=$1`,
+          [plan.id, note],
+        );
       }
-      void recordAudit({
-        action: "plan.consent",
-        entity: "treatment_plans",
-        entityId: input.planId,
-        entityLabel: `خطة رقم ${input.planId}`,
-        details: { "نوع الموافقة": "بوابة المريض", "اتفاق مالي": true },
-        actor: "المريض عبر البوابة",
-      });
-      return { ok: true };
     }
-
-    if (!row.consent_at) {
-      const consent = await recordPlanConsent({
-        planId: input.planId,
-        actor: "المريض عبر البوابة",
-        note,
-      });
-      if (!consent.ok) return consent;
-    }
-    await getPool().query(
-      `UPDATE treatment_plans
-          SET portal_decision = 'accepted', portal_decided_at = NOW(),
-              portal_decision_note = $2::text
-        WHERE id = $1`,
-      [input.planId, note],
+    await client.query(
+      `UPDATE treatment_plans SET portal_decision=$2, portal_decided_at=NOW(), portal_decision_note=$3::text WHERE id=$1`,
+      [plan.id, input.decision, note],
     );
+    await client.query("COMMIT");
+    void recordAudit({
+      action: input.decision === "accepted" ? "plan.consent" : "plan.decline",
+      entity: "treatment_plans", entityId: plan.id, entityLabel: `خطة رقم ${plan.id}`,
+      details: { "نوع الموافقة": "بوابة المريض", revision: input.expectedRevision }, actor: "المريض عبر البوابة",
+    });
     return { ok: true };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
-
-  if (row.consent_at) {
-    return { ok: false, message: "الخطة مقبولة ومقفلة بالفعل؛ راجع المركز لتعديل الاتفاق." };
-  }
-  await getPool().query(
-    `UPDATE treatment_plans
-        SET portal_decision = 'declined', portal_decided_at = NOW(),
-            portal_decision_note = $2::text
-      WHERE id = $1`,
-    [input.planId, input.note?.trim() || null],
-  );
-  return { ok: true };
 }
 
 /**
@@ -6178,6 +6261,15 @@ export async function clonePlanVersion(input: {
       [source.id, newId],
     );
 
+    // A replacement must retain the agreed billing mode and exact due terms.
+    // Existing item-edit guards keep scheduled agreements financially immutable.
+    await client.query(
+      `INSERT INTO plan_installments (plan_id, number, due_date, amount_minor)
+       SELECT $2, number, due_date, amount_minor FROM plan_installments
+        WHERE plan_id=$1 ORDER BY number`,
+      [source.id, newId],
+    );
+
     await client.query(
       `UPDATE treatment_plans SET status = 'cancelled' WHERE id = $1`,
       [source.id],
@@ -6207,13 +6299,13 @@ type PlanGuard = { ok: true } | { ok: false; message: string };
 /** حالة الخطة كما تحتاجها الحُرّاس — تُقرأ مع قفلٍ كي لا تتغيّر بين الفحص والتنفيذ. */
 async function lockPlan(client: PoolClient, planId: number): Promise<{
   id: number; patientId: number; status: PlanStatus; consentAt: Date | null;
-  baseCurrency: Currency; totalFromItems: boolean;
+  baseCurrency: Currency; totalFromItems: boolean; portalDecision: string | null;
 } | null> {
   const { rows } = await client.query<{
     id: number; patient_id: number; status: string; consent_at: Date | null;
-    base_currency: string; total_from_items: boolean;
+    base_currency: string; total_from_items: boolean; portal_decision: string | null;
   }>(
-    `SELECT id, patient_id, status, consent_at, base_currency, total_from_items
+    `SELECT id, patient_id, status, consent_at, base_currency, total_from_items, portal_decision
        FROM treatment_plans WHERE id = $1 FOR UPDATE`,
     [planId],
   );
@@ -6222,7 +6314,7 @@ async function lockPlan(client: PoolClient, planId: number): Promise<{
   return {
     id: row.id, patientId: row.patient_id, status: row.status as PlanStatus,
     consentAt: row.consent_at, baseCurrency: row.base_currency as Currency,
-    totalFromItems: row.total_from_items,
+    totalFromItems: row.total_from_items, portalDecision: row.portal_decision,
   };
 }
 
@@ -6341,19 +6433,20 @@ export async function removePlanItem(planId: number, itemId: number): Promise<Pl
  * كانت نيّةً في رأس الطبيب، وبعدها صارت عملًا متفَقًا عليه يجب أن يراه كل من يفتح
  * ملف المريض — بما فيهم طبيبٌ آخر يستلم الحالة غدًا.
  */
-export async function recordPlanConsent(input: {
+type PlanConsentInput = {
   planId: number;
   actor: string;
   note: string | null;
   schedule?: {count:number;everyDays:number;firstDueDate:string};
-}): Promise<PlanGuard & { itemCount?: number; totalMinor?: number }> {
-  await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN");
-    const plan = await lockPlan(client, input.planId);
-    if (!plan) { await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة." }; }
+};
 
+/** The caller owns the transaction and already holds the parent plan lock. */
+async function recordPlanConsentLocked(
+  client: PoolClient, input: PlanConsentInput, plan: NonNullable<Awaited<ReturnType<typeof lockPlan>>>,
+): Promise<PlanGuard & { itemCount?: number; totalMinor?: number }> {
+    if (plan.portalDecision === "declined") {
+      return { ok: false, message: "المريض رفض هذه الخطة؛ راجع الاتفاق معه وأنشئ خطة جديدة بدل تجاوز رفضه." };
+    }
     const { rows: itemRows } = await client.query<{
       id: number; category: string | null; catalog_code: string | null; tooth_code: number | null;
       surfaces: string | null; quantity: number; unit_price_minor: string; status: string;
@@ -6372,15 +6465,15 @@ export async function recordPlanConsent(input: {
         status: row.status as PlanItemStatus,
       })),
     });
-    if (!guard.ok) { await client.query("ROLLBACK"); return guard; }
+    if (!guard.ok) { return guard; }
 
     const totalMinor = await recomputePlanTotal(client, input.planId);
     if(input.schedule) {
       const {count,everyDays,firstDueDate}=input.schedule;
       if(!Number.isSafeInteger(count)||count<1||count>60||!Number.isSafeInteger(everyDays)||everyDays<1||everyDays>365||totalMinor<=0) {
-        await client.query('ROLLBACK');return {ok:false,message:'راجع عدد الأقساط ومدتها وإجمالي الخطة.'};
+        return {ok:false,message:'راجع عدد الأقساط ومدتها وإجمالي الخطة.'};
       }
-      if((await client.query('SELECT id FROM plan_installments WHERE plan_id=$1 LIMIT 1',[input.planId])).rowCount){await client.query('ROLLBACK');return {ok:false,message:'للخطة جدول أقساط قائم.'};}
+      if((await client.query('SELECT id FROM plan_installments WHERE plan_id=$1 LIMIT 1',[input.planId])).rowCount){return {ok:false,message:'للخطة جدول أقساط قائم.'};}
       for(const item of splitInstallments(totalMinor,count,firstDueDate,everyDays)) {
         await client.query('INSERT INTO plan_installments(plan_id,number,due_date,amount_minor) VALUES($1,$2,$3::date,$4)',[input.planId,item.number,item.dueDate,item.amountMinor]);
       }
@@ -6392,32 +6485,38 @@ export async function recordPlanConsent(input: {
     );
 
     // البنود على المخطط: حالاتٌ مخطَّطة لا منجَزة — والفرق بينهما نصف قيمة المخطط.
-    let charted = 0;
     for (const row of itemRows) {
       const condition = conditionForCategory(row.category, row.catalog_code);
       if (!condition || row.tooth_code === null) continue;
       await client.query(
         `INSERT INTO tooth_conditions
-           (patient_id, tooth_code, condition, stage, surfaces, note, recorded_by)
-         VALUES ($1, $2, $3, 'planned', $4::text, $5::text, $6)`,
+           (patient_id, tooth_code, condition, stage, surfaces, note, recorded_by, source_plan_id, source_plan_item_id)
+         VALUES ($1, $2, $3, 'planned', $4::text, $5::text, $6, $7, $8)`,
         [
           plan.patientId, row.tooth_code, condition, normalizeSurfaces(row.surfaces),
-          `من خطة العلاج رقم ${input.planId}`, input.actor,
+          `من خطة العلاج رقم ${input.planId}`, input.actor, input.planId, row.id,
         ],
       );
-      charted += 1;
     }
 
+    return { ok: true, itemCount: itemRows.length, totalMinor };
+}
+
+export async function recordPlanConsent(input: PlanConsentInput): Promise<PlanGuard & { itemCount?: number; totalMinor?: number }> {
+  await ensureSchema();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const plan = await lockPlan(client, input.planId);
+    if (!plan) { await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة." }; }
+    const result = await recordPlanConsentLocked(client, input, plan);
+    if (!result.ok) { await client.query("ROLLBACK"); return result; }
     await client.query("COMMIT");
     void recordAudit({
-      action: "plan.consent",
-      entity: "treatment_plans",
-      entityId: input.planId,
-      entityLabel: `خطة رقم ${input.planId}`,
-      details: { البنود: itemRows.length, "على المخطط": charted },
-      actor: input.actor,
+      action: "plan.consent", entity: "treatment_plans", entityId: input.planId,
+      entityLabel: `خطة رقم ${input.planId}`, details: { البنود: result.itemCount }, actor: input.actor,
     });
-    return { ok: true, itemCount: itemRows.length, totalMinor };
+    return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -7625,7 +7724,7 @@ const toItem = (row: Record<string, unknown>): InventoryItem => {
     isActive: Boolean(row.is_active),
     balance,
     status: stockStatus(balance, minLevel),
-    nearestExpiry: row.nearest_expiry ? (row.nearest_expiry as Date).toISOString().slice(0, 10) : null,
+    nearestExpiry: row.nearest_expiry ? dateText(row.nearest_expiry as Date) : null,
   };
 };
 
@@ -7929,7 +8028,7 @@ export async function listMovements(itemId: number, limit = 100): Promise<Invent
     itemId: row.item_id as number,
     kind: row.kind as MovementKind,
     qty: Number(row.qty),
-    expiryDate: row.expiry_date ? (row.expiry_date as Date).toISOString().slice(0, 10) : null,
+    expiryDate: row.expiry_date ? dateText(row.expiry_date as Date) : null,
     isReturn: Boolean(row.is_return),
     unitCostMinor: row.unit_cost_minor === null || row.unit_cost_minor === undefined
       ? null : Number(row.unit_cost_minor),
@@ -8064,6 +8163,12 @@ export async function activeStaffDirectory(): Promise<{
   return rows.map((row) => ({
     id: row.id, username: row.username, displayName: row.display_name, role: row.role,
   }));
+}
+
+export async function getStaffTask(id: number): Promise<StaffTask | null> {
+  await ensureSchema();
+  const { rows } = await getPool().query<StaffTaskRow>(`${TASK_SELECT} WHERE t.id=$1`, [id]);
+  return rows[0] ? toStaffTask(rows[0]) : null;
 }
 
 export async function listStaffTasks(status?: StaffTaskStatus): Promise<StaffTask[]> {

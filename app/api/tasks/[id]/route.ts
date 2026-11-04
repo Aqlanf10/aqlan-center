@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   activeStaffDirectory,
-  listStaffTasks,
+  getStaffTask,
   recordAudit,
   updateStaffTask,
   type StaffTaskPriority,
@@ -22,7 +22,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const taskId = Number(id);
   if (!Number.isInteger(taskId) || taskId <= 0) return NextResponse.json({ message: "رقم المهمة غير صالح." }, { status: 400 });
 
-  const current = (await listStaffTasks()).find((task) => task.id === taskId);
+  const current = await getStaffTask(taskId);
   if (!current) return NextResponse.json({ message: "المهمة غير موجودة." }, { status: 404 });
   const manager = isAdmin(session.role) || current.createdBy === session.userId;
   const assignee = current.assignedTo === session.userId;
