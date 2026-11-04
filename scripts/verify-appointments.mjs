@@ -103,6 +103,9 @@ try {
 } finally {
   await blocker?.end();
   if (db) await db.getPool().end();
-  if (created) await admin.query(`DROP DATABASE ${temporary} WITH (FORCE)`);
+  // pool.end() can resolve while its sockets are still closing. A normal DROP
+  // waits for those backends; FORCE can terminate them and emit an unhandled
+  // pool error after every appointment assertion has already passed.
+  if (created) await admin.query(`DROP DATABASE ${temporary}`);
   await admin.end();
 }
