@@ -32,7 +32,7 @@ const REQUIRED = [
   // وما بُني بعد ذلك — والقائمة تُزاد مع كل جدول، وإلّا حرست ما مضى وحده.
   "ceph_tracings", "ceph_studies", "ceph_reference_sets",
   "inventory_items", "inventory_movements",
-  "staff_messages", "staff_tasks", "leads", "patient_documents",
+  "staff_messages", "patient_documents",
   "prescriptions", "lab_services", "lab_prices", "expense_budgets", "material_rates",
 ];
 

@@ -214,7 +214,7 @@ export default function InventoryPage() {
   }, [loadMovements]);
 
   return (
-    <main className="mx-auto max-w-[1320px] p-3 pb-24 sm:p-5">
+    <main className="mx-auto max-w-3xl p-4 pb-24">
       <PageHeader title="المخزون" subtitle="المواد والمستهلكات — ما نفد أو قارب أولًا">
         {admin ? (
           <ActionButton tone={adding ? "quiet" : "primary"} onClick={() => setAdding((open) => !open)}>
@@ -223,14 +223,14 @@ export default function InventoryPage() {
         ) : null}
       </PageHeader>
 
-      <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="ملخص المخزون">
+      <section className="mb-4 grid grid-cols-3 gap-2" aria-label="ملخص المخزون">
         <Stat label="نفد" value={summary.out} tone={summary.out > 0 ? "bad" : "calm"} />
         <Stat label="تحت حدّ الطلب" value={summary.low} tone={summary.low > 0 ? "warn" : "calm"} />
         <Stat label="صلاحيتها تقترب" value={summary.expiring} tone={summary.expiring > 0 ? "warn" : "calm"} />
       </section>
 
       {admin && value ? (
-        <section className="mb-4 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="قيمة المخزون">
+        <section className="mb-4 rounded-2xl border-2 border-slate-200 bg-white p-3" aria-label="قيمة المخزون">
           <p className="text-sm font-extrabold text-navy-900">
             قيمة ما في الرفّ: {formatMoney(value.totalMinor, value.baseCurrency)}
           </p>
@@ -250,16 +250,16 @@ export default function InventoryPage() {
 
       {adding && admin ? <NewItemForm busy={busy} act={act} onDone={() => setAdding(false)} /> : null}
 
-      <nav className="mb-4 flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-[0_8px_28px_rgba(15,23,42,.03)]" aria-label="تصفية المخزون">
+      <nav className="mb-4 flex flex-wrap gap-1.5" aria-label="تصفية المخزون">
         {(admin ? ADMIN_FILTERS : FILTERS).map((option) => (
           <button
             key={option}
             onClick={() => setFilter(option)}
             aria-pressed={filter === option}
-            className={`rounded-xl px-3 py-2 text-[9px] font-black transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
               filter === option
-                ? "bg-slate-950 text-white shadow-sm"
-                : "border border-transparent bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-950"
+                ? "bg-navy-900 text-white"
+                : "border border-slate-200 bg-white text-navy-800"
             }`}
           >
             {INVENTORY_FILTER_LABEL[option]}
@@ -278,11 +278,11 @@ export default function InventoryPage() {
             : "لا بنود بعد. يضيفها المدير من «بند جديد»."}
         </p>
       ) : (
-        <ul className="grid gap-3 lg:grid-cols-2" aria-label="بنود المخزون">
+        <ul className="space-y-2" aria-label="بنود المخزون">
           {visible.map((item) => {
             const expiry = item.nearestExpiry ? expiryState(item.nearestExpiry, today) : null;
             return (
-              <li key={item.id} className={`rounded-[22px] border p-4 shadow-[0_10px_35px_rgba(15,23,42,.03)] ${STATUS_STYLE[item.status]}`}>
+              <li key={item.id} className={`rounded-2xl border p-3 ${STATUS_STYLE[item.status]}`}>
                 <button
                   onClick={() => openDetails(item.id)}
                   aria-expanded={openItem === item.id}

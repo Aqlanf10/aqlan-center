@@ -79,38 +79,6 @@ try {
   check('invalid installment schedule does not record consent',!invalidConsent.ok&&!(await db.getPlan(atom.id,today)).consentAt);
   const validConsent=await db.recordPlanConsent({planId:atom.id,actor:'test',note:null,schedule:{count:2,everyDays:30,firstDueDate:today}});
   check('consent and schedule saved together',validConsent.ok&&(await db.getPlan(atom.id,today)).installments.length===2);
-
-  // اتفاقٌ مالي بلا plan_items — كحالة التقويم بمبلغ ثابت مقسّط — يجب أن يقبل
-  // موافقة المريض من البوابة من دون أن يُعامَل كخطة سريرية فارغة.
-  const financialPlanId=await db.createPlan({
-    patientId:patient.id,title:'تقويم بمبلغ متفق عليه',totalMinor:12000,baseCurrency:'YER',
-    startDate:today,note:null,createdBy:'test',
-    installments:[
-      {number:1,dueDate:today,amountMinor:6000},
-      {number:2,dueDate:'2026-09-29',amountMinor:6000},
-    ],
-  });
-  check('financial agreement created without clinical items',Boolean(financialPlanId));
-  const portalAccepted=await db.recordPortalPlanDecision({
-    planId:financialPlanId,patientId:patient.id,decision:'accepted',note:'توقيع مريض اختبار',
-  });
-  const acceptedFinancial=await db.getPlan(financialPlanId,today);
-  check('portal accepts installment agreement without plan items',
-    portalAccepted.ok&&Boolean(acceptedFinancial.consentAt)&&acceptedFinancial.portalDecision==='accepted'&&acceptedFinancial.installments.length===2);
-  const financialVersion=await db.clonePlanVersion({planId:financialPlanId,actor:'test'});
-  check('financial installment agreement cannot silently lose terms through clinical versioning',!financialVersion.ok);
-
-  // الخطة السريرية المقفلة قبل التنفيذ أو التحصيل يمكن إصدار نسخة جديدة منها،
-  // فيُحفظ القديم كسجل اتفاق ويعود الجديد مسودةً ببنوده نفسها.
-  const clinicalVersion=await db.clonePlanVersion({planId:atom.id,actor:'test'});
-  check('locked clinical plan can create a clean new version before work or payment',clinicalVersion.ok);
-  if(clinicalVersion.ok){
-    const oldAtom=await db.getPlan(atom.id,today);
-    const newAtom=await db.getPlan(clinicalVersion.id,today);
-    check('clinical version preserves old agreement and reopens consent on new copy',
-      oldAtom.status==='cancelled'&&newAtom.status==='active'&&!newAtom.consentAt&&newAtom.versionNumber===2&&newAtom.items.length===oldAtom.items.length);
-  }
-
   const history=await db.createPatient({fullName:'Long history',phone:null,altPhone:null,gender:'male',birthYear:null,address:null,medicalAlert:null,note:null});
   await db.getPool().query(`INSERT INTO invoices(invoice_number,patient_id,total_minor,base_currency,created_by) SELECT 'HIST-I-'||n,$1,10,'YER','test' FROM generate_series(1,110) n`,[history.id]);
   await db.getPool().query(`INSERT INTO payments(receipt_number,patient_id,shift_id,kind,amount_minor,currency,exchange_rate,base_amount_minor,base_currency,method,created_by) SELECT 'HIST-R-'||n,$1,$2,'payment',1,'YER',1,1,'YER','cash','test' FROM generate_series(1,201) n`,[history.id,shift.id]);

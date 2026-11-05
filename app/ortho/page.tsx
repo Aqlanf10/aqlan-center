@@ -99,10 +99,10 @@ export default function OrthoFollowUpPage() {
   const visible = useMemo(() => filterFollowUp(cases, filter), [cases, filter]);
 
   return (
-    <main className="mx-auto max-w-[1320px] p-3 pb-24 sm:p-5">
+    <main className="mx-auto max-w-3xl p-4 pb-24">
       <PageHeader title="متابعة التقويم" subtitle="من تأخّر عن شدّته — الأطول انقطاعًا أولًا" />
 
-      <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="ملخص المتابعة">
+      <section className="mb-4 grid grid-cols-3 gap-2" aria-label="ملخص المتابعة">
         <Stat label="تأخّرت" value={summary.overdue} tone={summary.overdue > 0 ? "bad" : "calm"} />
         <Stat label="هذا الأسبوع" value={summary.dueThisWeek} tone={summary.dueThisWeek > 0 ? "warn" : "calm"} />
         <Stat label="تثبيتٌ يستحقّ" value={summary.retentionDue} tone={summary.retentionDue > 0 ? "warn" : "calm"} />
@@ -112,14 +112,14 @@ export default function OrthoFollowUpPage() {
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
       ) : null}
 
-      <nav className="mb-4 flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-[0_8px_28px_rgba(15,23,42,.03)]" aria-label="تصفية المتابعة">
+      <nav className="mb-4 flex flex-wrap gap-1.5" aria-label="تصفية المتابعة">
         {FILTERS.map((option) => (
           <button
             key={option}
             onClick={() => setFilter(option)}
             aria-pressed={filter === option}
-            className={`rounded-xl px-3 py-2 text-[9px] font-black transition ${
-              filter === option ? "bg-slate-950 text-white shadow-sm" : "border border-transparent bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-950"
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              filter === option ? "bg-navy-900 text-white" : "border border-slate-200 bg-white text-navy-800"
             }`}
           >
             {ORTHO_FILTER_LABEL[option]}
@@ -151,7 +151,7 @@ export default function OrthoFollowUpPage() {
               status: one.status,
             });
             return (
-              <li key={one.id} className={`rounded-[22px] border p-4 shadow-[0_10px_35px_rgba(15,23,42,.03)] ${DUE_STYLE[one.due]}`}>
+              <li key={one.id} className={`rounded-2xl border p-3 ${DUE_STYLE[one.due]}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <a href={`/patients/${one.patientId}`} className="block truncate text-sm font-bold underline-offset-2 hover:underline">

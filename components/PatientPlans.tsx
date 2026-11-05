@@ -40,9 +40,6 @@ interface Plan {
   itemsProgress: { count: number; doneCount: number; totalMinor: number; doneMinor: number; remainingMinor: number };
   totalFromItems: boolean;
   consentAt: string | null; consentBy: string | null; consentNote: string | null;
-  versionNumber: number; supersedesPlanId: number | null;
-  portalDecision: "accepted" | "declined" | null;
-  portalDecidedAt: string | null; portalDecisionNote: string | null;
   installments: { id: number; number: number; dueDate: string; amountMinor: number }[];
   paidMinor: number;
   progress: {
@@ -61,7 +58,6 @@ export function PatientPlans({ patientId }: { patientId: number }) {
   const [base, setBase] = useState<Currency>(fallback);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<"clinical" | "financial" | null>(null);
   const [payFor, setPayFor] = useState<number | null>(null);
@@ -87,33 +83,6 @@ export function PatientPlans({ patientId }: { patientId: number }) {
   }, [patientId]);
 
   useEffect(() => { void load(); }, [load]);
-
-  const makeVersion = async (plan: Plan) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const response = await fetch(`/api/plans/${plan.id}/version`, { method: "POST" });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر إنشاء الإصدار الجديد."); return; }
-      setNotice(`أُنشئ الإصدار ${payload.versionNumber} وحُفظ الإصدار السابق كسجل اتفاق.`);
-      await load();
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyPortalLink = async () => {
-    try {
-      await navigator.clipboard.writeText(`${window.location.origin}/portal`);
-      setNotice("نُسخ رابط بوابة المريض. أرسله للمريض ليراجع الخطة ويقبلها أو يرفضها.");
-    } catch {
-      setError("تعذّر نسخ الرابط. افتح /portal وأرسله للمريض.");
-    }
-  };
 
   const collect = async (plan: Plan) => {
     if (busy) return;
@@ -142,9 +111,6 @@ export function PatientPlans({ patientId }: { patientId: number }) {
     <div>
       {error ? (
         <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
-      ) : null}
-      {notice ? (
-        <p className="mb-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-bold text-sky-800">{notice}</p>
       ) : null}
 
       {lastReceipt ? (
@@ -196,50 +162,11 @@ export function PatientPlans({ patientId }: { patientId: number }) {
             <li key={plan.id} className={`rounded-2xl border p-4 ${
               plan.status === "active" ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-70"
             }`}>
-              <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="block text-base font-extrabold">{plan.title}</span>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">
-                      {PLAN_STATUS_LABEL[plan.status]}
-                    </span>
-                    <span className="rounded-full bg-sky-50 px-2.5 py-1 text-[10px] font-bold text-sky-700">
-                      إصدار {plan.versionNumber || 1}
-                    </span>
-                    {plan.portalDecision === "accepted" ? (
-                      <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700">وافق عبر البوابة</span>
-                    ) : plan.portalDecision === "declined" ? (
-                      <span className="rounded-full bg-red-50 px-2.5 py-1 text-[10px] font-bold text-red-700">رفض عبر البوابة</span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <a
-                    href={`/print/plan/${plan.id}`}
-                    target="_blank"
-                    rel="noopener"
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-600"
-                  >
-                    عرض السعر / PDF
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => void copyPortalLink()}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-600"
-                  >
-                    رابط المريض
-                  </button>
-                  {canManageStatus && plan.status === "active" && plan.consentAt && plan.totalFromItems ? (
-                    <button
-                      type="button"
-                      onClick={() => void makeVersion(plan)}
-                      disabled={busy}
-                      className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[10px] font-bold text-sky-700 disabled:opacity-40"
-                    >
-                      إصدار جديد
-                    </button>
-                  ) : null}
-                </div>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-base font-extrabold">{plan.title}</span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
+                  {PLAN_STATUS_LABEL[plan.status]}
+                </span>
               </div>
 
               {/*
@@ -410,11 +337,6 @@ export function PatientPlans({ patientId }: { patientId: number }) {
                   وافق المريض في {friendlyDateLong(plan.consentAt.slice(0, 10))}
                   {plan.consentBy ? ` · سجّلها ${plan.consentBy}` : ""}
                   {plan.consentNote ? ` · ${plan.consentNote}` : ""}
-                </p>
-              ) : plan.portalDecision === "declined" ? (
-                <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-[10px] font-bold text-red-700">
-                  المريض رفض هذا الإصدار من البوابة
-                  {plan.portalDecisionNote ? ` · ${plan.portalDecisionNote}` : ""}
                 </p>
               ) : null}
 

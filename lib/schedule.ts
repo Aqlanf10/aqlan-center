@@ -21,9 +21,6 @@ export interface Appointment {
   scheduledTime: string;   // HH:MM
   durationMinutes: number;
   appointmentType?: string | null;
-  chair?: number | null;
-  doctorId?: number | null;
-  doctorName?: string | null;
   note: string | null;
   status: AppointmentStatus;
   reminderSentAt?: string | null;

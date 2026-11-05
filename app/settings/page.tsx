@@ -101,7 +101,7 @@ export default function SettingsPage() {
   }, [changed, dirty, saving]);
 
   return (
-    <main className="mx-auto max-w-[1180px] p-3 pb-32 sm:p-5">
+    <main className="mx-auto max-w-3xl p-4 pb-32">
       <PageHeader
         title="الإعدادات"
         subtitle="هوية المركز وأسعار الصرف وقواعد التشغيل"
@@ -117,7 +117,7 @@ export default function SettingsPage() {
       ) : (
         <>
           {GROUPS.map((group) => (
-            <section key={group} className="mb-5 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]">
+            <section key={group} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
               <h2 className="mb-3 text-sm font-bold">{GROUP_LABEL[group]}</h2>
               {group === "finance" ? (
                 <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">

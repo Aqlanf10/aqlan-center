@@ -1,57 +1,62 @@
 import { Icon, type IconName } from "./Icon";
 
+/**
+ * ترويسة الشاشة — واحدة لكل الشاشات.
+ *
+ * كانت كل صفحة تكتب ترويستها: عنوانٌ بحجم هنا وآخر هناك، وصفّ روابط بشكل في المالية
+ * وبشكل في الإعدادات، وزرُّ الفعل الرئيسي مرة يمينًا ومرة تحت العنوان. ونتيجة ذلك
+ * ليست قبحًا فقط — هي أن المستخدم يعيد تعلّم مكان الأشياء في كل شاشة يفتحها.
+ *
+ * والروابط هنا **روابط بين شاشات شقيقة** لا تنقّل رئيسي: التنقّل الرئيسي في القشرة،
+ * وهذه تقول «أين أنا داخل هذا القسم».
+ */
+
 export interface HeaderLink {
   href: string;
   label: string;
+  /** الشاشة الحالية: تُعرض مضاءة ولا تُجعل رابطًا إلى نفسها. */
   current?: boolean;
 }
 
-/**
- * Shared AQLAN Center v2 section header.
- *
- * Keeps old call sites compatible while giving legacy screens the same visual grammar
- * as Patient Workspace, Agenda and Reports.
- */
 export function PageHeader({ title, subtitle, links, children, back }: {
   title: string;
   subtitle?: string;
   links?: HeaderLink[];
+  /** الفعل الرئيسي للشاشة — واحد لا أربعة. */
   children?: React.ReactNode;
   back?: { href: string; label: string };
 }) {
   return (
-    <header className="mb-4 rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.045)] sm:p-5">
+    <header className="mb-5">
       {back ? (
-        <a
-          href={back.href}
-          className="mb-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-50 px-2.5 py-1.5 text-[9px] font-black text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-        >
+        <a href={back.href}
+          className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-navy-800">
           <Icon name="back" className="h-3.5 w-3.5" />
           {back.label}
         </a>
       ) : null}
 
-      <div className="flex flex-wrap items-start gap-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-[9px] font-black tracking-[.08em] text-sky-700">AQLAN CENTER</p>
-          <h1 className="mt-1 text-xl font-black tracking-tight text-slate-950 sm:text-[22px]">{title}</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[22px] font-bold leading-tight text-navy-900">{title}</h1>
           {subtitle ? (
-            <p className="mt-1 text-[10px] font-semibold leading-5 text-slate-400">{subtitle}</p>
+            <p className="mt-1 text-xs font-medium text-slate-500">{subtitle}</p>
           ) : null}
         </div>
         {children ? <div className="flex shrink-0 flex-wrap gap-2">{children}</div> : null}
       </div>
 
       {links && links.length > 0 ? (
-        <nav className="mt-4 flex flex-wrap gap-1 border-t border-slate-100 pt-3">
+        <nav className="mt-3 flex flex-wrap gap-1.5">
           {links.map((link) => (
             <a
               key={link.href}
               href={link.href}
               aria-current={link.current ? "page" : undefined}
-              className={`rounded-xl px-3 py-2 text-[9px] font-black transition ${link.current
-                ? "bg-slate-950 text-white shadow-sm"
-                : "border border-slate-200 bg-white text-slate-500 hover:border-sky-200 hover:bg-sky-50 hover:text-sky-700"
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                link.current
+                  ? "bg-navy-900 text-white"
+                  : "border border-slate-200 bg-white text-navy-800 hover:border-navy-200 hover:bg-navy-50"
               }`}
             >
               {link.label}
@@ -63,25 +68,39 @@ export function PageHeader({ title, subtitle, links, children, back }: {
   );
 }
 
+/**
+ * الفعل الرئيسي للشاشة.
+ *
+ * `tone` يقول **معنى** الزر لا لونه: `primary` للفعل المتوقَّع، و`danger` لما يتلف
+ * ولا رجعة فيه. والفرق ليس تجميليًا — زرٌّ يومي بلون الخطر يعلّم المستخدم أن يتجاهل
+ * الأحمر، فحين يظهر أحمرٌ حقيقي لا يراه.
+ */
 export function ActionButton({ tone = "primary", children, ...rest }: {
   tone?: "primary" | "accent" | "quiet" | "danger";
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const styles = {
-    primary: "bg-slate-950 text-white shadow-lg shadow-slate-950/10 hover:bg-slate-800",
-    accent: "bg-sky-600 text-white shadow-lg shadow-sky-600/10 hover:bg-sky-700",
-    quiet: "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-950",
-    danger: "bg-rose-600 text-white shadow-lg shadow-rose-600/10 hover:bg-rose-700",
+    primary: "bg-navy-900 text-white hover:bg-navy-800",
+    accent: "bg-accent-500 text-white hover:bg-accent-600",
+    quiet: "border border-slate-200 bg-white text-navy-800 hover:bg-slate-50",
+    danger: "bg-danger-500 text-white hover:bg-danger-700",
   }[tone];
   return (
     <button
       {...rest}
-      className={`rounded-2xl px-4 py-2.5 text-[10px] font-black transition disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${rest.className ?? ""}`}
+      className={`rounded-xl px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40 ${styles} ${rest.className ?? ""}`}
     >
       {children}
     </button>
   );
 }
 
+/**
+ * بطاقة رقم.
+ *
+ * كانت مكرّرة حرفيًا في ثلاث شاشات — اللوحة والتقرير والمختبر — بنفس الشيفرة تمامًا.
+ * وتكرارٌ متطابق ليس خطأ تجميليًا: تغييرُ لون التنبيه غدًا يُنفَّذ في موضعين ويُنسى
+ * الثالث، فتصير شاشةٌ تقول «متأخر» بلونٍ وأخرى بلون آخر لنفس المعنى.
+ */
 export function StatCard({ label, value, hint, tone = "calm", icon }: {
   label: string;
   value: React.ReactNode;
@@ -90,25 +109,17 @@ export function StatCard({ label, value, hint, tone = "calm", icon }: {
   icon?: IconName;
 }) {
   const styles = {
-    calm: "border-slate-200/80 bg-white text-slate-950",
-    good: "border-emerald-100 bg-emerald-50/70 text-emerald-800",
-    warn: "border-amber-100 bg-amber-50/70 text-amber-800",
-    bad: "border-rose-100 bg-rose-50/70 text-rose-800",
+    calm: "border-slate-200 bg-white text-navy-900",
+    good: "border-success-300 bg-success-50 text-success-900",
+    warn: "border-warning-300 bg-warning-50 text-warning-900",
+    bad: "border-danger-300 bg-danger-50 text-danger-900",
   }[tone];
   return (
-    <div className={`rounded-[22px] border p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)] ${styles}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[9px] font-black opacity-55">{label}</p>
-          <p className="mt-2 truncate text-xl font-black leading-none tracking-tight">{value}</p>
-          {hint ? <p className="mt-2 text-[9px] font-semibold leading-4 opacity-55">{hint}</p> : null}
-        </div>
-        {icon ? (
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-2xl bg-white/70 ring-1 ring-black/5">
-            <Icon name={icon} className="h-4 w-4 opacity-60" />
-          </span>
-        ) : null}
-      </div>
+    <div className={`rounded-2xl border p-4 text-center shadow-card ${styles}`}>
+      {icon ? <Icon name={icon} className="mx-auto mb-1 h-4 w-4 opacity-50" /> : null}
+      <p className="text-2xl font-bold leading-none">{value}</p>
+      <p className="mt-1.5 text-[11px] font-semibold opacity-70">{label}</p>
+      {hint ? <p className="mt-0.5 text-[10px] font-medium opacity-50">{hint}</p> : null}
     </div>
   );
 }

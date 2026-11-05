@@ -119,10 +119,6 @@ export function ensureSchema(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS appointments_date_idx ON appointments (scheduled_date);
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ;
-      -- Agenda 2.0: التعيين الحقيقي للكرسي والطبيب. لا يُعرض عمودٌ بصريٌّ بلا
-      -- حقيقة في قاعدة البيانات؛ الموعد يحمل من سيعالجه وأين سيجلس.
-      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS chair INTEGER;
-      CREATE INDEX IF NOT EXISTS appointments_chair_date_idx ON appointments (scheduled_date, chair, scheduled_time);
       -- تأكيدُ المريض حضوره من البوابة. عمودٌ لا حالة: «مؤكَّد» ليس حالةً ثالثة
       -- للموعد بل صفةٌ عليه — والحالة تبقى بيد الاستقبال وحدها.
       ALTER TABLE appointments ADD COLUMN IF NOT EXISTS patient_confirmed_at TIMESTAMPTZ;
@@ -289,10 +285,6 @@ export function ensureSchema(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS parties_kind_idx ON parties (kind, is_active);
-      -- الطبيب المعيّن للموعد يُضاف بعد إنشاء parties حتى يبقى FK صالحًا في
-      -- قاعدة جديدة أيضًا، لا في قاعدة التطوير الحالية فقط.
-      ALTER TABLE appointments ADD COLUMN IF NOT EXISTS doctor_id INTEGER REFERENCES parties(id);
-      CREATE INDEX IF NOT EXISTS appointments_doctor_date_idx ON appointments (scheduled_date, doctor_id, scheduled_time);
 
       -- الطبيب على مستوى البند لا الفاتورة: فاتورة واحدة قد تحمل عمل طبيبين — كشف
       -- من الأول وحشوة من الثانية — وعمولة كلٍّ على عمله وحده.
@@ -550,14 +542,6 @@ export function ensureSchema(): Promise<void> {
       -- خطةٌ إجماليّها من بنودها لا من لوحة المفاتيح. تُرفع مرةً عند أول بند ولا
       -- تُخفض: خفضها يعيد الإجمالي إلى رقمٍ يدويٍّ لا سند له.
       ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS total_from_items BOOLEAN NOT NULL DEFAULT FALSE;
-      -- إصدار الاتفاق وقرار المريض من البوابة. الخطة المقبولة لا تُكتب فوقها؛
-      -- التغيير الجوهري يصنع إصدارًا جديدًا ويترك القديم كما وافق عليه المريض.
-      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS version_number INTEGER NOT NULL DEFAULT 1;
-      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS supersedes_plan_id INTEGER REFERENCES treatment_plans(id);
-      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decision TEXT;
-      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decided_at TIMESTAMPTZ;
-      ALTER TABLE treatment_plans ADD COLUMN IF NOT EXISTS portal_decision_note TEXT;
-      CREATE INDEX IF NOT EXISTS treatment_plans_supersedes_idx ON treatment_plans (supersedes_plan_id);
 
       -- الأشعة والمستندات: **الوصف هنا والملفّ على القرص** — الدستور، المحظور ٨.
       -- صورةٌ بانورامية تُقاس بالميغابايتات، ومئةُ مريضٍ شهريًّا تعني قاعدةً تنتفخ
@@ -1078,47 +1062,6 @@ export function ensureSchema(): Promise<void> {
         created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1;
-
-      -- مهام الفريق: عملٌ له صاحب وموعد وحالة، لا رسالة تُدفن في المحادثة.
-      CREATE TABLE IF NOT EXISTS staff_tasks (
-        id            SERIAL PRIMARY KEY,
-        title         TEXT        NOT NULL,
-        details       TEXT,
-        status        TEXT        NOT NULL DEFAULT 'todo'
-                      CHECK (status IN ('todo','in_progress','done','cancelled')),
-        priority      TEXT        NOT NULL DEFAULT 'normal'
-                      CHECK (priority IN ('low','normal','high','urgent')),
-        assigned_to   INTEGER     REFERENCES users(id) ON DELETE SET NULL,
-        patient_id    INTEGER     REFERENCES patients(id) ON DELETE SET NULL,
-        due_date      DATE,
-        created_by    INTEGER     REFERENCES users(id) ON DELETE SET NULL,
-        completed_at  TIMESTAMPTZ,
-        created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS staff_tasks_status_due_idx ON staff_tasks (status, due_date);
-      CREATE INDEX IF NOT EXISTS staff_tasks_assigned_idx ON staff_tasks (assigned_to, status);
-
-      -- العملاء المحتملون قبل أن يصبحوا مرضى: الاستفسار لا يُنشئ ملفًا سريريًا
-      -- مبكرًا، والتحويل يربطه بملف حقيقي بدل نسخ الاسم والهاتف إلى سجلين.
-      CREATE TABLE IF NOT EXISTS leads (
-        id                 SERIAL PRIMARY KEY,
-        full_name          TEXT        NOT NULL,
-        phone              TEXT,
-        source             TEXT,
-        interest           TEXT,
-        status             TEXT        NOT NULL DEFAULT 'new'
-                           CHECK (status IN ('new','contacted','qualified','converted','discarded')),
-        note               TEXT,
-        next_follow_up     DATE,
-        patient_id         INTEGER     REFERENCES patients(id) ON DELETE SET NULL,
-        created_by         INTEGER     REFERENCES users(id) ON DELETE SET NULL,
-        converted_at       TIMESTAMPTZ,
-        created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS leads_status_followup_idx ON leads (status, next_follow_up);
-      CREATE INDEX IF NOT EXISTS leads_phone_idx ON leads (phone);
 
       -- الرسائل الداخلية بين الطاقم.
       --
@@ -1843,9 +1786,6 @@ interface AppointmentRow {
   scheduled_time: string;
   duration_minutes: number;
   appointment_type: string | null;
-  chair: number | null;
-  doctor_id: number | null;
-  doctor_name: string | null;
   note: string | null;
   status: string;
   reminder_sent_at: Date | null;
@@ -1865,9 +1805,6 @@ function toAppointment(row: AppointmentRow): Appointment {
     scheduledTime: String(row.scheduled_time).slice(0, 5),
     durationMinutes: row.duration_minutes,
     appointmentType: row.appointment_type,
-    chair: row.chair ?? null,
-    doctorId: row.doctor_id ?? null,
-    doctorName: row.doctor_name ?? null,
     note: row.note,
     status: row.status as AppointmentStatus,
     reminderSentAt: row.reminder_sent_at ? row.reminder_sent_at.toISOString() : null,
@@ -1877,12 +1814,9 @@ function toAppointment(row: AppointmentRow): Appointment {
 
 const APPOINTMENT_SELECT = `
   SELECT a.id, a.patient_id, p.full_name, p.phone, a.scheduled_date, a.scheduled_time,
-         a.duration_minutes, a.appointment_type, a.chair, a.doctor_id,
-         d.name AS doctor_name, a.note, a.status, a.reminder_sent_at,
+         a.duration_minutes, a.appointment_type, a.note, a.status, a.reminder_sent_at,
          a.patient_confirmed_at
-    FROM appointments a
-    JOIN patients p ON p.id = a.patient_id
-    LEFT JOIN parties d ON d.id = a.doctor_id AND d.kind = 'doctor'`;
+    FROM appointments a JOIN patients p ON p.id = a.patient_id`;
 
 /**
  * المواعيد التي مضت ولم يُفصل فيها — لشاشة المتابعة.
@@ -2169,20 +2103,13 @@ export async function createAppointment(input: {
   date: string;
   time: string;
   durationMinutes: number;
-  appointmentType?: string | null;
-  chair?: number | null;
-  doctorId?: number | null;
   note: string | null;
 }): Promise<Appointment | null> {
   await ensureSchema();
   const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO appointments
-       (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, chair, doctor_id, note)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [
-      input.patientId, input.date, input.time, input.durationMinutes,
-      input.appointmentType ?? null, input.chair ?? null, input.doctorId ?? null, input.note,
-    ],
+    `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, note)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [input.patientId, input.date, input.time, input.durationMinutes, input.note],
   );
   const { rows: full } = await getPool().query<AppointmentRow>(
     `${APPOINTMENT_SELECT} WHERE a.id = $1`, [rows[0].id],
@@ -2214,53 +2141,6 @@ export async function closePastBooking(
   );
   if (!rowCount) return null;
   const { rows } = await getPool().query<AppointmentRow>(`${APPOINTMENT_SELECT} WHERE a.id = $1`, [id]);
-  return rows[0] ? toAppointment(rows[0]) : null;
-}
-
-/**
- * نقل أو إعادة تعيين موعد.
- *
- * التحقق من التعارض يقع في مسار API قبل هذه الدالة، أما الكتابة هنا فمحدودة بموعد
- * ما زال قابلًا للجدولة. الموعد المنجز أو الملغى لا يُسحب بالخطأ من تقويم قديم.
- */
-export async function updateAppointmentSchedule(input: {
-  id: number;
-  date: string;
-  time: string;
-  durationMinutes: number;
-  chair: number | null;
-  doctorId: number | null;
-  appointmentType: string | null;
-}): Promise<Appointment | null> {
-  await ensureSchema();
-  const { rowCount } = await getPool().query(
-    `UPDATE appointments
-        SET scheduled_date = $2::date,
-            scheduled_time = $3::time,
-            duration_minutes = $4,
-            chair = $5,
-            doctor_id = $6,
-            appointment_type = $7::text
-      WHERE id = $1 AND status IN ('booked','arrived')`,
-    [
-      input.id, input.date, input.time, input.durationMinutes,
-      input.chair, input.doctorId, input.appointmentType,
-    ],
-  );
-  if (!rowCount) return null;
-  const { rows } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
-    [input.id],
-  );
-  return rows[0] ? toAppointment(rows[0]) : null;
-}
-
-export async function appointmentById(id: number): Promise<Appointment | null> {
-  await ensureSchema();
-  const { rows } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
-    [id],
-  );
   return rows[0] ? toAppointment(rows[0]) : null;
 }
 
@@ -5794,11 +5674,6 @@ export interface TreatmentPlan {
   consentAt: string | null;
   consentBy: string | null;
   consentNote: string | null;
-  versionNumber: number;
-  supersedesPlanId: number | null;
-  portalDecision: "accepted" | "declined" | null;
-  portalDecidedAt: string | null;
-  portalDecisionNote: string | null;
 }
 
 /** بندٌ في الخطة: خدمةٌ على سنّ بسعرٍ منسوخ لحظة الاتفاق. */
@@ -5823,15 +5698,13 @@ interface PlanRow {
   title: string; total_minor: string; base_currency: string; status: string;
   start_date: Date; note: string | null; created_at: Date; paid_minor: string;
   total_from_items: boolean; consent_at: Date | null; consent_by: string | null;
-  consent_note: string | null; version_number: number; supersedes_plan_id: number | null;
-  portal_decision: string | null; portal_decided_at: Date | null; portal_decision_note: string | null;
+  consent_note: string | null;
 }
 
 const PLAN_SELECT = `
   SELECT t.id, t.patient_id, p.full_name, p.phone, t.title, t.total_minor, t.base_currency,
          t.status, t.start_date, t.note, t.created_at,
          t.total_from_items, t.consent_at, t.consent_by, t.consent_note,
-         t.version_number, t.supersedes_plan_id, t.portal_decision, t.portal_decided_at, t.portal_decision_note,
          COALESCE((SELECT SUM(CASE WHEN y.kind = 'refund' THEN -y.base_amount_minor ELSE y.base_amount_minor END)
                      FROM payments y WHERE y.plan_id = t.id), 0) AS paid_minor
     FROM treatment_plans t JOIN patients p ON p.id = t.patient_id`;
@@ -5896,12 +5769,6 @@ async function hydratePlans(rows: PlanRow[], today: string): Promise<TreatmentPl
       consentAt: row.consent_at ? row.consent_at.toISOString() : null,
       consentBy: row.consent_by,
       consentNote: row.consent_note,
-      versionNumber: Number(row.version_number || 1),
-      supersedesPlanId: row.supersedes_plan_id ?? null,
-      portalDecision: row.portal_decision === "accepted" || row.portal_decision === "declined"
-        ? row.portal_decision : null,
-      portalDecidedAt: row.portal_decided_at ? row.portal_decided_at.toISOString() : null,
-      portalDecisionNote: row.portal_decision_note ?? null,
     };
   });
 }
@@ -6011,193 +5878,6 @@ export async function setPlanStatus(id: number, status: PlanStatus): Promise<boo
     `UPDATE treatment_plans SET status = $2 WHERE id = $1`, [id, status],
   );
   return (rowCount ?? 0) > 0;
-}
-
-
-/**
- * قرار المريض من بوابته.
- *
- * القبول يستعمل نفس recordPlanConsent التي يستعملها الموظف، فلا يوجد مسار قبول
- * ثانٍ ينسى قفل البنود أو إضافتها للمخطط. والرفض يُسجّل كقرار ولا يمحو الخطة؛
- * الطبيب قد يحتاج أن يراجعها مع المريض قبل إلغائها أو إصدار بديل.
- */
-export async function recordPortalPlanDecision(input: {
-  planId: number;
-  patientId: number;
-  decision: "accepted" | "declined";
-  note: string | null;
-}): Promise<PlanGuard> {
-  await ensureSchema();
-  const { rows } = await getPool().query<{
-    patient_id: number; status: string; consent_at: Date | null;
-    total_minor: string; total_from_items: boolean;
-  }>(
-    `SELECT patient_id, status, consent_at, total_minor, total_from_items
-       FROM treatment_plans WHERE id = $1`,
-    [input.planId],
-  );
-  const row = rows[0];
-  if (!row || row.patient_id !== input.patientId) return { ok: false, message: "الخطة غير موجودة في ملفك." };
-  if (row.status !== "active") return { ok: false, message: "هذه الخطة لم تعد جارية." };
-
-  if (input.decision === "accepted") {
-    const note = input.note?.trim() || "موافقة إلكترونية عبر بوابة المريض";
-
-    /*
-     * الاتفاق المالي (مثل تقويم بمبلغ ثابت مقسّط) لا يملك plan_items أصلًا.
-     * لذلك لا نرسله إلى canConsent السريري الذي يرفض الخطة الفارغة بحق؛ بل نثبت
-     * الموافقة والقرار في UPDATE واحد. والخطة السريرية تبقى على المسار القديم
-     * لأنه يضيف بنودها إلى odontogram ويطبق كل حراسها.
-     */
-    if (!row.consent_at && !row.total_from_items && toMinor(row.total_minor) > 0) {
-      const { rowCount } = await getPool().query(
-        `UPDATE treatment_plans
-            SET consent_at = NOW(), consent_by = 'المريض عبر البوابة',
-                consent_note = $2::text,
-                portal_decision = 'accepted', portal_decided_at = NOW(),
-                portal_decision_note = $2::text
-          WHERE id = $1 AND patient_id = $3 AND status = 'active' AND consent_at IS NULL`,
-        [input.planId, note, input.patientId],
-      );
-      if (!rowCount) {
-        const latest = await getPool().query<{ consent_at: Date | null }>(
-          `SELECT consent_at FROM treatment_plans WHERE id=$1 AND patient_id=$2`,
-          [input.planId, input.patientId],
-        );
-        if (!latest.rows[0]?.consent_at) {
-          return { ok: false, message: "تعذّر تثبيت الموافقة؛ حدّث الصفحة وأعد المحاولة." };
-        }
-      }
-      void recordAudit({
-        action: "plan.consent",
-        entity: "treatment_plans",
-        entityId: input.planId,
-        entityLabel: `خطة رقم ${input.planId}`,
-        details: { "نوع الموافقة": "بوابة المريض", "اتفاق مالي": true },
-        actor: "المريض عبر البوابة",
-      });
-      return { ok: true };
-    }
-
-    if (!row.consent_at) {
-      const consent = await recordPlanConsent({
-        planId: input.planId,
-        actor: "المريض عبر البوابة",
-        note,
-      });
-      if (!consent.ok) return consent;
-    }
-    await getPool().query(
-      `UPDATE treatment_plans
-          SET portal_decision = 'accepted', portal_decided_at = NOW(),
-              portal_decision_note = $2::text
-        WHERE id = $1`,
-      [input.planId, note],
-    );
-    return { ok: true };
-  }
-
-  if (row.consent_at) {
-    return { ok: false, message: "الخطة مقبولة ومقفلة بالفعل؛ راجع المركز لتعديل الاتفاق." };
-  }
-  await getPool().query(
-    `UPDATE treatment_plans
-        SET portal_decision = 'declined', portal_decided_at = NOW(),
-            portal_decision_note = $2::text
-      WHERE id = $1`,
-    [input.planId, input.note?.trim() || null],
-  );
-  return { ok: true };
-}
-
-/**
- * إصدار جديد لاتفاقٍ مقفول قبل بدء التنفيذ أو التحصيل.
- *
- * لو نُفّذ بند أو دُفع مبلغ فلا يجوز نسخ الخطة ثم إلغاء القديمة: ذلك يقطع صلة
- * العمل أو المال بالاتفاق الذي وقع عليه المريض. حينها يكون التغيير Addendum جديدًا.
- */
-export async function clonePlanVersion(input: {
-  planId: number;
-  actor: string;
-}): Promise<{ ok: true; id: number; versionNumber: number } | { ok: false; message: string }> {
-  await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query<{
-      id: number; patient_id: number; title: string; total_minor: string; base_currency: string;
-      status: string; start_date: Date; note: string | null; consent_at: Date | null;
-      version_number: number; total_from_items: boolean;
-    }>(
-      `SELECT id, patient_id, title, total_minor, base_currency, status, start_date, note,
-              consent_at, version_number, total_from_items
-         FROM treatment_plans WHERE id = $1 FOR UPDATE`,
-      [input.planId],
-    );
-    const source = rows[0];
-    if (!source) { await client.query("ROLLBACK"); return { ok: false, message: "الخطة غير موجودة." }; }
-    if (!source.consent_at) { await client.query("ROLLBACK"); return { ok: false, message: "الإصدار الجديد مخصص لاتفاق مقفول؛ عدّل المسودة مباشرة قبل الموافقة." }; }
-    if (source.status !== "active") { await client.query("ROLLBACK"); return { ok: false, message: "لا يمكن إصدار نسخة من خطة غير جارية." }; }
-    if (!source.total_from_items) {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "الإصدار الجديد هنا للخطة السريرية ببنودها. الاتفاق المالي المقسّط يُنشأ كاتفاق جديد حتى لا تضيع شروط أقساطه." };
-    }
-
-    const { rows: activity } = await client.query<{ done: string; paid: string }>(
-      `SELECT
-         (SELECT COUNT(*) FROM plan_items WHERE plan_id = $1 AND status = 'done')::text AS done,
-         (SELECT COUNT(*) FROM payments WHERE plan_id = $1)::text AS paid`,
-      [input.planId],
-    );
-    if (Number(activity[0]?.done ?? 0) > 0 || Number(activity[0]?.paid ?? 0) > 0) {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "بدأ تنفيذ أو تحصيل هذه الخطة؛ أنشئ خطة إضافية بدل استبدال الاتفاق القديم." };
-    }
-
-    const versionNumber = Math.max(1, Number(source.version_number || 1)) + 1;
-    const { rows: inserted } = await client.query<{ id: number }>(
-      `INSERT INTO treatment_plans
-         (patient_id, title, total_minor, base_currency, status, start_date, note, created_by,
-          total_from_items, version_number, supersedes_plan_id)
-       VALUES ($1, $2, $3, $4, 'active', CURRENT_DATE, $5, $6, $7, $8, $9)
-       RETURNING id`,
-      [
-        source.patient_id, source.title, source.total_minor, source.base_currency,
-        source.note, input.actor, source.total_from_items, versionNumber, source.id,
-      ],
-    );
-    const newId = inserted[0].id;
-
-    await client.query(
-      `INSERT INTO plan_items
-         (plan_id, service_id, service_name, category, tooth_code, surfaces, quantity,
-          unit_price_minor, status, note, sort_order)
-       SELECT $2, service_id, service_name, category, tooth_code, surfaces, quantity,
-              unit_price_minor, 'planned', note, sort_order
-         FROM plan_items WHERE plan_id = $1 ORDER BY sort_order, id`,
-      [source.id, newId],
-    );
-
-    await client.query(
-      `UPDATE treatment_plans SET status = 'cancelled' WHERE id = $1`,
-      [source.id],
-    );
-    await client.query("COMMIT");
-    void recordAudit({
-      action: "plan.version",
-      entity: "treatment_plans",
-      entityId: newId,
-      entityLabel: `إصدار ${versionNumber} من خطة ${source.id}`,
-      details: { "الإصدار السابق": source.id, "الإصدار الجديد": versionNumber },
-      actor: input.actor,
-    });
-    return { ok: true, id: newId, versionNumber };
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 /* ────────────────── بنود الخطة السريرية وموافقتها ────────────────── */
@@ -7992,265 +7672,6 @@ export async function inventoryBalance(itemId: number): Promise<number> {
 }
 
 // ─── الرسائل الداخلية ────────────────────────────────────────────────────────
-
-
-/* ────────────────── مهام الفريق والعملاء المحتملون ────────────────── */
-
-export type StaffTaskStatus = "todo" | "in_progress" | "done" | "cancelled";
-export type StaffTaskPriority = "low" | "normal" | "high" | "urgent";
-
-export interface StaffTask {
-  id: number;
-  title: string;
-  details: string | null;
-  status: StaffTaskStatus;
-  priority: StaffTaskPriority;
-  assignedTo: number | null;
-  assignedName: string | null;
-  patientId: number | null;
-  patientName: string | null;
-  dueDate: string | null;
-  createdBy: number | null;
-  createdByName: string | null;
-  completedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface StaffTaskRow {
-  id: number; title: string; details: string | null; status: string; priority: string;
-  assigned_to: number | null; assigned_name: string | null; patient_id: number | null;
-  patient_name: string | null; due_date: Date | null; created_by: number | null;
-  created_by_name: string | null; completed_at: Date | null; created_at: Date; updated_at: Date;
-}
-
-const TASK_SELECT = `
-  SELECT t.id,t.title,t.details,t.status,t.priority,t.assigned_to,
-         au.display_name AS assigned_name,t.patient_id,p.full_name AS patient_name,
-         t.due_date,t.created_by,cu.display_name AS created_by_name,
-         t.completed_at,t.created_at,t.updated_at
-    FROM staff_tasks t
-    LEFT JOIN users au ON au.id=t.assigned_to
-    LEFT JOIN users cu ON cu.id=t.created_by
-    LEFT JOIN patients p ON p.id=t.patient_id`;
-
-const toStaffTask = (row: StaffTaskRow): StaffTask => ({
-  id: row.id,
-  title: row.title,
-  details: row.details,
-  status: row.status as StaffTaskStatus,
-  priority: row.priority as StaffTaskPriority,
-  assignedTo: row.assigned_to,
-  assignedName: row.assigned_name,
-  patientId: row.patient_id,
-  patientName: row.patient_name,
-  dueDate: row.due_date ? dateText(row.due_date) : null,
-  createdBy: row.created_by,
-  createdByName: row.created_by_name,
-  completedAt: row.completed_at ? row.completed_at.toISOString() : null,
-  createdAt: row.created_at.toISOString(),
-  updatedAt: row.updated_at.toISOString(),
-});
-
-export async function activeStaffDirectory(): Promise<{
-  id: number; username: string; displayName: string; role: string;
-}[]> {
-  await ensureSchema();
-  const { rows } = await getPool().query<{
-    id: number; username: string; display_name: string; role: string;
-  }>(
-    `SELECT id,username,display_name,role FROM users WHERE is_active=TRUE ORDER BY display_name,username`,
-  );
-  return rows.map((row) => ({
-    id: row.id, username: row.username, displayName: row.display_name, role: row.role,
-  }));
-}
-
-export async function listStaffTasks(status?: StaffTaskStatus): Promise<StaffTask[]> {
-  await ensureSchema();
-  const { rows } = await getPool().query<StaffTaskRow>(
-    `${TASK_SELECT}
-      WHERE ($1::text IS NULL OR t.status=$1)
-      ORDER BY
-        CASE t.status WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
-        CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-        t.due_date NULLS LAST,t.created_at DESC
-      LIMIT 500`,
-    [status ?? null],
-  );
-  return rows.map(toStaffTask);
-}
-
-export async function createStaffTask(input: {
-  title: string;
-  details: string | null;
-  priority: StaffTaskPriority;
-  assignedTo: number | null;
-  patientId: number | null;
-  dueDate: string | null;
-  createdBy: number;
-}): Promise<StaffTask> {
-  await ensureSchema();
-  const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO staff_tasks
-       (title,details,priority,assigned_to,patient_id,due_date,created_by)
-     VALUES($1,$2::text,$3,$4,$5,$6::date,$7) RETURNING id`,
-    [input.title,input.details,input.priority,input.assignedTo,input.patientId,input.dueDate,input.createdBy],
-  );
-  const full = await getPool().query<StaffTaskRow>(`${TASK_SELECT} WHERE t.id=$1`,[rows[0].id]);
-  return toStaffTask(full.rows[0]);
-}
-
-export async function updateStaffTask(input: {
-  id: number;
-  status?: StaffTaskStatus;
-  priority?: StaffTaskPriority;
-  assignedTo?: number | null;
-  dueDate?: string | null;
-  details?: string | null;
-}): Promise<StaffTask | null> {
-  await ensureSchema();
-  const { rowCount } = await getPool().query(
-    `UPDATE staff_tasks SET
-       status=COALESCE($2::text,status),
-       priority=COALESCE($3::text,priority),
-       assigned_to=CASE WHEN $4::boolean THEN $5::integer ELSE assigned_to END,
-       due_date=CASE WHEN $6::boolean THEN $7::date ELSE due_date END,
-       details=CASE WHEN $8::boolean THEN $9::text ELSE details END,
-       completed_at=CASE
-         WHEN $2::text='done' AND status<>'done' THEN NOW()
-         WHEN $2::text IS NOT NULL AND $2::text<>'done' THEN NULL
-         ELSE completed_at END,
-       updated_at=NOW()
-     WHERE id=$1`,
-    [
-      input.id,input.status ?? null,input.priority ?? null,
-      input.assignedTo !== undefined,input.assignedTo ?? null,
-      input.dueDate !== undefined,input.dueDate ?? null,
-      input.details !== undefined,input.details ?? null,
-    ],
-  );
-  if (!rowCount) return null;
-  const { rows } = await getPool().query<StaffTaskRow>(`${TASK_SELECT} WHERE t.id=$1`,[input.id]);
-  return rows[0] ? toStaffTask(rows[0]) : null;
-}
-
-export type LeadStatus = "new" | "contacted" | "qualified" | "converted" | "discarded";
-export interface Lead {
-  id: number;
-  fullName: string;
-  phone: string | null;
-  source: string | null;
-  interest: string | null;
-  status: LeadStatus;
-  note: string | null;
-  nextFollowUp: string | null;
-  patientId: number | null;
-  patientName: string | null;
-  createdBy: number | null;
-  createdByName: string | null;
-  convertedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface LeadRow {
-  id: number; full_name: string; phone: string | null; source: string | null;
-  interest: string | null; status: string; note: string | null; next_follow_up: Date | null;
-  patient_id: number | null; patient_name: string | null; created_by: number | null;
-  created_by_name: string | null; converted_at: Date | null; created_at: Date; updated_at: Date;
-}
-
-const LEAD_SELECT = `
-  SELECT l.id,l.full_name,l.phone,l.source,l.interest,l.status,l.note,l.next_follow_up,
-         l.patient_id,p.full_name AS patient_name,l.created_by,u.display_name AS created_by_name,
-         l.converted_at,l.created_at,l.updated_at
-    FROM leads l
-    LEFT JOIN patients p ON p.id=l.patient_id
-    LEFT JOIN users u ON u.id=l.created_by`;
-
-const toLead = (row: LeadRow): Lead => ({
-  id: row.id,
-  fullName: row.full_name,
-  phone: row.phone,
-  source: row.source,
-  interest: row.interest,
-  status: row.status as LeadStatus,
-  note: row.note,
-  nextFollowUp: row.next_follow_up ? dateText(row.next_follow_up) : null,
-  patientId: row.patient_id,
-  patientName: row.patient_name,
-  createdBy: row.created_by,
-  createdByName: row.created_by_name,
-  convertedAt: row.converted_at ? row.converted_at.toISOString() : null,
-  createdAt: row.created_at.toISOString(),
-  updatedAt: row.updated_at.toISOString(),
-});
-
-export async function listLeads(status?: LeadStatus): Promise<Lead[]> {
-  await ensureSchema();
-  const { rows } = await getPool().query<LeadRow>(
-    `${LEAD_SELECT}
-      WHERE ($1::text IS NULL OR l.status=$1)
-      ORDER BY
-        CASE l.status WHEN 'new' THEN 0 WHEN 'contacted' THEN 1 WHEN 'qualified' THEN 2
-                      WHEN 'converted' THEN 3 ELSE 4 END,
-        l.next_follow_up NULLS LAST,l.created_at DESC
-      LIMIT 500`,
-    [status ?? null],
-  );
-  return rows.map(toLead);
-}
-
-export async function createLead(input: {
-  fullName: string;
-  phone: string | null;
-  source: string | null;
-  interest: string | null;
-  note: string | null;
-  nextFollowUp: string | null;
-  createdBy: number;
-}): Promise<Lead> {
-  await ensureSchema();
-  const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO leads(full_name,phone,source,interest,note,next_follow_up,created_by)
-     VALUES($1,$2::text,$3::text,$4::text,$5::text,$6::date,$7) RETURNING id`,
-    [input.fullName,input.phone,input.source,input.interest,input.note,input.nextFollowUp,input.createdBy],
-  );
-  const full = await getPool().query<LeadRow>(`${LEAD_SELECT} WHERE l.id=$1`,[rows[0].id]);
-  return toLead(full.rows[0]);
-}
-
-export async function updateLead(input: {
-  id: number;
-  status?: LeadStatus;
-  note?: string | null;
-  nextFollowUp?: string | null;
-  patientId?: number | null;
-}): Promise<Lead | null> {
-  await ensureSchema();
-  const { rowCount } = await getPool().query(
-    `UPDATE leads SET
-       status=COALESCE($2::text,status),
-       note=CASE WHEN $3::boolean THEN $4::text ELSE note END,
-       next_follow_up=CASE WHEN $5::boolean THEN $6::date ELSE next_follow_up END,
-       patient_id=CASE WHEN $7::boolean THEN $8::integer ELSE patient_id END,
-       converted_at=CASE WHEN $2::text='converted' THEN COALESCE(converted_at,NOW())
-                         WHEN $2::text IS NOT NULL AND $2::text<>'converted' THEN NULL
-                         ELSE converted_at END,
-       updated_at=NOW()
-     WHERE id=$1`,
-    [
-      input.id,input.status ?? null,
-      input.note !== undefined,input.note ?? null,
-      input.nextFollowUp !== undefined,input.nextFollowUp ?? null,
-      input.patientId !== undefined,input.patientId ?? null,
-    ],
-  );
-  if (!rowCount) return null;
-  const { rows } = await getPool().query<LeadRow>(`${LEAD_SELECT} WHERE l.id=$1`,[input.id]);
-  return rows[0] ? toLead(rows[0]) : null;
-}
 
 export interface StaffMessage {
   id: number;
