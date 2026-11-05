@@ -66,17 +66,17 @@ export default function ExecutivePage() {
   );
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-[1480px] p-3 pb-24 sm:p-5">
       <PageHeader title="غرفة القيادة" subtitle="كل رقمٍ هنا رقم دفتر — لا جمعٌ موازٍ" />
 
-      <nav className="mb-4 flex flex-wrap gap-1.5" aria-label="الفترة">
+      <nav className="mb-4 flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-[0_8px_28px_rgba(15,23,42,.03)]" aria-label="الفترة">
         {PRESETS.map((option) => (
           <button
             key={option}
             onClick={() => setPreset(option)}
             aria-pressed={preset === option}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-              preset === option ? "bg-navy-900 text-white" : "border border-slate-200 bg-white text-navy-800"
+            className={`rounded-xl px-3 py-2 text-[9px] font-black transition ${
+              preset === option ? "bg-slate-950 text-white shadow-sm" : "border border-transparent bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-950"
             }`}
           >
             {PERIOD_LABEL[option]}
@@ -96,7 +96,7 @@ export default function ExecutivePage() {
             {kpis.from} → {kpis.to}
           </p>
 
-          <section className="mb-4 grid grid-cols-3 gap-2" aria-label="الدخل">
+          <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="الدخل">
             <Stat label="الإيراد" value={money(kpis.income.netRevenueMinor)} hint="بعد الخصم" />
             <Stat label="المصروف" value={money(kpis.income.totalExpensesMinor)} />
             <Stat
@@ -107,7 +107,7 @@ export default function ExecutivePage() {
             />
           </section>
 
-          <section className="mb-4 grid grid-cols-2 gap-2" aria-label="الذمم">
+          <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="الذمم">
             <Stat
               label="لنا على المرضى"
               value={money(kpis.receivableMinor)}
@@ -123,7 +123,7 @@ export default function ExecutivePage() {
           </section>
 
           {/* الصندوق بعملاته لا بمكافئها: الجرد يُعدّ بالورق. */}
-          <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4" aria-label="حركة الصندوق">
+          <section className="mb-4 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="حركة الصندوق">
             <h2 className="mb-2 text-sm font-bold text-navy-900">حركة الصندوق في الفترة</h2>
             {kpis.collections.length === 0 ? (
               <p className="text-xs text-slate-400">لا حركة صندوقٍ في هذه الفترة.</p>
@@ -142,7 +142,7 @@ export default function ExecutivePage() {
             )}
           </section>
 
-          <section className="mb-4 grid grid-cols-3 gap-2" aria-label="التشغيل">
+          <section className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-6" aria-label="التشغيل">
             <Stat label="وصلوا" value={kpis.operational.arrived} />
             <Stat label="أُنجزت" value={kpis.operational.done} />
             <Stat
@@ -164,7 +164,7 @@ export default function ExecutivePage() {
           </section>
 
           {/* التنبيهات من الدوالّ نفسها التي تُغذّي عدّادات القشرة — لا رقمٌ ثانٍ. */}
-          <section className="mb-4 grid grid-cols-3 gap-2" aria-label="ما يحتاج تصرّفًا">
+          <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="ما يحتاج تصرّفًا">
             <Stat
               label="تقويمٌ تأخّر"
               value={kpis.operational.orthoOverdue}
@@ -184,7 +184,7 @@ export default function ExecutivePage() {
           </section>
 
           {kpis.income.expenses.length > 0 ? (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4" aria-label="المصروفات">
+            <section className="rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="المصروفات">
               <h2 className="mb-2 text-sm font-bold text-navy-900">أين ذهب المصروف</h2>
               <ul className="space-y-1">
                 {kpis.income.expenses.map((expense) => (

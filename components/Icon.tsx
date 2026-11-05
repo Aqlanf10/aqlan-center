@@ -15,7 +15,7 @@ export type IconName =
   | "tooth" | "calendar" | "user" | "wallet" | "flask" | "phone" | "inbox"
   | "chart" | "settings" | "menu" | "logout" | "screen" | "link" | "print"
   | "download" | "plus" | "check" | "clock" | "alert" | "search" | "back"
-  | "box" | "chat" | "mic";
+  | "box" | "chat" | "mic" | "image" | "file" | "scan" | "clipboard";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   // سنّ: رمز المركز نفسه — تاجٌ وجذران.
@@ -47,6 +47,10 @@ const PATHS: Record<IconName, React.ReactNode> = {
   chat: <path d="M20.4 12.4c0 3.8-3.8 6.8-8.4 6.8-1 0-2-.15-2.9-.4l-4.5 1.6 1.5-3.7c-1.5-1.2-2.5-2.9-2.5-4.9 0-3.8 3.8-6.8 8.4-6.8s8.4 3 8.4 7Z" />,
   // ميكروفون: الملاحظة الصوتية — الطبيب لا يكتب ويداه في فم مريض.
   mic: <><path d="M12 3.6a2.6 2.6 0 0 1 2.6 2.6v5.6a2.6 2.6 0 1 1-5.2 0V6.2A2.6 2.6 0 0 1 12 3.6Z" /><path d="M6.4 11.2a5.6 5.6 0 0 0 11.2 0M12 16.8v3.6" /></>,
+  image: <><rect x="3.2" y="4.4" width="17.6" height="15.2" rx="2.4" /><circle cx="8.4" cy="9" r="1.6" /><path d="m4.8 17.2 4.8-4.8 3.2 3.2 2.4-2.4 4 4" /></>,
+  file: <><path d="M6.4 3.2h7.2l4 4v13.6H6.4z" /><path d="M13.6 3.2v4h4M9.2 12h5.6M9.2 15.6h5.6" /></>,
+  scan: <><path d="M4 8V5.6A1.6 1.6 0 0 1 5.6 4H8M16 4h2.4A1.6 1.6 0 0 1 20 5.6V8M20 16v2.4a1.6 1.6 0 0 1-1.6 1.6H16M8 20H5.6A1.6 1.6 0 0 1 4 18.4V16" /><path d="M7.2 12h9.6" /></>,
+  clipboard: <><rect x="5.2" y="4.8" width="13.6" height="16" rx="2" /><path d="M9.2 4.8v-1.6h5.6v1.6M8.4 10h7.2M8.4 13.6h7.2M8.4 17.2h4.4" /></>,
 };
 
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {

@@ -194,7 +194,7 @@ export default function FinancePage() {
   }, [busy, feed, counted, note, load]);
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-[1320px] p-3 pb-24 sm:p-5">
       <PageHeader
         title="الصندوق"
         subtitle={friendlyDateLong(today)}
@@ -208,7 +208,7 @@ export default function FinancePage() {
       {loading && !feed ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
       ) : !feed?.open ? (
-        <section className="mb-5 rounded-2xl border-2 border-brand-orange bg-white p-4" aria-label="فتح الوردية">
+        <section className="mb-5 rounded-[24px] border border-amber-200 bg-gradient-to-br from-amber-50/60 to-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="فتح الوردية">
           <h2 className="mb-1 text-sm font-bold">لا توجد وردية مفتوحة</h2>
           <p className="mb-3 text-xs leading-relaxed text-slate-500">
             لا يمكن قبض أي مبلغ قبل فتح الوردية. اكتب ما في الصندوق الآن — واتركه فارغًا
@@ -236,7 +236,7 @@ export default function FinancePage() {
         </section>
       ) : (
         <>
-          <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4" aria-label="الوردية المفتوحة">
+          <section className="mb-4 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="الوردية المفتوحة">
             <div className="mb-3 flex items-center justify-between gap-2">
               <span className="text-sm font-bold">وردية مفتوحة</span>
               <span className="text-[11px] font-bold text-slate-400">
@@ -276,7 +276,7 @@ export default function FinancePage() {
                     يُضغط عشر مرات في اليوم يُفقد الأحمر معناه — فحين يظهر أحمرٌ
                     حقيقي (حذف، عكس قيد) لا يراه أحد. */}
                 <button onClick={() => setSpending((open) => !open)}
-                  className="flex-1 rounded-xl bg-navy-900 py-2.5 text-sm font-extrabold text-white hover:bg-navy-800">
+                  className="flex-1 rounded-2xl bg-slate-950 py-2.5 text-[10px] font-black text-white shadow-lg shadow-slate-950/10 hover:bg-slate-800">
                   {spending ? "إغلاق" : "سند صرف"}
                 </button>
                 <button onClick={() => setClosing(true)}
@@ -348,7 +348,7 @@ export default function FinancePage() {
           ) : null}
 
           {spending ? (
-            <section className="mb-4 rounded-2xl border-2 border-navy-800 bg-white p-4" aria-label="سند صرف">
+            <section className="mb-4 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="سند صرف">
               <h2 className="mb-3 text-sm font-bold">سند صرف</h2>
 
               <label className="mb-2 block">

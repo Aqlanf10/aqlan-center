@@ -11,6 +11,26 @@ export const dynamic = "force-dynamic";
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await requireSession();
+  if (!session) return denied();
+
+  const { id: rawId } = await context.params;
+  const planId = Number(rawId);
+  if (!Number.isInteger(planId) || planId <= 0) {
+    return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400 });
+  }
+
+  try {
+    const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+    const plan = await getPlan(planId, today);
+    if (!plan) return NextResponse.json({ message: "الخطة غير موجودة." }, { status: 404 });
+    return NextResponse.json({ plan });
+  } catch {
+    return NextResponse.json({ message: "تعذّر تحميل الخطة." }, { status: 500 });
+  }
+}
+
 /** تسجيل قسط: فاتورة بقيمته ودفعة عليها في معاملة واحدة. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();

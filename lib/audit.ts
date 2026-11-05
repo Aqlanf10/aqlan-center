@@ -20,7 +20,7 @@ export type AuditAction =
   | "expense.create"
   | "shift.open" | "shift.close"
   | "patient.create" | "patient.update"
-  | "plan.create" | "plan.installment" | "plan.status" | "plan.consent"
+  | "plan.create" | "plan.installment" | "plan.status" | "plan.consent" | "plan.version"
   | "opening_balance.set" | "opening_balance.clear"
   | "fx.revalue"
   | "journal.manual"
@@ -33,7 +33,8 @@ export type AuditAction =
   | "document.upload" | "document.remove"
   | "ceph.study.create" | "ceph.study.approve" | "ceph.study.archive"
   | "prescription.issue" | "prescription.void"
-  | "lab.order.doctor" | "lab.service" | "lab.price";
+  | "lab.order.doctor" | "lab.service" | "lab.price"
+  | "task.create" | "task.update" | "lead.create" | "lead.update";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
   "invoice.create": "إنشاء فاتورة",
@@ -49,6 +50,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "plan.installment": "تحصيل قسط",
   "plan.status": "تغيير حالة خطة",
   "plan.consent": "موافقة على خطة علاج",
+  "plan.version": "إصدار نسخة جديدة من خطة علاج",
   "opening_balance.set": "إثبات رصيد افتتاحي",
   "opening_balance.clear": "حذف رصيد افتتاحي",
   "fx.revalue": "إعادة تقييم عملة",
@@ -81,6 +83,10 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "lab.price": "سعر مختبر",
   "document.upload": "رفع مستند",
   "document.remove": "إخفاء مستند",
+  "task.create": "إنشاء مهمة",
+  "task.update": "تحديث مهمة",
+  "lead.create": "إضافة عميل محتمل",
+  "lead.update": "تحديث عميل محتمل",
 };
 
 /**

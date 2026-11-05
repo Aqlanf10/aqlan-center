@@ -338,19 +338,29 @@ export default function FlowBoard() {
   }, [justFinished, nextDate, nextTime, nextDuration, nextPhone, CLINIC_NAME, clinicPhone]);
 
   return (
-    <main className="mx-auto max-w-5xl p-4 pb-24">
+    <main className="mx-auto max-w-[1480px] p-3 pb-24 sm:p-5">
       {/*
         العنوان سطرًا والروابط سطرًا تحته.
         كانت الروابط بجانب العنوان، فلمّا صارت أربعة انكسر اسم المركز إلى أربعة أسطر
         على شاشة الهاتف — والاستقبال تعمل على الهاتف. كل رابط يُضاف لاحقًا يقع في
         السطر السفلي ولا يزاحم العنوان.
       */}
-      <header className="mb-4">
-        <h1 className="text-xl font-extrabold leading-tight">اليوم</h1>
-        <p className="text-xs text-slate-500">من ينتظر، ومنذ متى، وهل الكرسي فارغ</p>
+      <header className="mb-4 rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.045)] sm:p-5">
+        <p className="text-[10px] font-black text-sky-700">TODAY'S CLINIC</p>
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-black tracking-tight text-slate-950">لوحة اليوم</h1>
+            <p className="mt-1 text-[10px] font-semibold text-slate-400">من ينتظر، من نُودي، من على الكرسي، ومن سيصل لاحقًا.</p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-[9px] font-black">
+            <a href="/appointments" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 hover:bg-slate-50">Agenda</a>
+            <a href="/patients" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-600 hover:bg-slate-50">المرضى</a>
+            <a href="/report" className="rounded-xl bg-slate-950 px-3 py-2 text-white">تقرير اليوم</a>
+          </div>
+        </div>
       </header>
 
-      <section className="mb-4 grid grid-cols-3 gap-2" aria-label="ملخص اليوم">
+      <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="ملخص اليوم">
         <Stat label="ينتظرون الآن" value={summary.waiting} tone={summary.waiting > 0 ? "warn" : "calm"} />
         <Stat
           label="أطول انتظار"
@@ -366,7 +376,7 @@ export default function FlowBoard() {
         </p>
       ) : null}
 
-      <form onSubmit={addPatient} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+      <form onSubmit={addPatient} className="mb-5 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]">
         <h2 className="mb-3 text-sm font-bold">وصل مريض</h2>
         <div className="flex flex-wrap gap-2">
           <input
@@ -446,8 +456,9 @@ export default function FlowBoard() {
         فيها فعلًا هي وهو واقف أمام الاستقبال.
       */}
       {justFinished ? (
-        <section className="mb-5 rounded-2xl border-2 border-brand-blue bg-white p-4" aria-label="الجلسة القادمة">
-          <h2 className="text-sm font-bold">الجلسة القادمة لـ {justFinished.patientName}</h2>
+        <section className="mb-5 rounded-[24px] border border-sky-200 bg-gradient-to-br from-sky-50/60 to-white p-4 shadow-[0_10px_35px_rgba(14,165,233,.06)]" aria-label="الجلسة القادمة">
+          <p className="text-[9px] font-black text-sky-700">NEXT VISIT</p>
+          <h2 className="mt-1 text-sm font-black text-slate-950">الجلسة القادمة لـ {justFinished.patientName}</h2>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {FOLLOW_UP_WEEKS.map((option) => {
               const candidate = sessionAfterWeeks(localToday(clinicZone), option.weeks);
@@ -551,11 +562,17 @@ export default function FlowBoard() {
         </div>
       ) : null}
 
-      <section className="mb-5" aria-label="الكراسي">
-        <h2 className="mb-2 text-sm font-bold">الكراسي</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
+      <section className="mb-5 rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.04)]" aria-label="الكراسي">
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div>
+            <p className="text-[9px] font-black text-violet-700">CHAIR BOARD</p>
+            <h2 className="mt-1 text-sm font-black text-slate-950">الكراسي</h2>
+          </div>
+          <span className="text-[9px] font-semibold text-slate-400">المشغول والجاهز والنداء الحالي</span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {chairs.map((chair) => (
-            <div key={chair.chair} className={`rounded-2xl border p-4 ${chair.occupant ? "border-brand-blue bg-white" : "border-dashed border-slate-300 bg-slate-50"}`}>
+            <div key={chair.chair} className={`rounded-[20px] border p-4 transition ${chair.occupant ? "border-sky-200 bg-sky-50/40 shadow-sm" : chair.calledFor ? "border-amber-200 bg-amber-50/50" : "border-dashed border-slate-200 bg-slate-50/60"}`}>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-500">كرسي {chair.chair}</span>
                 {chair.occupant ? (
@@ -616,8 +633,9 @@ export default function FlowBoard() {
         هم على الكراسي. تركهم في قائمة الانتظار كان يعني نداءً ثانيًا على من هو في الطريق.
       */}
       {called.length > 0 ? (
-        <section className="mb-5" aria-label="نُودي عليهم">
-          <h2 className="mb-2 text-sm font-bold">نُودي عليهم ({called.length})</h2>
+        <section className="mb-5 rounded-[24px] border border-amber-200 bg-amber-50/40 p-4" aria-label="نُودي عليهم">
+          <p className="text-[9px] font-black text-amber-700">CALLED</p>
+          <h2 className="mb-3 mt-1 text-sm font-black text-slate-950">نُودي عليهم ({called.length})</h2>
           <ul className="space-y-2">
             {called.map((visit) => {
               const sinceCall = minutesSince(visit.calledAt, now);
@@ -668,8 +686,9 @@ export default function FlowBoard() {
         * يأخذ سطرًا ولا يقول شيئًا.
         */}
       {expected.length > 0 || arrivalsError ? (
-        <section className="mb-5" aria-label="مُنتظَرون اليوم">
-          <h2 className="mb-2 text-sm font-bold">
+        <section className="mb-5 rounded-[24px] border border-slate-200/80 bg-white p-4 shadow-[0_10px_35px_rgba(15,23,42,.035)]" aria-label="مُنتظَرون اليوم">
+          <p className="text-[9px] font-black text-sky-700">EXPECTED TODAY</p>
+          <h2 className="mb-3 mt-1 text-sm font-black text-slate-950">
             مُنتظَرون اليوم ({expected.length})
           </h2>
           {/* والتحذير فوق القائمة لا تحتها: من يقرأ الأسماء يقرأ أوّلًا أنّها قديمة. */}
@@ -729,8 +748,11 @@ export default function FlowBoard() {
         </section>
       ) : null}
 
-      <section aria-label="قائمة الانتظار">
-        <h2 className="mb-2 text-sm font-bold">قائمة الانتظار ({waiting.length})</h2>
+      <section className="rounded-[26px] border border-slate-200/80 bg-white p-4 shadow-[0_12px_40px_rgba(15,23,42,.04)]" aria-label="قائمة الانتظار">
+        <div className="mb-3">
+          <p className="text-[9px] font-black text-emerald-700">LIVE QUEUE</p>
+          <h2 className="mt-1 text-sm font-black text-slate-950">قائمة الانتظار ({waiting.length})</h2>
+        </div>
         {loading ? (
           <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
         ) : waiting.length === 0 ? (
