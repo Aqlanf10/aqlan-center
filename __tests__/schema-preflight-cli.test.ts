@@ -4,7 +4,12 @@ import { preflightConnection, runPreflightCli, preflightErrorCode } from "../scr
 import { loadMigrationFiles } from "../lib/migration-files";
 import { inspectSchemaReadOnly, SchemaPreflightError } from "../lib/schema-preflight";
 import type { ReadOnlyCatalogClient } from "../lib/schema-manifest";
-import { AQLAN_CENTER_MINI_DATABASE_NAME, AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID } from "../lib/database-scope";
+import {
+  AQLAN_CENTER_MINI_DATABASE_NAME,
+  AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID,
+  AQLAN_CENTER_STAGING_DATABASE_NAME,
+  AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
+} from "../lib/database-scope";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -41,6 +46,10 @@ describe("read-only preflight connection contract", () => {
       RAILWAY_PROJECT_ID: AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID,
     };
     expect(new URL(preflightConnection(env).connectionString).pathname).toBe(`/${AQLAN_CENTER_MINI_DATABASE_NAME}`);
+    expect(new URL(preflightConnection({
+      ...env,
+      RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
+    }).connectionString).pathname).toBe(`/${AQLAN_CENTER_STAGING_DATABASE_NAME}`);
     expect(() => preflightConnection({ ...env, RAILWAY_PROJECT_ID: "other-project" })).toThrow(
       expect.objectContaining({ code: "PROJECT_SCOPE_INVALID" }),
     );

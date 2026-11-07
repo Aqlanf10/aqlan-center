@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID,
+  AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
   databaseUrlForProject,
 } from "../lib/database-scope";
 import { checkDatabaseUrlForGates, GATE_DATABASE_URL_ENV_NAMES } from "../lib/env-contract";
@@ -191,6 +192,11 @@ describe.each(ENTRY_POINTS)("direct %s rejects before all operational boundaries
 
   it("rejects the recognized Railway project before a temporary name could be rewritten", async () => {
     vi.stubEnv("RAILWAY_PROJECT_ID", AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID);
+    await expectRefused(entry);
+  });
+
+  it("rejects the experimental staging Railway project inside destructive test gates", async () => {
+    vi.stubEnv("RAILWAY_PROJECT_ID", AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID);
     await expectRefused(entry);
   });
 

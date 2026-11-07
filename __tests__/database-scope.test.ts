@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   AQLAN_CENTER_MINI_DATABASE_NAME,
   AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID,
+  AQLAN_CENTER_STAGING_DATABASE_NAME,
+  AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
   assertCorrectDatabaseProject,
   databaseUrlForProject,
   databaseProjectScope,
+  effectiveDatabaseNameForProject,
 } from "../lib/database-scope";
 
 describe("Railway database project scope", () => {
@@ -20,10 +23,31 @@ describe("Railway database project scope", () => {
     };
 
     expect(databaseProjectScope(environment)).toBe("correct-project");
+    expect(effectiveDatabaseNameForProject(environment)).toBe(AQLAN_CENTER_MINI_DATABASE_NAME);
     expect(() => assertCorrectDatabaseProject(environment)).not.toThrow();
   });
 
-  it("blocks Aqlan Center and every other Railway project", () => {
+  it("allows the approved experimental Aqlan Center Railway project on its isolated database only", () => {
+    const environment = {
+      RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
+    };
+
+    expect(databaseProjectScope(environment)).toBe("staging-project");
+    expect(effectiveDatabaseNameForProject(environment)).toBe(AQLAN_CENTER_STAGING_DATABASE_NAME);
+    expect(AQLAN_CENTER_STAGING_DATABASE_NAME).not.toBe(AQLAN_CENTER_MINI_DATABASE_NAME);
+    expect(AQLAN_CENTER_STAGING_DATABASE_NAME).not.toBe("railway");
+    expect(() => assertCorrectDatabaseProject(environment)).not.toThrow();
+
+    const routed = new URL(
+      databaseUrlForProject(
+        "postgresql://user:password@postgres.railway.internal:5432/railway?sslmode=disable",
+        environment,
+      ),
+    );
+    expect(routed.pathname).toBe(`/${AQLAN_CENTER_STAGING_DATABASE_NAME}`);
+  });
+
+  it("blocks every unrecognized Railway project", () => {
     const environment = {
       RAILWAY_PROJECT_ID: "existing-clinic-project",
     };

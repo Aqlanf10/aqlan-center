@@ -3,6 +3,7 @@ import { Client } from "pg";
 import {
   AQLAN_CENTER_MINI_DATABASE_NAME,
   assertCorrectDatabaseProject,
+  effectiveDatabaseNameForProject,
 } from "../lib/database-scope";
 import {
   ensureSchema,
@@ -30,7 +31,8 @@ async function main(): Promise<void> {
   }
   const adminConnectionString = adminUrl.toString();
   process.env.DATABASE_URL = adminConnectionString;
-  if (!/^[a-z][a-z0-9_]*$/.test(AQLAN_CENTER_MINI_DATABASE_NAME)) {
+  const targetDatabaseName = effectiveDatabaseNameForProject(process.env) ?? AQLAN_CENTER_MINI_DATABASE_NAME;
+  if (!/^[a-z][a-z0-9_]*$/.test(targetDatabaseName)) {
     throw new Error("اسم قاعدة البيانات المخصصة غير آمن.");
   }
 
@@ -43,14 +45,14 @@ async function main(): Promise<void> {
   try {
     const existing = await admin.query<{ exists: boolean }>(
       "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS exists",
-      [AQLAN_CENTER_MINI_DATABASE_NAME],
+      [targetDatabaseName],
     );
 
     if (!existing.rows[0]?.exists) {
-      await admin.query(`CREATE DATABASE "${AQLAN_CENTER_MINI_DATABASE_NAME}"`);
-      console.log(`Created isolated database: ${AQLAN_CENTER_MINI_DATABASE_NAME}`);
+      await admin.query(`CREATE DATABASE "${targetDatabaseName}"`);
+      console.log(`Created isolated database: ${targetDatabaseName}`);
     } else {
-      console.log(`Isolated database already exists: ${AQLAN_CENTER_MINI_DATABASE_NAME}`);
+      console.log(`Isolated database already exists: ${targetDatabaseName}`);
     }
   } finally {
     await admin.end();

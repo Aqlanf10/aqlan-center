@@ -16,9 +16,23 @@ export const AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID =
  */
 export const AQLAN_CENTER_MINI_DATABASE_NAME = "aqlan_center_mini_v2";
 
+/**
+ * Dedicated experimental Railway project (`Aqlanf10/aqlan-center`) used to
+ * validate candidate slices before adoption in Aqlan Center Mini.
+ */
+export const AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID =
+  "69ad4134-ac96-4c4d-9cb1-17cfef5bb012";
+
+/**
+ * Dedicated logical database inside the experimental `aqlan-center` PostgreSQL
+ * service so the legacy `railway` database remains untouched for rollback.
+ */
+export const AQLAN_CENTER_STAGING_DATABASE_NAME = "aqlan_center_staging_v2";
+
 export type DatabaseProjectScope =
   | "local"
   | "correct-project"
+  | "staging-project"
   | "wrong-project";
 
 export function databaseProjectScope(
@@ -31,9 +45,22 @@ export function databaseProjectScope(
   // test database.
   if (!currentProjectId) return "local";
 
-  return currentProjectId === AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID
-    ? "correct-project"
-    : "wrong-project";
+  if (currentProjectId === AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID) {
+    return "correct-project";
+  }
+  if (currentProjectId === AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID) {
+    return "staging-project";
+  }
+  return "wrong-project";
+}
+
+export function effectiveDatabaseNameForProject(
+  environment: RailwayEnvironment = process.env,
+): string | null {
+  const scope = databaseProjectScope(environment);
+  if (scope === "correct-project") return AQLAN_CENTER_MINI_DATABASE_NAME;
+  if (scope === "staging-project") return AQLAN_CENTER_STAGING_DATABASE_NAME;
+  return null;
 }
 
 export function assertCorrectDatabaseProject(
@@ -42,7 +69,7 @@ export function assertCorrectDatabaseProject(
   const scope = databaseProjectScope(environment);
   if (scope === "wrong-project") {
     throw new Error(
-      "تم إيقاف الاتصال بقاعدة البيانات: هذا الفرع يعمل فقط داخل مشروع Aqlan Center Mini على Railway.",
+      "تم إيقاف الاتصال بقاعدة البيانات: هذا الفرع يعمل فقط داخل مشروع Aqlan Center Mini أو مشروع التجارب المعتمد على Railway.",
     );
   }
 }
@@ -85,11 +112,15 @@ export function databaseUrlForProject(
   }
 
   assertCorrectDatabaseProject(environment);
+  const databaseName = effectiveDatabaseNameForProject(environment);
+  if (!databaseName) {
+    throw new Error("تعذّر تحديد قاعدة البيانات المخصصة لهذا المشروع.");
+  }
   const target = new URL(rawConnectionString);
   if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
     throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
   }
-  target.pathname = `/${AQLAN_CENTER_MINI_DATABASE_NAME}`;
+  target.pathname = `/${databaseName}`;
   removePgSslOverridesWhenUsingTrustedCa(target, environment);
   return target.toString();
 }
