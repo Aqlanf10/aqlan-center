@@ -1,7 +1,8 @@
-import type { Analysis, Measurement, Unit } from "./ceph";
+import type { MeasurementResult } from "./ceph";
 
 /**
- * المقارنة بين دراستين — قبل العلاج وبعده.
+ * المقارنة بين تحليلين سيفالومتريين — قبل العلاج وبعده.
+ * (منقولة من مستودع الوكيل الآخر aqlan-center-main ومكيّفة لأنواع قياساتنا.)
  *
  * وهذا ما يخرج من الوحدة إلى القرار السريري: التحليل الواحد يقول **أين المريض
  * من المعيار**، والمقارنة تقول **ماذا فعل العلاج** — وهو السؤال الذي يُسأل في
@@ -9,7 +10,7 @@ import type { Analysis, Measurement, Unit } from "./ceph";
  *
  * ### قاعدتان تحكمان هذا الملف
  *
- * ١) **لا يُقارَن إلا ما قيس في الاثنتين.** قياسٌ في الأولى وحدها فرقُه ليس
+ * ١) **لا يُقارَن إلا ما قيس في الاثنتين.** قياسٌ في الأولى وحده فرقُه ليس
  *    «تحسّنًا»: نقطتُه لم تُوضع في الثانية. وعرضُه على أنه صفرٌ أو «−» في عمود
  *    الفرق يجعل الطبيب يقرأ غيابًا على أنه ثبات.
  *
@@ -39,8 +40,7 @@ export const CHANGE_LABEL: Record<ChangeDirection, { ar: string; en: string }> =
 export interface ComparedMeasurement {
   key: string;
   name: string;
-  unit: Unit;
-  analysis: string | null;
+  unit: string;
   before: number;
   after: number;
   /** بعد ناقص قبل — بإشارته، كما هو لا كما يُشتهى. */
@@ -61,8 +61,29 @@ export interface Comparison {
   steady: number;
 }
 
-function gapTo(measurement: Measurement): number | null {
-  return measurement.norm ? measurement.value - measurement.norm.mean : null;
+/** قياسٌ جاهز للمقارنة: قيمة رقمية + متوسط معياري (قد يغيب). */
+export interface ComparableMeasurement {
+  code: string;
+  name: string;
+  unit: string;
+  value: number;
+  mean: number | null;
+}
+
+/** يحوّل نتيجة قياس من محرك السيفالو إلى الشكل القابل للمقارنة. */
+export function comparable(result: MeasurementResult): ComparableMeasurement | null {
+  if (result.value == null || !Number.isFinite(result.value)) return null;
+  return {
+    code: result.code,
+    name: result.ar,
+    unit: result.unit,
+    value: result.value,
+    mean: Number.isFinite(result.mean) ? result.mean : null,
+  };
+}
+
+function gapTo(measurement: ComparableMeasurement): number | null {
+  return measurement.mean != null ? measurement.value - measurement.mean : null;
 }
 
 /**
@@ -88,22 +109,24 @@ export function directionOf(
  * والترتيب مقصود: `before` هي الأقدم و`after` الأحدث. وقلبُهما يقلب كل إشارة
  * وكل حكم — فالمستدعي هو من يرتّب، والشاشة تُظهر تاريخ كلٍّ منهما صراحةً.
  */
-export function compareAnalyses(before: Analysis, after: Analysis): Comparison {
-  const beforeBy = new Map(before.measurements.map((item) => [item.key, item]));
-  const afterBy = new Map(after.measurements.map((item) => [item.key, item]));
+export function compareAnalyses(
+  before: readonly ComparableMeasurement[],
+  after: readonly ComparableMeasurement[],
+): Comparison {
+  const beforeBy = new Map(before.map((item) => [item.code, item]));
+  const afterBy = new Map(after.map((item) => [item.code, item]));
 
   const measurements: ComparedMeasurement[] = [];
-  for (const [key, first] of beforeBy) {
-    const second = afterBy.get(key);
+  for (const [code, first] of beforeBy) {
+    const second = afterBy.get(code);
     if (!second) continue;
     const gapBefore = gapTo(first);
     const gapAfter = gapTo(second);
     const delta = second.value - first.value;
     measurements.push({
-      key,
+      key: code,
       name: second.name,
       unit: second.unit,
-      analysis: second.analysis ?? null,
       before: first.value,
       after: second.value,
       delta,
@@ -115,8 +138,8 @@ export function compareAnalyses(before: Analysis, after: Analysis): Comparison {
 
   return {
     measurements,
-    onlyBefore: [...beforeBy.keys()].filter((key) => !afterBy.has(key)),
-    onlyAfter: [...afterBy.keys()].filter((key) => !beforeBy.has(key)),
+    onlyBefore: [...beforeBy.keys()].filter((code) => !afterBy.has(code)),
+    onlyAfter: [...afterBy.keys()].filter((code) => !beforeBy.has(code)),
     improved: measurements.filter((item) => item.direction === "improved").length,
     worsened: measurements.filter((item) => item.direction === "worsened").length,
     steady: measurements.filter((item) => item.direction === "steady").length,
@@ -133,8 +156,8 @@ export function comparisonSummary(comparison: Comparison): { ar: string; en: str
   const { improved, worsened, steady } = comparison;
   if (comparison.measurements.length === 0) {
     return {
-      ar: "لا قياسَ مشتركًا بين الدراستين — لا تُقارَنان.",
-      en: "The two studies share no measurement — they cannot be compared.",
+      ar: "لا قياسَ مشتركًا بين التحليلين — لا يُقارَنان.",
+      en: "The two analyses share no measurement — they cannot be compared.",
     };
   }
   return {
@@ -144,28 +167,26 @@ export function comparisonSummary(comparison: Comparison): { ar: string; en: str
 }
 
 export interface OrderableStudy {
-  id: number;
-  revision: number;
-  takenOn: string | null;
+  /** PostgreSQL BIGINT readers may retain the decimal string on the wire. */
+  id: number | string;
+  /** تاريخ تصوير الشععة `YYYY-MM-DD` — أو `null`/غائب فيُستخدم تاريخ الإنشاء. */
+  takenOn?: string | null;
+  /** Persisted ceph reader spelling; keep the generic takenOn contract too. */
+  xrayDate?: string | null;
   createdAt: string;
 }
 
 /**
  * أيّهما «قبل» وأيّهما «بعد» — بترتيبٍ حاسمٍ لا يتبع من نادى.
+ * (مكيّف لتحليلاتنا: بلا إصدارات مراجعة، فالمعرّف هو الحسم الأخير.)
  *
- * والتاريخ وحده لا يكفي: **إصدارا دراسةٍ على أشعّةٍ واحدة يرثان تاريخ تصويرها
- * نفسه**، فيتساويان. وحينها كان الترتيب يتبع ترتيب المعاملين في الطلب — فقلبُ
- * المعاملين يقلب كل فرقٍ وكل حكم، ويصير التحسّن تراجعًا. وهذا يقع في أشيع
- * الحالات لا في أندرها.
- *
- * فالترتيب: تاريخ التصوير، ثم وقت الإنشاء، ثم رقم الإصدار، ثم المعرّف. وآخرُها
- * لا يتساوى أبدًا — فالترتيب حاسمٌ دائمًا، ولا يبقى شيءٌ لمن نادى.
+ * والتفصيل الزمني: تاريخ التصوير، ثم تاريخ الإنشاء، ثم المعرّف. وآخرُها لا
+ * يتساوى أبدًا — فالترتيب حاسمٌ دائمًا، ولا يبقى شيءٌ لمن نادى.
  */
 export function chronologicalOrder<T extends OrderableStudy>(one: T, two: T): [T, T] {
-  // تاريخ التصوير أوّلًا — وإلى يومٍ واحد، فوقتُ الإنشاء مقياسٌ آخر يليه.
-  const day = (study: T) => (study.takenOn ?? study.createdAt.slice(0, 10));
-  const keys = (study: T): [string, string, number, number] =>
-    [day(study), study.createdAt, study.revision, study.id];
+  const day = (study: T) => (study.takenOn ?? study.xrayDate ?? study.createdAt.slice(0, 10));
+  const keys = (study: T): [string, string, bigint] =>
+    [day(study), study.createdAt, BigInt(study.id)];
 
   const [a, b] = [keys(one), keys(two)];
   for (let index = 0; index < a.length; index += 1) {

@@ -1,82 +1,76 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Icon } from "./Icon";
-import { installHint, isIosBrowser, type InstallPlatform } from "@/lib/pwa";
-
-/** ما يعطيه Chrome للصفحة حين تصير قابلة للتثبيت — ليس في تعريفات المتصفّح بعد. */
-interface InstallEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 /**
- * زرّ التثبيت — يظهر متى كان التثبيت ممكنًا فعلًا، ويختفي بعده.
+ * زر «ثبّت النظام كتطبيق» — المرحلة ١٢ من جهة صاحب المركز.
  *
- * وزرٌّ دائمٌ يقول «ثبّت» بعد التثبيت يجعل من يضغطه يظنّ أن شيئًا تعطّل؛ وزرٌّ يظهر
- * على متصفّحٍ لا يدعم التثبيت وعدٌ لا يُنفَّذ. فالحالة تُقرأ من المتصفّح نفسه:
- * إمّا عرضٌ محفوظٌ يُطلق، أو شرحُ سفاري، أو لا شيء.
+ * سطح المكتب بلا شريط روابط، وجوال الطاقم بأيقونة على الشاشة الرئيسية — وهو
+ * النظام نفسه: نفس الصفحات ونفس API ونفس القاعدة، بلا مستودع ثانٍ يُبنى ويُصان.
+ *
+ * المتصفحات تُعلق دعوة التثبيت في `beforeinstallprompt` وتُطلقها مرة؛ التسجيل
+ * في `PwaRegister` يحتفظ بها على النافذة لأن هذه الشاشة قد تُفتح بعد أوانها.
+ * سؤال «مثبَّت أصلًا؟» سؤال عارض — بلا واجهة معيارية موثوقة تُحكمه، فلا يُدَّعى.
  */
-export function InstallApp({ variant = "sidebar" }: { variant?: "sidebar" | "sheet" }) {
-  const [offer, setOffer] = useState<InstallEvent | null>(null);
-  const [platform, setPlatform] = useState<InstallPlatform | null>(null);
+/**
+ * (INSTALL-1) الزر نفسه في ثلاثة أماكن: الإعدادات، وشاشة الدخول (أول ما يراه جهاز جديد)، وشاشة
+ * الصالة على التلفاز (فيُثبَّت تطبيقها هي — بيانها يبدأ من /display بملء الشاشة). `tone="dark"`
+ * للخلفية الداكنة في شاشة الصالة. ولا يظهر إلا حين يعرض المتصفح التثبيت فعلًا، ولا داخل تطبيقٍ مثبَّت.
+ */
+export function InstallApp({ label = "ثبّت النظام كتطبيق", tone = "light", installedText }: {
+  label?: string;
+  tone?: "light" | "dark";
+  installedText?: string;
+} = {}) {
+  const [available, setAvailable] = useState(false);
+  const [installedNow, setInstalledNow] = useState(false);
 
   useEffect(() => {
-    // مثبَّتٌ أصلًا: الشاشة تعمل بلا شريط عنوان.
-    const standalone = window.matchMedia?.("(display-mode: standalone)").matches
-      || (window.navigator as { standalone?: boolean }).standalone === true;
-    if (standalone) { setPlatform("installed"); return; }
-
-    if (isIosBrowser(navigator.userAgent)) { setPlatform("ios"); return; }
-
-    const onOffer = (event: Event) => {
-      // بلا هذا يعرض Chrome شريطه الخاص في أسفل الشاشة فوق شريط التنقّل.
-      event.preventDefault();
-      setOffer(event as InstallEvent);
-      setPlatform("prompt");
+    const detect = () => setAvailable(Boolean(window.__aqlanInstallPrompt));
+    detect();
+    // قد تصل الدعوة متأخرة عن أول رسم.
+    const timer = window.setTimeout(detect, 1500);
+    const onInstalled = () => {
+      setAvailable(false);
+      setInstalledNow(true);
     };
-    const onInstalled = () => { setOffer(null); setPlatform("installed"); };
-    window.addEventListener("beforeinstallprompt", onOffer);
+    window.addEventListener("beforeinstallprompt", detect);
     window.addEventListener("appinstalled", onInstalled);
     return () => {
-      window.removeEventListener("beforeinstallprompt", onOffer);
+      window.clearTimeout(timer);
+      window.removeEventListener("beforeinstallprompt", detect);
       window.removeEventListener("appinstalled", onInstalled);
     };
   }, []);
 
-  // لا حالة بعد، أو متصفّحٌ لا يعرض شيئًا: لا يُشغل مكانًا في القائمة.
-  if (platform === null || platform === "installed" || platform === "unsupported") return null;
+  const install = async () => {
+    const event = window.__aqlanInstallPrompt;
+    if (!event) return;
+    event.preventDefault();
+    const prompt = event as Event & { prompt: () => Promise<void> };
+    await prompt.prompt();
+    window.__aqlanInstallPrompt = null;
+    setAvailable(false);
+  };
 
-  const label = installHint(platform);
-  const base = variant === "sheet"
-    ? "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-right text-sm font-semibold"
-    : "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-right text-xs font-semibold";
-
-  if (platform === "ios") {
+  if (installedNow) {
     return (
-      <p className={`${base} text-slate-500`}>
-        <Icon name="download" className="h-4 w-4 shrink-0" />
-        <span className="flex-1 leading-relaxed">{label}</span>
+      <p className={tone === "dark"
+        ? "rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white"
+        : "rounded-xl border border-success-200 bg-success-50 p-3 text-sm font-bold text-success-800"}>
+        {installedText ?? "ثُبِّت النظام. ستجده في قائمة البرامج وسطحه، وبلا شريط روابط."}
       </p>
     );
   }
 
+  if (!available) return null;
+
   return (
-    <button
-      onClick={async () => {
-        if (!offer) return;
-        await offer.prompt();
-        // رُفض العرض: لا يُعاد إطلاقه — المتصفّح وحده يقرّر متى يعرضه ثانية.
-        const choice = await offer.userChoice.catch(() => null);
-        setOffer(null);
-        // الزرّ يختفي في الحالتين: العرض يُطلق مرّةً واحدة ولا يُعاد، فزرٌّ باقٍ
-        // بعد الرفض زرٌّ لا يفعل شيئًا. ويعود متى أطلق المتصفّح عرضًا جديدًا.
-        setPlatform(choice?.outcome === "accepted" ? "installed" : null);
-      }}
-      className={`${base} text-navy-800 hover:bg-navy-50`}
-    >
-      <Icon name="download" className="h-4 w-4 shrink-0" />
-      <span className="flex-1">{label}</span>
+    <button type="button" onClick={install}
+      className={tone === "dark"
+        ? "rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white hover:bg-white/20"
+        : "rounded-xl bg-navy-800 px-4 py-2 text-sm font-bold text-white hover:bg-navy-700"}>
+      📲 {label}
     </button>
   );
 }

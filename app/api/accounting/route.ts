@@ -1,18 +1,21 @@
+import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, createManualEntry, getSettings, isPeriodLocked, journalEntries } from "@/lib/db";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  ACCOUNTS,
+  CLINIC_TIME_ZONE, ManualEntryInvalidError, createManualEntry, isPeriodLocked, journalEntries, recordAudit,
+  type ManualEntryLine,
+} from "@/lib/db";
+import {
+  LEDGER_CURRENCIES,
   POSTABLE_ACCOUNTS,
-  balanceSheet,
-  incomeStatement,
-  isBalanced,
-  trialBalance,
-  type JournalEntry,
 } from "@/lib/accounting";
-import { isCurrency, parseAmount } from "@/lib/money";
+import { accountLedger, accountingPeriod, LEDGER_HISTORY_START } from "@/lib/accounting-reports";
+import { FinancialCurrencyIntegrityError, isCurrency, parseAmount, CLINIC_BASE_CURRENCY, type Currency } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
+import { canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { ManualCashEntryConflictError } from "@/lib/manual-cash-entry";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +29,7 @@ const forbidden = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) return forbidden();
+  if (!canViewFinancialReports(session.role)) return forbidden();
 
   const params = new URL(request.url).searchParams;
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
@@ -36,36 +39,21 @@ export async function GET(request: Request) {
   const [start, end] = from <= to ? [from, to] : [to, from];
   const account = params.get("account");
 
-  try {
-    const [entries, settings] = await Promise.all([journalEntries(start, end), getSettings()]);
-    const base = settings["finance.base_currency"];
-    const balances = trialBalance(entries);
+  const accountCurrency = params.get("currency");
 
-    // دفتر أستاذ حساب بعينه: أسطر ذلك الحساب وحده بترتيب التاريخ، مع رصيد متحرّك.
+  try {
+    // A balance needs all prior source facts. Use a single read so opening,
+    // activity and closing are split from the same derived journal result.
+    const entries = await journalEntries(LEDGER_HISTORY_START, end);
+    const report = accountingPeriod(entries, start, end);
+    const base = CLINIC_BASE_CURRENCY;
+
     if (account) {
-      let running = 0;
-      const rows = entries
-        .flatMap((entry) => entry.lines
-          .filter((line) => line.accountCode === account)
-          .map((line) => ({ entry, line })))
-        .sort((a, b) => a.entry.date.localeCompare(b.entry.date))
-        .map(({ entry, line }) => {
-          const kind = ACCOUNTS.find((item) => item.code === account)?.kind ?? "asset";
-          const natural = kind === "asset" || kind === "expense" ? "debit" : "credit";
-          running += line.side === natural ? line.amountMinor : -line.amountMinor;
-          return {
-            date: entry.date,
-            source: entry.source,
-            reference: entry.reference,
-            description: entry.description,
-            debitMinor: line.side === "debit" ? line.amountMinor : 0,
-            creditMinor: line.side === "credit" ? line.amountMinor : 0,
-            balanceMinor: running,
-          };
-        });
+      const currency: Currency = isCurrency(accountCurrency) ? accountCurrency : base;
       return NextResponse.json({
-        from: start, to: end, account, rows,
-        baseCurrency: isCurrency(base) ? base : "YER",
+        from: start, to: end, account, currency,
+        ...accountLedger(report, account, currency),
+        baseCurrency: base,
       });
     }
 
@@ -73,13 +61,25 @@ export async function GET(request: Request) {
       from: start,
       to: end,
       accounts: POSTABLE_ACCOUNTS,
-      balances,
-      income: incomeStatement(balances),
-      sheet: balanceSheet(balances),
-      entryCount: entries.length,
-      baseCurrency: isCurrency(base) ? base : "YER",
+      currencies: LEDGER_CURRENCIES,
+      // Backward-compatible period activity, explicitly distinct from closing balances.
+      balances: report.balances,
+      cumulativeBalances: report.cumulativeBalances,
+      accountSummaries: report.accountSummaries,
+      // Income covers the period; the balance sheet is cumulative through `to`.
+      statements: report.statements,
+      entryCount: report.entryCount,
+      baseCurrency: base,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof JournalReadIntegrityError) return NextResponse.json(JOURNAL_REVIEW_RESPONSE, { status: 409 });
+    if (error instanceof FinancialCurrencyIntegrityError) {
+      // فساد ربطٍ في مستند (دفعة عابرة بين عملتين أجنبيتين) — يُقال ولا يُخمَّن، بلا تفاصيل داخلية.
+      return NextResponse.json(
+        { message: "في المستندات دفعةٌ لا تُحلّ عملة تسويتها — راجع سجل المدفوعات قبل قراءة الدفاتر." },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ message: "تعذّر تحميل الدفاتر." }, { status: 500 });
   }
 }
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
   if (!isAdmin(session.role)) return forbidden();
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -111,19 +111,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "اكتب بيان القيد." }, { status: 400 });
   }
 
-  const settings = await getSettings();
-  const base = settings["finance.base_currency"];
-  if (!isCurrency(base)) {
-    return NextResponse.json({ message: "العملة الأساسية في الإعدادات غير صالحة." }, { status: 500 });
-  }
-
   const rawLines = Array.isArray(source.lines) ? source.lines : [];
   if (rawLines.length < 2 || rawLines.length > 20) {
     return NextResponse.json({ message: "القيد يحتاج طرفين على الأقل." }, { status: 400 });
   }
 
   const postable = new Set(POSTABLE_ACCOUNTS.map((account) => account.code));
-  const lines: { accountCode: string; amountMinor: number; side: "debit" | "credit" }[] = [];
+  const lines: ManualEntryLine[] = [];
   for (const raw of rawLines as Record<string, unknown>[]) {
     const accountCode = typeof raw.accountCode === "string" ? raw.accountCode : "";
     // الحسابات التجميعية لا يُقيَّد فيها: قيدٌ على «الأصول» بدل «الصندوق» يجعل
@@ -131,27 +125,41 @@ export async function POST(request: Request) {
     if (!postable.has(accountCode)) {
       return NextResponse.json({ message: "اختر حسابًا تفصيليًا لكل طرف." }, { status: 400 });
     }
-    const amountMinor = parseAmount(String(raw.amount ?? ""), base);
-    if (amountMinor === null || amountMinor === 0) {
+    // (TD-REG-028) عملة كل سطر إلزامية — والمبلغ يُقرأ بوحداتها هي.
+    if (!isCurrency(raw.currency)) {
+      return NextResponse.json({ message: "حدّد عملة كل سطر في القيد." }, { status: 400 });
+    }
+    const currency = raw.currency;
+    const amountMinor = parseAmount(String(raw.amount ?? ""), currency);
+    if (amountMinor === null || amountMinor <= 0) {
       return NextResponse.json({ message: "اكتب مبلغًا أكبر من صفر لكل طرف." }, { status: 400 });
     }
     const side = raw.side === "credit" ? "credit" : "debit";
-    lines.push({ accountCode, amountMinor, side });
-  }
-
-  const entry: JournalEntry = { source: "manual", reference: "", date, description, lines };
-  if (!isBalanced(entry)) {
-    // القيد غير المتوازن يُرفض عند الإدخال لا يُكتشف بعد شهور في ميزان لا يقفل.
-    return NextResponse.json(
-      { message: "القيد لا يتوازن: مجموع المدين يجب أن يساوي مجموع الدائن." },
-      { status: 400 },
-    );
+    lines.push({ accountCode, currency, amountMinor, side });
   }
 
   try {
+    // الفحص الحاسم (التوازن داخل كل عملة) داخل createManualEntry نفسها — لا يتجاوزه مسارٌ آخر.
     const id = await createManualEntry({ date, description, lines, createdBy: session.username });
+    await recordAudit({
+      action: "journal.manual", entity: "journal", entityId: id,
+      entityLabel: description,
+      details: {
+        التاريخ: date,
+        البيان: description,
+        الأسطر: lines.map((line) => `${line.side === "debit" ? "مدين" : "دائن"} ${line.accountCode} ${line.amountMinor} ${line.currency}`).join(" | "),
+      },
+      actor: session.username, actorRole: session.role,
+    });
     return NextResponse.json({ id }, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof ManualCashEntryConflictError) {
+      return NextResponse.json({ message: error.message, code: error.code }, { status: 409 });
+    }
+    if (error instanceof ManualEntryInvalidError) {
+      // القيد غير المتوازن (داخل كل عملة) يُرفض عند الإدخال لا يُكتشف بعد شهور في ميزان لا يقفل.
+      return NextResponse.json({ message: error.message }, { status: 400 });
+    }
     return NextResponse.json({ message: "تعذّر حفظ القيد." }, { status: 500 });
   }
 }

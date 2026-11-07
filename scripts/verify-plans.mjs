@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { pgConnection } from "../lib/pgConnection.ts";
 import "./load-env.mjs";
 import { Client } from "pg";
 
@@ -18,14 +17,19 @@ import { Client } from "pg";
 const source = process.env.SOURCE_DATABASE_URL ?? process.env.DATABASE_URL ?? "";
 if (!source.trim()) { console.error("خطأ: SOURCE_DATABASE_URL غير مضبوط."); process.exit(1); }
 
-
+const sslFor = (url) => {
+  const l = url.toLowerCase();
+  if (l.includes("sslmode=disable")) return false;
+  if (/@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(l)) return false;
+  return { rejectUnauthorized: false };
+};
 const withDatabase = (url, name) => {
   const parsed = new URL(url); parsed.pathname = `/${name}`; return parsed.toString();
 };
 
 const temporary = `plans_check_${Date.now()}`;
 process.env.DATABASE_URL = withDatabase(source, temporary);
-const admin = new Client(pgConnection(source));
+const admin = new Client({ connectionString: source, ssl: sslFor(source) });
 let failed = false;
 const check = (label, ok, extra = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${label}${extra ? ` — ${extra}` : ""}`);
@@ -37,6 +41,8 @@ try {
   await admin.query(`CREATE DATABASE ${temporary}`);
   const db = await import("../lib/db.ts");
   await db.ensureSchema();
+  // (DOCATTR-1) التوقيع يتطلب طبيبًا معالجًا — الطبيب الموقِّع هنا كما في الاستعمال الحقيقي.
+  const journeyDoctor = (await db.getPool().query("INSERT INTO parties (name, kind) VALUES ('د. الرحلة (الموقِّع)', 'doctor') RETURNING id")).rows[0].id;
 
   const today = "2026-09-01";
   const patient = await db.createPatient({
@@ -76,7 +82,7 @@ try {
   });
   check("سنٌّ خارج الترقيم مرفوض", !badTooth.ok);
 
-  const removed = await db.removePlanItem(planId, drafted.items[1].id);
+  const removed = await db.removePlanItem(planId, drafted.items[1].id, { actor: "verify-plans", actorRole: "admin" });
   const afterRemove = await db.getPlan(planId, today);
   check("حذف بندٍ قبل الموافقة يُعيد حساب الإجمالي", removed.ok && afterRemove.totalMinor === 25000,
     String(afterRemove.totalMinor));
@@ -117,7 +123,7 @@ try {
   });
   check("إضافة بندٍ بعد الموافقة مرفوضة", !late.ok, late.ok ? "" : late.message);
 
-  const lateRemove = await db.removePlanItem(planId, consented.items[0].id);
+  const lateRemove = await db.removePlanItem(planId, consented.items[0].id, { actor: "verify-plans", actorRole: "admin" });
   check("حذف بندٍ بعد الموافقة مرفوض", !lateRemove.ok);
 
   const stillTwo = await db.getPlan(planId, today);
@@ -167,6 +173,41 @@ try {
     }],
   });
 
+  // Funding requires explicit identity: prove refusal before exercising the
+  // positive path. Snapshot persisted clinical and financial state, not counts only.
+  const signingSnapshot = async (visitId) => JSON.stringify({
+    rows: (await db.getPool().query(`SELECT
+      (SELECT to_jsonb(v) FROM visits v WHERE id=$2) AS visit,
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM visit_procedures p WHERE visit_id=$2) AS procedures,
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM treatment_plans p WHERE patient_id=$1) AS plans,
+      (SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id) FROM plan_items i JOIN treatment_plans t ON t.id=i.plan_id WHERE t.patient_id=$1) AS items,
+      (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM treatment_sessions s JOIN plan_items i ON i.id=s.plan_item_id JOIN treatment_plans t ON t.id=i.plan_id WHERE t.patient_id=$1) AS sessions,
+      (SELECT jsonb_agg(to_jsonb(i) ORDER BY id) FROM invoices i WHERE patient_id=$1) AS invoices,
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM payments p WHERE patient_id=$1) AS payments`, [patient.id, visitId])).rows,
+    chart: await db.patientChart(patient.id),
+  });
+  const unlinkedPreview = await db.getClinicalVisit(visit.id);
+  check("الإجراء غير المرتبط لا يختار بند الاتفاق ضمنيًا", unlinkedPreview.planItemsMatched === 0);
+  check("تحذير الإجراء غير المرتبط يسمّي سجله المالي القائم",
+    typeof unlinkedPreview.planWarning === "string" && unlinkedPreview.planWarning.includes("سجل مالي قائم"));
+  const beforeRefusal = await signingSnapshot(visit.id);
+  const refused = await db.signClinicalVisit({
+    visitId: visit.id, baseCurrency: "YER", signedBy: "فحص", signerDoctorPartyId: journeyDoctor,
+  });
+  check("توقيع العمل المغطى غير المرتبط مرفوض", refused.reason === "plan_session_unlinked");
+  check("الرفض لا يكتب أثرًا سريريًا أو ماليًا", await signingSnapshot(visit.id) === beforeRefusal);
+
+  const fillingItem = consented.items.find((item) => item.serviceId === filling.id && item.toothCode === 16);
+  if (!fillingItem) throw new Error("بند الحشوة الصريح غير موجود في تجهيز الرحلة");
+  await db.setVisitProcedures({
+    visitId: visit.id,
+    procedures: [{
+      serviceId: filling.id, toothCode: 16, surfaces: "mo", quantity: 1,
+      unitPriceMinor: filling.priceMinor, doctorId: null, note: null,
+      planItemId: fillingItem.id,
+    }],
+  });
+
   const preview = await db.getClinicalVisit(visit.id);
   check("الزيارة تعرف أنها تنفّذ بندًا من الخطة", preview.planItemsMatched === 1,
     `${preview.planItemsMatched} بند`);
@@ -174,10 +215,11 @@ try {
     typeof preview.planWarning === "string" && preview.planWarning.includes("أقساط"));
 
   const signed = await db.signClinicalVisit({
-    visitId: visit.id, baseCurrency: "YER", signedBy: "فحص",
+    visitId: visit.id, baseCurrency: "YER", signedBy: "فحص", signerDoctorPartyId: journeyDoctor,
   });
   check("وُقّعت الزيارة", signed.reason === null);
   check("شُطب بندٌ واحد", signed.planItemsDone === 1, `${signed.planItemsDone}`);
+  check("جلسة الاتفاق المرتبطة لا تضيف فاتورة أو دينًا", signed.invoiceId === null && signed.duesMinor === 0);
 
   const executed = await db.getPlan(planId, today);
   const done = executed.items.filter((item) => item.status === "done");
@@ -203,10 +245,13 @@ try {
       unitPriceMinor: filling.priceMinor, doctorId: null, note: null,
     }],
   });
+  const beforeAgain = await signingSnapshot(secondVisit.id);
   const again = await db.signClinicalVisit({
-    visitId: secondVisit.id, baseCurrency: "YER", signedBy: "فحص",
+    visitId: secondVisit.id, baseCurrency: "YER", signedBy: "فحص", signerDoctorPartyId: journeyDoctor,
   });
   check("البند المنفَّذ لا يُشطب مرتين", again.planItemsDone === 0, `${again.planItemsDone}`);
+  check("العمل المكتمل يبقى محميًا من إجراء جديد غير مرتبط", again.reason === "plan_session_unlinked");
+  check("رفض الزيارة التالية لا يكتب أثرًا سريريًا أو ماليًا", await signingSnapshot(secondVisit.id) === beforeAgain);
 
   await db.getPool().end();
 } catch (error) {

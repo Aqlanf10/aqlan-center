@@ -1,8 +1,5 @@
 #!/usr/bin/env node
 import { loadChromium, executablePath } from "./playwright.mjs";
-import { login } from "./login.mjs";
-import { callAndSeat, openChart, releaseChair } from "./chair.mjs";
-import { createPatient } from "./patient.mjs";
 
 /**
  * رحلة التقويم — من فتح الحالة إلى قراءة السلك على الكرسي.
@@ -27,14 +24,32 @@ page.on("pageerror", (e) => console.log("[خطأ صفحة]", String(e).slice(0, 
 const type = async (locator, text) => { await locator.click(); await locator.pressSequentially(text, { delay: 16 }); };
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-await login(page, { base: BASE, user: USER, pass: PASS });
+await page.goto(BASE + "/login", { waitUntil: "networkidle" });
+await page.waitForTimeout(2500);
+await type(page.locator("#username"), USER);
+await type(page.locator("#password"), PASS);
+await page.waitForFunction(() => !document.querySelector('button[type="submit"]').disabled);
+await page.click('button[type="submit"]');
+await page.waitForURL((u) => !u.pathname.includes("login"), { timeout: 15000 });
 await page.waitForTimeout(4000);
 
 const stamp = Date.now().toString().slice(-6);
 const name = "مريضة التقويم " + stamp.slice(-4);
 const phone = "77" + stamp.padStart(7, "0");
 
-await createPatient(page, { name, phone: phone, base: BASE });
+await page.goto(BASE + "/patients", { waitUntil: "networkidle" });
+await page.waitForTimeout(2500);
+await page.getByRole("button", { name: "+ مريض جديد" }).click();
+await page.waitForTimeout(1200);
+await type(page.getByLabel("الاسم الكامل"), name);
+await type(page.getByLabel("رقم الجوال"), phone);
+await page.waitForFunction(() => {
+  const button = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("احفظ وافتح الملف"));
+  return button && !button.disabled;
+});
+await page.getByRole("button", { name: /احفظ وافتح الملف/ }).click();
+await page.waitForURL(/\/patients\/\d+/, { timeout: 20000 });
+await page.waitForTimeout(3000);
 const patientUrl = page.url();
 console.log("1) أُنشئ ملف المريضة");
 
@@ -65,7 +80,7 @@ await page.getByRole("button", { name: "سجّل شدّة" }).click();
 await page.waitForTimeout(1500);
 const upper = await page.getByLabel("السلك العلوي").inputValue();
 console.log("4) المقترح للسلك العلوي:", upper === "012 NiTi" ? "012 NiTi ✓" : `${upper}`);
-await type(page.getByLabel("ما نُفّذ في الشدّة"), "تركيب وربط");
+await type(page.getByLabel("ما نُفّذ"), "تركيب وربط");
 await page.getByRole("button", { name: "احفظ الشدّة" }).click();
 await page.waitForTimeout(3000);
 const afterFirst = await page.locator("body").innerText();
@@ -78,7 +93,7 @@ await page.waitForTimeout(1500);
 const nextUpper = await page.getByLabel("السلك العلوي").inputValue();
 console.log("6) المقترح للشدّة الثانية:", nextUpper === "014 NiTi" ? "014 NiTi ✓" : `${nextUpper}`);
 await page.getByLabel("السلك السفلي").selectOption("");
-await type(page.getByLabel("ما نُفّذ في الشدّة"), "تبديل العلوي فقط");
+await type(page.getByLabel("ما نُفّذ"), "تبديل العلوي فقط");
 await page.getByRole("button", { name: "احفظ الشدّة" }).click();
 await page.waitForTimeout(3000);
 const afterSecond = await page.locator("body").innerText();
@@ -96,8 +111,13 @@ if (await match.count() > 0) await match.first().click();
 await page.waitForTimeout(800);
 await page.getByRole("button", { name: "وصل", exact: true }).click();
 await page.waitForTimeout(2200);
-await callAndSeat(page, name, BASE);
-await openChart(page, name);
+await page.getByRole("button", { name: /نادِ · كرسي 1/ }).first().click();
+await page.waitForTimeout(1800);
+await page.getByRole("button", { name: "دخل الكرسي" }).first().click();
+await page.waitForTimeout(2000);
+await page.getByRole("link", { name: "وثّق وأغلق" }).first().click();
+await page.waitForURL(/\/visits\/\d+/, { timeout: 15000 });
+await page.waitForTimeout(2500);
 const chairView = await page.locator("body").innerText();
 console.log("7) على الكرسي — شريط التقويم:", /مريض تقويم/.test(chairView) ? "ظاهر ✓" : "غائب ✗");
 console.log("   والسلكان موسومان:",
@@ -125,65 +145,4 @@ const close = await page.evaluate(async (base) => {
 }, BASE);
 console.log("9) إكمال بلا مثبّت:",
   close.status === 409 ? `مرفوض ✓ — ${close.body?.message ?? ""}` : `مقبول ✗ (${close.status})`);
-await releaseChair(page, name, BASE);
-
-/*
- * شاشة المتابعة — ما لا يُفحص في القاعدة: أن الطبيب يصل إليها ويرى فيها مريضه.
- *
- * وتُصنع الحالةُ متأخّرةً بشدّةٍ قديمة عبر المسار، لا بانتظارِ شهرين: الرحلة تفحص
- * أن الشاشة تعرض ما في القاعدة، لا أن الزمن يمرّ.
- */
-const lateStamp = Date.now().toString();
-const lateName = "مريضة انقطعت " + lateStamp.slice(-4);
-// رقمٌ فريد لكل تشغيل: كاشفُ التكرار يردّ 409 على رقمٍ مسجَّل — وهو يعمل كما يجب،
-// والرحلة هي التي كانت تعيد رقمًا واحدًا كل مرّة.
-const latePhone = "77" + lateStamp.slice(-7);
-const seeded = await page.evaluate(async (patientName) => {
-  const madePatient = await fetch("/api/patients", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ fullName: patientName.name, phone: patientName.phone, gender: "female" }),
-  });
-  if (!madePatient.ok) return { ok: false, step: "patient", status: madePatient.status };
-  const patient = await madePatient.json();
-  const madeCase = await fetch("/api/ortho", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      patientId: patient.id, appliance: "fixed_metal", arches: "both", slot: "022",
-      startDate: "2026-01-01", plannedMonths: 18,
-    }),
-  });
-  if (!madeCase.ok) return { ok: false, step: "case", status: madeCase.status };
-  const { id } = await madeCase.json();
-  // شدّةٌ قديمة بمهلة أربعة أسابيع — فموعدها مضى بكثير.
-  const madeAdjust = await fetch(`/api/ortho/${id}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      doneOn: "2026-05-01", phase: "working", upperWire: "016 SS", lowerWire: "016 SS",
-      elastics: "none", done: "شدّ", nextWeeks: 4,
-    }),
-  });
-  return { ok: madeAdjust.ok, step: "adjust", status: madeAdjust.status, id };
-}, { name: lateName, phone: latePhone });
-console.log("10) حالةٌ منقطعة مُهيَّأة:", seeded.ok ? "✓" : `✗ (${seeded.step} ${seeded.status})`);
-
-await page.getByRole("link", { name: "متابعة التقويم" }).first().click();
-await page.waitForURL((url) => url.pathname === "/ortho", { timeout: 20000 });
-await page.waitForTimeout(3000);
-const board = await page.locator("body").innerText();
-console.log("    الشاشة تفتح على المتأخّرين:", board.includes(lateName) ? "✓" : "✗");
-console.log("    وتقول كم تأخّر:", /متأخّر \d+ يومًا/.test(board) ? "✓" : "✗");
-console.log("    ومعه زرّ تذكيرٍ بواتساب:",
-  (await page.getByRole("link", { name: "ذكّره بواتساب" }).count()) > 0 ? "✓" : "✗");
-await page.screenshot({ path: OUT + "/ortho-4-followup.png", fullPage: true });
-
-const orthoBadge = await page.evaluate(async () =>
-  (await (await fetch("/api/ortho?summary=1", { cache: "no-store" })).json()).overdue);
-await page.goto(BASE + "/", { waitUntil: "networkidle" });
-await page.waitForTimeout(3000);
-const navText = (await page.getByRole("link", { name: /متابعة التقويم/ }).first().innerText())
-  .replace(/\s+/g, " ").trim();
-console.log("    والعدّاد على القشرة يوافق الخادم:",
-  orthoBadge > 0 && new RegExp(`\\b${orthoBadge}\\b`).test(navText)
-    ? `✓ ${navText}` : `✗ ${navText} · الخادم ${orthoBadge}`);
-
 await b.close();

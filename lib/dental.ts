@@ -24,6 +24,9 @@ export const ALL_TEETH = [
   ...PERMANENT_UPPER, ...PERMANENT_LOWER, ...PRIMARY_UPPER, ...PRIMARY_LOWER,
 ];
 
+/** أقصى عدد أسنانٍ في اختيارٍ واحد (خطة قالب، إحالة) — فمٌ كامل. المخطط يقف عنده والخادم يرفض ما فوقه. */
+export const MAX_SELECTED_TEETH = 32;
+
 export function isValidTooth(code: number): boolean {
   return ALL_TEETH.includes(code);
 }
@@ -189,3 +192,115 @@ export function normalizeSurfaces(raw: string | null | undefined): string | null
   const ordered = SURFACES.filter((surface) => unique.includes(surface));
   return ordered.length > 0 ? ordered.join("") : null;
 }
+
+/**
+ * تحويل ترقيم FDI الدولي إلى الترقيم العالمي (Universal Numbering System 1-32 / A-T).
+ * المعيار المستخدم في الأنظمة العالمية مثل Dentrix و Open Dental.
+ */
+const FDI_TO_UNIVERSAL: Record<number, string> = {
+  // الفك العلوي الدائم (1-16)
+  18: "1", 17: "2", 16: "3", 15: "4", 14: "5", 13: "6", 12: "7", 11: "8",
+  21: "9", 22: "10", 23: "11", 24: "12", 25: "13", 26: "14", 27: "15", 28: "16",
+  // الفك السفلي الدائم (17-32)
+  38: "17", 37: "18", 36: "19", 35: "20", 34: "21", 33: "22", 32: "23", 31: "24",
+  41: "25", 42: "26", 43: "27", 44: "28", 45: "29", 46: "30", 47: "31", 48: "32",
+  // الأسنان اللبنية (A - T)
+  55: "A", 54: "B", 53: "C", 52: "D", 51: "E", 61: "F", 62: "G", 63: "H", 64: "I", 65: "J",
+  75: "K", 74: "L", 73: "M", 72: "N", 71: "O", 81: "P", 82: "Q", 83: "R", 84: "S", 85: "T",
+};
+
+export function toUniversal(fdiCode: number): string {
+  return FDI_TO_UNIVERSAL[fdiCode] ?? String(fdiCode);
+}
+
+/* ─────────────── فحص اللثة والجيوب السنية (Periodontal Perio Chart) ─────────────── */
+
+export interface PerioSite {
+  depth: number; // 1-9 mm
+  bleeding: boolean; // BOP
+  recession?: number; // mm
+}
+
+export interface ToothPerioRecord {
+  toothCode: number;
+  /** القياسات السطحية (Mesial, Mid, Distal) للسطح الدهليزي واللساني */
+  facial: [PerioSite, PerioSite, PerioSite];
+  lingual: [PerioSite, PerioSite, PerioSite];
+}
+
+export interface PerioAssessmentSummary {
+  totalSites: number;
+  bleedingSites: number;
+  bopPercentage: number | null;
+  deepPocketsCount: number; // depth >= 5mm
+  moderatePocketsCount: number; // depth == 4mm
+  healthySitesCount: number; // depth <= 3mm
+  severity: "unrecorded" | "healthy" | "gingivitis" | "moderate_periodontitis" | "severe_periodontitis";
+  severityLabel: string;
+}
+
+export function calculatePerioAssessment(records: ToothPerioRecord[]): PerioAssessmentSummary {
+  // Absence of measurements is not evidence of periodontal health or no bleeding.
+  if (records.length === 0) {
+    return {
+      totalSites: 0,
+      bleedingSites: 0,
+      bopPercentage: null,
+      deepPocketsCount: 0,
+      moderatePocketsCount: 0,
+      healthySitesCount: 0,
+      severity: "unrecorded",
+      severityLabel: "قياسات اللثة غير مسجّلة",
+    };
+  }
+
+  let totalSites = 0;
+  let bleedingSites = 0;
+  let deepPocketsCount = 0;
+  let moderatePocketsCount = 0;
+  let healthySitesCount = 0;
+
+  for (const record of records) {
+    const allSites = [...record.facial, ...record.lingual];
+    for (const site of allSites) {
+      totalSites++;
+      if (site.bleeding) bleedingSites++;
+      if (site.depth >= 5) {
+        deepPocketsCount++;
+      } else if (site.depth === 4) {
+        moderatePocketsCount++;
+      } else {
+        healthySitesCount++;
+      }
+    }
+  }
+
+  const bopPercentage = totalSites > 0 ? Math.round((bleedingSites / totalSites) * 100) : 0;
+
+  let severity: PerioAssessmentSummary["severity"] = "healthy";
+  let severityLabel = "صحة لثوية ممتازة (أنسجة سليمة)";
+
+  if (deepPocketsCount > 4 || (deepPocketsCount > 0 && bopPercentage > 30)) {
+    severity = "severe_periodontitis";
+    severityLabel = "التهاب دواعم سنية متقدم (يحتاج تجريف عميق وجراحة لثوية)";
+  } else if (deepPocketsCount > 0 || moderatePocketsCount > 6) {
+    severity = "moderate_periodontitis";
+    severityLabel = "التهاب دواعم سنية متوسط (يحتاج تقليح وتجريف جيوب Root Planing)";
+  } else if (bopPercentage > 10 || moderatePocketsCount > 0) {
+    severity = "gingivitis";
+    severityLabel = "التهاب لثة سطحي (Gingivitis - يحتاج تنظيف وإرشاد صحة فموية)";
+  }
+
+  return {
+    totalSites,
+    bleedingSites,
+    bopPercentage,
+    deepPocketsCount,
+    moderatePocketsCount,
+    healthySitesCount,
+    severity,
+    severityLabel,
+  };
+}
+
+

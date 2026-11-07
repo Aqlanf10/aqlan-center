@@ -1,73 +1,76 @@
 import { NextResponse } from "next/server";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  CLINIC_TIME_ZONE, createInventoryItem, inventoryCounts, listInventory, recordAudit,
+  createInventoryItem, inventoryAlerts, listInventoryItems,
 } from "@/lib/db";
+import { itemCategoryLabel } from "@/lib/inventory";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
+import { canManageInventory } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 export const dynamic = "force-dynamic";
-
-/**
- * المخزون.
- *
- * القراءة لكل من يعمل: الطبيب يريد أن يعرف أن المادّة موجودة قبل أن يبدأ، والاستقبال
- * تطلب ما نقص. وإنشاء البنود وتعطيلها للمدير: بندٌ يُضاف بلا ضبط يقسم رصيدًا، ويُعطَّل
- * فتختفي حركاته من الشاشة.
- */
 
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
-export async function GET(request: Request) {
+/** قائمة المخزون مع التنبيهات — القراءة لكل من دخول البرنامج: المخزون ليس سرًّا. */
+export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  const parameters = new URL(request.url).searchParams;
   try {
-    // القشرة تسأل عن الأرقام وحدها كل دقيقة: بندٌ نفد أو قارب حدّه أو قاربت صلاحيته
-    // لا يُعرف اليوم إلا بفتح شاشته — ووحدةٌ لا تُنادي صاحبها تُفتح أسبوعًا ثم تُنسى.
-    if (parameters.get("summary") === "1") {
-      return NextResponse.json(
-        await inventoryCounts(clinicDateString(new Date(), CLINIC_TIME_ZONE)),
-      );
-    }
-    const includeInactive = parameters.get("all") === "1";
-    return NextResponse.json({ items: await listInventory(includeInactive && isAdmin(session.role)) });
+    const [items, alerts] = await Promise.all([
+      listInventoryItems(),
+      inventoryAlerts(clinicDateString(new Date(), CLINIC_ZONE_FALLBACK)),
+    ]);
+    return NextResponse.json({ items, alerts });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل المخزون." }, { status: 500 });
   }
 }
 
+/** بند جديد — للمدير والاستقبال. البداية بلا رصيد: أول حركة إدخال موثَّق. */
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إضافة بنود المخزون للمدير." }, { status: 403 });
+  if (!canManageInventory(session.role)) {
+    return NextResponse.json(
+      { message: "بنود المخزون للمدير والاستقبال — الطبيب يسجّل الاستهلاك على البنود القائمة." },
+      { status: 403 },
+    );
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
+  const name = typeof source.name === "string" ? source.name.trim().slice(0, 120) : "";
+  if (!name) {
+    return NextResponse.json({ message: "اكتب اسم البند." }, { status: 400 });
+  }
+  const category = typeof source.category === "string" && source.category.trim()
+    ? source.category.trim().slice(0, 40) : "other";
+  const unit = typeof source.unit === "string" && source.unit.trim()
+    ? source.unit.trim().slice(0, 20) : "وحدة";
+  const minLevel = Number(source.minLevel);
+  const note = typeof source.note === "string" && source.note.trim()
+    ? source.note.trim().slice(0, 300) : null;
+  if (!Number.isFinite(minLevel) || minLevel < 0) {
+    return NextResponse.json({ message: "حد الطلب رقمٌ لا يقل عن صفر." }, { status: 400 });
+  }
+
   try {
-    const created = await createInventoryItem({
-      name: typeof source.name === "string" ? source.name : "",
-      category: typeof source.category === "string" ? source.category : "other",
-      unit: typeof source.unit === "string" ? source.unit : "",
-      minLevel: Number(source.minLevel ?? 0),
-      note: typeof source.note === "string" ? source.note : null,
-      actor: session.username,
+    const item = await createInventoryItem({
+      name, category, unit, minLevel, note, createdBy: session.username,
     });
-    if (!created.ok) return NextResponse.json({ message: created.message }, { status: 400 });
-    void recordAudit({
-      action: "settings.update", entity: "inventory_items", entityId: created.id,
-      entityLabel: `بند مخزون — ${String(source.name ?? "").trim()}`,
-      details: {}, actor: session.username, actorRole: session.role,
-    });
-    return NextResponse.json({ id: created.id }, { status: 201 });
+    return NextResponse.json(
+      { ...item, categoryLabel: itemCategoryLabel(item.category) },
+      { status: 201 },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر إضافة البند." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر إنشاء البند. أعد المحاولة." }, { status: 500 });
   }
 }

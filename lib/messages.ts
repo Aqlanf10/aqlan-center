@@ -1,192 +1,388 @@
 /**
- * الرسائل الداخلية — قواعدُ صرفٍ تُفحص بلا قاعدة بيانات.
+ * قواعد المراسلة — منطق صرف قابل للاختبار بلا قاعدة.
  *
- * العيادة تعمل بالنداء: الاستقبال تنادي على الطبيب من الباب، والطبيب يصرخ باسم
- * المادّة الناقصة، والمريض على الكرسي يسمع الاثنين. ثم يُنسى ما قيل، فيُسأل عنه
- * غدًا فلا أحد يذكر من قاله ولا متى.
- *
- * وهذه ليست دردشة: هي **سجلٌّ للعمل** بين اثنين إلى خمسة أشخاص في مبنى واحد.
- * ولذلك لا خادم دردشة ولا مقابس ويب — قاعدةٌ واحدة واستطلاعٌ كل ثوانٍ يكفي
- * مبنًى فيه كرسيان.
- *
- * والملاحظة الصوتية هي الفارق العملي: الطبيب ويداه في فم مريض لا يكتب، لكنه
- * يقول عشر كلمات في خمس ثوانٍ. **والصوت يُحفظ على القرص لا في القاعدة** —
- * المحظور الثامن من الدستور — فالقاعدة تحمل وصفَه وبصمتَه ومدّتَه وحدها.
+ * الرسائل في عيادةٍ صغيرة لا تحتاج خادم دردشة: قاعدة واحدة، واستطلاعًا كل ثوانٍ،
+ * وقواعد تحدٍّ صارمة تُفحص هنا قبل أن تلمس القاعدة. حدود الصوت مبنية على واقع
+ * الاستخدام: ملاحظة صوتية بين طاقم العيادة نادرًا تتجاوز الدقيقة، ودقيقتان حدٌّ
+ * أعلى يحمي القاعدة من ملفات ضخمة بلا أن يقطع كلام أحد.
  */
 
-/** أقصى طول للنصّ — رسالةٌ لا مقال. */
+/** أقصى طول للنص — رسالة لا مقال. */
 export const MAX_TEXT_LENGTH = 4000;
 
-/**
- * أقصى مدّة تسجيل — دقيقتان.
- *
- * ملاحظةُ عملٍ بين زميلين لا تبلغ الدقيقة عادةً، والدقيقتان حدٌّ لا يقطع كلام
- * أحد. وما تجاوزها مكالمةٌ لا رسالة.
- */
-export const MAX_VOICE_MS = 120_000;
-
-/** أقصى حجمٍ للتسجيل — نحو ٢٫٥ ميغابايت، وهي دقيقتان بترميز opus بسعةٍ واسعة. */
+/** أقصى حجم للصوت بعد فكّ Base64 — نحو 2.4 ميغابايت. */
 export const MAX_VOICE_BYTES = 2_500_000;
 
-/**
- * أنواع الصوت المقبولة.
- *
- * المتصفّحات ترسل `audio/webm;codecs=opus` — واللاحقة تختلف بين متصفّحٍ وآخر
- * ويشتغل الجميع بمشغّلٍ واحد، فالمقارنة على الجذر: رفضُ تسجيلٍ صالحٍ للاحقةٍ
- * لا تُغيّر شيئًا يعني طبيبًا يضغط الزرّ فلا يُرسل شيء ولا يعرف لماذا.
- */
-const VOICE_MIME_STEMS = [
-  "audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac", "audio/x-m4a",
+/** أقصى مدة تسجيل — دقيقتان. */
+export const MAX_VOICE_MS = 120_000;
+
+/** أقصى حجم للمرفق بعد فكّ Base64 — عشرة ميغابايت. */
+export const MAX_FILE_BYTES = 10_000_000;
+
+/** أقصى طول لاسم الملف المعروض. */
+export const MAX_FILE_NAME_LENGTH = 120;
+
+/** أنواع المرفقات المقبولة: صور المتصفحات كلها وPDF — لا SVG ولا نصوص تنفيذ. */
+export const ALLOWED_FILE_MIMES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
 ] as const;
 
+export function isAllowedFileMime(mime: string): boolean {
+  return (ALLOWED_FILE_MIMES as readonly string[]).includes(mime.trim().toLowerCase());
+}
+
+/** أنواع الصوت المقبولة: ما تسجّله المتصفحات وتشغّله هي الأخرى. */
+const VOICE_MIME_STEMS = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/wav",
+  "audio/aac",
+  "audio/x-m4a",
+  "audio/mp3",
+] as const;
+
+/**
+ * تطبيع نوع الصوت: أحرف صغيرة وبلا لواحق الترميز.
+ *
+ * المتصفحات ترسل `audio/webm;codecs=opus` وتشتغل الترميزات كلها بمشغّل واحد،
+ * فالمقارنة على الجذر وحده تمنع رفض تسجيلٍ صالحٍ لاختلاف لاحقة.
+ */
 export function normalizeVoiceMime(mime: string): string {
   return mime.trim().toLowerCase().split(";")[0];
 }
 
 export function isAllowedVoiceMime(mime: string): boolean {
-  return (VOICE_MIME_STEMS as readonly string[]).includes(normalizeVoiceMime(mime));
+  const normalized = normalizeVoiceMime(mime);
+  return (VOICE_MIME_STEMS as readonly string[]).includes(normalized);
 }
 
-/** امتداد الملف على القرص من نوعه — التخزين بالمحتوى يحتاج امتدادًا ثابتًا. */
-export function voiceExtension(mime: string): string {
-  switch (normalizeVoiceMime(mime)) {
-    case "audio/webm": return "weba";
-    case "audio/mp4": case "audio/x-m4a": return "m4a";
-    case "audio/mpeg": return "mp3";
-    case "audio/ogg": return "ogg";
-    case "audio/wav": return "wav";
-    case "audio/aac": return "aac";
-    default: return "bin";
-  }
-}
-
-/** Base64 صالح: أبجديتُه وحدها، وطولٌ من مضاعفات الأربعة. */
+/** Base64 صالح: حروف الأبجدية فقط وطول من مضاعفات الأربعة. */
 export function isBase64(value: string): boolean {
   if (value.length === 0 || value.length % 4 !== 0) return false;
   return /^[A-Za-z0-9+/]+={0,2}$/.test(value);
 }
 
-/** حجم البايتات بعد فكّ الترميز — يُحسب قبل الفكّ لا بعده. */
-export function decodedSize(base64: string): number {
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  return (base64.length / 4) * 3 - padding;
+export type MessageTargetType = "user" | "patient" | "staff_all" | "staff_broadcast";
+
+export interface MessageTarget {
+  type: MessageTargetType;
+  id?: number;
 }
 
 /**
- * جهة الرسالة.
+ * قراءة جهة الرسالة من جسم الطلب.
  *
- * زميلٌ بعينه، أو الفريق كلّه. ولا ثالث: «المجموعات» في فريقٍ من ثلاثة تعقيدٌ
- * بلا مقابل — والفريق كلّه هو المجموعة الوحيدة الموجودة فعلًا.
+ * يقبل `{type: "user", id: 3}` و`{type: "patient", id: 7}` و`{type: "staff_all"}`
+ * (صندوق الطاقم — من البوابة) و`{type: "staff_broadcast"}` (رسالة جماعية — من
+ * الطاقم). ما عدا ذلك — جهة بلا رقم، أو نوع غريب — يُرفض هنا لا في القاعدة.
  */
-export type MessageTarget = { kind: "user"; userId: number } | { kind: "broadcast" };
-
-export function parseTarget(input: unknown): MessageTarget | null {
-  if (input === "broadcast") return { kind: "broadcast" };
+export function parseMessageTarget(input: unknown): MessageTarget | null {
+  if (typeof input === "string") {
+    if (input === "staff_all") return { type: "staff_all" };
+    if (input === "staff_broadcast") return { type: "staff_broadcast" };
+    return null;
+  }
   if (!input || typeof input !== "object") return null;
   const source = input as Record<string, unknown>;
-  if (source.kind === "broadcast") return { kind: "broadcast" };
-  if (source.kind === "user") {
-    const userId = Number(source.userId);
-    if (!Number.isInteger(userId) || userId <= 0) return null;
-    return { kind: "user", userId };
+  const type = source.type;
+  if (type === "staff_all") return { type: "staff_all" };
+  if (type === "staff_broadcast") return { type: "staff_broadcast" };
+  if (type === "user" || type === "patient") {
+    const id = Number(source.id);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    return { type, id };
   }
   return null;
 }
 
-export interface OutgoingMessage {
-  kind: "text" | "voice";
+/**
+ * علامة العاجلة من جسم الطلب — الحقيقة الصريحة وحدها تُشعلها.
+ *
+ * رسالة المريض العاجلة ترفع صوت العيادة كلها: نغمة أصرخ وشارة حمراء وبانر في
+ * القشرة. ولأن هذا الضجيج مكلّف، لا يُقبله إلا طلبٌ يقول «true» صراحةً — لا
+ * «yes» ولا نصٍّ يمرّ سليمًا فيتحول عاديُّ الرسائل كلها إلى نداء استغاثة.
+ */
+export function parseUrgentFlag(input: unknown): boolean {
+  return input === true;
+}
+
+/**
+ * معرّف الرسالة المردود عليها — رقم صحيح موجب أو لا ردّ أصلًا.
+ *
+ * الردّ اقتباسٌ يربط الرسالة بأختها لا إعادة كتابتها، والمعرّف الغريب (نص أو
+ * سالب أو كسر) يُهمَل بدل أن يُرفض الطلب كله — الردّ زينة والنصّ أساس.
+ */
+export function parseReplyToId(input: unknown): number | null {
+  const id = Number(input);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return id;
+}
+
+export interface NormalizedOutgoingMessage {
+  target: MessageTarget;
+  kind: "text" | "voice" | "file";
   body: string | null;
   voiceMime: string | null;
   voiceData: string | null;
   voiceMs: number | null;
-  voiceBytes: number | null;
+  fileName: string | null;
+  fileMime: string | null;
+  fileSize: number | null;
+  fileData: string | null;
+  /** علامة العاجلة — للمرضى من البوابة حصرًا. */
+  urgent: boolean;
+  /** الرسالة التي يُردّ عليها — معرّف رقمي أو غياب. */
+  replyToId: number | null;
 }
 
-export type OutgoingResult =
-  | { ok: true; value: OutgoingMessage }
+export type OutgoingMessageResult =
+  | { ok: true; value: NormalizedOutgoingMessage }
   | { ok: false; message: string };
 
 /**
- * تحدّي رسالةٍ صادرة — وكل ردٍّ عربيّ يقول **لماذا**.
+ * تحدي رسالة صادرة — نصية كانت أم صوتية أم مرفقًا.
  *
- * «تعذّر الإرسال» على شاشة استقبالٍ في وقت الزحمة تعني إعادة المحاولة خمس مرات
- * ثم ترك الشاشة. والسبب المكتوب يعني تصرّفًا واحدًا صحيحًا.
+ * كل قاعدة تُعاد برسالة عربية يفهمها من يقرأ الشاشة، فحدودٌ صامتة أو رمز خطأ
+ * إنجليزي لا معنى له على مكتب استقبال.
  */
-export function validateOutgoing(input: Record<string, unknown>): OutgoingResult {
-  if (input.kind === "voice") {
-    const mime = typeof input.voiceMime === "string" ? input.voiceMime : "";
-    if (!isAllowedVoiceMime(mime)) {
-      return { ok: false, message: "نوع التسجيل الصوتي غير مدعوم." };
-    }
-    const data = typeof input.voiceData === "string" ? input.voiceData : "";
-    if (!isBase64(data)) return { ok: false, message: "تسجيل صوتي غير صالح." };
-    const bytes = decodedSize(data);
-    if (bytes > MAX_VOICE_BYTES) {
-      return { ok: false, message: "التسجيل أكبر من الحدّ المسموح — أرسله على جزأين." };
-    }
-    const rawMs = Number(input.voiceMs);
-    if (!Number.isFinite(rawMs) || rawMs <= 0) {
-      return { ok: false, message: "مدّة التسجيل غير صالحة." };
-    }
-    if (rawMs > MAX_VOICE_MS) {
-      return { ok: false, message: "التسجيل أطول من دقيقتين — أرسله على جزأين." };
+export function validateOutgoingMessage(
+  target: MessageTarget,
+  input: Record<string, unknown>,
+): OutgoingMessageResult {
+  const kind: "text" | "voice" | "file" =
+    input.kind === "voice" ? "voice" : input.kind === "file" ? "file" : "text";
+  const urgent = parseUrgentFlag(input.urgent);
+  const replyToId = parseReplyToId(input.replyTo);
+
+  if (kind === "text") {
+    const body = typeof input.body === "string" ? input.body.trim() : "";
+    if (!body) return { ok: false, message: "اكتب نص الرسالة." };
+    if (body.length > MAX_TEXT_LENGTH) {
+      return { ok: false, message: "الرسالة أطول من الحد المسموح (4000 حرف)." };
     }
     return {
       ok: true,
       value: {
-        kind: "voice",
-        body: null,
-        voiceMime: normalizeVoiceMime(mime),
-        voiceData: data,
-        voiceMs: Math.round(rawMs),
-        voiceBytes: bytes,
+        target, kind, body,
+        voiceMime: null, voiceData: null, voiceMs: null,
+        fileName: null, fileMime: null, fileSize: null, fileData: null,
+        urgent, replyToId,
       },
     };
   }
 
-  const body = typeof input.body === "string" ? input.body.trim() : "";
-  if (!body) return { ok: false, message: "اكتب نصّ الرسالة." };
-  if (body.length > MAX_TEXT_LENGTH) {
-    return { ok: false, message: `الرسالة أطول من الحدّ المسموح (${MAX_TEXT_LENGTH} حرفًا).` };
+  if (kind === "file") {
+    const fileVerdict = validateOutgoingFile(target, input);
+    if (!fileVerdict.ok) return fileVerdict;
+    return {
+      ok: true,
+      value: { ...fileVerdict.value, urgent, replyToId },
+    };
   }
+
+  const voiceMime = typeof input.voiceMime === "string" ? input.voiceMime : "";
+  if (!isAllowedVoiceMime(voiceMime)) {
+    return { ok: false, message: "نوع التسجيل الصوتي غير مدعوم." };
+  }
+  const voiceData = typeof input.voiceData === "string" ? input.voiceData : "";
+  if (!isBase64(voiceData)) {
+    return { ok: false, message: "تسجيل صوتي غير صالح." };
+  }
+  const decodedBytes = Math.floor((voiceData.length * 3) / 4);
+  if (decodedBytes > MAX_VOICE_BYTES) {
+    return { ok: false, message: "التسجيل أطول من الحد المسموح — أرسله على جزأين." };
+  }
+  const voiceMsRaw = Number(input.voiceMs);
+  if (!Number.isFinite(voiceMsRaw) || voiceMsRaw <= 0) {
+    return { ok: false, message: "مدة التسجيل غير صالحة." };
+  }
+  const voiceMs = Math.min(Math.round(voiceMsRaw), MAX_VOICE_MS);
+  const body = typeof input.body === "string" && input.body.trim() ? input.body.trim() : null;
+
   return {
     ok: true,
-    value: { kind: "text", body, voiceMime: null, voiceData: null, voiceMs: null, voiceBytes: null },
+    value: {
+      target, kind: "voice", body,
+      voiceMime: normalizeVoiceMime(voiceMime), voiceData, voiceMs,
+      fileName: null, fileMime: null, fileSize: null, fileData: null,
+      urgent: false, replyToId: null,
+    },
   };
 }
 
-/** مدّةٌ مقروءة: ٠:٠٥ — لا «5000 مللي ثانية». */
-export function formatVoiceDuration(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
+/**
+ * تحدي المرفق — أمن البوابة يقف هنا.
+ *
+ * الملفات من العالم الخارجي، والثقة بالنوع المعلن عمّالة خائنة: `evil.pdf.jpg`
+ * ونصٌّ تنفيذي باسم صورة. ثلاثة أسوار:
+ *  ١) قائمة أنواع مغلقة (صور وPDF فقط).
+ *  ٢) اسم ملف نظّيف — بلا مسارات ولا محارف تحكم، فالاسم يعود في رؤوس التنزيل.
+ *  ٣) **البصمة السحرية**: بايتات الملف الأولى يجب أن تطابق نوعه المعلن، فما
+ *     يُدّعى صورةً وهو تنفيذٌ يُرفض مهما غيّر ملحقه.
+ */
+function validateOutgoingFile(
+  target: MessageTarget,
+  input: Record<string, unknown>,
+): OutgoingMessageResult {
+  const fileMime = typeof input.fileMime === "string" ? input.fileMime.trim().toLowerCase() : "";
+  if (!isAllowedFileMime(fileMime)) {
+    return { ok: false, message: "نوع الملف غير مدعوم — الصور وPDF فقط." };
+  }
 
-/** سطرٌ واحد يُعرض في قائمة المحادثات — الصوت مدّتُه لأن نصّه لا يوجد. */
-export function messagePreview(
-  kind: "text" | "voice", body: string | null, voiceMs: number | null,
-): string {
-  if (kind === "voice") return `🎙 ملاحظة صوتية ${formatVoiceDuration(voiceMs ?? 0)}`;
-  return (body ?? "").replace(/\s+/g, " ").slice(0, 60);
-}
+  const fileName = sanitizeFileName(typeof input.fileName === "string" ? input.fileName : "");
+  if (!fileName) {
+    return { ok: false, message: "اسم الملف غير صالح." };
+  }
 
-export interface ConversationLike {
-  userId: number | null;
-  unread: number;
-  lastAt: string | null;
+  const fileData = typeof input.fileData === "string" ? input.fileData : "";
+  if (!isBase64(fileData)) {
+    return { ok: false, message: "ملف غير صالح." };
+  }
+  const decodedBytes = Math.floor((fileData.length * 3) / 4);
+  if (decodedBytes > MAX_FILE_BYTES) {
+    return { ok: false, message: "الملف أكبر من الحد المسموح (10 ميغابايت)." };
+  }
+
+  const declaredSize = Number(input.fileSize);
+  const fileSize = Number.isInteger(declaredSize) && declaredSize > 0
+    ? Math.min(declaredSize, MAX_FILE_BYTES) : decodedBytes;
+
+  if (!fileMatchesMagicBytes(fileMime, fileData)) {
+    return { ok: false, message: "محتوى الملف لا يطابق نوعه المعلن." };
+  }
+
+  const body = typeof input.body === "string" && input.body.trim() ? input.body.trim() : null;
+
+  return {
+    ok: true,
+    value: {
+      target, kind: "file", body,
+      voiceMime: null, voiceData: null, voiceMs: null,
+      fileName, fileMime, fileSize, fileData,
+      urgent: false, replyToId: null,
+    },
+  };
 }
 
 /**
- * ترتيب المحادثات: ما فيه غير مقروءٍ أوّلًا، ثم الأحدث.
- *
- * والترتيب بالأحدث وحده يدفن رسالةً لم تُقرأ تحت محادثةٍ قُرئت للتوّ — وهي بالضبط
- * الرسالة التي فُتحت الشاشة من أجلها.
+ * اسم ملف آمن للعرض ورؤوس التنزيل: بلا مسارات ولا محارف تحكم ولا طول مفرط.
  */
-export function sortConversations<T extends ConversationLike>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => {
-    if ((a.unread > 0) !== (b.unread > 0)) return a.unread > 0 ? -1 : 1;
-    const at = a.lastAt ? Date.parse(a.lastAt) : 0;
-    const bt = b.lastAt ? Date.parse(b.lastAt) : 0;
-    if (at !== bt) return bt - at;
-    return (a.userId ?? 0) - (b.userId ?? 0);
-  });
+export function sanitizeFileName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  const cleaned = base.replace(/[\u0000-\u001f<>:"|?*]/g, "").trim();
+  if (!cleaned) return "";
+  return cleaned.length > MAX_FILE_NAME_LENGTH
+    ? cleaned.slice(cleaned.length - MAX_FILE_NAME_LENGTH) : cleaned;
+}
+
+/**
+ * البصمة السحرية — بايتات الملف الأولى تشهد لنوعه.
+ *
+ * خداع الامتداد أسهل ما يكون؛ خداع البايتات الأولى لصيغةٍ مضغوطةٍ بكاملها يحتاج
+ * بناء الملف نفسه. لكل نوعٍ موقّعه الثابت في أول بايتاته، والمطابقة شرطُ قبول.
+ */
+export function fileMatchesMagicBytes(mime: string, base64: string): boolean {
+  let prefix: Buffer;
+  try {
+    prefix = Buffer.from(base64.slice(0, 24), "base64");
+  } catch {
+    return false;
+  }
+  if (prefix.length < 4) return false;
+  const startsWith = (bytes: number[]) =>
+    bytes.length <= prefix.length && bytes.every((byte, index) => prefix[index] === byte);
+  const ascii = (text: string, at: number) =>
+    prefix.length >= at + text.length && prefix.subarray(at, at + text.length).toString("latin1") === text;
+
+  switch (mime) {
+    case "image/jpeg":
+      return startsWith([0xff, 0xd8, 0xff]);
+    case "image/png":
+      return startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/gif":
+      return ascii("GIF8", 0);
+    case "image/webp":
+      return ascii("RIFF", 0) && ascii("WEBP", 8);
+    case "application/pdf":
+      return ascii("%PDF", 0);
+    default:
+      return false;
+  }
+}
+
+/** مدة صوتية مقروءة: 1:05 — أرقام موحّدة فتتسق في فقاعة الرسالة. */
+export function formatVoiceDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** معاينة نصية لفقاعة المحادثة: الرسائل الصوتية مدتها والمرفقات أسماؤها. */
+export function messagePreview(
+  kind: "text" | "voice" | "file",
+  body: string | null,
+  voiceMs: number | null,
+  fileName?: string | null,
+  flags?: { deleted?: boolean; urgent?: boolean },
+): string {
+  const prefix = flags?.urgent ? "🚨 عاجلة · " : "";
+  if (flags?.deleted) return `${prefix}رسالة محذوفة`;
+  if (kind === "voice") return `${prefix}رسالة صوتية ${formatVoiceDuration(voiceMs ?? 0)}`;
+  if (kind === "file") {
+    const name = (fileName ?? "").trim();
+    return `${prefix}${name ? `مرفق: ${name.slice(0, 40)}` : "مرفق"}`;
+  }
+  return `${prefix}${(body ?? "").replace(/\s+/g, " ").slice(0, 60)}`;
+}
+
+/** حجم مقروء للمرفق: كيلوبايت أو ميغابايت بأرقام موحدة. */
+export function formatFileSize(bytes: number): string {
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+}
+
+/** حد معدل إرسال المريض: رسائل في الساعة — يمنع إغراق صندوق الطاقم. */
+export const PORTAL_MESSAGE_HOUR_LIMIT = 30;
+
+export interface MessageEditRequest {
+  messageId: number;
+  body: string;
+}
+
+export type MessageEditResult =
+  | { ok: true; value: MessageEditRequest }
+  | { ok: false; message: string };
+
+/**
+ * تحدي تعديل رسالة نصية — نفس حدود الإرسال بذاتها.
+ *
+ * التعديل يخصّ الرسائل النصية وحدها: الصوت والمرفق وثيقة قيلت كما قيلت، وتعديل
+ * محتواها بعد الإرسال يزوّر ما سمعه الطرف الآخر. والمعرّف رقمٌ صحيح موجب، والنص
+ * مقصوص غير فارغ ضمن حدّ الأربعة آلاف.
+ */
+export function validateMessageEdit(input: Record<string, unknown>): MessageEditResult {
+  const messageId = Number(input.id);
+  if (!Number.isInteger(messageId) || messageId <= 0) {
+    return { ok: false, message: "رسالة غير صالحة." };
+  }
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body) return { ok: false, message: "اكتب النص الجديد للرسالة." };
+  if (body.length > MAX_TEXT_LENGTH) {
+    return { ok: false, message: "الرسالة أطول من الحد المسموح (4000 حرف)." };
+  }
+  return { ok: true, value: { messageId, body } };
+}
+
+/** معرّف رسالة من جسم الطلب أو رابطه — للحذف. */
+export function parseMessageId(input: unknown): number | null {
+  const id = Number(input);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return id;
 }

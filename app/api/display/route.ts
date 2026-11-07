@@ -1,48 +1,49 @@
 import { NextResponse } from "next/server";
-import { chairCount } from "@/lib/settings";
-import { getSettings, listTodayVisits } from "@/lib/db";
-import { calledVisits, chairRows, firstNameOnly, waitingRows } from "@/lib/flow";
+import {
+  activeAnnouncementsForScreen,
+  getSettings,
+  listTodayVisits,
+} from "@/lib/db";
+import { calledVisits } from "@/lib/flow";
+import { projectWaitingRoomDisplay } from "@/lib/waiting-room";
+import { currentStaffEntryMode } from "@/lib/staff-entry-mode";
+import { readPublicDisplaySnapshot } from "@/lib/display-snapshot";
 
 export const dynamic = "force-dynamic";
-
+const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 
 /**
  * ما تعرضه شاشة الصالة — وليس أكثر.
  *
  * هذا المسار عام بلا جلسة، لأن الشاشة معلّقة على تلفاز في صالة الانتظار ولا أحد
- * يسجّل الدخول عليها كل صباح. ولأنه عام، يُبنى الجواب هنا بما يُعرض فقط: الاسم الأول
- * ورقم الكرسي وعدد المنتظرين. لا هاتف ولا اسم كامل ولا رقم مريض ولا مُعرّف زيارة.
+ * يسجّل الدخول عليها كل صباح. ولأنه عام، يُبنى الجواب هنا بما يُعرض فقط: أسماء
+ * النداء الجاري المقنّع ووجهته فقط؛ بلا صف أو كراسٍ مشغولة أو مؤشرات عمل. لا هاتف
+ * ولا ملاحظة ولا تشخيص ولا حساب ولا
+ * حتى مُعرّف مريض — الفلترة على الخادم لا في الواجهة: إرسال السجل كاملًا ثم
+ * إخفاء أجزائه بالعرض يترك البيانات في استجابة يقرأها أي أحد بفتح أدوات
+ * المتصفح.
  *
- * الفلترة على الخادم لا في الواجهة: إرسال السجل كاملًا ثم إخفاء أجزائه بالعرض يترك
- * البيانات في استجابة يقرأها أي أحد بفتح أدوات المتصفح.
+ * القناع يُقرأ من الإعدادات (display.privacy_mode) فيُطبَّق قبل أن يغادر الاسم
+ * الخادم: «أحمد م.» افتراضيًا، أو الاسم الأول وحده لمن يختار الاختصار الأقصى.
  */
 export async function GET() {
   try {
-    const [visits, settings] = await Promise.all([listTodayVisits(), getSettings()]);
-    const chairs = chairCount(settings);
+    // Public admission is unchanged. A marked clinic uses only non-initializing
+    // snapshot readers; failure never falls back to the legacy migration path.
+    if (await currentStaffEntryMode() === "canonical") {
+      return NextResponse.json(await readPublicDisplaySnapshot(), { headers: NO_STORE });
+    }
     const now = new Date();
-    return NextResponse.json({
-      called: calledVisits(visits).slice(0, 3).map((visit) => ({
-        // `at` ليس بيانًا شخصيًا، ووجوده ضروري: الشاشة تميّز النداء الجديد من القديم به
-        // لتصدر التنبيه الصوتي مرة واحدة. بلا مفتاح ثابت كانت ستُصدره كل خمس ثوانٍ.
-        at: visit.calledAt,
-        name: firstNameOnly(visit.patientName),
-        chair: visit.chair,
-      })),
-      // الكرسي المحجوز بالنداء يُعرض «في الطريق» لا «فارغ»: المريض المنادى عليه يمشي
-      // إليه الآن، وعرضه فارغًا يجعل الشاشة تناقض نداءها الظاهر فوقها.
-      chairs: chairRows(chairs, visits, now).map((row) => ({
-        chair: row.chair,
-        state: row.occupant ? "busy" : row.calledFor ? "called" : "free",
-        name: row.occupant
-          ? firstNameOnly(row.occupant.patientName)
-          : row.calledFor
-            ? firstNameOnly(row.calledFor.patientName)
-            : null,
-      })),
-      waiting: waitingRows(visits, now).length,
-    });
+    const [visits, settings, announcements] = await Promise.all([
+      listTodayVisits(),
+      getSettings(),
+      // الإعلانات من سجلاتها المنظّمة: المفعّل وحده بترتيبه، عنوانًا ونصًّا لا
+      // أكثر — ولا فرقًا في شكل الجواب عمّا كانت تعيده الخانة القديمة.
+      activeAnnouncementsForScreen(),
+    ]);
+
+    return NextResponse.json(projectWaitingRoomDisplay({ now, calls: calledVisits(visits), settings, announcements }), { headers: NO_STORE });
   } catch {
-    return NextResponse.json({ message: "تعذّر التحميل." }, { status: 503 });
+    return NextResponse.json({ message: "تعذّر التحميل." }, { status: 503, headers: NO_STORE });
   }
 }

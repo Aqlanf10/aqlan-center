@@ -1,14 +1,45 @@
 import { NextResponse } from "next/server";
-import { asPaymentLikes, closeShift, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShift, recordAudit } from "@/lib/db";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShift, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
 import { expenseTotals } from "@/lib/expenses";
-import { parseAmount, shiftTotals, type Currency } from "@/lib/money";
-import { canHandleMoney } from "@/lib/roles";
+import { CURRENCIES, formatMoney, parseAmount, shiftTotals, type Currency } from "@/lib/money";
+import { canHandleMoney, canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
+import { CanonicalShiftRefusal, commandCanonicalShiftClose, commandCanonicalShiftOpen, readCanonicalShifts } from "@/lib/canonical-shifts";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+
+/** A canonical failure never falls through to a legacy role/session. The domain
+ * command owns admission, its transaction, the actual shift write and its audit. */
+async function canonicalShiftWrite(request: Request, action: "open" | "close") {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "legacy" || selected.kind === "none") return null;
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  let body: unknown;
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
+    const response = bodyErrorResponse(error) ?? NextResponse.json({ code: "invalid_shift", message: "طلب غير صالح." }, { status: 400 });
+    response.headers.set("Cache-Control", NO_STORE["Cache-Control"]);
+    return response;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return NextResponse.json({ code: "invalid_shift", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+  try {
+    const result = action === "open"
+      ? await commandCanonicalShiftOpen(selected.handle, body as Record<string, unknown>)
+      : await commandCanonicalShiftClose(selected.handle, body as Record<string, unknown>);
+    return NextResponse.json(result, { status: action === "open" ? 201 : 200, headers: NO_STORE });
+  } catch (error) {
+    if (error instanceof CanonicalShiftRefusal) return NextResponse.json({ code: error.code, message: error.message,
+      ...(error.difference ? { difference: error.difference, expected: error.expected } : {}) }, { status: error.status, headers: NO_STORE });
+    return canonicalErrorResponse(error);
+  }
+}
 
 /** يقرأ ثلاثة مبالغ — واحدًا لكل عملة — ويرفض ما لا يُقرأ رقمًا. */
 function readAmounts(source: Record<string, unknown>, key: string): Record<Currency, number> | null {
@@ -25,23 +56,45 @@ function readAmounts(source: Record<string, unknown>, key: string): Record<Curre
 }
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try { return NextResponse.json(await readCanonicalShifts(selected.handle), { headers: NO_STORE }); }
+    catch (error) { return canonicalErrorResponse(error); }
+  }
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  /* صلاحيات الوكيل المساعد: الصندوق والورديات من «المالية المخفية» — الطبيب
+     يراها بتصريح المدير فقط؛ والفتح والإغلاق يبقيان للإدارة والاستقبال. */
+  if (session.role === "doctor") {
+    const user = await findUserByUsername(session.username).catch(() => null);
+    if (!user?.permissions?.canViewCashDrawer) {
+      return NextResponse.json(
+        { message: "الصندوق والورديات مخفية بحسب صلاحيات الطبيب." },
+        { status: 403 },
+      );
+    }
+  } else if (!canViewMoney(session.role)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
   try {
     const open = await getOpenShift();
-    const [payments, expenses] = open
-      ? await Promise.all([listShiftPayments(open.id), listShiftExpenses(open.id)])
-      : [[], []];
+    const [payments, expenses, drawer] = open
+      ? await Promise.all([listShiftPayments(open.id), listShiftExpenses(open.id), shiftDrawerBreakdown(open)])
+      : [[], [], null];
+    const receiptProvenance = await readReceiptProvenance(payments.map((payment) => payment.id));
     return NextResponse.json({
+      clinicTimeZone: CLINIC_TIME_ZONE,
       open,
+      /* (P1-3) الدرج بالقاعدة الواحدة (lib/shift-close.ts): النقد وحده — التحويل
+         يُعرض منفصلًا ولا يدخل «المتوقَّع في الدرج». */
+      drawer,
       totals: shiftTotals(asPaymentLikes(payments)),
       // المصروف يُطرح من المتوقَّع في الصندوق. إهماله أشيع خطأ في إغلاق الصناديق:
       // كل إغلاق يبدو ناقصًا بمقدار ما صُرف، فيُتجاهل الفرق ويصير الجرد بلا فائدة.
       expenseTotals: expenseTotals(expenses),
       payments,
+      receiptProvenance,
       expenses,
       recent: await listShifts(15),
     });
@@ -51,14 +104,16 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalShiftWrite(request, "open");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -85,14 +140,16 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const canonical = await canonicalShiftWrite(request, "close");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -105,18 +162,44 @@ export async function PATCH(request: Request) {
 
   const note = typeof source.note === "string" && source.note.trim()
     ? source.note.trim().slice(0, 300) : null;
+  const differenceReason = typeof source.differenceReason === "string" && source.differenceReason.trim()
+    ? source.differenceReason.trim().slice(0, 300) : null;
 
   try {
-    const closed = await closeShift({ id, closedBy: session.username, counted, note });
-    if (!closed) {
+    const result = await closeShift({ id, closedBy: session.username, counted, note, differenceReason });
+    if (result.reason === "not_open") {
       return NextResponse.json({ message: "الوردية مغلقة بالفعل أو غير موجودة." }, { status: 409 });
+    }
+    if (result.reason === "difference_reason_required" && result.difference) {
+      /* (P1-3) الجرد أعمى: الفرق يُكشف بعد إدخال المعدود لا قبله، ولا يُقفَل بلا سبب. */
+      const parts = CURRENCIES
+        .filter((currency) => result.difference![currency] !== 0)
+        .map((currency) => {
+          const value = result.difference![currency];
+          return `${value < 0 ? "عجز" : "زيادة"} ${formatMoney(Math.abs(value), currency)}`;
+        });
+      return NextResponse.json(
+        {
+          message: `الجرد لا يطابق المتوقَّع (${parts.join("، ")}). راجع العدّ، وإن صحّ فاكتب سبب الفرق لإقفال الوردية.`,
+          code: "difference_reason_required",
+          difference: result.difference,
+          expected: result.breakdown?.expected ?? null,
+        },
+        { status: 409 },
+      );
     }
     await recordAudit({
       action: "shift.close", entity: "shift", entityId: id,
-      details: { المعدود: counted, ملاحظة: note },
+      details: {
+        المعدود: counted,
+        المتوقع: result.breakdown?.expected,
+        الفرق: result.difference,
+        سبب_الفرق: result.shift?.differenceReason ?? null,
+        ملاحظة: note,
+      },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(closed);
+    return NextResponse.json(result.shift);
   } catch {
     return NextResponse.json({ message: "تعذّر إغلاق الوردية." }, { status: 500 });
   }

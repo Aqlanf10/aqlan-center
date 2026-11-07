@@ -1,5 +1,6 @@
 /**
  * الوصفة الطبية — الروشتة التي يخرج بها المريض إلى الصيدلية.
+ * (منقولة من مستودع الوكيل الآخر aqlan-center-main ومكيّفة لطباعتنا الحالية.)
  *
  * وهي **وثيقة**، لا شاشةٌ تُملأ ثم تُطبع: يحملها المريض إلى صيدليٍّ يصرف بها
  * دواءً، ويرجع إليها الطبيب بعد شهرٍ ليعرف بماذا عالج، وقد تُطلب في نزاع. فما
@@ -17,19 +18,22 @@
  *
  * ٣) **أسماء الأدوية بالإنجليزية.** هي لغة العلب والصيدليات في اليمن، ونقلُها
  *    إلى العربية يُنتج اسمًا لا يجده الصيدليّ. أمّا تعليمات المريض فبلغته.
+ *
+ * نظامنا كان يطبع الوصفة من معاملات الرابط وحده — وثيقةٌ تُفقد بمرور الجلسة.
+ * هذه الوحدة تجعلها سجلًا محفوظًا مع إبطالٍ موثّق واقتراحات مما سبق وصفه.
  */
 
 export type InstructionsLang = "both" | "ar" | "en";
 
-export const INSTRUCTIONS_LANG_TEXT: Record<InstructionsLang, { ar: string; en: string }> = {
-  both: { ar: "بالعربية والإنجليزية", en: "Arabic and English" },
-  ar: { ar: "بالعربية", en: "Arabic" },
-  en: { ar: "بالإنجليزية", en: "English" },
-};
-
 export function isInstructionsLang(value: unknown): value is InstructionsLang {
   return value === "both" || value === "ar" || value === "en";
 }
+
+export const INSTRUCTIONS_LANG_LABEL: Record<InstructionsLang, string> = {
+  both: "بالعربية والإنجليزية",
+  ar: "بالعربية",
+  en: "بالإنجليزية",
+};
 
 /** دواءٌ واحد في الوصفة. */
 export interface RxItem {
@@ -118,122 +122,105 @@ export type DraftCheck =
   | { ok: false; message: string };
 
 /**
- * يقرأ مسوّدةً من طلبٍ غير موثوق ويقول لماذا تُرفض.
+ * يفحص مسوّدة الوصفة قبل أن تصير وثيقة.
  *
- * والرسالة عربية تقول ما يُفعل — لا «طلب غير صالح»: من يملأ النموذج يريد أن
- * يعرف أيّ حقلٍ ينقصه.
+ * والبطلان بأسبابٍ مصرّحة لا برسائل غامضة: الطبيب الذي فرغ من كتابة روشتةٍ
+ * كاملة يحتاج أن يعرف **ماذا** نقص لا أن يُقال له «طلب غير صالح».
  */
-export function readDraft(input: unknown): DraftCheck {
-  const source = (input ?? {}) as Record<string, unknown>;
-
-  const patientId = Number(source.patientId);
-  if (!Number.isInteger(patientId) || patientId <= 0) {
-    return { ok: false, message: "الوصفة تُكتب لمريضٍ في الملف — اختر المريض أولًا." };
+export function checkPrescriptionDraft(input: {
+  patientId: number;
+  visitId: number | null;
+  diagnosis: unknown;
+  notes: unknown;
+  instructionsLang: unknown;
+  items: unknown;
+}): DraftCheck {
+  if (!Number.isInteger(input.patientId) || input.patientId <= 0) {
+    return { ok: false, message: "رقم الملف غير صالح للوصفة." };
   }
-
-  const rawVisit = source.visitId;
-  const visitId = rawVisit === null || rawVisit === undefined || rawVisit === ""
-    ? null : Number(rawVisit);
-  if (visitId !== null && (!Number.isInteger(visitId) || visitId <= 0)) {
+  if (input.visitId !== null && !(Number.isInteger(input.visitId) && input.visitId > 0)) {
     return { ok: false, message: "رقم الزيارة غير صالح." };
   }
-
-  const items = sanitizeRxItems(source.items);
+  const items = sanitizeRxItems(input.items);
   if (items.length === 0) {
-    /*
-     * وصفةٌ بلا دواء ورقةٌ بترويسة المركز وتوقيع الطبيب ولا شيء فيها.
-     *
-     * والرسالة تفرّق بين السببين: من كتب «أموكسيسيلين» بالعربية يظنّ أنه كتب
-     * دواءً، فقولُ «الوصفة بلا دواء» له يحيّره.
-     */
-    const named = Array.isArray(source.items)
-      && source.items.some((one) => typeof (one as { name?: unknown })?.name === "string"
-        && (one as { name: string }).name.trim().length > 0);
-    return {
-      ok: false,
-      message: named
-        ? "اسم الدواء يُكتب بالإنجليزية كما على العلبة — فالصيدليّ يبحث به."
-        : "الوصفة بلا دواء — أضف دواءً واحدًا على الأقل.",
-    };
+    return { ok: false, message: "الوصفة بلا أدوية — أضف دواءً واحدًا على الأقل." };
   }
-
-  const lang = source.instructionsLang;
-  if (lang !== undefined && !isInstructionsLang(lang)) {
-    return { ok: false, message: "لغة التعليمات غير معروفة." };
-  }
-
+  const lang: InstructionsLang = isInstructionsLang(input.instructionsLang)
+    ? input.instructionsLang : "both";
   return {
     ok: true,
     value: {
-      patientId,
-      visitId,
-      diagnosis: text(source.diagnosis, MAX_TEXT),
-      notes: text(source.notes, MAX_TEXT),
-      instructionsLang: isInstructionsLang(lang) ? lang : "both",
+      patientId: input.patientId,
+      visitId: input.visitId,
+      diagnosis: text(input.diagnosis, MAX_TEXT),
+      notes: text(input.notes, MAX_TEXT),
+      instructionsLang: lang,
       items,
     },
   };
 }
 
-/**
- * لقطةُ المريض يوم الإصدار — جزءٌ من الوثيقة لا قراءةٌ حيّة من ملفّه.
- *
- * فالمريض خرج بنسخته، وملفُّه يتغيّر بعدها: يُصحَّح اسم، تُضاف حساسية أو
- * تُحذف. وورقةٌ تُعاد طباعتها من الملف الحيّ تخالف ما في يده — **وأخطرُه
- * التنبيه الطبي**: نسخةٌ لاحقة تُحذف منها الحساسية تبدو كأنّ الوصفة كُتبت
- * وهي معلومة وليست، أو تُضاف إليها فيبدو أنّ الطبيب حُذّر ولم يكن.
- */
-export interface PatientSnapshot {
-  patientName: string;
-  patientNumber: string;
-  birthYear: number | null;
-  gender: string;
-  medicalAlert: string | null;
+export interface VoidCheck {
+  ok: boolean;
+  reason: string;
 }
 
-export interface Prescription extends PatientSnapshot {
-  id: number;
-  patientId: number;
-  visitId: number | null;
-  diagnosis: string;
-  notes: string;
-  instructionsLang: InstructionsLang;
-  items: RxItem[];
-  issuedBy: string;
-  issuedAt: string;
-  voidedBy: string | null;
-  voidedAt: string | null;
-  voidReason: string | null;
-}
-
-/** أمُبطَلةٌ هي؟ — سؤالٌ يُجاب من حقلٍ واحد، فلا يفترق جوابان عليه. */
-export const isVoided = (rx: Pick<Prescription, "voidedAt">): boolean => Boolean(rx.voidedAt);
-
-export type VoidCheck = { ok: true; reason: string } | { ok: false; message: string };
-
-/**
- * أيجوز إبطالها، وبأيّ سبب؟
- *
- * والسبب لازم: من يقرأ السجل بعد سنة يجد وصفةً مُبطَلة، والسؤال الوحيد الذي
- * يعنيه هو **لماذا** — أخطأ الطبيب في الجرعة؟ ظهرت حساسية؟ تغيّرت الخطة؟
- */
-export function checkVoid(rx: Pick<Prescription, "voidedAt">, rawReason: unknown): VoidCheck {
-  if (isVoided(rx)) {
-    return { ok: false, message: "الوصفة مُبطَلة أصلًا." };
-  }
-  const reason = text(rawReason, MAX_TEXT);
+/** سبب الإبطال: إلزاميّ وطويل بما يُقرأ. */
+export function checkVoidReason(input: unknown): VoidCheck {
+  const reason = text(input, MAX_TEXT);
   if (reason.length < MIN_VOID_REASON) {
-    return { ok: false, message: "اكتب سبب الإبطال — يبقى في السجل ويُقرأ بعد سنة." };
+    return { ok: false, reason: `اكتب سببًا للإبطال لا يقلّ عن ${MIN_VOID_REASON} أحرف — «خطأ» وحدها لا تُقرأ بعد سنة.` };
   }
   return { ok: true, reason };
 }
 
 /**
- * أيُعرض هذا النصّ من التعليمات؟
+ * اقتراحات مما سبق وصفه — من وصفاتٍ موثّقة سابقة.
  *
- * ولغةُ التعليمات اختيارُ الطبيب لا لغةُ الورقة: مريضٌ لا يقرأ الإنجليزية
- * تُكتب تعليماته بالعربية ولو طُبعت الروشتة بالإنجليزية للصيدليّ.
+ * تُرتّب بالأحدث أولًا ثم بالأكثر تكرارًا، وتُعرض للطبيب كرقائقٍ يقلّل بها
+ * النقر. **ولا تُفرض**: التكرار الإداري المريح ليس قرارًا سريريًّا.
  */
-export function showsInstructions(lang: InstructionsLang, which: "ar" | "en"): boolean {
-  return lang === "both" || lang === which;
+export interface SuggestionItem {
+  name: string;
+  dose: string;
+  frequency: string;
+  duration: string;
+  timesPrescribed: number;
+  lastPrescribedAt: string;
+}
+
+export function buildSuggestions(
+  history: readonly {
+    items: RxItem[]; createdAt: string;
+  }[],
+  limit = 8,
+): SuggestionItem[] {
+  const byName = new Map<string, { item: RxItem; count: number; lastAt: string }>();
+  for (const prescription of history) {
+    for (const item of prescription.items) {
+      const key = item.name.toLowerCase();
+      const existing = byName.get(key);
+      if (!existing || prescription.createdAt > existing.lastAt) {
+        byName.set(key, {
+          item,
+          count: (existing?.count ?? 0) + 1,
+          lastAt: prescription.createdAt,
+        });
+      } else {
+        existing.count += 1;
+      }
+    }
+  }
+  return [...byName.values()]
+    .sort((one, two) =>
+      two.lastAt.localeCompare(one.lastAt) || two.count - one.count)
+    .slice(0, Math.max(0, limit))
+    .map((entry) => ({
+      name: entry.item.name,
+      dose: entry.item.dose,
+      frequency: entry.item.frequency,
+      duration: entry.item.duration,
+      timesPrescribed: entry.count,
+      lastPrescribedAt: entry.lastAt,
+    }));
 }

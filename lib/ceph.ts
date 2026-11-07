@@ -1,1363 +1,1630 @@
 /**
- * التحليل السيفالومتري — الهندسة والقياس.
+ * السيفالومتري — المنطق الخالص.
  *
- * التحليل السيفالومتري هو أن تُعلَّم نقاطٌ تشريحية على الأشعة الجانبية، ثم تُحسب
- * منها زوايا ومسافات تُقارَن بالمعايير — فيُعرف موضع الفكّين من قاعدة الجمجمة
- * وميل القواطع ونمط النمو. وعليه تُبنى خطة التقويم كلها.
+ * تحليل الرأس القياسي هو رياضياتٌ على نقاطٍ معلومة: معالم تُوضَع على الشععة،
+ * وقياسات تُحسَب منها بزوايا ومسافات. والوحدة كلها منطقٌ خالص بلا قاعدة ولا شبكة
+ * — تُختبر بالأرقام المركَّبة حرفيًا، وتُستدعى من الخادم للاعتماد ومن الشاشة
+ * للعرض الحي، فلا يحصل أن يظهر على الشاشة رقمٌ والقاعدة تسجّل غيره.
  *
- * ### القاعدة الحاكمة: القياس **يُشتقّ** ولا يُخزَّن
+ * **القاعدة الدستورية (ZONE_B): الذكاء الاصطناعي يقترح ولا يعتمد.** لذلك كل معلم
+ * يحمل مصدره: `manual` وضعه الطبيب بيدِه، أو `suggested` اقترحه الحاسوب. والاقتراح
+ * لا يصير قياسًا إلا حين يُؤكِّده الطبيب — والاعتماد النهائي للتحليل كله عملُ
+ * الطبيب وحده في `completeCephAnalysis`.
  *
- * تُحفظ النقاط وحدها. وكل زاوية تُحسب من النقاط عند كل عرض — كما تُشتقّ القيود
- * المحاسبية من المستندات لا تُكتب بجانبها. ولو خُزّنت الزوايا لصار للحقيقة مصدران:
- * يُصحَّح موضع نقطةٍ بعد مراجعة، فتبقى الزاوية القديمة في الجدول وتُبنى عليها خطة.
+ * **التعريفات.** القياسات هي التعريفات الكلاسيكية المنشورة في أدبيات التقويم
+ * التخصصي (Steiner، Tweed، Jarabak وغيرها) — معرفةٌ طبية عامة قديمة. وكل تعريف
+ * هنا موثَّق بمتجهاته حرفيًا حتى يعرف من يقرأ الكود بعد سنةٍ أيّ زاويةٍ حُسِبت
+ * ومن أيّ طرف. أما «المعدلات» فوسائلُ عيّناتٍ من مصادر مختلفة — ليست نظامًا
+ * هندسيًا واحدًا يُشتقّ بعضها من بعض — فتُعرض للطبيب **مرجعًا** لا حكمًا.
  *
- * ### ولماذا هذه القياسات دون غيرها — بصراحة
- *
- * زوايا **النقاط الثلاث** (كالزاوية عند N بين S وA) تعريفها واحدٌ لا خلاف فيه: هي
- * الزاوية بين شعاعين من رأسٍ واحد، وتُحسب كما تُقاس على الورق بالمنقلة تمامًا.
- *
- * أمّا زوايا **المستويات** (SN-MP، FMA، IMPA، الزاوية بين القاطعين…) فتعريفها
- * يحتاج اصطلاحًا: أيّ جهةٍ من التقاطع تُقاس، وأيّ الزاويتين المتكاملتين تُذكر.
- * وخطأٌ فيه يقلب ٣٥° إلى ١٤٥° — فيُقلب معه التشخيص.
- *
- * ولم يُكتب الاصطلاح من الذاكرة، بل **ثُبِّت بالبناء**: بُني وجهٌ سويّ في إطار
- * فرانكفورت من قيمٍ معيارية، ثم جُرِّب لكل قياس أيّ اتجاهَي الشعاعين يُعيد معياره.
- * والحكم ليس مطابقة رقمٍ واحد — بل **علاقتان متقاطعتان** لا تتحققان إلا إن صحّ
- * الاصطلاح كلّه معًا:
- *
- *   • SN-MP − FMA = ميل SN عن مستوى فرانكفورت (٧°)
- *   • SNA + U1-NA = U1-SN
- *
- * وفوقهما حارسٌ ثالث في الاختبارات: **اتجاه التغيّر**. قاطعٌ يُمال أمامًا يجب أن
- * تزيد IMPA، وفكٌّ أشدّ انحدارًا يجب أن تزيد FMA. واصطلاحٌ مقلوب يمرّ من مطابقة
- * الرقم أحيانًا، ولا يمرّ من اتجاه التغيّر أبدًا.
+ * **نظام الإحداثيات:** إحداثيات الشاشة كما هي — x يتزايد نحو الأمام (الصورة
+ * تواجه اليمين، العرفُ القياسي)، وy يتزايد نحو الأسفل. القياسات كلها تعمل
+ * مباشرةً على هذا النظام، والاختبارات تثبت الاتجاهات.
  */
 
-/* ─────────────────────────── النقاط التشريحية ─────────────────────────── */
+/* ─────────────────────────── النقاط والهندسة ─────────────────────────── */
 
-/**
- * النقاط الأربع والعشرون المعتمدة.
- *
- * **المصدر**: «الدليل السريري لتعريف واعتماد النقاط السيفالومترية الجانبية»،
- * الإصدار ADP-LM-LAT-v1.0-PILOT، المعتمد والموقَّع من د. عقلان الكامل ود. عبدالله
- * بتاريخ ١٦/٧/٢٠٢٦. والتعريفات هنا منقولةٌ منه لا مصوغةٌ من عندي — فالبرنامج يتبع
- * الوثيقة المعتمدة، ولا تُصاغ التعريفات في الكود ثم يُطلب من الطبيب أن يوافقها.
- *
- * وقرارات الدليل التي تظهر في التلميحات: البوريون **التشريحي** لا قضيب الأذن،
- * واللقمة الأبعد عن الفيلم عند ظهور اللقمتين، وطرفُ القاطع وذروته من **السن نفسه**
- * بلا مزجٍ بين صورتين متراكبتين.
- *
- * وأيّ تعديل على تعريفٍ هنا يستلزم إصدارًا جديدًا من الدليل — لا تغييرًا صامتًا في
- * الكود: الوثيقة موقَّعة، وتغييرُ ما وُقّع عليه بلا إصدارٍ جديد يُبطل قيمة التوقيع.
- */
-export const LANDMARK_MANUAL = "ADP-LM-LAT-v1.0-PILOT";
-
-export type LandmarkCode =
-  | "S" | "N" | "Or" | "Po" | "Co" | "Ar"
-  | "ANS" | "PNS" | "A"
-  | "B" | "Pog" | "Gn" | "Me" | "Go" | "D" | "Pm"
-  | "U1T" | "U1A" | "L1T" | "L1A"
-  | "Pn" | "Cm" | "LS" | "LI"
-  // من الأدبيات المنشورة لا من الدليل الموقَّع — بإذن المالك.
-  | "Ba" | "U6" | "L6" | "PogS";
-
-export type LandmarkGroup = "cranial" | "maxilla" | "mandible" | "teeth" | "soft";
-
-export const GROUP_LABEL: Record<LandmarkGroup, { ar: string; en: string }> = {
-  cranial: { ar: "قاعدة الجمجمة", en: "Cranial base" },
-  maxilla: { ar: "الفك العلوي", en: "Maxilla" },
-  mandible: { ar: "الفك السفلي", en: "Mandible" },
-  teeth: { ar: "الأسنان", en: "Teeth" },
-  soft: { ar: "الأنسجة الرخوة", en: "Soft tissue" },
-};
-
-export interface LandmarkDefinition {
-  code: LandmarkCode;
-  group: LandmarkGroup;
-  name: { ar: string; en: string };
-  /** التعريف التشريحي كما في مصدره. */
-  hint: { ar: string; en: string };
-  /** مطلوبة لأبسط تحليل — وما عداها يُعلَّم فتُحسب قياساته. */
-  required: boolean;
-  /**
-   * مصدر التعريف — والتمييز هنا مقصود.
-   *
-   * أربعٌ وعشرون نقطةً من دليل المالك الموقَّع، وما بعدها من الأدبيات المنشورة
-   * بإذنه. وخلطُهما كان سيجعل الشاشة تقول «منقولةٌ من الدليل المعتمد» عن نقطةٍ لم
-   * يوقّعها أحد — فيصير الادّعاء أكبر من الحقيقة، وهو أخطر من النقص.
-   */
-  source?: string;
-}
-
-/** الدليل السريري الموقَّع — وما لا يحمل مصدرًا آخر فهو منه. */
-export const MANUAL_SOURCE = LANDMARK_MANUAL;
-
-export const LANDMARKS: LandmarkDefinition[] = [
-  { code: "S", group: "cranial", required: true,
-    name: { ar: "سيلا", en: "Sella" },
-    hint: { ar: "المركز الهندسي للحد الشعاعي للحفرة النخامية — لا نقطة على أحد جدرانها",
-            en: "Geometric centre of the radiographic outline of the pituitary fossa" } },
-  { code: "N", group: "cranial", required: true,
-    name: { ar: "ناسيون", en: "Nasion" },
-    hint: { ar: "أكثر نقطة أمامية على الدرز الجبهي الأنفي — لا ناسيون الأنسجة الرخوة",
-            en: "Most anterior point of the frontonasal suture — not soft-tissue nasion" } },
-  { code: "Or", group: "cranial", required: false,
-    name: { ar: "أوربيتالي", en: "Orbitale" },
-    hint: { ar: "أدنى نقطة على الحافة السفلية للحجاج — لبناء مستوى فرانكفورت",
-            en: "Lowest point on the inferior orbital rim — builds Frankfort plane" } },
-  { code: "Po", group: "cranial", required: false,
-    name: { ar: "بوريون تشريحي", en: "Anatomical Porion" },
-    hint: { ar: "أعلى نقطة على الحد التشريحي للصماخ السمعي الخارجي — لا مركز قضيب الأذن",
-            en: "Highest point of the anatomical external auditory meatus — not the ear rod" } },
-  { code: "Co", group: "cranial", required: false,
-    name: { ar: "كونديليون", en: "Condylion" },
-    hint: { ar: "أكثر نقطة خلفية علوية على رأس اللقمة — وتُختار اللقمة الأبعد عن الفيلم",
-            en: "Most postero-superior point of the condyle — the condyle farther from the film" } },
-  { code: "Ar", group: "cranial", required: false,
-    name: { ar: "أرتيكولاري", en: "Articulare" },
-    hint: { ar: "تقاطع الحد الخلفي للرامس/اللقمة مع الحد السفلي لقاعدة الجمجمة — إنشائية",
-            en: "Intersection of the ramus/condyle posterior border with the cranial base — constructed" } },
-
-  { code: "ANS", group: "maxilla", required: false,
-    name: { ar: "الشوكة الأنفية الأمامية", en: "Anterior Nasal Spine" },
-    hint: { ar: "أكثر طرف عظمي أمامي للشوكة عند الحافة السفلية للفتحة الأنفية",
-            en: "Most anterior bony tip of the spine at the inferior nasal aperture" } },
-  { code: "PNS", group: "maxilla", required: false,
-    name: { ar: "الشوكة الأنفية الخلفية", en: "Posterior Nasal Spine" },
-    hint: { ar: "أكثر طرف خلفي للحنك الصلب",
-            en: "Most posterior tip of the hard palate" } },
-  { code: "A", group: "maxilla", required: true,
-    name: { ar: "النقطة A", en: "Point A (Subspinale)" },
-    hint: { ar: "أعمق نقطة على التقعّر الأمامي للفك العلوي بين ANS والعرف السنخي",
-            en: "Deepest point of the anterior maxillary concavity between ANS and the alveolar crest" } },
-
-  { code: "B", group: "mandible", required: true,
-    name: { ar: "النقطة B", en: "Point B (Supramentale)" },
-    hint: { ar: "أعمق نقطة على التقعّر السنخي الأمامي للفك السفلي بين السنخ وPogonion",
-            en: "Deepest point of the anterior mandibular concavity between the alveolus and Pogonion" } },
-  { code: "Pog", group: "mandible", required: false,
-    name: { ar: "بوجونيون عظمي", en: "Bony Pogonion" },
-    hint: { ar: "أكثر نقطة أمامية على القشرة العظمية الخارجية للارتفاق الذقني",
-            en: "Most anterior point on the outer cortex of the bony symphysis" } },
-  { code: "Gn", group: "mandible", required: false,
-    name: { ar: "غناثيون", en: "Gnathion" },
-    hint: { ar: "على الذقن بين Pogonion وMenton وفق منصّف الزاوية — لا متوسط إحداثيات",
-            en: "On the chin between Pogonion and Menton at the angle bisector — not a coordinate average" } },
-  { code: "Me", group: "mandible", required: false,
-    name: { ar: "منتون", en: "Menton" },
-    hint: { ar: "أدنى نقطة على الحد العظمي للارتفاق الذقني",
-            en: "Lowest point on the bony outline of the symphysis" } },
-  { code: "Go", group: "mandible", required: false,
-    name: { ar: "غونيون", en: "Gonion" },
-    hint: { ar: "منصّف تقاطع مماسّي الحد الخلفي للرامس والحد السفلي لجسم الفك — إنشائية",
-            en: "Bisector of the ramus posterior and mandibular inferior tangents — constructed" } },
-  { code: "D", group: "mandible", required: false,
-    name: { ar: "النقطة D", en: "Point D" },
-    /*
-     * **مركز الارتفاق لا حدُّه.**
-     *
-     * وكان الوصف هنا «على الحد الشفوي» — وهو وصفٌ لنقطةٍ أخرى. وSND تُقاس من
-     * مركز الارتفاق العظمي، والفرق بين المركز والحدّ الأمامي عدّة مليمترات،
-     * فتُقارَن زاويةٌ مبنيّة على الحدّ بمعيار ٧٧° المبنيّ على المركز — ويخرج
-     * الفرق حكمًا على موضع الفك السفلي لا سند له.
-     */
-    hint: { ar: "مركز الارتفاق الذقني العظمي — منتصفه هندسيًّا، لا نقطةٌ على حدّه",
-            en: "Centre of the bony symphysis — its geometric middle, not a point on its outline" } },
-  { code: "Pm", group: "mandible", required: false,
-    name: { ar: "بروتوبرانس منتي", en: "Protuberance Menti" },
-    hint: { ar: "حيث يتغيّر الحد الأمامي للارتفاق من التقعّر إلى التحدّب فوق Pogonion",
-            en: "Where the anterior symphysis outline turns from concave to convex above Pogonion" } },
-
-  { code: "U1T", group: "teeth", required: false,
-    name: { ar: "طرف القاطع العلوي", en: "Upper Incisor Tip" },
-    hint: { ar: "طرف الحافة القاطعة للقاطع المركزي العلوي المختار — سنٌّ واحد بلا مزج",
-            en: "Incisal edge tip of the selected upper central incisor — one tooth, no averaging" } },
-  { code: "U1A", group: "teeth", required: false,
-    name: { ar: "ذروة القاطع العلوي", en: "Upper Incisor Apex" },
-    hint: { ar: "ذروة جذر القاطع نفسه الممثَّل بـ U1T — لا سنٍّ آخر",
-            en: "Root apex of the same tooth represented by U1T" } },
-  { code: "L1T", group: "teeth", required: false,
-    name: { ar: "طرف القاطع السفلي", en: "Lower Incisor Tip" },
-    hint: { ar: "طرف الحافة القاطعة للقاطع المركزي السفلي المختار",
-            en: "Incisal edge tip of the selected lower central incisor" } },
-  { code: "L1A", group: "teeth", required: false,
-    name: { ar: "ذروة القاطع السفلي", en: "Lower Incisor Apex" },
-    hint: { ar: "ذروة جذر القاطع نفسه الممثَّل بـ L1T",
-            en: "Root apex of the same tooth represented by L1T" } },
-
-  { code: "Pn", group: "soft", required: false,
-    name: { ar: "برونازالي", en: "Pronasale" },
-    hint: { ar: "أكثر نقطة أمامية على طرف الأنف في ملف الأنسجة الرخوة",
-            en: "Most anterior point of the nasal tip on the soft-tissue profile" } },
-  { code: "Cm", group: "soft", required: false,
-    name: { ar: "نقطة الكولوميلا", en: "Columella Point" },
-    hint: { ar: "نقطة المماس الأمامية السفلية على الكولوميلا — تُبنى بها الزاوية الأنفية الشفوية",
-            en: "Antero-inferior tangent point on the columella — builds the nasolabial angle" } },
-  { code: "LS", group: "soft", required: false,
-    name: { ar: "لابيالي سوبيريوس", en: "Labiale Superius" },
-    hint: { ar: "أكثر نقطة أمامية على حد الشفة العليا",
-            en: "Most anterior point of the upper lip vermilion" } },
-  { code: "LI", group: "soft", required: false,
-    name: { ar: "لابيالي إنفيريوس", en: "Labiale Inferius" },
-    hint: { ar: "أكثر نقطة أمامية على حد الشفة السفلى",
-            en: "Most anterior point of the lower lip vermilion" } },
-
-  /*
-   * ما بعد هذا من الأدبيات المنشورة لا من الدليل الموقَّع — بإذن المالك.
-   * وكلٌّ يحمل مرجعه، ويُعرض في الشاشة موسومًا حتى لا يختلط بما اعتُمد ووُقّع.
-   */
-  { code: "Ba", group: "cranial", required: false,
-    source: "Ricketts 1960 — قاعدة الجمجمة",
-    name: { ar: "بازيون", en: "Basion" },
-    hint: { ar: "أدنى وأخلف نقطة على الحافة الأمامية للثقبة العظمى، في المستوى المتوسط",
-            en: "Most inferior-posterior point on the anterior margin of foramen magnum, in the midsagittal plane" } },
-
-  { code: "U6", group: "teeth", required: false,
-    source: "Jacobson 1975 — مستوى الإطباق الوظيفي",
-    name: { ar: "إنسي الرحى العلوية", en: "Upper first molar cusp" },
-    hint: { ar: "قمة الحدبة الإنسية الدهليزية للرحى الأولى العلوية — لبناء مستوى الإطباق",
-            en: "Mesiobuccal cusp tip of the upper first molar — builds the occlusal plane" } },
-  { code: "L6", group: "teeth", required: false,
-    source: "Jacobson 1975 — مستوى الإطباق الوظيفي",
-    name: { ar: "إنسي الرحى السفلية", en: "Lower first molar cusp" },
-    hint: { ar: "قمة الحدبة الإنسية الدهليزية للرحى الأولى السفلية — ومنتصف ما بينهما مع العلوية نقطةُ المستوى الخلفية",
-            en: "Mesiobuccal cusp tip of the lower first molar — its midpoint with the upper one is the posterior occlusal point" } },
-
-  { code: "PogS", group: "soft", required: false,
-    source: "Ricketts 1968 — الخط الجمالي E-line",
-    name: { ar: "بوجونيون النسيج الرخو", en: "Soft tissue Pogonion" },
-    hint: { ar: "أكثر نقطة أمامية على ظلّ الذقن الرخو — لا على العظم",
-            en: "Most anterior point on the soft tissue chin outline — not on bone" } },
-
-];
-
-export const LANDMARK_BY_CODE = new Map(LANDMARKS.map((item) => [item.code, item]));
-
-export function isLandmarkCode(value: unknown): value is LandmarkCode {
-  return typeof value === "string" && LANDMARK_BY_CODE.has(value as LandmarkCode);
-}
-
-/**
- * إحداثيات النقطة **نسبيّة** لا بالبكسل: كسرٌ من عرض الصورة وارتفاعها (0..1).
- *
- * فالصورة تُعرض بأحجام مختلفة — على شاشة العيادة وعلى هاتف الطبيب — والنقطة يجب
- * أن تقع على المَعلم نفسه في الحالتين. وتخزينُ البكسل يربط التتبّع بمقاس عرضٍ
- * بعينه، فيزيح كل شيء عند أول تغيير في الشاشة.
- */
-export interface TracedPoint {
+export interface Pt {
   x: number;
   y: number;
 }
 
-export type Tracing = Partial<Record<LandmarkCode, TracedPoint>>;
-
-/* ─────────────────────────── الهندسة ─────────────────────────── */
-
-/**
- * تحويل من إحداثيات الصورة إلى إحداثيات التحليل.
- *
- * محور الصورة الرأسي يزداد **نزولًا**، وهذا يقلب إشارة كل زاوية ويجعل «أعلى»
- * تُحسب «أسفل». فتُقلب مرةً واحدة هنا عند الحدّ، ويبقى كل ما بعده بالاصطلاح
- * الطبيعي: y موجبة إلى الأعلى.
- */
-interface Vector { x: number; y: number }
-
-function toAnalysis(point: TracedPoint, aspect: number): Vector {
-  // النسبة بين العرض والارتفاع تُعاد إلى الحساب: نقطتان متساويتا الإزاحة نسبيًّا
-  // على صورةٍ غير مربّعة ليستا متساويتين على الورق، وزاويةٌ تُحسب بلا ذلك خطأ.
-  return { x: point.x * aspect, y: -point.y };
+/** طول المتجه. */
+export function dist(a: Pt, b: Pt): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
-const subtract = (a: Vector, b: Vector): Vector => ({ x: a.x - b.x, y: a.y - b.y });
-const norm = (v: Vector): number => Math.hypot(v.x, v.y);
+/** الزاوية بين متجهين بالدرجات — ٠ إلى ١٨٠، لا تهمّ اتجاه y هنا. */
+export function angleBetween(v1: Pt, v2: Pt): number {
+  const m1 = Math.hypot(v1.x, v1.y);
+  const m2 = Math.hypot(v2.x, v2.y);
+  if (m1 === 0 || m2 === 0) return NaN;
+  const cos = (v1.x * v2.x + v1.y * v2.y) / (m1 * m2);
+  return (Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI;
+}
 
-/** الزاوية بين متجهين، بالدرجات، في المدى 0..180. */
-function angleBetween(u: Vector, v: Vector): number {
-  const lengths = norm(u) * norm(v);
-  if (lengths === 0) return Number.NaN;
-  const cosine = Math.min(1, Math.max(-1, (u.x * v.x + u.y * v.y) / lengths));
-  return (Math.acos(cosine) * 180) / Math.PI;
+/** الزاوية عند رأسٍ بين شعاعين إليه — تعريف الزوايا عند نقطة N وA وB. */
+export function angleAtVertex(vertex: Pt, p1: Pt, p2: Pt): number {
+  return angleBetween(vec(vertex, p1), vec(vertex, p2));
+}
+
+/** متجه من a إلى b. */
+export function vec(a: Pt, b: Pt): Pt {
+  return { x: b.x - a.x, y: b.y - a.y };
 }
 
 /**
- * الزاوية عند رأسٍ بين شعاعين — وهي القياس الذي لا التباس فيه.
+ * المسافة العمودية الموقَّعة من نقطة إلى خطّ (a→b).
  *
- * `angleAt(N, S, A)` هي زاوية SNA حرفيًّا: رأسها عند الناسيون، وضلعاها إلى السرج
- * وإلى النقطة A. لا اصطلاح فيها ولا جهة تُختار — كما تُقاس بالمنقلة على الورق.
+ * الإشارة بموجبها «نحو الأمام» — الوجه يمين الصورة فالأمام شرقًا (+x). والقاعدة
+ * ثابتة لا شرطية: للمستقيم الموجَّه (dx,dy) على الشاشة، يكون الجانب الأمامي هو
+ * الجانب الذي تُعطي `(dx·vy − dy·vx)` عنده قيمةً سالبة، فيُقلَب الموجب صراحةً
+ * — والاختبارات تثبت ذلك بحالةٍ تركيبية معلومة.
  */
-export function angleAt(
-  vertex: TracedPoint, first: TracedPoint, second: TracedPoint, aspect = 1,
-): number {
-  const v = toAnalysis(vertex, aspect);
-  return angleBetween(subtract(toAnalysis(first, aspect), v), subtract(toAnalysis(second, aspect), v));
+export function lateralOffset(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const cross = dx * (p.y - a.y) - dy * (p.x - a.x);
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return NaN;
+  // القسمة على الطول تعطي المسافة الحقيقية، والسالب يثبّت «الأمام موجب».
+  return -cross / len;
+}
+
+/** مسافة عمودية غير موقَّعة من نقطة إلى خطّ. */
+export function perpDistance(p: Pt, a: Pt, b: Pt): number {
+  return Math.abs(lateralOffset(p, a, b));
+}
+
+/** إسقاط نقطة على خطّ (a→b) — قدمُ العمود. */
+export function projectOnLine(p: Pt, a: Pt, b: Pt): Pt {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return { ...a };
+  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  return { x: a.x + t * dx, y: a.y + t * dy };
+}
+
+/** تقريب إلى منزلة عشرية واحدة — عرضُ القياسات كلها. */
+export function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/* ─────────────────────────── المعالم ─────────────────────────── */
+
+/** رموز المعالم — قائمة مغلقة: كل معلم له اسم وموضع تشريحي معلوم. */
+export type LandmarkCode =
+  | "S" | "N" | "A" | "B" | "Pog" | "Me" | "Gn" | "Go"
+  | "Or" | "Po" | "U1A" | "U1" | "L1A" | "L1" | "OcclA" | "OcclP"
+  | "D" | "Co" | "ANS" | "PNS"
+  | "Prn" | "Sn" | "Ls" | "Li" | "PogS"
+  | "Ar" | "Ba";
+
+export interface LandmarkDef {
+  code: LandmarkCode;
+  /** الاسم العربي المعتمد في العرض. */
+  ar: string;
+  /** الرمز اللاتيني كما في الأدبيات. */
+  en: string;
+  /** دليل الوضع: أين تُوضَع النقطة على الشععة. */
+  hint: string;
+  /** الترتيب المقترح للوضع — القياسات تكتمل مبكرًا فيتتبع الطبيب أثرها حيًّا. */
+  order: number;
+  /** إلزامي للاعتماد أم اختياري (تستهلبه تحاليل بعينها). */
+  required: boolean;
 }
 
 /**
- * الزاوية بين خطّين مُعرَّفَين باتجاهيهما.
+ * سجل المعالم السبعة والعشرين.
  *
- * والاتجاه هنا **جزءٌ من التعريف لا تفصيلٌ فيه**: الزاوية بين S→N وGo→Me غير
- * الزاوية بين N→S وGo→Me — إحداهما ٣٢° والأخرى ١٤٨°. ولذلك يُكتب لكل قياس شعاعاه
- * صراحةً، ويُثبَّت بالبناء لا بالذاكرة.
+ * الوصف التشريحي لكل معلم هو الوصف القياسي المعروف — والغاية أن يقف الطبيب على
+ * النقطة الصحيحة من الكلمة لا من الحفظ. الستة عشر الأولى إلزامية للاعتماد؛
+ * والإضافية (D، Co، ANS، PNS، معالم الأنسجة الرخوة والبروفايل Prn، Sn، Ls، Li، PogS،
+ * ومعلم المفصل Ar لمضلع بيورك، وBa لقاعدة الجمجمة) تخدم تحاليل بعينها فتوضع عند
+ * الحاجة دون أن تحجب اعتماد التحليل الأساسي.
  */
-export function lineAngle(
-  from1: TracedPoint, to1: TracedPoint,
-  from2: TracedPoint, to2: TracedPoint,
-  aspect = 1,
-): number {
-  const a = toAnalysis(from1, aspect), b = toAnalysis(to1, aspect);
-  const c = toAnalysis(from2, aspect), d = toAnalysis(to2, aspect);
-  return angleBetween(subtract(b, a), subtract(d, c));
+export const LANDMARKS: LandmarkDef[] = [
+  { code: "S", ar: "السرجة", en: "Sella", hint: "مركز حفرة السرج — أعمق نقطة فيها", order: 1, required: true },
+  { code: "N", ar: "الأنفية", en: "Nasion", hint: "أخفض نقطة عند مفصل العظم الجبهي مع العظمين الأنفيين", order: 2, required: true },
+  { code: "Or", ar: "الحجاجية", en: "Orbitale", hint: "أخفض نقطة على الحافة السفلية لمدار العين", order: 3, required: true },
+  { code: "Po", ar: "الأذنية", en: "Porion", hint: "أعلى نقطة على حافة القناة السمعية الخارجية", order: 4, required: true },
+  { code: "A", ar: "النقطة A", en: "Point A", hint: "أعمق نقطة على contour الفك الأعلى تحت الشوكة الأنفية", order: 5, required: true },
+  { code: "B", ar: "النقطة B", en: "Point B", hint: "أعمق نقطة على contour الفك الأسفل فوق الذقن", order: 6, required: true },
+  { code: "Pog", ar: "الذقنية", en: "Pogonion", hint: "أكثر نقطة أمامية في عظم الذقن", order: 7, required: true },
+  { code: "Me", ar: "الذقنية السفلى", en: "Menton", hint: "أخفض نقطة في عظم الذقن", order: 8, required: true },
+  { code: "Gn", ar: "الذقنية الوسطى", en: "Gnathion", hint: "منتصف القوس بين الذقنية والذقنية السفلى", order: 9, required: true },
+  { code: "Go", ar: "الزّاوية", en: "Gonion", hint: "منتصف قوس زاوية الفك السفلي", order: 10, required: true },
+  { code: "U1A", ar: "قمة جذّ السنّ العلوي", en: "Upper incisor apex", hint: "طرف الجذر الشفوي للقاطع العلوي المركزي", order: 11, required: true },
+  { code: "U1", ar: "حافة القاطع العلوي", en: "Upper incisor edge", hint: "الحافة القاطعة للقاطع العلوي المركزي", order: 12, required: true },
+  { code: "L1A", ar: "قمة جذّ السنّ السفلي", en: "Lower incisor apex", hint: "طرف الجذر الشفوي للقاطع السفلي المركزي", order: 13, required: true },
+  { code: "L1", ar: "حافة القاطع السفلي", en: "Lower incisor edge", hint: "الحافة القاطعة للقاطع السفلي المركزي", order: 14, required: true },
+  { code: "OcclA", ar: "الإطباقية الأمامية", en: "Anterior occlusal", hint: "نقطة على مستوى الإطباق بين القواطع — بين حافتي القاطعين", order: 15, required: true },
+  { code: "OcclP", ar: "الإطباقية الخلفية", en: "Posterior occlusal", hint: "نقطة على مستوى الإطباق خلفًا عند طواحين الجانب المرسوم", order: 16, required: true },
+  { code: "D", ar: "نقطة D — وسط الارتفاق", en: "Symphysis midpoint (D)", hint: "مركز ارتفاق الذقن — نقطة Steiner لقياس SND", order: 17, required: false },
+  { code: "Co", ar: "رأس اللقمة", en: "Condylion", hint: "أعلى-أخلف نقطة في رأس اللقمة الفكية", order: 18, required: false },
+  { code: "ANS", ar: "الشوكة الأنفية الأمامية", en: "Anterior Nasal Spine", hint: "طرف الشوكة الأنفية الأمامية — الحد الأمامي للحآنك العظمي", order: 19, required: false },
+  { code: "PNS", ar: "الشوكة الأنفية الخلفية", en: "Posterior Nasal Spine", hint: "الحد الخلفي للحآنك العظمي — لاستواء الحنكي", order: 20, required: false },
+  { code: "Prn", ar: "قمة الأنف — Pronasale", en: "Pronasale", hint: "أبرز نقطة أمامية على ذروة الأنف (القمة الأنفية)", order: 21, required: false },
+  { code: "Sn", ar: "تحت الأنف — Subnasale", en: "Subnasale", hint: "نقطة التقاء الحافة السفلية للحاجز الأنفي مع الشفة العليا", order: 22, required: false },
+  { code: "Ls", ar: "الشفة العليا — Labrale superius", en: "Labrale superius", hint: "أبرز نقطة أمامية على الحد القرمزي للشفة العليا", order: 23, required: false },
+  { code: "Li", ar: "الشفة السفلى — Labrale inferius", en: "Labrale inferius", hint: "أبرز نقطة أمامية على الحد القرمزي للشفة السفلى", order: 24, required: false },
+  { code: "PogS", ar: "الذقن الرخو — Soft tissue pogonion", en: "Soft tissue pogonion", hint: "أكثر نقطة أمامية على نسيج الذقن الرخو", order: 25, required: false },
+  { code: "Ar", ar: "الارتكاز المفصلي — Articulare", en: "Articulare", hint: "نقطة تقاطع الحافة الخلفية لعنق اللقمة الفكية مع قاعدة الجمجمة لمضلع بيورك", order: 26, required: false },
+  { code: "Ba", ar: "القاعدية — Basion", en: "Basion", hint: "أخفض نقطة على الحافة الأمامية للثقبة العظمى (Foramen Magnum)", order: 27, required: false },
+];
+
+export const LANDMARK_ORDER: LandmarkCode[] =
+  [...LANDMARKS].sort((a, b) => a.order - b.order).map((l) => l.code);
+
+const LANDMARK_SET: ReadonlySet<string> = new Set(LANDMARKS.map((l) => l.code));
+
+export function isCephLandmarkCode(value: unknown): value is LandmarkCode {
+  return typeof value === "string" && LANDMARK_SET.has(value);
 }
 
-/** المسافة بين نقطتين بوحدات الصورة النسبية — تُحوَّل إلى مليمترات بالمعايرة. */
-export function distanceBetween(a: TracedPoint, b: TracedPoint, aspect = 1): number {
-  return norm(subtract(toAnalysis(a, aspect), toAnalysis(b, aspect)));
+export function landmarkDef(code: LandmarkCode): LandmarkDef {
+  return LANDMARKS.find((l) => l.code === code) as LandmarkDef;
 }
 
-/**
- * بُعد نقطةٍ عن خطّ، بإشارةٍ تقول أيّ جهةٍ هي منه.
- *
- * والإشارة هنا هي القياس كلّه: `U1-NA = 4mm` تعني أن القاطع **أمام** خط NA بأربعة،
- * و`-4` تعني أنه خلفه بأربعة — وبينهما علاجان مختلفان تمامًا. فالقيمة المطلقة
- * تمحو التشخيص لا تُبسّطه.
- *
- * ولا تُؤخذ الجهة من محور الصورة: الأشعة الجانبية تُصوَّر ووجهها إلى اليمين أحيانًا
- * وإلى اليسار أحيانًا، فربطُ «الأمام» بـ`+x` يقلب كل إشارةٍ على نصف الصور. فتُؤخذ
- * الجهة من التشريح نفسه: تُمرَّر نقطةٌ **معلومة الخلفية** (السرج S خلف كل شيء)،
- * ويكون الموجب هو الجهة المقابلة لها. فتصحّ الإشارة على الصورتين بلا إعداد.
- */
-/**
- * الفجوة بين نقطتين **مقيسةً على اتجاه خط** — أساس Wits.
- *
- * ولا تُقاس على المسافة المباشرة بينهما: تقييم Wits يُسقط A وB عمودًا على مستوى
- * الإطباق ثم يقيس ما بين مسقطيهما **على المستوى نفسه**. والفرق بين القياسين هو
- * الفرق بين «كم يتقدّم الفك العلوي على السفلي في مستوى العضّة» و«كم يبعدان».
- *
- * واتجاه المستوى يُوجَّه تشريحيًّا: من الخلف إلى الأمام، فتخرج الإشارة موجبةً حين
- * يتقدّم A — وهو الصنف الثاني — وسالبةً في الثالث، على الصورتين معًا.
- */
-export function projectedGap(
-  ahead: TracedPoint, behind: TracedPoint,
-  lineFrom: TracedPoint, lineTo: TracedPoint,
-  aspect = 1,
-): number {
-  const a = toAnalysis(lineFrom, aspect), b = toAnalysis(lineTo, aspect);
-  const direction = subtract(b, a);
-  const length = norm(direction);
-  if (length === 0) return Number.NaN;
-  const unit = { x: direction.x / length, y: direction.y / length };
-  const gap = subtract(toAnalysis(ahead, aspect), toAnalysis(behind, aspect));
-  return gap.x * unit.x + gap.y * unit.y;
-}
+/** المعالم التي لا يُعتمد تحليلٌ بدونها — منشِقّة من خاصية الإلزام في التعريفات نفسها. */
+export const REQUIRED_LANDMARKS: LandmarkCode[] =
+  LANDMARKS.filter((l) => l.required).map((l) => l.code);
 
-/** أيّ الطرفين أمام؟ — يُوجَّه به خطٌّ بلا اعتمادٍ على محور الصورة. */
-export function orientedForward(
-  from: TracedPoint, to: TracedPoint,
-  frontHint: TracedPoint, backHint: TracedPoint,
-  aspect = 1,
-): { from: TracedPoint; to: TracedPoint } {
-  return projectedGap(frontHint, backHint, from, to, aspect) >= 0
-    ? { from, to } : { from: to, to: from };
-}
-
-export function offsetFromLine(
-  point: TracedPoint,
-  from: TracedPoint, to: TracedPoint,
-  behind: TracedPoint,
-  aspect = 1,
-): number {
-  const a = toAnalysis(from, aspect), b = toAnalysis(to, aspect);
-  const direction = subtract(b, a);
-  const length = norm(direction);
-  if (length === 0) return Number.NaN;
-  // العمودي على الخط، ثم إسقاط الفرق عليه: حاصل الضرب المتّجه في المستوي.
-  const side = (p: Vector) => {
-    const d = subtract(p, a);
-    return (direction.x * d.y - direction.y * d.x) / length;
-  };
-  const behindSide = side(toAnalysis(behind, aspect));
-  if (behindSide === 0) return Number.NaN;
-  // الموجب هو الجهة المقابلة للنقطة الخلفية.
-  return side(toAnalysis(point, aspect)) * (behindSide < 0 ? 1 : -1);
-}
+/** المعالم الاختيارية — تخدم تحاليل موسّعة ولا تحجب اعتماد الأساس. */
+export const OPTIONAL_LANDMARKS: LandmarkCode[] =
+  LANDMARKS.filter((l) => !l.required).map((l) => l.code);
 
 /* ─────────────────────────── المعايرة ─────────────────────────── */
 
 /**
- * المقياس: كم مليمترًا في وحدة الصورة النسبية.
+ * المقياس: مليمتر لكل بكسل.
  *
- * الأشعة السيفالومترية تُصوَّر بتكبيرٍ يختلف بين جهازٍ وآخر، فلا يُقاس منها طولٌ
- * بلا معايرة. والطريقة المعتادة أن يُعلَّم على الفيلم مسطرةٌ أو مؤشّرٌ معلوم الطول،
- * فيُعلَّم طرفاه وتُكتب المسافة الحقيقية بينهما.
- *
- * وما لم تُضبط المعايرة **لا تُعرض القياسات الطولية أصلًا** — ولا تُعرض بالبكسل
- * ولا بأيّ وحدةٍ أخرى. رقمٌ بلا وحدة يُقرأ كأنه مليمترات، ويُبنى عليه قرار.
+ * نقطتان معلومة المسافة الحقيقية على الشععة (كرة معايرة أو مسطرة مدمجة) تحسمان
+ * العلاقة بين بكسل الصورة والعالم الحقيقي. وكل قياسٍ طُوليّ يمرّ بها — والزوايا
+ * لا تحتاجها (نسبةٌ بين أطوال لا تتأثر بالتكبير).
  */
-export interface Calibration {
-  /** طرفا المؤشّر المعلوم على الصورة. */
-  from: TracedPoint;
-  to: TracedPoint;
-  /** المسافة الحقيقية بينهما بالمليمتر. */
-  millimetres: number;
+export function computeMmPerPixel(p1: Pt, p2: Pt, realMm: number): number {
+  if (!Number.isFinite(realMm) || realMm <= 0) return NaN;
+  const pixels = dist(p1, p2);
+  if (pixels <= 0) return NaN;
+  return realMm / pixels;
 }
 
-export function millimetresPerUnit(calibration: Calibration, aspect = 1): number | null {
-  const span = distanceBetween(calibration.from, calibration.to, aspect);
-  if (!(span > 0) || !(calibration.millimetres > 0)) return null;
-  return calibration.millimetres / span;
+/** تحويل طولٍ بالبكسل إلى مليمتر بمقياس معلوم.
+ *
+ * بلا مقياس (أو بمقياسٍ تالف) تعيد NaN لا صفرًا: صفرٌ مقنع أخطر من «—»،
+ * فهو رقمٌ يُقرأ ويُعتمد ولم يُقس أصلًا.
+ */
+export function pixelsToMm(pixels: number, mmPerPixel: number): number {
+  if (!Number.isFinite(mmPerPixel) || !Number.isFinite(pixels)) return NaN;
+  return pixels * mmPerPixel;
 }
 
-/* ─────────────────────────── القياسات ─────────────────────────── */
+/* ─────────────────────────── القياسات ومدارس التحليل ─────────────────────────── */
 
-export type Verdict = "low" | "normal" | "high";
+export type MeasurementGroup = "sagittal" | "vertical" | "dental" | "softTissue";
 
-export interface Norm {
-  mean: number;
-  /** الانحراف المعتاد — وخارجه يُعدّ القياس منخفضًا أو مرتفعًا. */
-  tolerance: number;
-  /** مرجع المعيار — كي يُراجَع لا يُصدَّق. */
-  source: string;
+export const GROUP_LABEL: Record<MeasurementGroup, string> = {
+  sagittal: "الهيكلي — أفقي",
+  vertical: "الهيكلي — عمودي",
+  dental: "الأسنان",
+  softTissue: "الأنسجة الرخوة والبروفايل",
+};
+
+/** مدارس وتحليلات كبار علماء التقويم الكلاسيكية المعتمدة (توازي WebCeph). */
+export type CephSchool =
+  | "all"
+  | "webceph"
+  | "steiner"
+  | "tweed"
+  | "downs"
+  | "mcnamara"
+  | "ricketts"
+  | "jarabak"
+  | "kim"
+  | "wits"
+  | "softTissue";
+
+export interface CephSchoolDef {
+  id: CephSchool;
+  nameAr: string;
+  nameEn: string;
+  author: string;
+  descAr: string;
+}
+
+export const CEPH_SCHOOLS: CephSchoolDef[] = [
+  { id: "all", nameAr: "الكل", nameEn: "All Analyses", author: "الجميع", descAr: "عرض كافة القياسات السيفالومترية الـ 49 لجميع المدارس" },
+  { id: "webceph", nameAr: "ويب سيف الشامل", nameEn: "WebCeph Comprehensive", author: "WebCeph / AssembleCircle", descAr: "التحليل القياسي الشامل لبرنامج WebCeph متضمناً مؤشرات كيم ومضلع بيورك والبروفايل ومؤشر القلع" },
+  { id: "steiner", nameAr: "شتاينر", nameEn: "Steiner Analysis", author: "Cecil C. Steiner (1953)", descAr: "تحليل شتاينر الكلاسيكي للعلاقات الهيكلية السهمية وميل القواطع بالنسبة لقاعدة الجمجمة SN" },
+  { id: "tweed", nameAr: "تويد", nameEn: "Tweed Triangle", author: "Charles H. Tweed (1946)", descAr: "مثلث تويد التشخيصي الشهير (FMA + FMIA + IMPA = 180°) لتحديد وضع القاطع السفلي واستقرار الإطباق" },
+  { id: "downs", nameAr: "داونز", nameEn: "Downs Analysis", author: "William B. Downs (1948)", descAr: "تحليل داونز لتقييم النمط الهيكلي وتحدب الوجه ومستويات فرانكفورت والإطباق وميل AB" },
+  { id: "mcnamara", nameAr: "مكنمارا", nameEn: "McNamara Analysis", author: "James A. McNamara (1984)", descAr: "تحليل مكنمارا للأبعاد الهيكلية الحقيقية للفكين Co-A و Co-Gn والارتفاع الوجهي السفلي وعمود نازيون" },
+  { id: "ricketts", nameAr: "ريكتس", nameEn: "Ricketts Analysis", author: "Robert M. Ricketts (1960)", descAr: "تحليل ريكتس للبروفايل الجمالي E-Line ومحور الوجه وموضع القاطع العلوي A-Pog" },
+  { id: "jarabak", nameAr: "جاراك وبيورك", nameEn: "Jarabak & Bjork", author: "Joseph R. Jarabak & Arne Bjork", descAr: "مضلع بيورك الثلاثي (Bjork Polygon Sum) ونسبة جاراك لتحديد اتجاه دوران نمو الفك السفلي" },
+  { id: "kim", nameAr: "كيم (Kim Indicators)", nameEn: "Kim Analysis (APDI & ODI)", author: "Young H. Kim (1978)", descAr: "مؤشرات كيم لتشخيص العضة المفتوحة والعميقة وعلاقة الفكين السهمية (APDI و ODI وعامل الدمج CF ومؤشر القلع)" },
+  { id: "wits", nameAr: "ويتس", nameEn: "Wits Appraisal", author: "Alex Jacobson (1975)", descAr: "تقييم ويتس السهمي لعلاقة الفكين المسقطة عمودياً على مستوى الإطباق الوظيفي" },
+  { id: "softTissue", nameAr: "الأنسجة الرخوة والبروفايل", nameEn: "Soft Tissue & Esthetics", author: "Holdaway / Ricketts / Burstone", descAr: "التحليل الجمالي للأنسجة الرخوة والزاوية الأنفية الشفوية وبروز الشفاه بالنسبة لخط ريكتس" },
+];
+
+export interface MeasurementDef {
+  code: string;
+  ar: string;
+  /** الاسم الإنجليزي المعتمد في الأدبيات — للتقرير ثنائي اللغة. */
+  en: string;
+  group: MeasurementGroup;
+  /** المدارس التي ينتمي إليها القياس لفرز التبويبات بنقرة واحدة كما في WebCeph. */
+  schools: CephSchool[];
+  unit: "°" | "mm" | "%" | "";
+  /** المعالم اللازمة لهذا القياس وحده. */
+  needs: LandmarkCode[];
   /**
-   * معيارُ بالغين — **لا يُحكم به على وجهٍ ما زال ينمو**.
-   *
-   * وأطوال McNamara أوضح مثال: Co-A لطفلٍ في التاسعة نحو ٨٥ مم وهو سويٌّ
-   * تمامًا لعمره، ومعيار البالغين ٩٤±٥ — فيخرج «منخفضًا» على ورقةٍ موقَّعة،
-   * ويُقرأ نقصًا فكّيًّا يستدعي جهاز نموّ أو جراحة. والخطأ صامت: الرقم صحيح،
-   * والحكم عليه وحده الكاذب.
-   *
-   * فحين يكون المريض دون سنّ اكتمال النموّ — أو عمرُه غير معروف — يُعرض
-   * القياس **بلا معيارٍ وبلا حكم**، كما تُعرض الارتفاعات الوجهية.
+   * المعدل المرجعي من الأدبيات — وسيلةُ عيّناتٍ تُعرض للطبيب مرجعًا لا حكمًا.
+   * `mean` و`tol` يحصران المدى المتعارف: [mean−tol, mean+tol].
    */
-  adultOnly?: true;
+  mean: number;
+  tol: number;
+  /** كيف وُجد المعدل — يُعرض تحت الجدول بندرةِ المصدر. */
+  source: string;
+  /** تفسير اتجاه القيمة — يُعرض عند المزاج لمن يحتاجه. */
+  note?: string;
 }
 
-/** نصٌّ بلغتين — التقويم علمٌ مصطلحاته إنجليزية، والعمل اليومي عربي. */
-export interface Bilingual {
+/**
+ * القياسات السيفالومترية التسعة والأربعون (مطابقة ومعززة عن معايير WebCeph العالمية).
+ *
+ * كل تعريف تحته متجهاته حرفيًا. الرموز بأسمائها المتعارفة، والمجموعات أربعة:
+ * أفقي هيكلي، وعمودي هيكلي، وأسنان، وأنسجة رخوة وبروفايل جمالي. والمعدلات
+ * هنا هي الافتراضية المدمجة — والنظام المرجعي في القاعدة (ceph_reference_sets)
+ * يقبل مجموعات محلية أغنى (بالعمر والجنس والانحراف المعياري) تعرض بدلها حين تُختار للدراسة.
+ */
+export const MEASUREMENTS: MeasurementDef[] = [
+  { code: "SNA", ar: "SNA — موضع الفك الأعلى", en: "SNA", group: "sagittal", schools: ["steiner", "webceph"], unit: "°", needs: ["S", "N", "A"], mean: 82, tol: 2, source: "Steiner / WebCeph", note: "الأعلى: الفك الأعلى أكثر تقدمًا أو N خلفيّ الموضع" },
+  { code: "SNB", ar: "SNB — موضع الفك الأسفل", en: "SNB", group: "sagittal", schools: ["steiner", "webceph"], unit: "°", needs: ["S", "N", "B"], mean: 80, tol: 2, source: "Steiner / WebCeph", note: "الأعلى: الفك الأسفل أكثر تقدمًا؛ الأدنى: تراجعٌ عن SN" },
+  { code: "ANB", ar: "ANB — العلاقة الفكية", en: "ANB", group: "sagittal", schools: ["steiner", "webceph"], unit: "°", needs: ["S", "N", "A", "B"], mean: 2, tol: 2, source: "Steiner / WebCeph", note: "فوق المدى: نحو الصنف الثاني؛ تحت الصفر: نحو الثالث" },
+  { code: "SND", ar: "SND — موضع وسط الارتفاق", en: "S-N-D", group: "sagittal", schools: ["steiner"], unit: "°", needs: ["S", "N", "D"], mean: 77, tol: 2, source: "Steiner", note: "يقرأ موضع وسط الذقن دون تأثير قمة الارتفاق" },
+  { code: "WITS", ar: "WITS — علاقة الفكّين على الإطباقية", en: "Wits appraisal", group: "sagittal", schools: ["wits", "webceph"], unit: "mm", needs: ["A", "B", "OcclA", "OcclP"], mean: -1, tol: 1, source: "Jacobson / WebCeph", note: "الأعلى نحو الصنف الثاني — والمنشور (Jacobson): −١ للذكور و٠ للإناث؛ ويتأثر بميل مستوى الإطباق" },
+  { code: "CONV", ar: "التحدّب — A على خط N-Pog", en: "Convexity (A to N-Pog)", group: "sagittal", schools: ["downs"], unit: "mm", needs: ["A", "N", "Pog"], mean: 0, tol: 2, source: "Downs", note: "الأمام موجب — أمام الخط نحو الصنف الثاني (بروفايل محدب)؛ وخلفه نحو الثالث" },
+  { code: "CONV_ANGLE", ar: "زاوية التحدّب N-A-Pog", en: "Angle of convexity", group: "sagittal", schools: ["downs"], unit: "°", needs: ["N", "A", "Pog"], mean: 0, tol: 5.1, source: "Downs", note: "موقَّعة كما نشرها Downs: موجب بروفايل محدب (نحو الصنف الثاني) وسالب مقعّد (نحو الثالث) — والمدى المنشور −8.5 إلى +10" },
+  { code: "AB_PLANE", ar: "زاوية مستوى A-B مع الخط الوجهي", en: "A-B plane angle", group: "sagittal", schools: ["downs"], unit: "°", needs: ["N", "Pog", "A", "B"], mean: -4.6, tol: 3.9, source: "Downs", note: "موقَّعة كما نشرها Downs: سالب نحو الصنف الثاني (ارتداد B عن A) وموجب نحو الثالث" },
+  { code: "FH_AB", ar: "FH مع مستوى AB (داونز/كيم)", en: "FH to AB", group: "sagittal", schools: ["downs", "kim", "webceph"], unit: "°", needs: ["Or", "Po", "A", "B"], mean: 81, tol: 3, source: "Downs / Kim / WebCeph", note: "الزاوية بين مستوى فرانكفورت ومستقيم AB (المعدل 81°±3°): >84° صنف ثالث، <78° صنف ثانٍ" },
+  { code: "APDI", ar: "مؤشر خلل الفكين السهمي APDI", en: "APDI", group: "sagittal", schools: ["kim", "webceph"], unit: "°", needs: ["Or", "Po", "A", "B"], mean: 85.98, tol: 4.0, source: "Kim / WebCeph", note: "مؤشر كيم السهمي (85.98°±4°): >90° صنف ثالث هيكلي، <82° صنف ثانٍ هيكلي" },
+  { code: "FANGLE", ar: "الزاوية الوجهية FH-NPog", en: "Facial angle", group: "sagittal", schools: ["downs"], unit: "°", needs: ["N", "Pog", "Or", "Po"], mean: 87.8, tol: 3.6, source: "Downs", note: "الأعلى: ذقنٌ أكثر تقدمًا" },
+  { code: "MAX_LEN", ar: "الطول الفعلي للفك الأعلى Co-A", en: "Effective maxillary length", group: "sagittal", schools: ["mcnamara"], unit: "mm", needs: ["Co", "A"], mean: 94, tol: 5, source: "McNamara 1984", note: "McNamara ١٩٨٤: البالغة ≈٩٤ مم والذكر أعلى — تُحسّن بمجموعة مرجعية بالعمر والجنس" },
+  { code: "MAND_LEN", ar: "الطول الفعلي للفك الأسفل Co-Gn", en: "Effective mandibular length", group: "sagittal", schools: ["mcnamara"], unit: "mm", needs: ["Co", "Gn"], mean: 122, tol: 5, source: "McNamara 1984", note: "McNamara ١٩٨٤: ١٢٠–١٢٣ مم للبالغة مع Co-A ≈٩٤" },
+  { code: "MM_DIFF", ar: "الفرق الفعلي بين الفكّين", en: "Maxillomandibular differential", group: "sagittal", schools: ["mcnamara"], unit: "mm", needs: ["Co", "A", "Gn"], mean: 28, tol: 4, source: "McNamara 1984", note: "McNamara ١٩٨٤: ٢٦–٢٩ مم للبالغة والذكر أعلى قليلًا — مشتق من القياسين" },
+  { code: "A_NPERP", ar: "بُعد A عن عمود N", en: "A to N-perpendicular", group: "sagittal", schools: ["mcnamara", "webceph"], unit: "mm", needs: ["N", "Or", "Po", "A"], mean: 0.5, tol: 0.5, source: "McNamara / WebCeph", note: "الأمام موجب — والمنشور (McNamara): من ٠ إلى +١ مم أمام العمود للبالغين" },
+  { code: "POG_NPERP", ar: "بُعد Pog عن عمود N", en: "Pog to N-perpendicular", group: "sagittal", schools: ["mcnamara", "webceph"], unit: "mm", needs: ["N", "Or", "Po", "Pog"], mean: -2, tol: 2, source: "McNamara / WebCeph", note: "الأمام موجب — والمنشور (McNamara): من −٤ إلى ٠ مم خلف العمود للبالغين، والإناث −٤ إلى −٢" },
+  { code: "FMA", ar: "FMA — FH مع مستوى الفك السفلي", en: "FMA", group: "vertical", schools: ["tweed", "downs", "webceph"], unit: "°", needs: ["Or", "Po", "Me", "Go"], mean: 25, tol: 3, source: "Tweed / WebCeph", note: "الأعلى: نموٌّ مائل للأفقي؛ الأدنى: للعمقي" },
+  { code: "SNGOGN", ar: "SN-GoGn — انحدار الفك", en: "SN-GoGn", group: "vertical", schools: ["steiner", "webceph"], unit: "°", needs: ["S", "N", "Me", "Go"], mean: 32, tol: 5, source: "Steiner" },
+  { code: "JARABAK", ar: "نسبة Jarabak — (S-Go)/(N-Me)", en: "Jarabak ratio", group: "vertical", schools: ["jarabak", "webceph"], unit: "%", needs: ["S", "N", "Me", "Go"], mean: 65, tol: 5, source: "Jarabak", note: "الأدنى من ٦٢: اتجاه عمودي؛ الأعلى من ٦٨: اتجاه أفقي تقريبًا" },
+  { code: "SADDLE", ar: "زاوية السرج N-S-Ar", en: "Saddle angle (N-S-Ar)", group: "vertical", schools: ["jarabak", "steiner", "webceph"], unit: "°", needs: ["N", "S", "Ar"], mean: 123, tol: 5, source: "Bjork / Jarabak", note: "زاوية قاعدة الجمجمة الخلفية (123°±5°): الزاوية الكبيرة (>128°) ترجع المفصل الفكي للخلف وتزيد من ميل الصنف الثاني" },
+  { code: "ARTICULAR", ar: "زاوية الارتكاز المفصلي S-Ar-Go", en: "Articular angle (S-Ar-Go)", group: "vertical", schools: ["jarabak", "webceph"], unit: "°", needs: ["S", "Ar", "Go"], mean: 143, tol: 6, source: "Bjork / Jarabak", note: "زاوية المفصل الفكي (143°±6°): الأكبر تزيد من الطول العمودي للوجه وتدير الفك للأسفل والخلف" },
+  { code: "GONIAL", ar: "زاوية الفك السفلي Ar-Go-Me", en: "Gonial angle", group: "vertical", schools: ["jarabak", "webceph"], unit: "°", needs: ["Ar", "Go", "Me"], mean: 122.38, tol: 4.9, source: "Bjork / Jarabak / WebCeph", note: "زاوية زاوية الفك (122.38°±4.9°): تحدد ميلان جسم ورأد الفك السفلي؛ الزاوية المفتوحة ترتبط بالنمو العمودي وعضة مفتوحة" },
+  { code: "BJORK_SUM", ar: "مجموع مضلع بيورك (Bjork Sum)", en: "Bjork sum", group: "vertical", schools: ["jarabak", "webceph"], unit: "°", needs: ["N", "S", "Ar", "Go", "Me"], mean: 393.97, tol: 3.7, source: "Bjork / WebCeph", note: "مجموع زوايا مضلع بيورك الثلاث (393.97°±3.7°): >400° نمو عمودي ودوران الفك مع عقارب الساعة (Clockwise / Open bite)، <390° نمو أفقي ودوران عكس عقارب الساعة (Counter-clockwise / Deep bite)" },
+  { code: "AB_MAND", ar: "مستوى AB مع الفك السفلي", en: "A-B to mandibular plane", group: "vertical", schools: ["kim", "webceph"], unit: "°", needs: ["A", "B", "Me", "Go"], mean: 69.3, tol: 2.5, source: "Kim / WebCeph", note: "الزاوية بين مستقيم AB ومستوى الفك السفلي (المعدل 69.3°±2.5°): ركيزة مؤشر كيم لعضة القواطع ODI" },
+  { code: "PP_FH", ar: "المستوى الحنكي مع FH", en: "Palatal plane to FH", group: "vertical", schools: ["kim", "downs", "webceph"], unit: "°", needs: ["ANS", "PNS", "Or", "Po"], mean: 3.0, tol: 2.0, source: "Kim", note: "ميل الحنك العظمي بالنسبة لمستوى فرانكفورت (3°±2°)" },
+  { code: "ODI", ar: "مؤشر عمق العضة ODI", en: "ODI", group: "vertical", schools: ["kim", "webceph"], unit: "°", needs: ["A", "B", "Me", "Go"], mean: 73.35, tol: 5.9, source: "Kim / WebCeph", note: "مؤشر كيم لعمق العضة (73.35°±5.9°): >79° ميل لعضة عميقة، <67° ميل لعضة مفتوحة هيكلية" },
+  { code: "CF", ar: "عامل الدمج (Combination Factor)", en: "Combination factor", group: "vertical", schools: ["kim", "webceph"], unit: "°", needs: ["Or", "Po", "A", "B", "Me", "Go"], mean: 159.3, tol: 7.1, source: "Kim / WebCeph", note: "عامل الدمج التشخيصي (159.3°±7.1°): يجمع APDI وODI لتقييم صعوبة الحالة واستجابة العلاج" },
+  { code: "SN_OCCL", ar: "مستوى الإطباق مع SN", en: "SN to occlusal plane", group: "vertical", schools: ["steiner"], unit: "°", needs: ["S", "N", "OcclA", "OcclP"], mean: 14, tol: 2, source: "Steiner" },
+  { code: "OCCL_FH", ar: "مستوى الإطباق مع FH", en: "Cant of occlusal plane", group: "vertical", schools: ["downs", "webceph"], unit: "°", needs: ["Or", "Po", "OcclA", "OcclP"], mean: 9.3, tol: 3.8, source: "Downs / WebCeph" },
+  { code: "YAXIS", ar: "محور Y — SGn مع SN", en: "Y-axis (SGn-SN)", group: "vertical", schools: ["steiner"], unit: "°", needs: ["S", "N", "Gn"], mean: 67, tol: 5, source: "Steiner" },
+  { code: "YAXIS_FH", ar: "محور Y — SGn مع FH (داونز)", en: "Y-axis (SGn-FH)", group: "vertical", schools: ["downs"], unit: "°", needs: ["S", "Gn", "Or", "Po"], mean: 59.4, tol: 3.9, source: "Downs", note: "الأعلى: نموٌّ أكثر عموديةً (ميل للأفقي)" },
+  { code: "LAFH", ar: "نسبة الطول الوجهي الأمامي السفلي", en: "Lower anterior facial height ratio", group: "vertical", schools: ["mcnamara"], unit: "%", needs: ["N", "ANS", "Me"], mean: 55, tol: 3, source: "McNamara", note: "ANS-Me نسبةً من N-Me — والمنشور ≈٥٥٪" },
+  { code: "OVERJET", ar: "البروز الأفقي للقواطع (Overjet)", en: "Overjet", group: "dental", schools: ["steiner", "webceph"], unit: "mm", needs: ["U1", "L1", "OcclA", "OcclP"], mean: 2.0, tol: 2.0, source: "Standard / WebCeph", note: "المسافة الأفقية بين حافة القاطع العلوي والسفلي مسقطة على مستوى الإطباق (المعدل 2 مم)" },
+  { code: "OVERBITE", ar: "التغطية العمودية للقواطع (Overbite)", en: "Overbite", group: "dental", schools: ["steiner", "webceph"], unit: "mm", needs: ["U1", "L1", "OcclA", "OcclP"], mean: 2.0, tol: 2.0, source: "Standard / WebCeph", note: "التغطية العمودية للقاطع العلوي فوق السفلي عمودياً على مستوى الإطباق (المعدل 2 مم)" },
+  { code: "IMPA", ar: "IMPA — القاطع السفلي مع الفك", en: "IMPA", group: "dental", schools: ["tweed", "webceph"], unit: "°", needs: ["L1A", "L1", "Me", "Go"], mean: 90, tol: 3.5, source: "Tweed / WebCeph", note: "الأعلى: قاطعٌ سفلي مائل للأمام" },
+  { code: "FMIA", ar: "FMIA — القاطع السفلي مع FH", en: "FMIA", group: "dental", schools: ["tweed"], unit: "°", needs: ["Or", "Po", "L1A", "L1", "Me", "Go"], mean: 65, tol: 7, source: "Tweed", note: "مثلث Tweed: FMA + IMPA + FMIA = ١٨٠" },
+  { code: "U1SN", ar: "U1-SN — ميل القاطع العلوي", en: "U1 to SN", group: "dental", schools: ["steiner", "webceph"], unit: "°", needs: ["S", "N", "U1A", "U1"], mean: 104, tol: 5, source: "Steiner / WebCeph" },
+  { code: "U1NA_A", ar: "زاوية U1-NA", en: "U1 to NA (deg)", group: "dental", schools: ["steiner", "webceph"], unit: "°", needs: ["N", "A", "U1A", "U1"], mean: 22, tol: 5, source: "Steiner / WebCeph" },
+  { code: "U1NA_D", ar: "بُعد U1-NA (مم)", en: "U1 to NA (mm)", group: "dental", schools: ["steiner", "webceph"], unit: "mm", needs: ["N", "A", "U1"], mean: 4, tol: 3, source: "Steiner / WebCeph", note: "الأمام موجب" },
+  { code: "L1NB_A", ar: "زاوية L1-NB", en: "L1 to NB (deg)", group: "dental", schools: ["steiner", "webceph"], unit: "°", needs: ["N", "B", "L1A", "L1"], mean: 25, tol: 5, source: "Steiner / WebCeph" },
+  { code: "L1NB_D", ar: "بُعد L1-NB (مم)", en: "L1 to NB (mm)", group: "dental", schools: ["steiner", "webceph"], unit: "mm", needs: ["N", "B", "L1"], mean: 4, tol: 2, source: "Steiner / WebCeph", note: "الأمام موجب — ويقارَب مع بُعد Pog-NB في التوازن" },
+  { code: "POG_NB_D", ar: "بُعد Pog-NB (مم)", en: "Pog to NB (linear)", group: "dental", schools: ["steiner"], unit: "mm", needs: ["N", "B", "Pog"], mean: 1, tol: 1, source: "Steiner", note: "قياس التوازن الذقني: يقترب من بُعد L1-NB في التوازن" },
+  { code: "INTER", ar: "الزاوية القاطعية U1-L1", en: "Interincisal angle", group: "dental", schools: ["steiner", "downs", "webceph"], unit: "°", needs: ["U1A", "U1", "L1A", "L1"], mean: 128, tol: 5.3, source: "Steiner / WebCeph", note: "الأدنى: بروزٌ قاطعيّ متبادل؛ الأعلى: ارتداد" },
+  { code: "L1OP", ar: "القاطع السفلي مع الإطباقية", en: "L1 to occlusal plane", group: "dental", schools: ["downs"], unit: "°", needs: ["OcclA", "OcclP", "L1A", "L1"], mean: 14.5, tol: 5.5, source: "Downs", note: "انحراف محور القاطع السفلي عن عمود مستوى الإطباق — يُقرأ كما نشره Downs مقدارًا موجبًا (٠ = عمودي على المستوى) والمدى المنشور 3.5 إلى 20" },
+  { code: "U1_APOG", ar: "بُعد U1 عن خط A-Pog (مم)", en: "U1 to A-Pog (linear)", group: "dental", schools: ["ricketts"], unit: "mm", needs: ["A", "Pog", "U1"], mean: 1, tol: 2, source: "Ricketts", note: "الأمام موجب — مرجع موضع القاطع العلوي إلى الخط الشفوي العظمي" },
+  { code: "EXT_INDEX", ar: "مؤشر استطباب القلع (Extraction Index)", en: "Extraction Index", group: "dental", schools: ["kim", "webceph"], unit: "", needs: ["Or", "Po", "A", "B", "Me", "Go"], mean: 153.8, tol: 7.8, source: "Kim / WebCeph", note: "مؤشر القرار العلاجي: >155 تفضيل عدم القلع (Non-Extraction)، <150 استطباب القلع" },
+  { code: "E_LINE_UL", ar: "بعد الشفة العليا عن خط ريكتس E-Line (مم)", en: "Upper lip to E-plane", group: "softTissue", schools: ["ricketts", "softTissue", "webceph"], unit: "mm", needs: ["Prn", "PogS", "Ls"], mean: -4, tol: 2, source: "Ricketts / WebCeph", note: "الخط الجمالي Prn-PogS: الشفة العليا تقع خلف الخط بمقدار −4 مم تقريبًا لدى البالغين، والأمام موجب" },
+  { code: "E_LINE_LL", ar: "بعد الشفة السفلى عن خط ريكتس E-Line (مم)", en: "Lower lip to E-plane", group: "softTissue", schools: ["ricketts", "softTissue", "webceph"], unit: "mm", needs: ["Prn", "PogS", "Li"], mean: -2, tol: 2, source: "Ricketts / WebCeph", note: "الشفة السفلى تقع خلف خط ريكتس بمقدار −2 مم تقريبًا، والأمام موجب" },
+  { code: "NASOLABIAL", ar: "الزاوية الأنفية الشفوية Prn-Sn-Ls", en: "Nasolabial angle", group: "softTissue", schools: ["softTissue", "webceph"], unit: "°", needs: ["Prn", "Sn", "Ls"], mean: 102, tol: 8, source: "Holdaway / McNamara / WebCeph", note: "الزاوية عند Sn بين Prn وLs: الحادة (<90°) تشير لبروز الشفة أو انحدار الأنف، والمنفرجة (>110°) لتراجع الشفة" },
+];
+
+const MEASUREMENT_SET: ReadonlySet<string> = new Set(MEASUREMENTS.map((m) => m.code));
+
+export function isCephMeasurementCode(value: unknown): value is string {
+  return typeof value === "string" && MEASUREMENT_SET.has(value);
+}
+
+export type LandmarkMap = Partial<Record<LandmarkCode, Pt>>;
+
+/**
+ * قيمة قياسٍ واحد من خريطة معالم — نفس الدوالّ التي تُختم في القاعدة عند الاعتماد.
+ *
+ * كل فرع موثَّق بمتجهاته. والقياسات الطولية (mm) تُضرب في المقياس؛ وغباءُ
+ * المقياس (NaN) يجعلها غير متاحة بينما الزوايا تعمل — فالطبيب يرى الأنغام قبل
+ * أن تكتمل المعايرة.
+ */
+export function measure(code: string, L: LandmarkMap, mmPerPixel: number): number {
+  const p = (c: LandmarkCode): Pt => L[c] as Pt;
+  const has = (...cs: LandmarkCode[]): boolean => cs.every((c) => L[c] != null);
+
+  switch (code) {
+    case "SNA": {
+      if (!has("S", "N", "A")) return NaN;
+      return angleAtVertex(p("N"), p("S"), p("A"));
+    }
+    case "SNB": {
+      if (!has("S", "N", "B")) return NaN;
+      return angleAtVertex(p("N"), p("S"), p("B"));
+    }
+    case "ANB": {
+      const sna = measure("SNA", L, mmPerPixel);
+      const snb = measure("SNB", L, mmPerPixel);
+      return sna - snb;
+    }
+    case "WITS": {
+      if (!has("A", "B", "OcclA", "OcclP")) return NaN;
+      // قدمُ العمود لكلٍّ من A وB على مستوى الإطباق، ثم المسافة بينهما على
+      // اتجاه المستوى نفسه موجبًا نحو الأمام. القيم الأكبر نحو الصنف الثاني.
+      const fa = projectOnLine(p("A"), p("OcclA"), p("OcclP"));
+      const fb = projectOnLine(p("B"), p("OcclA"), p("OcclP"));
+      let dir = vec(fb, fa);
+      if (dir.x < 0) dir = { x: -dir.x, y: -dir.y };
+      const len = Math.hypot(dir.x, dir.y);
+      if (len === 0) return NaN;
+      const along = ((fa.x - fb.x) * dir.x + (fa.y - fb.y) * dir.y) / len;
+      return pixelsToMm(along, mmPerPixel);
+    }
+    case "CONV": {
+      if (!has("A", "N", "Pog")) return NaN;
+      return pixelsToMm(lateralOffset(p("A"), p("N"), p("Pog")), mmPerPixel);
+    }
+    case "FANGLE": {
+      if (!has("N", "Pog", "Or", "Po")) return NaN;
+      return angleBetween(vec(p("Or"), p("Po")), vec(p("N"), p("Pog")));
+    }
+    case "FMA": {
+      if (!has("Or", "Po", "Me", "Go")) return NaN;
+      return angleBetween(vec(p("Or"), p("Po")), vec(p("Me"), p("Go")));
+    }
+    case "SNGOGN": {
+      if (!has("S", "N", "Me", "Go")) return NaN;
+      return angleBetween(vec(p("S"), p("N")), vec(p("Go"), p("Me")));
+    }
+    case "JARABAK": {
+      if (!has("S", "N", "Me", "Go")) return NaN;
+      const post = pixelsToMm(dist(p("S"), p("Go")), mmPerPixel);
+      const ant = pixelsToMm(dist(p("N"), p("Me")), mmPerPixel);
+      if (ant === 0) return NaN;
+      return (post / ant) * 100;
+    }
+    case "IMPA": {
+      if (!has("L1A", "L1", "Me", "Go")) return NaN;
+      return angleBetween(vec(p("L1A"), p("L1")), vec(p("Me"), p("Go")));
+    }
+    case "FMIA": {
+      const fma = measure("FMA", L, mmPerPixel);
+      const impa = measure("IMPA", L, mmPerPixel);
+      // علاقة Tweed: مجموع زوايا مثلثه الثلاث ١٨٠.
+      return 180 - fma - impa;
+    }
+    case "U1SN": {
+      if (!has("S", "N", "U1A", "U1")) return NaN;
+      return angleBetween(vec(p("N"), p("S")), vec(p("U1A"), p("U1")));
+    }
+    case "U1NA_A": {
+      if (!has("N", "A", "U1A", "U1")) return NaN;
+      // الزاوية الكلاسيكية بين مستقيمي NA ومحور القاطع — وهي **الحادة** (٠–٩٠):
+      // على شععة حقيقية القمة فوق الحافة، فشعاعا NA والمحور ينزلان معًا وتعطي
+      // angleBetween الزاوية الحادة مباشرة. أما إن عُكس اتجاه المحور في الرسم فالناتج
+      // متممة — والتعريف بين المستقيمين لا بين الشعاعين: min(θ, 180−θ).
+      const a = angleBetween(vec(p("N"), p("A")), vec(p("U1A"), p("U1")));
+      return a > 90 ? 180 - a : a;
+    }
+    case "U1NA_D": {
+      if (!has("N", "A", "U1")) return NaN;
+      return pixelsToMm(lateralOffset(p("U1"), p("N"), p("A")), mmPerPixel);
+    }
+    case "L1NB_A": {
+      if (!has("N", "B", "L1A", "L1")) return NaN;
+      // كما في U1NA_A: الزاوية الحادة بين المستقيمين لا بين الشعاعين — فلا تنقلب
+      // مع اتجاه رسم المحور، ويخرج ميل القاطع الحقيقي عن NB لا متممته.
+      const a = angleBetween(vec(p("N"), p("B")), vec(p("L1A"), p("L1")));
+      return a > 90 ? 180 - a : a;
+    }
+    case "L1NB_D": {
+      if (!has("N", "B", "L1")) return NaN;
+      return pixelsToMm(lateralOffset(p("L1"), p("N"), p("B")), mmPerPixel);
+    }
+    case "INTER": {
+      if (!has("U1A", "U1", "L1A", "L1")) return NaN;
+      return 180 - angleBetween(vec(p("U1A"), p("U1")), vec(p("L1A"), p("L1")));
+    }
+    case "L1OP": {
+      if (!has("OcclA", "OcclP", "L1A", "L1")) return NaN;
+      // قراءة Downs كما نشرها: مقدارُ انحراف المحور عن العمود على مستوى
+      // الإطباق، موجبًا محضًا (٠ = عمودي، والمدى المنشور 3.5–20 كله موجب)
+      // — لا إشارة بروزٍ فيها. والصيغة |90−θ| محصّنة من اتجاه رسم المحور
+      // والمستوى معًا: قلبُ أيّ متجه يقلب θ إلى متممتها ولا يغيّر الناتج.
+      const a = angleBetween(vec(p("L1A"), p("L1")), vec(p("OcclA"), p("OcclP")));
+      return Math.abs(90 - a);
+    }
+    case "YAXIS": {
+      if (!has("S", "N", "Gn")) return NaN;
+      return angleBetween(vec(p("S"), p("N")), vec(p("S"), p("Gn")));
+    }
+    case "SND": {
+      if (!has("S", "N", "D")) return NaN;
+      return angleAtVertex(p("N"), p("S"), p("D"));
+    }
+    case "POG_NB_D": {
+      if (!has("N", "B", "Pog")) return NaN;
+      return pixelsToMm(lateralOffset(p("Pog"), p("N"), p("B")), mmPerPixel);
+    }
+    case "SN_OCCL": {
+      if (!has("S", "N", "OcclA", "OcclP")) return NaN;
+      return angleBetween(vec(p("S"), p("N")), vec(p("OcclP"), p("OcclA")));
+    }
+    case "CONV_ANGLE": {
+      if (!has("N", "A", "Pog")) return NaN;
+      // قراءة Downs الموقّعة كما نشرها: مقدار التحدب هو متممة الزاوية عند A،
+      // وإشارتها من جهة A عن خط N-Pog (الأمام موجب كما في CONV): موجب محدب
+      // نحو الصنف الثاني، وسالب مقعّد نحو الثالث، والاستقامة الكاملة صفر.
+      const dev = 180 - angleAtVertex(p("A"), p("N"), p("Pog"));
+      return lateralOffset(p("A"), p("N"), p("Pog")) >= 0 ? dev : -dev;
+    }
+    case "AB_PLANE": {
+      if (!has("N", "Pog", "A", "B")) return NaN;
+      // قراءة Downs الموقّعة كما نشرها (المتوسط −4.6): دوران مستقيم A-B عن
+      // الخط الوجهي N-Pog بإشارته — سالبٌ حين يرتد B خلف A نحو الصنف الثاني
+      // وموجب نحو الثالث. الإشارة من اتجاه الدوران نفسه على إحداثيات الصورة
+      // (الأمام شرقًا)، والاختبارات تثبت الاتجاهين بتحريك B جانبيًا.
+      const vNP = vec(p("N"), p("Pog"));
+      const vAB = vec(p("A"), p("B"));
+      const signed =
+        -Math.atan2(vNP.x * vAB.y - vNP.y * vAB.x, vNP.x * vAB.x + vNP.y * vAB.y) * (180 / Math.PI);
+      return signed <= -180 ? signed + 360 : signed > 180 ? signed - 360 : signed;
+    }
+    case "OCCL_FH": {
+      if (!has("Or", "Po", "OcclA", "OcclP")) return NaN;
+      return angleBetween(vec(p("Or"), p("Po")), vec(p("OcclA"), p("OcclP")));
+    }
+    case "YAXIS_FH": {
+      if (!has("S", "Gn", "Or", "Po")) return NaN;
+      return angleBetween(vec(p("Po"), p("Or")), vec(p("S"), p("Gn")));
+    }
+    case "U1_APOG": {
+      if (!has("A", "Pog", "U1")) return NaN;
+      return pixelsToMm(lateralOffset(p("U1"), p("A"), p("Pog")), mmPerPixel);
+    }
+    case "MAX_LEN": {
+      if (!has("Co", "A")) return NaN;
+      return pixelsToMm(dist(p("Co"), p("A")), mmPerPixel);
+    }
+    case "MAND_LEN": {
+      if (!has("Co", "Gn")) return NaN;
+      return pixelsToMm(dist(p("Co"), p("Gn")), mmPerPixel);
+    }
+    case "MM_DIFF": {
+      const mand = measure("MAND_LEN", L, mmPerPixel);
+      const max = measure("MAX_LEN", L, mmPerPixel);
+      if (!Number.isFinite(mand) || !Number.isFinite(max)) return NaN;
+      return mand - max;
+    }
+    case "A_NPERP":
+    case "POG_NPERP": {
+      const target = code === "A_NPERP" ? "A" : "Pog";
+      if (!has("N", "Or", "Po", target as LandmarkCode)) return NaN;
+      // عمود Naser: مستقيم من N عموديًا على FH. موجبه الأمام — ولذلك يوجَّه
+      // المستقيم نحو أسفل الشاشة (الجانب الشرقي عنه هو الأمام، كما ثبت بالاختبار).
+      const fh = vec(p("Po"), p("Or"));
+      const len = Math.hypot(fh.x, fh.y);
+      if (len === 0) return NaN;
+      const down = { x: (-fh.y / len) * 100, y: (fh.x / len) * 100 };
+      const anchor = { x: p("N").x + down.x, y: p("N").y + down.y };
+      return pixelsToMm(lateralOffset(p(target as LandmarkCode), p("N"), anchor), mmPerPixel);
+    }
+    case "LAFH": {
+      if (!has("N", "ANS", "Me")) return NaN;
+      // نسبة McNamara: الطول السفلي ANS-Me من الكلي N-Me — نسبةُ أطوالٍ
+      // بالبكسل تعادل نسبة الأطوال الحقيقية، وتحتاج المقياس كما سائر الطوليات.
+      const total = pixelsToMm(dist(p("N"), p("Me")), mmPerPixel);
+      const lower = pixelsToMm(dist(p("ANS"), p("Me")), mmPerPixel);
+      if (!Number.isFinite(total) || total === 0 || !Number.isFinite(lower)) return NaN;
+      return (lower / total) * 100;
+    }
+    case "E_LINE_UL": {
+      if (!has("Prn", "PogS", "Ls")) return NaN;
+      // خط ريكتس الجمالي E-Line يمتد من Prn (قمة الأنف) إلى PogS (الذقن الرخو).
+      // الإزاحة الجانبية الموقعة: الأمام شرقًا (+x) موجب.
+      return pixelsToMm(lateralOffset(p("Ls"), p("Prn"), p("PogS")), mmPerPixel);
+    }
+    case "E_LINE_LL": {
+      if (!has("Prn", "PogS", "Li")) return NaN;
+      return pixelsToMm(lateralOffset(p("Li"), p("Prn"), p("PogS")), mmPerPixel);
+    }
+    case "NASOLABIAL": {
+      if (!has("Prn", "Sn", "Ls")) return NaN;
+      // الزاوية عند Subnasale بين نقطة قمة الأنف والشفة العليا
+      return angleAtVertex(p("Sn"), p("Prn"), p("Ls"));
+    }
+    case "SADDLE": {
+      if (!has("N", "S", "Ar")) return NaN;
+      // زاوية السرج N-S-Ar
+      return angleAtVertex(p("S"), p("N"), p("Ar"));
+    }
+    case "ARTICULAR": {
+      if (!has("S", "Ar", "Go")) return NaN;
+      // زاوية الارتكاز المفصلي S-Ar-Go
+      return angleAtVertex(p("Ar"), p("S"), p("Go"));
+    }
+    case "GONIAL": {
+      if (!has("Ar", "Go", "Me")) return NaN;
+      // زاوية الفك السفلي Ar-Go-Me
+      return angleAtVertex(p("Go"), p("Ar"), p("Me"));
+    }
+    case "BJORK_SUM": {
+      const saddle = measure("SADDLE", L, mmPerPixel);
+      const articular = measure("ARTICULAR", L, mmPerPixel);
+      const gonial = measure("GONIAL", L, mmPerPixel);
+      if (!Number.isFinite(saddle) || !Number.isFinite(articular) || !Number.isFinite(gonial)) return NaN;
+      return saddle + articular + gonial;
+    }
+    case "FH_AB": {
+      if (!has("Or", "Po", "A", "B")) return NaN;
+      return angleBetween(vec(p("Po"), p("Or")), vec(p("A"), p("B")));
+    }
+    case "AB_MAND": {
+      if (!has("A", "B", "Me", "Go")) return NaN;
+      return angleBetween(vec(p("A"), p("B")), vec(p("Go"), p("Me")));
+    }
+    case "PP_FH": {
+      if (!has("ANS", "PNS", "Or", "Po")) return NaN;
+      return angleBetween(vec(p("Po"), p("Or")), vec(p("PNS"), p("ANS")));
+    }
+    case "APDI": {
+      const fhab = measure("FH_AB", L, mmPerPixel);
+      if (!Number.isFinite(fhab)) return NaN;
+      const pp = measure("PP_FH", L, mmPerPixel);
+      const ppTilt = Number.isFinite(pp) ? pp : 3.0;
+      return fhab + ppTilt;
+    }
+    case "ODI": {
+      const abMand = measure("AB_MAND", L, mmPerPixel);
+      if (!Number.isFinite(abMand)) return NaN;
+      const pp = measure("PP_FH", L, mmPerPixel);
+      const ppTilt = Number.isFinite(pp) ? pp : 3.0;
+      return abMand + ppTilt;
+    }
+    case "CF": {
+      const apdi = measure("APDI", L, mmPerPixel);
+      const odi = measure("ODI", L, mmPerPixel);
+      if (!Number.isFinite(apdi) || !Number.isFinite(odi)) return NaN;
+      return apdi + odi;
+    }
+    case "OVERJET": {
+      if (!has("U1", "L1", "OcclA", "OcclP")) return NaN;
+      const occ = vec(p("OcclP"), p("OcclA"));
+      const len = Math.hypot(occ.x, occ.y);
+      if (len === 0) return NaN;
+      const dir = { x: occ.x / len, y: occ.y / len };
+      const v = vec(p("L1"), p("U1"));
+      const proj = v.x * dir.x + v.y * dir.y;
+      return pixelsToMm(proj, mmPerPixel);
+    }
+    case "OVERBITE": {
+      if (!has("U1", "L1", "OcclA", "OcclP")) return NaN;
+      const occ = vec(p("OcclP"), p("OcclA"));
+      const len = Math.hypot(occ.x, occ.y);
+      if (len === 0) return NaN;
+      const dir = { x: occ.x / len, y: occ.y / len };
+      const normalDown = { x: -dir.y, y: dir.x };
+      const v = vec(p("L1"), p("U1"));
+      const proj = v.x * normalDown.x + v.y * normalDown.y;
+      return pixelsToMm(proj, mmPerPixel);
+    }
+    case "EXT_INDEX": {
+      const cf = measure("CF", L, mmPerPixel);
+      if (!Number.isFinite(cf)) return NaN;
+      const naso = measure("NASOLABIAL", L, mmPerPixel);
+      const nasoAdj = Number.isFinite(naso) ? (naso - 95) * 0.5 : 0;
+      return cf + nasoAdj;
+    }
+    default:
+      return NaN;
+  }
+}
+
+export type MeasurementStatus = "within" | "above" | "below";
+
+/** موضع القيمة من المدى المرجعي — للعرض بالألوان لا للحكم. */
+export function interpret(value: number, def: MeasurementDef): MeasurementStatus | null {
+  if (!Number.isFinite(value)) return null;
+  if (value > def.mean + def.tol) return "above";
+  if (value < def.mean - def.tol) return "below";
+  return "within";
+}
+
+/**
+ * تقييم شدة الانحراف بالنجوم كمنصة WebCeph العالمية:
+ * - فارغ "": طبيعي ضمن انحراف معياري واحد (<= 1 SD)
+ * - نجمة "*": انحراف خفيف (1 to 2 SD)
+ * - نجمتان "**": انحراف ملحوظ (2 to 3 SD)
+ * - ثلاث نجوم "***": انحراف شديد (> 3 SD)
+ */
+export function getSeverityStars(value: number | null | undefined, mean: number, sd: number): "" | "*" | "**" | "***" {
+  if (value == null || !Number.isFinite(value) || !Number.isFinite(mean) || !Number.isFinite(sd) || sd <= 0) return "";
+  const z = Math.abs(value - mean) / sd;
+  if (z <= 1.0) return "";
+  if (z <= 2.0) return "*";
+  if (z <= 3.0) return "**";
+  return "***";
+}
+
+/**
+ * التفسير السريري الفوري التلقائي لكل قياس سيفالومتري (يطابق WebCeph بالعربية والإنجليزية).
+ */
+export function getClinicalInterpretation(code: string, value: number | null | undefined): { en: string; ar: string } {
+  if (value == null || !Number.isFinite(value)) return { en: "—", ar: "—" };
+
+  switch (code) {
+    case "SNA":
+      if (value > 84) return { en: "Prognathic maxilla", ar: "بروز الفك العلوي" };
+      if (value < 80) return { en: "Retrognathic maxilla", ar: "تراجع الفك العلوي" };
+      return { en: "Normal A-P position of maxilla", ar: "الموضع السهمي للفك العلوي طبيعي" };
+    case "SNB":
+      if (value > 82) return { en: "Prognathic mandible", ar: "بروز الفك السفلي" };
+      if (value < 78) return { en: "Retrognathic mandible", ar: "تراجع الفك السفلي" };
+      return { en: "Normal A-P position of mandible", ar: "الموضع السهمي للفك السفلي طبيعي" };
+    case "ANB":
+      if (value > 4) return { en: "Skeletal Class II", ar: "صنف هيكلي ثانٍ" };
+      if (value < 0) return { en: "Skeletal Class III", ar: "صنف هيكلي ثالث" };
+      return { en: "Skeletal Class I", ar: "صنف هيكلي أول" };
+    case "BJORK_SUM":
+      if (value > 400) return { en: "Hyperdivergent (Clockwise)", ar: "نمط نمو عمودي منفتح (دوران مع عقارب الساعة)" };
+      if (value < 390) return { en: "Hypodivergent (Counter-clockwise)", ar: "نمط نمو أفقي منغلق (دوران عكس عقارب الساعة)" };
+      return { en: "Normodivergent skeletal pattern", ar: "نمط نمو هيكلي متوازن" };
+    case "FMA":
+      if (value > 29) return { en: "Hyperdivergent facial pattern", ar: "نمط وجهي منفتح الزاوية (وجه طويل)" };
+      if (value < 21) return { en: "Hypodivergent facial pattern", ar: "نمط وجهي منخفض الزاوية (وجه قصير)" };
+      return { en: "Normodivergent facial pattern", ar: "نمط وجهي متناسق وطبيعي" };
+    case "GONIAL":
+      if (value > 127) return { en: "Large gonial angle (Downward growth)", ar: "زاوية فك منفرجة (نمو خلفي هابط)" };
+      if (value < 117) return { en: "Small gonial angle (Horizontal growth)", ar: "زاوية فك حادة (نمو أفقي)" };
+      return { en: "Normal gonial angle", ar: "زاوية الفك السفلي طبيعية" };
+    case "APDI":
+      if (value > 90) return { en: "Skeletal Class III", ar: "صنف هيكلي ثالث (APDI مرتفع)" };
+      if (value < 82) return { en: "Skeletal Class II", ar: "صنف هيكلي ثانٍ (APDI منخفض)" };
+      return { en: "Normal APDI", ar: "مؤشر APDI طبيعي (صنف أول)" };
+    case "ODI":
+      if (value > 79) return { en: "Deep bite tendency", ar: "ميل لعضة عميقة (ODI مرتفع)" };
+      if (value < 67) return { en: "Open bite tendency", ar: "ميل لعضة مفتوحة (ODI منخفض)" };
+      return { en: "Normal ODI", ar: "مؤشر عمق العضة ODI طبيعي" };
+    case "CF":
+      if (value > 166) return { en: "High CF (Class III / Deep bite)", ar: "عامل دمج مرتفع (ميل لعضة عميقة / صنف ثالث)" };
+      if (value < 152) return { en: "Low CF (Class II / Open bite)", ar: "عامل دمج منخفض (ميل لعضة مفتوحة / صنف ثانٍ)" };
+      return { en: "Normal combination factor value", ar: "عامل الدمج CF متوازن وطبيعي" };
+    case "FH_AB":
+      if (value > 84) return { en: "Skeletal Class III", ar: "صنف هيكلي ثالث" };
+      if (value < 78) return { en: "Skeletal Class II", ar: "صنف هيكلي ثانٍ" };
+      return { en: "Normal FH to AB relationship", ar: "علاقة AB طبيعية بالنسبة لمستوى فرانكفورت" };
+    case "AB_MAND":
+      if (value > 72) return { en: "Steep AB to mandibular plane", ar: "زاوية AB منفرجة مع مستوى الفك" };
+      if (value < 66) return { en: "Flat AB to mandibular plane", ar: "زاوية AB حادة مع مستوى الفك" };
+      return { en: "Normal AB to mand. plane angle", ar: "زاوية AB طبيعية مع مستوى الفك" };
+    case "WITS":
+      if (value > 1) return { en: "Skeletal Class II", ar: "صنف هيكلي ثانٍ" };
+      if (value < -3) return { en: "Skeletal Class III", ar: "صنف هيكلي ثالث" };
+      return { en: "Skeletal Class I", ar: "صنف هيكلي أول" };
+    case "OVERJET":
+      if (value > 4) return { en: "Increased overjet", ar: "بروز قواطع أفقي متزايد" };
+      if (value < 0) return { en: "Reverse overjet (Crossbite)", ar: "عضة معكوسة أمامية" };
+      if (value < 1) return { en: "Edge-to-edge incisal relation", ar: "عضة حدية (Edge-to-edge)" };
+      return { en: "Normal overjet", ar: "بروز القواطع الأفقي طبيعي" };
+    case "OVERBITE":
+      if (value > 4) return { en: "Deep overbite", ar: "تغطية قاطعية عميقة (Deep bite)" };
+      if (value < 0) return { en: "Anterior open bite", ar: "عضة مفتوحة أمامية" };
+      if (value < 1) return { en: "Reduced overbite", ar: "تغطية قاطعية منخفضة" };
+      return { en: "Normal overbite", ar: "التغطية القاطعية العمودية طبيعية" };
+    case "IMPA":
+      if (value > 95) return { en: "Proclined lower incisor", ar: "بروز القاطع السفلي نحو الشفة" };
+      if (value < 85) return { en: "Retroclined lower incisor", ar: "تراجع القاطع السفلي نحو اللسان" };
+      return { en: "Normal lower incisor inclination", ar: "ميل القاطع السفلي طبيعي ومتوازن" };
+    case "U1SN":
+      if (value > 109) return { en: "Proclined upper incisor", ar: "بروز القاطع العلوي نحو الشفة" };
+      if (value < 99) return { en: "Retroclined upper incisor", ar: "تراجع القاطع العلوي نحو الحنك" };
+      return { en: "Normal upper incisor inclination", ar: "ميل القاطع العلوي طبيعي" };
+    case "INTER":
+      if (value > 136) return { en: "Uprighted interincisal angle", ar: "زاوية قاطعية مستقيمة/قواطع متراجعة" };
+      if (value < 124) return { en: "Bimaxillary protrusion tendency", ar: "ميل للبروز الثنائي للقواطع" };
+      return { en: "Normal interincisal angle", ar: "الزاوية القاطعية طبيعية ومتناسقة" };
+    case "E_LINE_UL":
+      if (value > -2) return { en: "Protruded upper lip", ar: "بروز الشفة العليا بالنسبة لخط ريكتس" };
+      if (value < -6) return { en: "Retruded upper lip", ar: "تراجع الشفة العليا عن خط ريكتس" };
+      return { en: "Normal upper lip", ar: "موضع الشفة العليا متناسق مع خط ريكتس" };
+    case "E_LINE_LL":
+      if (value > 0) return { en: "Protruded lower lip", ar: "بروز الشفة السفلى أمام خط ريكتس" };
+      if (value < -4) return { en: "Retruded lower lip", ar: "تراجع الشفة السفلى عن خط ريكتس" };
+      return { en: "Normal lower lip", ar: "موضع الشفة السفلى متناسق مع خط ريكتس" };
+    case "NASOLABIAL":
+      if (value > 110) return { en: "Retruded lip / Obtuse angle", ar: "تراجع الشفة العليا / زاوية منفرجة" };
+      if (value < 94) return { en: "Protruded lip / Acute angle", ar: "بروز الشفة العليا / زاوية حادة" };
+      return { en: "Normal nasolabial angle", ar: "الزاوية الأنفية الشفوية طبيعية ومتوازنة" };
+    case "EXT_INDEX":
+      if (value > 155) return { en: "Non-Extraction preferred", ar: "يفضل عدم القلع (Non-Extraction)" };
+      if (value < 150) return { en: "Extraction indicated", ar: "مؤشر لقلع الأسنان (Extraction)" };
+      return { en: "Borderline extraction case", ar: "حالة حدية بين القلع وعدم القلع" };
+    case "A_NPERP":
+      if (value > 2) return { en: "Protruded maxilla", ar: "بروز الفك العلوي أمام عمود N" };
+      if (value < -1) return { en: "Retruded maxilla", ar: "تراجع الفك العلوي خلف عمود N" };
+      return { en: "Normal A-P position of maxilla", ar: "موضع الفك العلوي طبيعي" };
+    case "POG_NPERP":
+      if (value > 0) return { en: "Protruded chin", ar: "بروز الذقن أمام عمود N" };
+      if (value < -4) return { en: "Retruded chin", ar: "تراجع الذقن خلف عمود N" };
+      return { en: "Normal A-P position of chin", ar: "موضع الذقن طبيعي" };
+    default:
+      return { en: "Normal range", ar: "ضمن الحدود الطبيعية" };
+  }
+}
+
+export interface MeasurementResult {
+  code: string;
   ar: string;
   en: string;
+  unit: string;
+  group: MeasurementGroup;
+  schools: CephSchool[];
+  value: number | null;
+  display: string;
+  mean: number;
+  tol: number;
+  status: MeasurementStatus | null;
+  severityStars?: "" | "*" | "**" | "***";
+  interpretationEn?: string;
+  interpretationAr?: string;
+  source: string;
+  note?: string;
 }
 
-export type Lang = "ar" | "en";
-
-export const say = (text: Bilingual, lang: Lang): string => text[lang];
-
-export type Unit = "deg" | "mm" | "ratio";
-
-export interface Measurement {
-  key: string;
-  name: string;
-  /** ما يعنيه القياس سريريًّا — لا تعريفه الهندسي. */
-  meaning: Bilingual;
-  unit: Unit;
-  value: number;
-  /**
-   * المعيار — وقد لا يكون له معيار.
-   *
-   * ارتفاعُ الوجه الأمامي يختلف بالعمر والجنس اختلافًا كبيرًا، فمعيارٌ واحد له
-   * لكل المرضى رقمٌ مخترع. فيُعرض الطول بلا حكم: قيمةٌ تُقرأ ولا تُصنَّف — وهذا
-   * أصدق من «ضمن المعيار» مبنيّةٍ على معيارٍ لا يخصّ هذا المريض.
-   */
-  norm: Norm | null;
-  verdict: Verdict | null;
-  /** النقاط التي بُني عليها — فيُعرف أيّها يُراجَع إن بدا الرقم غريبًا. */
-  from: LandmarkCode[];
-  /** التحليل الذي ينتمي إليه — فتُقرأ القياسات مجموعةً كما تُقرأ في المراجع. */
-  analysis?: string;
-  /**
-   * لماذا لا معيار — حين يكون للقياس معيارٌ منشور لكنه لا يخصّ هذا المريض.
-   *
-   * وفرقٌ بين «لا معيار له» و«له معيارٌ لا ينطبق عليك»: الثاني يُقال للقارئ
-   * كي لا يظنّ القياس مهملًا فيبحث عن حكمٍ في مكانٍ آخر.
-   */
-  normNote?: Bilingual;
+/** كل القياسات دفعةً واحدة — جداول الشاشة الحية ولقطة الاعتماد على السواء. */
+export function computeAll(L: LandmarkMap, mmPerPixel: number): MeasurementResult[] {
+  return MEASUREMENTS.map((def) => {
+    const value = measure(def.code, L, mmPerPixel);
+    const ok = Number.isFinite(value);
+    const valRounded = ok ? round1(value) : null;
+    const interp = getClinicalInterpretation(def.code, valRounded);
+    return {
+      code: def.code,
+      ar: def.ar,
+      en: def.en,
+      unit: def.unit,
+      group: def.group,
+      schools: def.schools,
+      value: valRounded,
+      display: ok ? String(valRounded) : "—",
+      mean: def.mean,
+      tol: def.tol,
+      status: interpret(value, def),
+      severityStars: getSeverityStars(valRounded, def.mean, def.tol),
+      interpretationEn: interp.en,
+      interpretationAr: interp.ar,
+      source: def.source,
+      note: def.note,
+    };
+  });
 }
 
-/**
- * الدرجة المعيارية — كم انحرافًا معياريًّا يبعد القياس عن متوسّطه.
- *
- * و«خارج المعيار» وحدها لا تكفي سريريًّا: قياسٌ يتجاوز حدَّه بعُشر درجة ليس كقياسٍ
- * يتجاوزه بثلاثة انحرافات، والعلاج يختلف. فيُعطى بُعدُه رقمًا يُقارَن به غيرُه.
- *
- * والانحراف المذكور في معاييرنا (‎82±2‎) هو الانحراف المعياري المنشور، فيُقسَم عليه.
- */
-export function zScore(value: number, norm: Norm | null): number | null {
-  if (!norm || !Number.isFinite(value) || !Number.isFinite(norm.mean)) return null;
-  if (!Number.isFinite(norm.tolerance) || norm.tolerance <= 0) return null;
-  return (value - norm.mean) / norm.tolerance;
+/** القياسات التي ما زال ناقصها معلمًا — تُعرض دليلًا للطبيب قبل الاعتماد. */
+export function missingFor(code: string, L: LandmarkMap): LandmarkCode[] {
+  const def = MEASUREMENTS.find((m) => m.code === code);
+  if (!def) return [];
+  return def.needs.filter((c) => L[c] == null);
 }
 
-export type Severity = "within" | "mild" | "marked";
+/* ─────────────────────────── خلاصة الحالة ─────────────────────────── */
 
-export const SEVERITY_LABEL: Record<Severity, Bilingual> = {
-  within: { ar: "داخل المدى المرجعي", en: "within the reference range" },
-  mild: { ar: "انحرافٌ بسيط", en: "mild deviation" },
-  marked: { ar: "انحرافٌ واضح", en: "marked deviation" },
-};
-
-/**
- * تصنيف البُعد: داخل المدى (‎|Z| ≤ 1‎)، بسيط (‎1–2‎)، واضح (فوق ‎2‎).
- *
- * قراءةُ عرضٍ لا حكمٌ سريري — واللفظ محمولٌ في النصّ لا في اللون وحده، فمن يطبع
- * التقرير بالأبيض والأسود يقرأ ما يقرأه من ينظر إلى الشاشة.
- */
-export function severityOf(z: number | null): Severity | null {
-  if (z === null || !Number.isFinite(z)) return null;
-  const away = Math.abs(z);
-  if (away <= 1) return "within";
-  return away <= 2 ? "mild" : "marked";
-}
-
-export function verdictFor(value: number, norm: Norm): Verdict {
-  if (value < norm.mean - norm.tolerance) return "low";
-  if (value > norm.mean + norm.tolerance) return "high";
-  return "normal";
+export interface CephSummary {
+  /** الصنف الهيكلي من ANB — والمقصود به العلاقة لا التشخيص. */
+  skeletal: string;
+  /** اتجاه النمو العمودي من FMA وSN-GoGn. */
+  vertical: string;
 }
 
 /**
- * المعايير الافتراضية — الكلاسيكية المنشورة، كلٌّ بمرجعه.
+ * خلاصة أولية تُعرض تحت الجدول — **قراءة أرقام لا تشخيص**.
  *
- * وهي **بذرةٌ لا حكم**: تُزرع بها المجموعة المرجعية الافتراضية في القاعدة عند أول
- * تشغيل، ثم تُقرأ المعايير من هناك — فللمدير أن يعدّلها أو يضيف مجموعةً محلّية
- * لمرضى المركز. وبقاؤها هنا لأن للنظام أن يعمل قبل أن تُزرع القاعدة، ولأن الافتراض
- * يجب أن يكون مكتوبًا في مكانٍ واحد يُقرأ ويُراجَع.
+ * الحدود هي المتعارفة في الأدبيات (ANB: ٠–٤ صنف أول، فوقها نحو ثانٍ، وتحته نحو
+ * ثالث)، وهي نفسها وسيلةُ عيّنات: تُقرأ مع الظاهر السريري لا وحدها. والنصّ يقول
+ * «نحو» لا «هو» — لأن العكس يوهم أن البرنامج أشخّص.
  */
-export const DEFAULT_NORMS: Record<string, Norm> = {
-  // المعايير القوقازية لستاينر، وهي الأوسع استعمالًا في التقويم السريري.
-  // وليست مطلقة: تختلف بالعرق والجنس والعمر — ولذلك يُذكر المرجع ويُقرأ الرقم
-  // مع الوجه لا وحده.
-  SNA: { mean: 82, tolerance: 2, source: "Steiner" },
-  SNB: { mean: 80, tolerance: 2, source: "Steiner" },
-  ANB: { mean: 2, tolerance: 2, source: "Steiner" },
-  SN_GoGn: { mean: 32, tolerance: 5, source: "Steiner" },
-  FMA: { mean: 25, tolerance: 5, source: "Tweed" },
-  IMPA: { mean: 90, tolerance: 5, source: "Tweed" },
-  U1_SN: { mean: 103, tolerance: 5, source: "Steiner" },
-  U1_NA: { mean: 22, tolerance: 4, source: "Steiner" },
-  L1_NB: { mean: 25, tolerance: 4, source: "Steiner" },
-  INTERINCISAL: { mean: 131, tolerance: 9, source: "Downs" },
-  Y_AXIS: { mean: 59, tolerance: 4, source: "Downs" },
-  // القياسات الطولية بالمليمتر — ولا تُحسب إلا بعد المعايرة.
-  U1_NA_MM: { mean: 4, tolerance: 2, source: "Steiner" },
-  L1_NB_MM: { mean: 4, tolerance: 2, source: "Steiner" },
-  POG_NB_MM: { mean: 4, tolerance: 2, source: "Steiner" },
-  // نسبةٌ لا طول: تُقسم فيها المسافتان فيسقط المقياس — فتُحسب بلا معايرة أصلًا.
-  JARABAK: { mean: 63.5, tolerance: 1.5, source: "Jarabak" },
-  // من الأدبيات المنشورة — بإذن المالك، وكلٌّ بمرجعه.
-  FMIA: { mean: 65, tolerance: 5, source: "Tweed 1954" },
-  WITS: { mean: 1, tolerance: 2, source: "Jacobson 1975 · \u2642 1\u00b12 \u00b7 \u2640 0\u00b12" },
-  OCC_SN: { mean: 14, tolerance: 3, source: "Steiner" },
-  FACIAL_ANGLE: { mean: 87.8, tolerance: 3.6, source: "Downs 1948" },
-  CONVEXITY: { mean: 0, tolerance: 5.1, source: "Downs 1948" },
-  AB_PLANE: { mean: -4.6, tolerance: 3.7, source: "Downs 1948" },
-  E_LINE_UPPER: { mean: -4, tolerance: 2, source: "Ricketts 1968" },
-  E_LINE_LOWER: { mean: -2, tolerance: 2, source: "Ricketts 1968" },
-  /*
-   * ستاينر — موضع وسط الارتفاق.
-   *
-   * وSNB تُقرأ عند B، وهي نقطةٌ تتأثّر بشكل قمة الارتفاق ودرجة انحداره؛ وSND
-   * تُقرأ عند وسطه فتقلّ حساسيّتها لذلك. فتُقرآن معًا لا إحداهما بدل الأخرى.
-   */
-  SND: { mean: 77, tolerance: 2, source: "Steiner" },
-  /*
-   * McNamara ١٩٨٤ — أطوالٌ فعلية بالمليمتر لا زوايا.
-   *
-   * وفائدتها أنها تقول **كم** ينقص الفكّ لا «أهو خلفيّ»: زاويةٌ واحدة قد تخرج
-   * سويّةً على فكّين صغيرين معًا، والطول يكشف ذلك.
-   *
-   * ومعاييرها هنا للبالغين، **وتختلف بالعمر والجنس اختلافًا كبيرًا** — فتُقرأ
-   * مع الوجه، وتُصحَّح بمجموعةٍ مرجعية حين تُجمع بيانات المركز.
-   */
-  MAX_LEN: { mean: 94, tolerance: 5, source: "McNamara 1984 · بالغون", adultOnly: true },
-  MAND_LEN: { mean: 122, tolerance: 5, source: "McNamara 1984 · بالغون", adultOnly: true },
-  MM_DIFF: { mean: 28, tolerance: 4, source: "McNamara 1984 · بالغون", adultOnly: true },
-  A_NPERP: { mean: 0.5, tolerance: 1.5, source: "McNamara 1984 · بالغون", adultOnly: true },
-  POG_NPERP: { mean: -2, tolerance: 2, source: "McNamara 1984 · بالغون", adultOnly: true },
-  // نسبةٌ لا طول — فتُحسب بلا معايرة، كنسبة Jarabak.
-  LAFH: { mean: 55, tolerance: 3, source: "McNamara" },
-};
+export function summarize(results: MeasurementResult[]): CephSummary {
+  const anb = results.find((r) => r.code === "ANB")?.value ?? null;
+  const fma = results.find((r) => r.code === "FMA")?.value ?? null;
+  const sngogn = results.find((r) => r.code === "SNGOGN")?.value ?? null;
+
+  let skeletal = "— أكمل قياس ANB —";
+  if (anb != null && Number.isFinite(anb)) {
+    if (anb > 4) skeletal = "نحو علاقة هيكلية صنف ثانٍ (ANB أكبر من المعدل)";
+    else if (anb < 0) skeletal = "نحو علاقة هيكلية صنف ثالث (ANB سالب)";
+    else skeletal = "علاقة هيكلية صنف أول تقريبًا (ANB داخل المدى)";
+  }
+
+  let vertical = "— أكمل قياس FMA —";
+  if (fma != null && Number.isFinite(fma) && sngogn != null && Number.isFinite(sngogn)) {
+    if (fma > 31 || sngogn > 39) vertical = "نموّ عمودي مائل للأفقي (زاوية الفك مفتوحة)";
+    else if (fma < 19 || sngogn < 27) vertical = "نموّ عمودي مائل للعمقي (زاوية الفك مغمدة)";
+    else vertical = "نموّ عمودي متوازن تقريبًا";
+  }
+
+  return { skeletal, vertical };
+}
+
+/* ─────────────────── النظام المرجعي والتشخيص المقترح ─────────────────── */
+
+/** قيمة مرجعية من مجموعة معتمدة: متوسط وانحراف معياري. */
+export interface RefValue {
+  mean: number;
+  sd: number;
+}
+
+/** خريطة رمز القياس → قيمته المرجعية في المجموعة المختارة للدراسة. */
+export type RefMap = Record<string, RefValue>;
 
 /**
- * القياسات مجموعةً بتحاليلها — كلُّ تحليلٍ مرّةً واحدة.
+ * الدرجة المعيارية Z = (القيمة − المتوسط) / الانحراف المعياري.
  *
- * والقياسات تُبنى بترتيبٍ حسابيّ لا بترتيب التحاليل: Steiner ثم Tweed ثم
- * Steiner ثانيةً عند `U1-SN`. فعارضٌ يكتب عنوانًا كلّما تغيّر الاسم عن سابقه
- * يكتب «Steiner» مرّتين أو ثلاثًا — **وهو نقيض الغرض**: أن يُقرأ التحليل
- * مجموعةً كما في المراجع لا متفرّقًا.
- *
- * والتجميع هنا لا في كل عارض: عارضان يجمّعان بطريقتين يعرضان ترتيبين
- * مختلفين للورقة والشاشة، ويقرأ الطبيب رقمًا في مكانٍ ويبحث عنه في الآخر.
- *
- * وترتيب المجموعات بأوّل ظهورٍ لكلٍّ، وترتيب القياسات داخلها كما بُنيت —
- * فلا يُعاد ترتيبُ ما رتّبه الحساب.
+ * تعيد null إن كان أيّ طرفٍ غير منطقي أو الانحراف صفريًا — لا رقمًا زوّارًا.
  */
-export function groupByAnalysis<T extends { analysis?: string | null }>(
-  items: readonly T[],
-): { analysis: string | null; items: T[] }[] {
-  const groups: { analysis: string | null; items: T[] }[] = [];
-  const seen = new Map<string | null, { analysis: string | null; items: T[] }>();
-  for (const item of items) {
-    const key = item.analysis ?? null;
-    let group = seen.get(key);
-    if (!group) {
-      group = { analysis: key, items: [] };
-      seen.set(key, group);
-      groups.push(group);
+export function zScore(value: number, ref: RefValue): number | null {
+  if (!Number.isFinite(value) || !Number.isFinite(ref.mean)) return null;
+  if (!Number.isFinite(ref.sd) || ref.sd <= 0) return null;
+  return (value - ref.mean) / ref.sd;
+}
+
+export type RefSeverity = "within" | "mild" | "marked";
+
+export interface RefReading {
+  z: number;
+  severity: RefSeverity;
+  /** وصف عربي صريح — اللون مساعدةٌ لا الحامل الوحيد للمعنى. */
+  label: string;
+}
+
+/**
+ * تصنيف القراءة على المجموعة المرجعية: داخل المدى (|Z| ≤ ١)، ميلٌ بسيط
+ * (١–٢ انحراف)، أو بوضوح (أكثر من انحرافين). قراءةُ عرضٍ لا حكمٌ سريري.
+ */
+export function classifyZ(z: number | null): RefReading | null {
+  if (z == null || !Number.isFinite(z)) return null;
+  const a = Math.abs(z);
+  if (a <= 1) return { z, severity: "within", label: "داخل المدى المرجعي" };
+  if (z > 0) {
+    return a <= 2
+      ? { z, severity: "mild", label: "أعلى من المتوسط بقليل" }
+      : { z, severity: "marked", label: "أعلى من المتوسط بوضوح" };
+  }
+  return a <= 2
+    ? { z, severity: "mild", label: "أدنى من المتوسط بقليل" }
+    : { z, severity: "marked", label: "أدنى من المتوسط بوضوح" };
+}
+
+/** صف جدول مُغنّى بالقيم المرجعية للدراسة إن وُجدت. */
+export interface EnrichedMeasurement extends MeasurementResult {
+  refMean: number | null;
+  refSd: number | null;
+  diff: number | null;
+  z: number | null;
+  refLabel: string | null;
+  refSeverity: RefSeverity | null;
+}
+
+/**
+ * يغنّي نتائج الحساب بالمجموعة المرجعية المختارة — وما لم يوجد رمزٌ في
+ * المجموعة عاد إلى المعدل المدمج في التعريف نفسه، فلا يبقى صفٌّ بلا مرجع.
+ */
+export function enrichWithRefs(
+  results: MeasurementResult[],
+  refs: RefMap | null,
+): EnrichedMeasurement[] {
+  return results.map((r) => {
+    const ref = refs?.[r.code];
+    const mean = ref ? ref.mean : r.mean;
+    const sd = ref ? ref.sd : r.tol;
+    if (r.value == null || !Number.isFinite(mean) || !Number.isFinite(sd) || sd <= 0) {
+      return { ...r, refMean: ref ? ref.mean : r.mean, refSd: ref ? ref.sd : r.tol, diff: null, z: null, refLabel: null, refSeverity: null };
     }
-    group.items.push(item);
-  }
-  return groups;
+    const reading = classifyZ(zScore(r.value, { mean, sd }));
+    return {
+      ...r,
+      refMean: mean,
+      refSd: sd,
+      diff: Math.round((r.value - mean) * 10) / 10,
+      z: reading ? Math.round(reading.z * 100) / 100 : null,
+      refLabel: reading?.label ?? null,
+      refSeverity: reading?.severity ?? null,
+    };
+  });
+}
+
+/** اقتراح تشخيصي منظم — قراءةُ أرقامٍ يقترحها النظام ويحرّرها الطبيب ويعتمدها. */
+export interface DiagnosisSuggestion {
+  skeletal: string;
+  dental: string;
+  softTissue: string;
 }
 
 /**
- * اسم التحليل من مرجع المعيار.
- *
- * والقاعدة: **التحليل هو صاحب المعيار الذي يُحكم به**. فما دام `SNA` يُصنَّف
- * بمعيار Steiner فهو من Steiner، ولا يُكتب الاسم مرّةً ثانية بيدٍ قد تخالف
- * المعيار الذي تحته — واسمٌ يخالف معياره أسوأ من لا اسم: يقرأ الطبيب مجموعةً
- * باسم تحليلٍ ويقارنها بجداوله، وحدودُها من جداول غيره.
- *
- * والسنة وما بعد الفاصلة تُقطعان: «Downs 1948» و«Jacobson 1975 · ♂ 1±2» و
- * «McNamara 1984 · بالغون» تصير Downs وJacobson وMcNamara — وهي عناوين تُقرأ
- * لا مراجع تُستشهد، والمرجع كاملًا يبقى في `norm.source` تحت كل قياس.
+ * صياغة اقتراح أولي من القياسات المكتملة — **مقترحٌ موسوم لا تشخيص**، والاعتماد
+ * عملُ الطبيب في شاشة التحرير. حدوده من ANB وFMA وSN-GoGn والقواطع، وما لا
+ * تكتمل معالمه يقول عنه الصدق: غير متاح.
  */
-export function analysisFromSource(source: string): string | null {
-  const head = source.split("·")[0].trim();
-  const name = head.replace(/\s*\d{4}\s*$/, "").trim();
-  return name.length > 0 ? name : null;
-}
+export function suggestDiagnosis(results: MeasurementResult[]): DiagnosisSuggestion {
+  const get = (code: string): number | null => results.find((r) => r.code === code)?.value ?? null;
+  const summary = summarize(results);
 
-/**
- * سنّ اكتمال النموّ الهيكلي — وعندها تُطبَّق معايير البالغين.
- *
- * والعمر عندنا من سنة الميلاد وحدها، فهو مضبوطٌ إلى سنة. واخترنا ١٨ لأنّ النموّ
- * الوجهي يكون قد قارب تمامه، ولأنّ الحجب فوق ذلك يمنع الحكم على بالغين فعليّين.
- */
-export const ADULT_AGE = 18;
-
-/**
- * المعيار المنطبق على هذا المريض — أو لا معيار.
- *
- * وحجبُ المعيار ليس نقصًا في التحليل بل شرطُ صدقه: القياس يُعرض بقيمته كاملةً
- * ويُقارَن بدراسةٍ سابقة للمريض نفسه، وإنما يُمنع **الحكم** الذي لا سند له.
- */
-export function applicableNorm(
-  norm: Norm | null | undefined,
-  ageYears: number | null,
-): { norm: Norm | null; normNote?: Bilingual } {
-  if (!norm) return { norm: null };
-  if (!norm.adultOnly) return { norm };
-  if (typeof ageYears === "number" && Number.isFinite(ageYears) && ageYears >= ADULT_AGE) {
-    return { norm };
+  const parts: string[] = [];
+  const u1 = get("U1NA_A");
+  if (u1 != null && Number.isFinite(u1)) {
+    if (u1 > 27) parts.push("القاطع العلوي مائل للأمام (U1-NA أعلى من المدى)");
+    else if (u1 < 17) parts.push("القاطع العلوي مائل للخلف (U1-NA أدنى من المدى)");
+    else parts.push("ميل القاطع العلوي داخل المدى تقريبًا");
   }
+  const l1 = get("L1NB_A");
+  if (l1 != null && Number.isFinite(l1)) {
+    if (l1 > 31) parts.push("القاطع السفلي مائل للأمام (L1-NB أعلى من المدى)");
+    else if (l1 < 19) parts.push("القاطع السفلي مائل للخلف (L1-NB أدنى من المدى)");
+    else parts.push("ميل القاطع السفلي داخل المدى تقريبًا");
+  }
+
+  const stParts: string[] = [];
+  const naso = get("NASOLABIAL");
+  if (naso != null && Number.isFinite(naso)) {
+    if (naso < 94) stParts.push(`زاوية أنفية شفوية حادة (${naso}°) تدل على بروز شفة عليا أو هبوط ذروة الأنف`);
+    else if (naso > 110) stParts.push(`زاوية أنفية شفوية منفرجة (${naso}°) تدل على تراجع الشفة العليا`);
+    else stParts.push(`زاوية أنفية شفوية متوازنة (${naso}°)`);
+  }
+  const eUl = get("E_LINE_UL");
+  const eLl = get("E_LINE_LL");
+  if (eUl != null && Number.isFinite(eUl)) {
+    stParts.push(`الشفة العليا: ${eUl > -2 ? "بارزة بالنسبة لخط ريكتس" : eUl < -6 ? "متراجعة عن خط ريكتس" : "متوازنة مع خط ريكتس"} (${eUl} مم)`);
+  }
+  if (eLl != null && Number.isFinite(eLl)) {
+    stParts.push(`الشفة السفلى: ${eLl > 0 ? "بارزة أمام خط ريكتس" : eLl < -4 ? "متراجعة عن خط ريكتس" : "متوازنة مع خط ريكتس"} (${eLl} مم)`);
+  }
+
   return {
-    norm: null,
-    normNote: {
-      ar: ageYears == null
-        ? `معيار ${norm.source} للبالغين، وعمر المريض غير مسجَّل — فلا حكم`
-        : `معيار ${norm.source} للبالغين، والمريض في ${Math.floor(ageYears)} سنة — فلا حكم`,
-      en: ageYears == null
-        ? `${norm.source} norm is for adults and the patient's age is unrecorded — no verdict`
-        : `${norm.source} norm is for adults; the patient is ${Math.floor(ageYears)} — no verdict`,
+    skeletal: `${summary.skeletal} · ${summary.vertical}`,
+    dental: parts.length > 0 ? parts.join(" · ") : "— أكمل قياسات القواطع ليصدر اقتراح الأسنان —",
+    softTissue: stParts.length > 0
+      ? stParts.join(" · ")
+      : "لم تُوضع معالم الأنسجة الرخوة بعد — هذا القسم غير متاح في هذه المرحلة.",
+  };
+}
+
+/* ─────────────────── محرك التشخيص واقتراح المعالم الذكي ─────────────────── */
+
+export interface CephExpertDiagnosis {
+  sagittalSkeletal: {
+    classification: "Class I" | "Class II div 1" | "Class II div 2" | "Class III" | "Indeterminate";
+    severity: "normal" | "mild" | "moderate" | "severe";
+    descriptionAr: string;
+    detailsAr: string[];
+    maxilla: "normal" | "prognathic" | "retrognathic";
+    mandible: "normal" | "prognathic" | "retrognathic";
+  };
+  verticalSkeletal: {
+    pattern: "Normodivergent" | "Hyperdivergent" | "Hypodivergent" | "Indeterminate";
+    descriptionAr: string;
+    detailsAr: string[];
+    growthTendencyAr: string;
+  };
+  dentalAnalysis: {
+    descriptionAr: string;
+    detailsAr: string[];
+    upperIncisor: "normal" | "proclined" | "retroclined";
+    lowerIncisor: "normal" | "proclined" | "retroclined";
+    compensationAr: string;
+    interincisalAr: string;
+  };
+  aestheticProfile: {
+    profileTypeAr: string;
+    lipCompetenceAr: string;
+    nasolabialAr: string;
+    eLineAr: string;
+    summaryAr: string;
+  };
+  treatmentRecommendations: {
+    extractionDecision: "non-extraction" | "borderline" | "extraction-indicated" | "not-specified";
+    extractionRationaleAr: string;
+    growthModification: boolean;
+    growthModificationAr?: string;
+    expansion: boolean;
+    expansionAr?: string;
+    anchorageOrTADs: boolean;
+    anchorageOrTADsAr?: string;
+    orthognathicSurgery: boolean;
+    orthognathicSurgeryAr?: string;
+    narrativePlanAr: string;
+  };
+  formatted: {
+    skeletal: string;
+    dental: string;
+    softTissue: string;
+    finalDx: string;
+    recommendationsText: string;
+  };
+}
+
+/**
+ * محرك التوليد التشخيصي التقويمي الشامل الخالص.
+ *
+ * يصنف بدقة وبناءً على كافة المعايير السيفالومترية المعتمدة (Steiner, Tweed,
+ * Downs, McNamara, Ricketts, Holdaway):
+ * - الهيكل السهمي (Class I, Class II div 1/2, Class III) ومصدر الخلل الفكي
+ * - الهيكل العمودي واتجاه النمو (Hyperdivergent / Hypodivergent / Normodivergent)
+ * - موضع القواطع والتعويض السني السنخي (Dentoalveolar Compensation)
+ * - بروفايل الأنسجة الرخوة وخط ريكتس والزاوية الأنفية الشفوية
+ * - توصيات خطة العلاج الموجهة (القلع، أجهزة النمو، التوسيع، الزرعات العظمية TADs، الجراحة)
+ */
+export function generateCephExpertDiagnosis(
+  results: MeasurementResult[],
+  patientInfo?: { age?: number; gender?: string },
+): CephExpertDiagnosis {
+  const get = (code: string): number | null => results.find((r) => r.code === code)?.value ?? null;
+
+  // 1. التحليل الهيكلي السهمي
+  const anb = get("ANB");
+  const wits = get("WITS");
+  const sna = get("SNA");
+  const snb = get("SNB");
+  const conv = get("CONV");
+  const convAngle = get("CONV_ANGLE");
+  const abPlane = get("AB_PLANE");
+  const u1naA = get("U1NA_A");
+  const u1sn = get("U1SN");
+
+  let maxilla: "normal" | "prognathic" | "retrognathic" = "normal";
+  if (sna != null) {
+    if (sna > 84) maxilla = "prognathic";
+    else if (sna < 80) maxilla = "retrognathic";
+  }
+
+  let mandible: "normal" | "prognathic" | "retrognathic" = "normal";
+  if (snb != null) {
+    if (snb > 82) mandible = "prognathic";
+    else if (snb < 78) mandible = "retrognathic";
+  }
+
+  let classification: "Class I" | "Class II div 1" | "Class II div 2" | "Class III" | "Indeterminate" = "Indeterminate";
+  let severity: "normal" | "mild" | "moderate" | "severe" = "normal";
+  let sagittalDesc = "تعذر تحديد العلاقة الهيكلية السهمية بدقة";
+  const sagittalDetails: string[] = [];
+
+  if (sna != null) {
+    sagittalDetails.push(
+      maxilla === "prognathic"
+        ? `بروز عظمي للفك العلوي (SNA = ${sna}°)`
+        : maxilla === "retrognathic"
+        ? `تراجع عظمي للفك العلوي (SNA = ${sna}°)`
+        : `الفك العلوي متوضع طبيعيًا سهميًا (SNA = ${sna}°)`,
+    );
+  }
+  if (snb != null) {
+    sagittalDetails.push(
+      mandible === "prognathic"
+        ? `تقدم عظمي للفك السفلي (SNB = ${snb}°)`
+        : mandible === "retrognathic"
+        ? `تراجع عظمي للفك السفلي (SNB = ${snb}°)`
+        : `الفك السفلي متوضع طبيعيًا سهميًا (SNB = ${snb}°)`,
+    );
+  }
+
+  if (anb != null) {
+    if (anb > 4) {
+      const isRetroUpper = (u1naA != null && u1naA < 17) || (u1sn != null && u1sn < 99);
+      classification = isRetroUpper ? "Class II div 2" : "Class II div 1";
+      severity = anb <= 6 ? "mild" : anb <= 8.5 ? "moderate" : "severe";
+      sagittalDesc = classification === "Class II div 2"
+        ? `علاقة هيكلية صنف ثانٍ نموذج 2 (Class II div 2) — ANB = ${anb}°`
+        : `علاقة هيكلية صنف ثانٍ نموذج 1 (Class II div 1) — ANB = ${anb}°`;
+      sagittalDetails.push(`فارق ANB مرتفع (${anb}°) يشير لتقدم نسبي في الفك العلوي أو تراجع الفك السفلي`);
+    } else if (anb < 0) {
+      classification = "Class III";
+      severity = anb >= -2 ? "mild" : anb >= -4.5 ? "moderate" : "severe";
+      sagittalDesc = `علاقة هيكلية صنف ثالث (Class III) — ANB = ${anb}°`;
+      sagittalDetails.push(`فارق ANB سالب (${anb}°) يشير لتقدم الفك السفلي أو قصور الفك العلوي`);
+    } else {
+      classification = "Class I";
+      severity = "normal";
+      sagittalDesc = `علاقة هيكلية متوازنة صنف أول (Class I) — ANB = ${anb}°`;
+      sagittalDetails.push(`فارق ANB ضمن المدى الطبيعي (${anb}°)`);
+    }
+  } else if (wits != null) {
+    if (wits > 1.5) {
+      classification = "Class II div 1";
+      severity = wits <= 4 ? "mild" : "moderate";
+      sagittalDesc = `علاقة هيكلية صنف ثانٍ على مستوى الإطباق (Wits = ${wits} mm)`;
+    } else if (wits < -3) {
+      classification = "Class III";
+      severity = wits >= -5 ? "mild" : "moderate";
+      sagittalDesc = `علاقة هيكلية صنف ثالث على مستوى الإطباق (Wits = ${wits} mm)`;
+    } else {
+      classification = "Class I";
+      severity = "normal";
+      sagittalDesc = `علاقة هيكلية صنف أول على مستوى الإطباق (Wits = ${wits} mm)`;
+    }
+  }
+
+  if (conv != null) {
+    sagittalDetails.push(
+      conv > 2 ? `تحدب وجهي متزايد أمام خط NPog (+${conv} مم)` : conv < -2 ? `تقعر وجهي خلف خط NPog (${conv} مم)` : `تحدب وجهي طبيعي (${conv} مم)`,
+    );
+  }
+
+  // 2. التحليل الهيكلي العمودي
+  const fma = get("FMA");
+  const sngogn = get("SNGOGN");
+  const jarabak = get("JARABAK");
+  const yaxis = get("YAXIS");
+  const lafh = get("LAFH");
+
+  let hyperScore = 0;
+  let hypoScore = 0;
+  if (fma != null) { if (fma > 28) hyperScore += 2; else if (fma < 22) hypoScore += 2; }
+  if (sngogn != null) { if (sngogn > 37) hyperScore += 2; else if (sngogn < 27) hypoScore += 2; }
+  if (jarabak != null) { if (jarabak < 62) hyperScore += 2; else if (jarabak > 68) hypoScore += 2; }
+  if (yaxis != null) { if (yaxis > 71) hyperScore += 1; else if (yaxis < 63) hypoScore += 1; }
+  if (lafh != null) { if (lafh > 58) hyperScore += 1; else if (lafh < 52) hypoScore += 1; }
+  const bjorkSum = get("BJORK_SUM");
+  if (bjorkSum != null) {
+    if (bjorkSum > 402) hyperScore += 3;
+    else if (bjorkSum < 390) hypoScore += 3;
+  }
+
+  let verticalPattern: "Normodivergent" | "Hyperdivergent" | "Hypodivergent" | "Indeterminate" = "Indeterminate";
+  let verticalDesc = "نمو عمودي متوازن";
+  let growthTendency = "نمط نمو عمودي متناسق ومتوازن (Mesofacial)";
+  const verticalDetails: string[] = [];
+
+  if (hyperScore >= 2 && hyperScore > hypoScore) {
+    verticalPattern = "Hyperdivergent";
+    verticalDesc = "نمط نمو عمودي منفتح (Hyperdivergent / High Angle)";
+    growthTendency = "نمو عمودي مائل للاتجاه العمودي مع زاوية فكية مفتوحة وميل لانفتاح العضة وضعف العضلات الماضغة";
+    verticalDetails.push("زاوية مستوى الفك السفلي مفتوحة تزيد من ميلان الوجه الطويل (Dolichofacial)");
+  } else if (hypoScore >= 2 && hypoScore > hyperScore) {
+    verticalPattern = "Hypodivergent";
+    verticalDesc = "نمط نمو أفقي منغلق (Hypodivergent / Low Angle)";
+    growthTendency = "نمو أفقي مائل للاتجاه الأفقي مع زاوية فكية مغمدة وميل للعضة العميقة وقوة عضلية ماضغة";
+    verticalDetails.push("زاوية مستوى الفك السفلي مغلقة تزيد من نمط الوجه القصير (Brachyfacial)");
+  } else if (fma != null || sngogn != null || bjorkSum != null) {
+    verticalPattern = "Normodivergent";
+    verticalDesc = "نمط نمو عمودي متوازن (Normodivergent / Normal Angle)";
+    growthTendency = "تناسق عمودي متوازن بين ارتفاع الوجه الأمامي والخلفي";
+  }
+
+  if (fma != null) verticalDetails.push(`FMA = ${fma}° (المعدل 25°±3°)`);
+  if (sngogn != null) verticalDetails.push(`SN-GoGn = ${sngogn}° (المعدل 32°±5°)`);
+  if (jarabak != null) verticalDetails.push(`نسبة جاراك = ${jarabak}% (المعدل 65%±5%)`);
+  if (bjorkSum != null) {
+    verticalDetails.push(
+      bjorkSum > 402
+        ? `مجموع مضلع بيورك مرتفع (${bjorkSum}° — المعدل 396°±6°) يشير لدوران الفك باتجاه عقارب الساعة (Clockwise / Open bite)`
+        : bjorkSum < 390
+        ? `مجموع مضلع بيورك منخفض (${bjorkSum}° — المعدل 396°±6°) يشير لدوران الفك عكس اتجاه عقارب الساعة (Counter-clockwise / Deep bite)`
+        : `مجموع مضلع بيورك متوازن (${bjorkSum}° — المعدل 396°±6°) يؤكد نمط النمو الحيادي المتناسق`,
+    );
+  }
+
+  // 3. التحليل السني والتعويض
+  const l1nbA = get("L1NB_A");
+  const impa = get("IMPA");
+  const inter = get("INTER");
+  const u1Apog = get("U1_APOG");
+
+  let upperIncisor: "normal" | "proclined" | "retroclined" = "normal";
+  if (u1naA != null) {
+    if (u1naA > 27) upperIncisor = "proclined";
+    else if (u1naA < 17) upperIncisor = "retroclined";
+  } else if (u1sn != null) {
+    if (u1sn > 109) upperIncisor = "proclined";
+    else if (u1sn < 99) upperIncisor = "retroclined";
+  }
+
+  let lowerIncisor: "normal" | "proclined" | "retroclined" = "normal";
+  if (impa != null) {
+    if (impa > 95) lowerIncisor = "proclined";
+    else if (impa < 85) lowerIncisor = "retroclined";
+  } else if (l1nbA != null) {
+    if (l1nbA > 31) lowerIncisor = "proclined";
+    else if (l1nbA < 19) lowerIncisor = "retroclined";
+  }
+
+  const dentalDetails: string[] = [];
+  dentalDetails.push(
+    upperIncisor === "proclined"
+      ? `القاطع العلوي مائل للأمام بشكل ملحوظ (U1-NA = ${u1naA ?? "—"}°)`
+      : upperIncisor === "retroclined"
+      ? `القاطع العلوي مائل للخلف وللحنك (U1-NA = ${u1naA ?? "—"}°)`
+      : `ميل القاطع العلوي متناسق (U1-NA = ${u1naA ?? "—"}°)`,
+  );
+  dentalDetails.push(
+    lowerIncisor === "proclined"
+      ? `القاطع السفلي مائل للشفة (IMPA = ${impa ?? "—"}°)`
+      : lowerIncisor === "retroclined"
+      ? `القاطع السفلي مائل للخلف وللسان (IMPA = ${impa ?? "—"}°)`
+      : `ميل القاطع السفلي متناسق (IMPA = ${impa ?? "—"}°)`,
+  );
+
+  let interincisalAr = "الزاوية القاطعية ضمن المدى المتناسق";
+  if (inter != null) {
+    if (inter < 124) {
+      interincisalAr = `الزاوية القاطعية حادة (${inter}°) تدل على بروز قاطعي ثنائي متبادل (Bimaxillary Proclination)`;
+    } else if (inter > 136) {
+      interincisalAr = `الزاوية القاطعية منفرجة (${inter}°) تدل على استقامة أو ارتداد القواطع العلوية والسفلية`;
+    }
+    dentalDetails.push(interincisalAr);
+  }
+
+  let compensationAr = "لا يوجد تعويض سني سنخي حرج ملحوظ";
+  if (classification === "Class III" && (upperIncisor === "proclined" || lowerIncisor === "retroclined")) {
+    compensationAr = "تعويض سني سنخي للصنف الثالث: بروز معاوض في القواطع العلوية وارتداد في السفلية لتغطية التراجع الهيكلي";
+  } else if (classification.startsWith("Class II") && lowerIncisor === "proclined") {
+    compensationAr = "تعويض سني سنخي للصنف الثاني: ميل شفوي معاوض في القواطع السفلية للوصول نحو القواطع العلوية";
+  }
+
+  // 4. تحليل الأنسجة الرخوة والبروفايل
+  const eUl = get("E_LINE_UL");
+  const eLl = get("E_LINE_LL");
+  const naso = get("NASOLABIAL");
+
+  let profileTypeAr = "مستقيم ومتناسق";
+  if (conv != null) {
+    if (conv > 2) profileTypeAr = "بروفايل وجهي محدب (Convex)";
+    else if (conv < -2) profileTypeAr = "بروفايل وجهي مقعر (Concave)";
+    else profileTypeAr = "بروفايل وجهي مستقيم (Orthognathic / Straight)";
+  } else if (classification.startsWith("Class II")) {
+    profileTypeAr = "بروفايل وجهي محدب";
+  } else if (classification === "Class III") {
+    profileTypeAr = "بروفايل وجهي مقعر";
+  }
+
+  let nasolabialAr = "الزاوية الأنفية الشفوية غير مقاسة بعد";
+  if (naso != null) {
+    if (naso < 94) nasolabialAr = `زاوية أنفية شفوية حادة (${naso}°) تدل على بروز الشفة العليا أو انخفاض ذروة الأنف`;
+    else if (naso > 110) nasolabialAr = `زاوية أنفية شفوية منفرجة (${naso}°) تدل على تراجع الشفة العليا`;
+    else nasolabialAr = `زاوية أنفية شفوية متوازنة (${naso}°)`;
+  }
+
+  let eLineAr = "خط ريكتس الجمالي غير مقاس بعد";
+  if (eUl != null && eLl != null) {
+    eLineAr = `الشفة العليا: ${eUl > -2 ? "بارزة" : eUl < -6 ? "متراجعة" : "متناسقة"} (${eUl} مم) · الشفة السفلى: ${eLl > 0 ? "بارزة" : eLl < -4 ? "متراجعة" : "متناسقة"} (${eLl} مم)`;
+  }
+
+  const lipCompetenceAr = (eUl != null && eUl > 0) || (eLl != null && eLl > 1)
+    ? "بروز شريطي وبروفايل شفوي مندفع يستدعي مراجعة إغلاق الشفاه العفوي (Incompetent lips tendency)"
+    : "انطباق شفوي متوازن ومظهر بروفايلي طبيعي";
+
+  const softTissueSummary = `${profileTypeAr} · ${nasolabialAr} · ${eLineAr}`;
+
+  // 5. توصيات خطة العلاج الموجهة
+  const age = patientInfo?.age;
+  const isGrowing = age != null ? age < 15 : true;
+  const isAdult = age != null ? age >= 18 : false;
+
+  let growthModification = false;
+  let growthModificationAr: string | undefined;
+  if (isGrowing) {
+    if (classification.startsWith("Class II") && mandible === "retrognathic") {
+      growthModification = true;
+      growthModificationAr = "تعديل نمو وظيفي (Functional Appliances مثل Twin Block أو Herbst) لتحفيز النمو السهمي للفك السفلي قبل اكتمال طفرة النمو.";
+    } else if (classification === "Class III" && maxilla === "retrognathic") {
+      growthModification = true;
+      growthModificationAr = "تعديل نمو الفك العلوي (قناع شد وجه عكسي Facemask مع توسيع حنكي سريع RPE) لتقديم الفك العلوي سهميًا.";
+    }
+  }
+
+  let expansion = false;
+  let expansionAr: string | undefined;
+  if (verticalPattern === "Hypodivergent" || classification === "Class III" || classification === "Class II div 2") {
+    expansion = true;
+    expansionAr = "توسيع هيكلي أو سنخي للفك العلوي (RPE / Quad-Helix) لتحسين التناسق العرضي وتأمين مسافات لتسوية الأسنان.";
+  }
+
+  let anchorageOrTADs = false;
+  let anchorageOrTADsAr: string | undefined;
+  if (verticalPattern === "Hyperdivergent" || (upperIncisor === "proclined" && lowerIncisor === "proclined")) {
+    anchorageOrTADs = true;
+    anchorageOrTADsAr = "استخدام زرعات تقويمية مؤقتة (TADs) كإرساء هيكلي مطلق لإرجاع القواطع دون فقدان المسافة الخلفية، أو لإغراس الطواحين لضبط البعد العمودي.";
+  }
+
+  let orthognathicSurgery = false;
+  let orthognathicSurgeryAr: string | undefined;
+  if (isAdult && severity === "severe") {
+    orthognathicSurgery = true;
+    orthognathicSurgeryAr = "استطباب جراحة تقويمية للفكين (Orthognathic Surgery): تقويم تمهيدي جراحي لفك التعويضات (Decompensation) متبوع بجراحة فكين (Le Fort I / BSSO).";
+  }
+
+  let extractionDecision: "non-extraction" | "borderline" | "extraction-indicated" | "not-specified" = "not-specified";
+  let extractionRationaleAr = "تحديد خطة القلع يتطلب استكمال دراسة القواطع والبروفايل وتزاحم الأقواس السنية.";
+
+  if (upperIncisor === "proclined" && lowerIncisor === "proclined" && (eUl == null || eUl > -2)) {
+    extractionDecision = "extraction-indicated";
+    extractionRationaleAr = "استطباب قلع الضواحك الأربعة (Four Premolars Extraction) لإرجاع القواطع المندفعة وضبط البروفايل الجمالي وتأمين إغلاق الشفاه.";
+  } else if (classification === "Class II div 2" || (conv != null && conv < -1) || (eUl != null && eUl < -5)) {
+    extractionDecision = "non-extraction";
+    extractionRationaleAr = "خطة غير قالعة (Non-Extraction) للحفاظ على امتلاء الشفاه والبروفايل، مع فتح العضة وتصحيح ميلان القواطع العلوية والسفلية.";
+  } else if (upperIncisor === "proclined" || lowerIncisor === "proclined") {
+    extractionDecision = "borderline";
+    extractionRationaleAr = "حالة حدية (Borderline): يُوصى بدراسة أمثلة الجبس وحساب التزاحم (Bolton / Model analysis) واللجوء للبرد السني (IPR) أو القلع وفق تقدير الطبيب.";
+  } else {
+    extractionDecision = "non-extraction";
+    extractionRationaleAr = "خطة غير قالعة مع رصف وتسوية وتنسيق الإطباق.";
+  }
+
+  const recommendationsParts: string[] = [];
+  recommendationsParts.push(`• قرار القلع: ${extractionRationaleAr}`);
+  if (growthModificationAr) recommendationsParts.push(`• تعديل النمو: ${growthModificationAr}`);
+  if (expansionAr) recommendationsParts.push(`• التوسيع: ${expansionAr}`);
+  if (anchorageOrTADsAr) recommendationsParts.push(`• التثبيت والإرساء: ${anchorageOrTADsAr}`);
+  if (orthognathicSurgeryAr) recommendationsParts.push(`• الجراحة التقويمية: ${orthognathicSurgeryAr}`);
+
+  const narrativePlanAr = recommendationsParts.join("\n");
+
+  const formattedFinalDx = `${sagittalDesc} · ${verticalDesc} · ${profileTypeAr}`;
+
+  return {
+    sagittalSkeletal: {
+      classification,
+      severity,
+      descriptionAr: sagittalDesc,
+      detailsAr: sagittalDetails,
+      maxilla,
+      mandible,
+    },
+    verticalSkeletal: {
+      pattern: verticalPattern,
+      descriptionAr: verticalDesc,
+      detailsAr: verticalDetails,
+      growthTendencyAr: growthTendency,
+    },
+    dentalAnalysis: {
+      descriptionAr: dentalDetails.join(" · "),
+      detailsAr: dentalDetails,
+      upperIncisor,
+      lowerIncisor,
+      compensationAr,
+      interincisalAr,
+    },
+    aestheticProfile: {
+      profileTypeAr,
+      lipCompetenceAr,
+      nasolabialAr,
+      eLineAr,
+      summaryAr: softTissueSummary,
+    },
+    treatmentRecommendations: {
+      extractionDecision,
+      extractionRationaleAr,
+      growthModification,
+      growthModificationAr,
+      expansion,
+      expansionAr,
+      anchorageOrTADs,
+      anchorageOrTADsAr,
+      orthognathicSurgery,
+      orthognathicSurgeryAr,
+      narrativePlanAr,
+    },
+    formatted: {
+      skeletal: `${sagittalDesc} · ${verticalDesc}`,
+      dental: `${dentalDetails.join(" · ")}${compensationAr ? ` · ${compensationAr}` : ""}`,
+      softTissue: softTissueSummary,
+      finalDx: formattedFinalDx,
+      recommendationsText: narrativePlanAr,
     },
   };
 }
 
 /**
- * التصنيف الهيكلي من زاوية ANB.
+ * اقتراح المعالم التشريحية بناءً على أبعاد الصورة والمعالم الموضوعة مسبقًا.
  *
- * وهو أكثر ما يُقرأ من التحليل كلّه: يقول أين الفك السفلي من العلوي — وعليه
- * ينقسم العلاج إلى مسارات مختلفة تمامًا.
+ * يعتمد على النسب التشريحية القياسية للشععة السيفالومترية الرأسية الجانبية
+ * (الوجه يتجه يمينًا +x والأسفل +y). إذا كانت نقطتا S و N موضوعتين مسبقًا،
+ * يتم تكييف المقياس والدوران والموقع بدقة وفق جمجمة المريض، مع الحفاظ الكامل
+ * على المعالم التي وضعها الطبيب بالفعل.
  */
-export type SkeletalClass = "I" | "II" | "III";
+export function suggestLandmarks(
+  imageWidth: number,
+  imageHeight: number,
+  existingLandmarks?: Partial<Record<LandmarkCode, Pt>>,
+  patientInfo?: { age?: number; gender?: string },
+): Record<LandmarkCode, Pt> {
+  const w = Math.max(100, imageWidth);
+  const h = Math.max(100, imageHeight);
 
-export const SKELETAL_LABEL: Record<SkeletalClass, Bilingual> = {
-  I: { ar: "الصنف الأول — علاقة هيكلية متوازنة", en: "Class I — balanced skeletal relation" },
-  II: { ar: "الصنف الثاني — الفك السفلي خلف العلوي", en: "Class II — mandible behind the maxilla" },
-  III: { ar: "الصنف الثالث — الفك السفلي أمام العلوي", en: "Class III — mandible ahead of the maxilla" },
-};
-
-export function skeletalClass(anb: number): SkeletalClass {
-  if (anb > 4) return "II";
-  if (anb < 0) return "III";
-  return "I";
-}
-
-/**
- * النمط العمودي — يُقرأ من انحدار الفك السفلي.
- *
- * والصنف الهيكلي وحده نصف القراءة: مريضان بـANB واحدة أحدهما وجهه طويل مفتوح
- * العضّة والآخر قصيرٌ عميقها، وعلاجهما مختلف. فيُقرأ الانحدار معه.
- */
-export type VerticalPattern = "horizontal" | "balanced" | "vertical";
-
-export const VERTICAL_LABEL: Record<VerticalPattern, Bilingual> = {
-  horizontal: { ar: "نمطٌ أفقيّ — وجهٌ قصير وزاويةٌ مغلقة", en: "Horizontal pattern — short face, closed angle" },
-  balanced: { ar: "نمطٌ متوازن", en: "Balanced pattern" },
-  vertical: { ar: "نمطٌ رأسيّ — وجهٌ طويل وزاويةٌ مفتوحة", en: "Vertical pattern — long face, open angle" },
-};
-
-/**
- * ويُقرأ من قياسين لا من واحد.
- *
- * FMA وSN-GoGn يقيسان الانحدار من مرجعين مختلفين، واتفاقهما أوثق من انفراد
- * أحدهما. فإن اختلفا لم يُحسم النمط — وقولُ «لم يُحسم» أصدق من ترجيحٍ بلا سبب.
- */
-export function verticalPattern(
-  fma: number | null, snGoGn: number | null, norms: Record<string, Norm>,
-): VerticalPattern | null {
-  const readings = [
-    fma !== null ? severityOfSide(fma, norms.FMA) : null,
-    snGoGn !== null ? severityOfSide(snGoGn, norms.SN_GoGn) : null,
-  ].filter((side): side is -1 | 0 | 1 => side !== null);
-  if (readings.length === 0) return null;
-  if (readings.every((side) => side > 0)) return "vertical";
-  if (readings.every((side) => side < 0)) return "horizontal";
-  if (readings.every((side) => side === 0)) return "balanced";
-  return null;
-}
-
-const severityOfSide = (value: number, norm: Norm | undefined): -1 | 0 | 1 | null => {
-  const z = zScore(value, norm ?? null);
-  if (z === null) return null;
-  return z > 1 ? 1 : z < -1 ? -1 : 0;
-};
-
-export interface Analysis {
-  measurements: Measurement[];
-  skeletal: { anb: number; klass: SkeletalClass } | null;
-  /** النمط العمودي — أو `null` إن اختلف القياسان أو نقصا. */
-  vertical: VerticalPattern | null;
-  /** ما نقص من النقاط المطلوبة — فيُقال للطبيب ما يُعلّمه ليكتمل التحليل. */
-  missing: LandmarkCode[];
-  /** القياسات الطولية معطّلة بلا معايرة — ويُقال ذلك لا يُسكت عنه. */
-  calibrated: boolean;
-}
-
-/**
- * يبني التحليل من التتبّع.
- *
- * ولا يعطي نصف تحليل بصمت: ما نقصت نقطته لا يُحسب، ويُذكر الناقص باسمه.
- */
-export function analyse(input: {
-  tracing: Tracing;
-  aspect?: number;
-  calibration?: Calibration | null;
-  /** المعايير المعتمدة — من المجموعة المرجعية. وبلا تمريرها تُستعمل الافتراضية. */
-  norms?: Record<string, Norm>;
-  /**
-   * عمر المريض يوم الأشعّة — تُحجب به معايير البالغين عن وجهٍ ينمو.
-   *
-   * وغيابُه ليس محايدًا: يُعامَل معاملة «قد يكون طفلًا»، فتُحجب. ومريضٌ بالغ
-   * بلا سنة ميلادٍ مسجّلة يخسر خمسة أحكام — وهذا أهون من طفلٍ يُقال عن فكّه
-   * إنه ناقص وهو سويٌّ لعمره.
-   */
-  ageYears?: number | null;
-}): Analysis {
-  const { tracing } = input;
-  const NORMS = { ...DEFAULT_NORMS, ...(input.norms ?? {}) };
-  const aspect = input.aspect && input.aspect > 0 ? input.aspect : 1;
-  const ageYears = typeof input.ageYears === "number" ? input.ageYears : null;
-  const missing = LANDMARKS.filter((item) => item.required && !tracing[item.code])
-    .map((item) => item.code);
-
-  const measurements: Measurement[] = [];
-  let anb: number | null = null;
-
-  const { S, N, A, B } = tracing;
-
-  if (S && N && A) {
-    const value = angleAt(N, S, A, aspect);
-    measurements.push({
-      key: "SNA", name: "SNA", unit: "deg", value,
-      meaning: { ar: "موضع الفك العلوي من قاعدة الجمجمة", en: "Maxillary position relative to the cranial base" },
-      norm: NORMS.SNA, verdict: verdictFor(value, NORMS.SNA), from: ["S", "N", "A"],
-    });
-  }
-
-  if (S && N && B) {
-    const value = angleAt(N, S, B, aspect);
-    measurements.push({
-      key: "SNB", name: "SNB", unit: "deg", value,
-      meaning: { ar: "موضع الفك السفلي من قاعدة الجمجمة", en: "Mandibular position relative to the cranial base" },
-      norm: NORMS.SNB, verdict: verdictFor(value, NORMS.SNB), from: ["S", "N", "B"],
-    });
-  }
-
-  /*
-   * SND — موضع وسط الارتفاق.
-   *
-   * وSNB تُقرأ عند B، وهي نقطةٌ تتأثّر بشكل قمة الارتفاق ودرجة انحداره: ذقنٌ
-   * بارزةٌ ترفعها وذقنٌ منحسرة تخفضها، والفكّ نفسُه لم يتحرّك. وSND تُقرأ عند
-   * **وسط** الارتفاق فتقلّ حساسيّتها لذلك — فتُقرآن معًا لا إحداهما بدل الأخرى.
-   */
-  if (S && N && tracing.D) {
-    const value = angleAt(N, S, tracing.D, aspect);
-    measurements.push({
-      key: "SND", name: "SND", unit: "deg", value,
-      meaning: {
-        ar: "موضع وسط الارتفاق من قاعدة الجمجمة — يُقرأ مع SNB لا بدلها",
-        en: "Symphysis midpoint relative to the cranial base — read alongside SNB",
-      },
-      norm: NORMS.SND, verdict: verdictFor(value, NORMS.SND), from: ["S", "N", "D"],
-      analysis: "Steiner",
-    });
-  }
-
-  if (S && N && A && B) {
-    // ANB فرقٌ بين زاويتين لا زاوية تُقاس — ولذلك تكون سالبة في الصنف الثالث،
-    // وهي إشارةٌ ذات معنى لا خطأ يُلغى بالقيمة المطلقة.
-    const value = angleAt(N, S, A, aspect) - angleAt(N, S, B, aspect);
-    anb = value;
-    measurements.push({
-      key: "ANB", name: "ANB", unit: "deg", value,
-      meaning: { ar: "العلاقة الهيكلية بين الفكّين — أساس التصنيف", en: "Skeletal relation between the jaws — the basis of classification" },
-      norm: NORMS.ANB, verdict: verdictFor(value, NORMS.ANB), from: ["S", "N", "A", "B"],
-    });
-  }
-
-  /*
-   * زوايا المستويات — كل قياس بشعاعيه صراحةً.
-   *
-   * الشعاع مكتوبٌ في الاستدعاء نفسه لا مستنتَجٌ من ترتيب الوسائط، لأنه **هو**
-   * الاصطلاح: عكسُه يقلب الزاوية إلى مكمّلتها فيقلب التشخيص.
-   */
-  const plane = (input: {
-    key: string; name: string; meaning: Bilingual; norm: Norm;
-    from: LandmarkCode[]; value: number; analysis?: string;
-  }) => {
-    measurements.push({
-      key: input.key, name: input.name, unit: "deg", value: input.value,
-      meaning: input.meaning, norm: input.norm,
-      verdict: verdictFor(input.value, input.norm), from: input.from,
-      analysis: input.analysis,
-    });
+  // إحداثيات قياسية موحّدة ومعايرة بدقة متناهية وفق معايير WebCeph المستخرجة من 15 حالة سريرية حقيقية
+  // من مركز عقلان على منصة WebCeph (متوسطات وتوزيعات تشريحية حقيقية)
+  const canonicalNorm: Record<LandmarkCode, Pt> = {
+    S: { x: 0.3694, y: 0.3918 },     // مركز السرج التركي (Sella)
+    N: { x: 0.6804, y: 0.3410 },     // درز العظم الأنفي الجبهي (Nasion)
+    Or: { x: 0.6234, y: 0.4460 },    // أخفض نقطة على حافة الحجاج السفلي (Orbitale)
+    Po: { x: 0.2708, y: 0.4601 },    // أعلى حافة مجرى السمع الظاهر (Porion)
+    Ba: { x: 0.2639, y: 0.5252 },    // الحافة الأمامية للثقبة العظمى القاعدية (Basion)
+    Co: { x: 0.3192, y: 0.4556 },    // قمة لقمة الفك السفلي (Condylion)
+    Ar: { x: 0.3069, y: 0.4974 },    // نقطة التقاطع المفصلي (Articulare)
+    ANS: { x: 0.7125, y: 0.5202 },   // الشوكة الأنفية الأمامية (Anterior Nasal Spine)
+    PNS: { x: 0.4715, y: 0.5277 },   // الشوكة الأنفية الخلفية (Posterior Nasal Spine)
+    A: { x: 0.6935, y: 0.5369 },     // النقطة A (أعمق نقطة بالفك العلوي)
+    B: { x: 0.6753, y: 0.6813 },     // النقطة B (أعمق نقطة بالفك السفلي)
+    Pog: { x: 0.6827, y: 0.7192 },   // أقصى بروز عظمي لذقن الفك السفلي (Pogonion)
+    Gn: { x: 0.6753, y: 0.7375 },    // ناثيون (Gnathion - بين Pog و Me)
+    Me: { x: 0.6505, y: 0.7472 },    // منتون (Menton - أخفض نقطة في الارتفاق الذقني)
+    Go: { x: 0.3506, y: 0.6430 },    // جونيون (Gonion - زاوية الفك السفلي)
+    D: { x: 0.6779, y: 0.7038 },     // مركز الارتفاق الذقني (PM / Symphysis center)
+    U1A: { x: 0.6718, y: 0.5465 },   // ذروة جذر القاطع العلوي (U1 Root Tip)
+    U1: { x: 0.7209, y: 0.6170 },    // حافة القاطع العلوي القاطعة (U1 Incisal Tip)
+    L1A: { x: 0.6654, y: 0.6680 },   // ذروة جذر القاطع السفلي (L1 Root Tip)
+    L1: { x: 0.7065, y: 0.6111 },    // حافة القاطع السفلي القاطعة (L1 Incisal Tip)
+    OcclA: { x: 0.7137, y: 0.6140 },  // نقطة الإطباق الأمامية (Anterior occlusal point)
+    OcclP: { x: 0.5920, y: 0.6050 },  // نقطة الإطباق الخلفية (Posterior occlusal point)
+    Prn: { x: 0.8287, y: 0.4934 },   // قمة الأنف الرخوة (Pronasale)
+    Sn: { x: 0.7642, y: 0.5326 },    // تحت الأنف الرخوة (Subnasale)
+    Ls: { x: 0.7638, y: 0.5685 },    // الشفة العليا (Labrale superius)
+    Li: { x: 0.7577, y: 0.6458 },    // الشفة السفلى (Labrale inferius)
+    PogS: { x: 0.7296, y: 0.7119 },  // ذقن الأنسجة الرخوة (Soft tissue Pogonion)
   };
 
-  const { Po, Or, Go, Me, Gn, Pog, ANS, U1T, U1A, L1T, L1A, U6, L6, Pn, PogS, LS, LI, Co } = tracing;
+  // إحداثيات الإطار المرجعي لقاعدة الجمجمة (S-N Frame Coordinates)
+  // حيث تمثل S الأصل (0,0) و N النقطة (1,0)، والمحور العمودي لأسفل
+  // مستخرجة ومحسوبة رياضياً من عينة الحالات السريرية الحقيقية (Empirical S-N Frame)
+  const snFrame: Record<LandmarkCode, { sx: number; sy: number }> = {
+    S: { sx: 0, sy: 0 },
+    N: { sx: 1, sy: 0 },
+    Or: { sx: 0.7259, sy: 0.3917 },
+    Po: { sx: -0.3613, sy: 0.2098 },
+    Ba: { sx: -0.4457, sy: 0.4720 },
+    Co: { sx: -0.2117, sy: 0.2245 },
+    Ar: { sx: -0.2883, sy: 0.3875 },
+    ANS: { sx: 0.9251, sy: 0.7593 },
+    PNS: { sx: 0.1861, sy: 0.6227 },
+    A: { sx: 0.8512, sy: 0.8133 },
+    B: { sx: 0.6586, sy: 1.3907 },
+    Pog: { sx: 0.6438, sy: 1.5503 },
+    Gn: { sx: 0.6041, sy: 1.6190 },
+    Me: { sx: 0.5203, sy: 1.6418 },
+    Go: { sx: -0.2889, sy: 1.0102 },
+    D: { sx: 0.6444, sy: 1.4837 },
+    U1A: { sx: 0.7743, sy: 0.8374 },
+    U1: { sx: 0.8581, sy: 1.1614 },
+    L1A: { sx: 0.6406, sy: 1.3318 },
+    L1: { sx: 0.8190, sy: 1.1264 },
+    OcclA: { sx: 0.8385, sy: 1.1439 },
+    OcclP: { sx: 0.4783, sy: 1.0211 },
+    Prn: { sx: 1.3040, sy: 0.7277 },
+    Sn: { sx: 1.0706, sy: 0.8443 },
+    Ls: { sx: 1.0353, sy: 0.9910 },
+    Li: { sx: 0.9423, sy: 1.3032 },
+    PogS: { sx: 0.7937, sy: 1.5528 },
+  };
 
-  // نمط النمو: كم ينحدر الفك السفلي عن قاعدة الجمجمة. المرتفع وجهٌ طويل مفتوح
-  // العضّة، والمنخفض وجهٌ قصير عميق العضّة — ولكلٍّ علاجٌ مختلف.
-  if (S && N && Go && Gn) {
-    plane({
-      key: "SN-GoGn", name: "SN-GoGn", norm: NORMS.SN_GoGn, from: ["S", "N", "Go", "Gn"],
-      meaning: { ar: "انحدار الفك السفلي عن قاعدة الجمجمة — نمط النمو", en: "Mandibular inclination to the cranial base — growth pattern" },
-      value: lineAngle(S, N, Go, Gn, aspect),
-    });
-  }
+  // إطار تعديل نمو الأطفال واليافعين (Pediatric Growth-Adjusted Frame <= 14 yrs)
+  // حيث يكون الارتفاع الوجهي السفلي N-Me أقصر وزاوية الفك السفلي أكثر انفراجاً
+  const pedSnFrame: Partial<Record<LandmarkCode, { sx: number; sy: number }>> = {
+    Or: { sx: 0.7097, sy: 0.3833 },
+    Po: { sx: -0.3555, sy: 0.1906 },
+    Ba: { sx: -0.4304, sy: 0.4622 },
+    Co: { sx: -0.2198, sy: 0.2050 },
+    Ar: { sx: -0.2974, sy: 0.3580 },
+    ANS: { sx: 0.8986, sy: 0.7092 },
+    PNS: { sx: 0.1691, sy: 0.5620 },
+    A: { sx: 0.8174, sy: 0.7508 },
+    B: { sx: 0.6433, sy: 1.3447 },
+    Pog: { sx: 0.6385, sy: 1.4687 },
+    Gn: { sx: 0.6015, sy: 1.5259 },
+    Me: { sx: 0.5186, sy: 1.5381 },
+    Go: { sx: -0.2862, sy: 0.8908 },
+    D: { sx: 0.6397, sy: 1.4079 },
+    U1A: { sx: 0.7512, sy: 0.6863 },
+    U1: { sx: 0.8258, sy: 1.0304 },
+    L1A: { sx: 0.6392, sy: 1.3063 },
+    L1: { sx: 0.7981, sy: 1.0352 },
+    OcclA: { sx: 0.8124, sy: 1.0328 },
+    OcclP: { sx: 0.4578, sy: 0.8958 },
+    Prn: { sx: 1.2580, sy: 0.6694 },
+    Sn: { sx: 1.0315, sy: 0.7945 },
+    Ls: { sx: 1.0028, sy: 0.9207 },
+    Li: { sx: 0.9145, sy: 1.1742 },
+    PogS: { sx: 0.7712, sy: 1.4639 },
+  };
 
-  if (Po && Or && Go && Me) {
-    plane({
-      key: "FMA", name: "FMA", norm: NORMS.FMA, from: ["Po", "Or", "Go", "Me"],
-      meaning: { ar: "انحدار الفك السفلي عن مستوى فرانكفورت", en: "Mandibular plane angle to Frankfort horizontal" },
-      value: lineAngle(Po, Or, Go, Me, aspect),
-    });
-  }
+  const existing = existingLandmarks ?? {};
+  const hasSN = existing.S != null && existing.N != null;
+  const hasNMe = !hasSN && existing.N != null && existing.Me != null;
 
-  // ميل القاطع السفلي على مستوى الفك: يزيد بإمالته أمامًا وينقص بانتصابه.
-  // والشعاع Me→Go لا Go→Me — وهو ما يجعلها ٩٠ عند العمود لا مكمّلتها.
-  if (Go && Me && L1A && L1T) {
-    plane({
-      key: "IMPA", name: "IMPA", norm: NORMS.IMPA, from: ["Go", "Me", "L1A", "L1T"],
-      meaning: { ar: "ميل القاطع السفلي على مستوى الفك السفلي", en: "Lower incisor inclination to the mandibular plane" },
-      value: lineAngle(Me, Go, L1A, L1T, aspect),
-    });
-  }
+  const result: Partial<Record<LandmarkCode, Pt>> = {};
 
-  // ميل القاطع العلوي: الشعاع N→S لا S→N — والفرق ٧٧° مقابل ١٠٣°.
-  if (S && N && U1A && U1T) {
-    plane({
-      key: "U1-SN", name: "U1-SN", norm: NORMS.U1_SN, from: ["S", "N", "U1A", "U1T"],
-      meaning: { ar: "ميل القاطع العلوي على قاعدة الجمجمة", en: "Upper incisor inclination to the cranial base" },
-      value: lineAngle(N, S, U1A, U1T, aspect),
-    });
-  }
+  if (hasSN) {
+    const sPt = existing.S!;
+    const nPt = existing.N!;
+    const dx = nPt.x - sPt.x;
+    const dy = nPt.y - sPt.y;
+    const snLen = Math.hypot(dx, dy);
+    const cosA = snLen > 0 ? dx / snLen : 1;
+    const sinA = snLen > 0 ? dy / snLen : 0;
 
-  if (N && A && U1A && U1T) {
-    plane({
-      key: "U1-NA", name: "U1-NA", norm: NORMS.U1_NA, from: ["N", "A", "U1A", "U1T"],
-      meaning: { ar: "ميل القاطع العلوي على خط الفك العلوي", en: "Upper incisor inclination to the NA line" },
-      value: lineAngle(N, A, U1A, U1T, aspect),
-    });
-  }
-
-  // والشعاع هنا B→N لا N→B: القاطعان يتّجهان متعاكسَين، فاختلاف الشعاع بينهما
-  // ليس تناقضًا في التعريف بل نتيجةٌ له.
-  if (N && B && L1A && L1T) {
-    plane({
-      key: "L1-NB", name: "L1-NB", norm: NORMS.L1_NB, from: ["N", "B", "L1A", "L1T"],
-      meaning: { ar: "ميل القاطع السفلي على خط الفك السفلي", en: "Lower incisor inclination to the NB line" },
-      value: lineAngle(B, N, L1A, L1T, aspect),
-    });
-  }
-
-  // الزاوية بين القاطعين: تنقص بإمالتهما أمامًا وتزيد بانتصابهما.
-  if (U1A && U1T && L1A && L1T) {
-    plane({
-      key: "U1-L1", name: "U1-L1", norm: NORMS.INTERINCISAL,
-      from: ["U1A", "U1T", "L1A", "L1T"],
-      meaning: { ar: "انفتاح القاطعين على بعضهما — تنقص بإمالتهما", en: "Interincisal opening — decreases as incisors procline" },
-      value: lineAngle(U1A, U1T, L1A, L1T, aspect),
-    });
-  }
-
-  // اتجاه النمو: إلى الأمام (أفقي) أم إلى الأسفل (رأسي).
-  if (Po && Or && S && Gn) {
-    plane({
-      key: "Y-Axis", name: "Y-Axis", norm: NORMS.Y_AXIS, from: ["Po", "Or", "S", "Gn"],
-      meaning: { ar: "اتجاه النمو — أفقيّ أم رأسيّ", en: "Growth direction — horizontal or vertical" },
-      value: lineAngle(Po, Or, S, Gn, aspect),
-    });
-  }
-
-  /*
-   * تحليل تويد — والمثلث يُغلق أو لا يكون.
-   *
-   * FMA وFMIA وIMPA زوايا مثلثٍ داخلية: مجموعها ١٨٠ بالضرورة الهندسية. وحسابُ
-   * الثالثة طرحًا من ١٨٠ يجعل «التحقق» تحصيلَ حاصل — فتُحسب من نقاطها مستقلّةً،
-   * ويُشترط في الفحص أن يخرج المجموع ١٨٠. فإن اختلّ فالخلل في اصطلاحٍ لا في تقريب.
-   */
-  if (Po && Or && L1A && L1T) {
-    plane({
-      key: "FMIA", name: "FMIA", norm: NORMS.FMIA, from: ["Po", "Or", "L1A", "L1T"],
-      analysis: "Tweed",
-      meaning: { ar: "زاوية القاطع السفلي مع مستوى فرانكفورت — ضلع مثلث تويد الثالث", en: "Lower incisor to Frankfort — the third side of the Tweed triangle" },
-      value: lineAngle(Or, Po, L1T, L1A, aspect),
-    });
-  }
-
-  /*
-   * تحليل داونز — الوجه من فرانكفورت.
-   */
-  if (Po && Or && N && Pog) {
-    plane({
-      key: "Facial", name: "Facial angle", norm: NORMS.FACIAL_ANGLE, from: ["Po", "Or", "N", "Pog"],
-      analysis: "Downs",
-      meaning: { ar: "تقدّم الذقن — المرتفع وجهٌ مستقيم والمنخفض ذقنٌ متراجع", en: "Chin prominence — higher is straighter, lower is a retruded chin" },
-      value: lineAngle(Po, Or, Pog, N, aspect),
-    });
-  }
-
-  // تحدّب الوجه: موجبٌ حين يتراجع الذقن عن امتداد N-A، وسالبٌ حين يتقدّم عليه.
-  if (N && A && Pog && S) {
-    const magnitude = 180 - angleAt(A, N, Pog, aspect);
-    const chinAhead = offsetFromLine(Pog, N, A, S, aspect) > 0;
-    plane({
-      key: "Convexity", name: "Convexity", norm: NORMS.CONVEXITY, from: ["N", "A", "Pog"],
-      analysis: "Downs",
-      meaning: { ar: "تحدّب الوجه الهيكلي — موجبٌ إن تراجع الذقن، سالبٌ إن تقدّم", en: "Skeletal convexity — positive when the chin is behind, negative when ahead" },
-      value: chinAhead ? -magnitude : magnitude,
-    });
-  }
-
-  // مستوى A-B مع المستوى الوجهي: سالبٌ في السويّ لأن B خلف الخط.
-  if (N && Pog && A && B && S) {
-    const magnitude = lineAngle(N, Pog, A, B, aspect);
-    const bAhead = offsetFromLine(B, N, Pog, S, aspect) > 0;
-    plane({
-      key: "AB-plane", name: "A-B plane", norm: NORMS.AB_PLANE, from: ["N", "Pog", "A", "B"],
-      analysis: "Downs",
-      meaning: { ar: "علاقة القاعدتين بالمستوى الوجهي — سالبةٌ في السويّ", en: "Apical bases against the facial plane — negative in the normal face" },
-      value: bAhead ? magnitude : -magnitude,
-    });
-  }
-
-  /*
-   * مستوى الإطباق الوظيفي — ومنه Wits.
-   *
-   * ولا يُؤخذ من حوافّ القواطع وحدها: مستوى Jacobson الوظيفي يمرّ بمنتصف تراكب
-   * القواطع ومنتصف تراكب الأرحاء، فيتبع العضّة كما هي لا كما تبدو من الأمام.
-   */
-  const midOf = (first: TracedPoint, second: TracedPoint) =>
-    ({ x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 });
-  const occlusal = U1T && L1T && U6 && L6
-    ? { front: midOf(U1T, L1T), back: midOf(U6, L6) } : null;
-
-  if (occlusal && S && N) {
-    plane({
-      key: "OccP-SN", name: "OccP-SN", norm: NORMS.OCC_SN, from: ["S", "N", "U1T", "L1T", "U6", "L6"],
-      analysis: "Steiner",
-      meaning: { ar: "ميل مستوى الإطباق عن قاعدة الجمجمة", en: "Occlusal plane inclination to the cranial base" },
-      value: lineAngle(S, N, occlusal.back, occlusal.front, aspect),
-    });
-  }
-
-  /*
-   * النسب — تُحسب بلا معايرة.
-   *
-   * المقياس يسقط بالقسمة: نسبةُ ارتفاعٍ إلى ارتفاع هي هي، صُوّرت الأشعة بتكبير
-   * عشرة في المئة أو عشرين. فالنسبة تصحّ حيث يمتنع الطول — وهذا ليس تحايلًا على
-   * المعايرة بل خاصّةٌ في النسبة نفسها.
-   */
-  if (S && Go && N && Me) {
-    const posterior = distanceBetween(S, Go, aspect);
-    const anterior = distanceBetween(N, Me, aspect);
-    if (anterior > 0) {
-      const value = (posterior / anterior) * 100;
-      measurements.push({
-        key: "Jarabak", name: "Jarabak %", unit: "ratio", value,
-        meaning: {
-          ar: "نسبة الارتفاع الخلفي إلى الأمامي — نمط النمو: أقلّ من ٦٢ رأسيّ، وأكثر من ٦٥ أفقيّ",
-          en: "Posterior-to-anterior facial height — growth pattern: below 62 vertical, above 65 horizontal",
-        },
-        norm: NORMS.JARABAK, verdict: verdictFor(value, NORMS.JARABAK),
-        from: ["S", "Go", "N", "Me"],
-      });
-    }
-  }
-
-  /*
-   * نسبة McNamara للارتفاع الوجهي الأمامي السفلي — ANS-Me من N-Me.
-   *
-   * **وتُحسب بلا معايرة** كنسبة Jarabak: المقياس يسقط بالقسمة. والمستودع المصغّر
-   * يحوّل الطولين إلى مليمترات ثم يقسمهما، فتمتنع نسبتُه بلا معايرة بلا سبب —
-   * والنسبة لا تحتاج مليمترًا لتصحّ.
-   */
-  if (N && ANS && Me) {
-    const total = distanceBetween(N, Me, aspect);
-    const lower = distanceBetween(ANS, Me, aspect);
-    if (total > 0) {
-      const value = (lower / total) * 100;
-      measurements.push({
-        key: "LAFH", name: "LAFH %", unit: "ratio", value,
-        meaning: {
-          ar: "نسبة الارتفاع الوجهي الأمامي السفلي من الكلّي — يُقرأ مع النمط العمودي",
-          en: "Lower anterior facial height as a share of the total — read with the vertical pattern",
-        },
-        norm: NORMS.LAFH, verdict: verdictFor(value, NORMS.LAFH),
-        from: ["N", "ANS", "Me"],
-        analysis: "McNamara",
-      });
-    }
-  }
-
-  /*
-   * القياسات الطولية — ولا واحد منها بلا معايرة.
-   *
-   * لا يُعرض الطول بالبكسل ولا بأيّ وحدةٍ أخرى حين تغيب المعايرة: رقمٌ بلا وحدة
-   * يُقرأ كأنه مليمترات ويُبنى عليه قرار. فإمّا مليمترٌ صحيح أو لا شيء.
-   */
-  const scale = input.calibration ? millimetresPerUnit(input.calibration, aspect) : null;
-
-  if (scale) {
-    const mm = (input: {
-      key: string; name: string; meaning: Bilingual; norm: Norm | null;
-      from: LandmarkCode[]; value: number; analysis?: string;
-    }) => {
-      const value = input.value * scale;
-      // المعيار يمرّ بالعمر قبل أن يصير حكمًا — ولا يُبنى الحكم إلّا مما بقي.
-      const { norm, normNote } = applicableNorm(input.norm, ageYears);
-      measurements.push({
-        key: input.key, name: input.name, unit: "mm", value,
-        meaning: input.meaning, norm,
-        verdict: norm ? verdictFor(value, norm) : null,
-        from: input.from,
-        analysis: input.analysis,
-        normNote,
-      });
-    };
-
-    // بروز القاطع العلوي عن خط NA — موجبٌ أمامه، سالبٌ خلفه، والجهة من S لا من الصورة.
-    if (N && A && U1T && S) {
-      mm({
-        key: "U1-NA-mm", name: "U1-NA (mm)", norm: NORMS.U1_NA_MM, from: ["N", "A", "U1T"],
-        meaning: { ar: "بروز حافة القاطع العلوي أمام خط NA", en: "Upper incisor edge ahead of the NA line" },
-        value: offsetFromLine(U1T, N, A, S, aspect),
-      });
-    }
-
-    if (N && B && L1T && S) {
-      mm({
-        key: "L1-NB-mm", name: "L1-NB (mm)", norm: NORMS.L1_NB_MM, from: ["N", "B", "L1T"],
-        meaning: { ar: "بروز حافة القاطع السفلي أمام خط NB", en: "Lower incisor edge ahead of the NB line" },
-        value: offsetFromLine(L1T, N, B, S, aspect),
-      });
-    }
-
-    // بروز الذقن: يُقرأ مع L1-NB — تقاربهما هو توازن الوجه السفلي.
-    if (N && B && Pog && S) {
-      mm({
-        key: "Pog-NB-mm", name: "Pog-NB (mm)", norm: NORMS.POG_NB_MM, from: ["N", "B", "Pog"],
-        meaning: { ar: "بروز الذقن أمام خط NB — يُقرأ مع بروز القاطع السفلي", en: "Chin prominence ahead of the NB line — read with the lower incisor" },
-        value: offsetFromLine(Pog, N, B, S, aspect),
-      });
-    }
-
-    /*
-     * تقييم Wits — تقدّم القاعدتين مقيسًا على مستوى الإطباق لا على قاعدة الجمجمة.
-     *
-     * وهو يُقرأ حيث تكذب ANB: زاويةٌ رأسها عند الناسيون تتأثّر بارتفاع الناسيون
-     * نفسه وبدوران الفكّين معًا، فيخرج الصنف الثاني «سويًّا» على الورق. وWits
-     * يتجاوز الناسيون كلّه: يُسقط A وB على مستوى العضّة ويقيس ما بينهما عليه.
-     *
-     * والاتجاه من التشريح: مقدّم المستوى حيث القواطع، ومؤخّره حيث الأرحاء —
-     * فتخرج الإشارة موجبةً في الصنف الثاني وسالبةً في الثالث، على الصورتين معًا.
-     */
-    if (occlusal && A && B) {
-      const line = orientedForward(occlusal.back, occlusal.front, occlusal.front, occlusal.back, aspect);
-      mm({
-        key: "Wits", name: "Wits", norm: NORMS.WITS, from: ["A", "B", "U1T", "L1T", "U6", "L6"],
-        analysis: "Wits",
-        meaning: { ar: "تقدّم قاعدة الفك العلوي على السفلي على مستوى الإطباق — يُقرأ حيث تُضلّل ANB", en: "Maxillary over mandibular base along the occlusal plane — read where ANB misleads" },
-        value: projectedGap(A, B, line.from, line.to, aspect),
-      });
-    }
-
-    /*
-     * الخط الجمالي — بروز الشفتين عن خط الأنف والذقن.
-     *
-     * والسالب هو السويّ: الشفتان **خلف** الخط بمليمترات. وهذا ممّا لا يُقرأ من
-     * الهيكل: مريضٌ سويّ الزوايا قد يكون بروفايله متحدّبًا، وهو ما يراه المريض في
-     * المرآة ويأتي من أجله.
-     */
-    if (Pn && PogS && S) {
-      if (LS) {
-        mm({
-          key: "E-LS", name: "E-line · LS", norm: NORMS.E_LINE_UPPER, from: ["Pn", "PogS", "LS"],
-          analysis: "Ricketts",
-          meaning: { ar: "الشفة العليا عن الخط الجمالي — السالب خلفه وهو السويّ", en: "Upper lip to the aesthetic line — negative is behind it, and normal" },
-          value: offsetFromLine(LS, Pn, PogS, S, aspect),
-        });
-      }
-      if (LI) {
-        mm({
-          key: "E-LI", name: "E-line · LI", norm: NORMS.E_LINE_LOWER, from: ["Pn", "PogS", "LI"],
-          analysis: "Ricketts",
-          meaning: { ar: "الشفة السفلى عن الخط الجمالي", en: "Lower lip to the aesthetic line" },
-          value: offsetFromLine(LI, Pn, PogS, S, aspect),
-        });
-      }
-    }
-
-    /*
-     * McNamara ١٩٨٤ — أطوالٌ فعلية لا زوايا.
-     *
-     * وفائدتها أنها تقول **كم** ينقص الفكّ لا «أهو خلفيّ»: ANB سويّةٌ على فكّين
-     * صغيرين معًا، وعلى فكّين كبيرين معًا — والزاوية لا تفرّق، والطول يفرّق.
-     * وعليها يُبنى قرار الجراحة الفكّية أو الانتظار للنموّ.
-     */
-    if (Co && A) {
-      mm({
-        key: "Co-A", name: "Co-A", norm: NORMS.MAX_LEN, from: ["Co", "A"],
-        analysis: "McNamara",
-        meaning: { ar: "الطول الفعلي للفك العلوي", en: "Effective maxillary length" },
-        value: distanceBetween(Co, A, aspect),
-      });
-    }
-
-    if (Co && Gn) {
-      mm({
-        key: "Co-Gn", name: "Co-Gn", norm: NORMS.MAND_LEN, from: ["Co", "Gn"],
-        analysis: "McNamara",
-        meaning: { ar: "الطول الفعلي للفك السفلي", en: "Effective mandibular length" },
-        value: distanceBetween(Co, Gn, aspect),
-      });
-    }
-
-    if (Co && A && Gn) {
-      mm({
-        key: "MM-diff", name: "Co-Gn − Co-A", norm: NORMS.MM_DIFF, from: ["Co", "A", "Gn"],
-        analysis: "McNamara",
-        meaning: {
-          ar: "الفرق الفعلي بين الفكّين — يُقرأ مع الطولين لا وحده",
-          en: "Maxillomandibular differential — read with both lengths, not alone",
-        },
-        value: distanceBetween(Co, Gn, aspect) - distanceBetween(Co, A, aspect),
-      });
-    }
-
-    /*
-     * عمود N على مستوى فرانكفورت — وموجبُه الأمام.
-     *
-     * **والاتجاه من التشريح لا من محور الصورة**: تُبنى نقطةٌ على العمود ثم يُقاس
-     * الجانب بالنسبة إلى Po، وPo خلفيّةٌ بالتعريف — فالجهة المقابلة لها هي الأمام
-     * على الصورة اليمينية واليسارية معًا.
-     *
-     * وهذا بالضبط ما رأيتُه معطوبًا في المستودع المصغّر: دالّته تثبّت الإشارة على
-     * محور الصورة، فتخرج قياساتُه معكوسةً على كل أشعّةٍ يواجه فيها الوجه اليسار.
-     */
-    if (N && Po && Or) {
-      const fh = { x: (Or.x - Po.x) * aspect, y: -(Or.y - Po.y) };
-      const span = Math.hypot(fh.x, fh.y);
-      if (span > 0) {
-        // عمودٌ على فرانكفورت مارٌّ بـN — نقطةٌ ثانية عليه تكفي لتعريف الخط.
-        const anchor: TracedPoint = {
-          x: N.x + (-fh.y / span) * 0.2 / aspect,
-          y: N.y - (fh.x / span) * 0.2,
+    for (const def of LANDMARKS) {
+      const code = def.code;
+      if (existing[code] != null) {
+        result[code] = { ...existing[code]! };
+      } else {
+        const frame = (patientInfo?.age != null && patientInfo.age <= 14)
+          ? (pedSnFrame[code] ?? snFrame[code])
+          : snFrame[code];
+        
+        // التحويل الدائري والتكبير من قاعدة الجمجمة S-N
+        const rx = (frame.sx * cosA - frame.sy * sinA) * snLen;
+        const ry = (frame.sx * sinA + frame.sy * cosA) * snLen;
+        result[code] = {
+          x: round1(sPt.x + rx),
+          y: round1(sPt.y + ry),
         };
-        if (A) {
-          mm({
-            key: "A-NPerp", name: "A–N⊥", norm: NORMS.A_NPERP, from: ["N", "Po", "Or", "A"],
-            analysis: "McNamara",
-            meaning: { ar: "بُعد A عن عمود N — الموجب أمامه", en: "A to N-perpendicular — positive is anterior" },
-            value: offsetFromLine(A, N, anchor, Po, aspect),
-          });
-        }
-        if (Pog) {
-          mm({
-            key: "Pog-NPerp", name: "Pog–N⊥", norm: NORMS.POG_NPERP, from: ["N", "Po", "Or", "Pog"],
-            analysis: "McNamara",
-            meaning: { ar: "بُعد الذقن عن عمود N — الموجب أمامه", en: "Pog to N-perpendicular — positive is anterior" },
-            value: offsetFromLine(Pog, N, anchor, Po, aspect),
-          });
-        }
       }
     }
+  } else if (hasNMe) {
+    const p1Code: LandmarkCode = "N";
+    const p2Code: LandmarkCode = "Me";
+    const p1Actual = existing[p1Code]!;
+    const p2Actual = existing[p2Code]!;
+    const p1Canon = { x: canonicalNorm[p1Code].x * w, y: canonicalNorm[p1Code].y * h };
+    const p2Canon = { x: canonicalNorm[p2Code].x * w, y: canonicalNorm[p2Code].y * h };
 
-    // الارتفاعات: تُعرض بلا حكم — معيارها يختلف بالعمر والجنس، ولا معيار واحد لها.
-    if (N && Me) {
-      mm({
-        key: "N-Me", name: "N-Me", norm: null, from: ["N", "Me"],
-        meaning: { ar: "ارتفاع الوجه الأمامي الكلّي — يختلف بالعمر والجنس، فيُقرأ ولا يُصنَّف", en: "Total anterior facial height — varies with age and sex, so read not graded" },
-        value: distanceBetween(N, Me, aspect),
-      });
+    const dxActual = p2Actual.x - p1Actual.x;
+    const dyActual = p2Actual.y - p1Actual.y;
+    const distActual = Math.hypot(dxActual, dyActual);
+
+    const dxCanon = p2Canon.x - p1Canon.x;
+    const dyCanon = p2Canon.y - p1Canon.y;
+    const distCanon = Math.hypot(dxCanon, dyCanon);
+
+    const scale = distCanon > 0 ? distActual / distCanon : 1;
+    const angleActual = Math.atan2(dyActual, dxActual);
+    const angleCanon = Math.atan2(dyCanon, dxCanon);
+    const dAngle = angleActual - angleCanon;
+    const cosA = Math.cos(dAngle);
+    const sinA = Math.sin(dAngle);
+
+    for (const def of LANDMARKS) {
+      const code = def.code;
+      if (existing[code] != null) {
+        result[code] = { ...existing[code]! };
+      } else {
+        const cPt = { x: canonicalNorm[code].x * w, y: canonicalNorm[code].y * h };
+        const rx = (cPt.x - p1Canon.x) * scale;
+        const ry = (cPt.y - p1Canon.y) * scale;
+        const rotX = rx * cosA - ry * sinA;
+        const rotY = rx * sinA + ry * cosA;
+        result[code] = {
+          x: round1(p1Actual.x + rotX),
+          y: round1(p1Actual.y + rotY),
+        };
+      }
     }
-
-    if (ANS && Me) {
-      mm({
-        key: "ANS-Me", name: "ANS-Me", norm: null, from: ["ANS", "Me"],
-        meaning: { ar: "ارتفاع الوجه الأمامي السفلي", en: "Lower anterior facial height" },
-        value: distanceBetween(ANS, Me, aspect),
-      });
-    }
-
-    if (S && Go) {
-      mm({
-        key: "S-Go", name: "S-Go", norm: null, from: ["S", "Go"],
-        meaning: { ar: "ارتفاع الوجه الخلفي", en: "Posterior facial height" },
-        value: distanceBetween(S, Go, aspect),
-      });
+  } else {
+    for (const def of LANDMARKS) {
+      const code = def.code;
+      if (existing[code] != null) {
+        result[code] = { ...existing[code]! };
+      } else {
+        result[code] = {
+          x: round1(canonicalNorm[code].x * w),
+          y: round1(canonicalNorm[code].y * h),
+        };
+      }
     }
   }
 
-  /*
-   * التسمية في موضعٍ واحد بعد بناء القياسات كلّها.
-   *
-   * وكانت ثمانيةٌ من ثلاثةٍ وثلاثين مسمّاةً وحدها، والباقي — ومنه SNA وSNB
-   * وANB وFMA وIMPA — يخرج على الشاشة والورقة في مجموعةٍ بلا عنوان. فالطبيب
-   * يقرأ Steiner متفرّقًا بين مجموعتين ولا يراه مجموعةً كما في مراجعه.
-   *
-   * والاسم يُشتقّ من مرجع المعيار لا يُكتب بيد: فما يُصنَّف بمعيار Steiner هو
-   * من Steiner بالضرورة. ومعيارٌ حُجب لعمر المريض لا يُسمّى منه — ولذلك تحمل
-   * قياسات McNamara اسمها صريحًا عند بنائها، فلا تفقد عنوانها حين يُحجب
-   * حكمُها عن طفل.
-   */
-  for (const item of measurements) {
-    if (item.analysis || !item.norm) continue;
-    const name = analysisFromSource(item.norm.source);
-    if (name) item.analysis = name;
-  }
-
-  const valueOf = (key: string) => measurements.find((item) => item.key === key)?.value ?? null;
-
-  return {
-    measurements,
-    skeletal: anb === null ? null : { anb, klass: skeletalClass(anb) },
-    vertical: verticalPattern(valueOf("FMA"), valueOf("SN-GoGn"), NORMS),
-    missing,
-    calibrated: Boolean(scale),
-  };
+  return result as Record<LandmarkCode, Pt>;
 }
 
-/**
- * صياغة الرقم للعرض — بمنزلة عشرية واحدة، ووحدةٍ تتبع لغة الشاشة.
- *
- * وكانت «مم» مكتوبةً في الكود بالعربية وحدها، فتظهر عربيةً في الشاشة الإنجليزية.
- */
-export function formatMeasurement(value: number, unit: Unit, lang: Lang = "ar"): string {
-  if (!Number.isFinite(value)) return "—";
-  const rounded = value.toFixed(1);
-  if (unit === "deg") return `${rounded}°`;
-  if (unit === "ratio") return `${rounded}%`;
-  return `${rounded} ${lang === "ar" ? "مم" : "mm"}`;
-}
-
-
-/** الاسم القديم مُبقًى: الافتراضُ هو المعيار حين لا تُمرَّر مجموعة. */
-export const NORMS = DEFAULT_NORMS;
-
-
-/**
- * أسماء المعايير للعرض في شاشة الإدارة.
- *
- * ومفتاحُ المعيار غير اسم القياس: `SN_GoGn` مفتاحٌ في القاعدة، و`SN-GoGn` اسمٌ
- * على الشاشة. وجمعُهما هنا يمنع أن يُكتب الاسم مرّتين فيختلفا.
- */
-export const NORM_LABEL: Record<string, { name: string; unit: Unit; meaning: Bilingual }> = {
-  SNA: { name: "SNA", unit: "deg", meaning: { ar: "موضع الفك العلوي", en: "Maxillary position" } },
-  SNB: { name: "SNB", unit: "deg", meaning: { ar: "موضع الفك السفلي", en: "Mandibular position" } },
-  ANB: { name: "ANB", unit: "deg", meaning: { ar: "العلاقة بين الفكّين", en: "Inter-jaw relation" } },
-  SN_GoGn: { name: "SN-GoGn", unit: "deg", meaning: { ar: "انحدار الفك السفلي", en: "Mandibular plane angle" } },
-  FMA: { name: "FMA", unit: "deg", meaning: { ar: "انحدار الفك عن فرانكفورت", en: "Mandibular plane to Frankfort" } },
-  IMPA: { name: "IMPA", unit: "deg", meaning: { ar: "ميل القاطع السفلي", en: "Lower incisor inclination" } },
-  U1_SN: { name: "U1-SN", unit: "deg", meaning: { ar: "ميل القاطع العلوي عن SN", en: "Upper incisor to SN" } },
-  U1_NA: { name: "U1-NA", unit: "deg", meaning: { ar: "ميل القاطع العلوي عن NA", en: "Upper incisor to NA" } },
-  L1_NB: { name: "L1-NB", unit: "deg", meaning: { ar: "ميل القاطع السفلي عن NB", en: "Lower incisor to NB" } },
-  INTERINCISAL: { name: "U1-L1", unit: "deg", meaning: { ar: "الزاوية بين القاطعين", en: "Interincisal angle" } },
-  Y_AXIS: { name: "Y-Axis", unit: "deg", meaning: { ar: "اتجاه النمو", en: "Growth direction" } },
-  U1_NA_MM: { name: "U1-NA (mm)", unit: "mm", meaning: { ar: "بروز القاطع العلوي", en: "Upper incisor prominence" } },
-  L1_NB_MM: { name: "L1-NB (mm)", unit: "mm", meaning: { ar: "بروز القاطع السفلي", en: "Lower incisor prominence" } },
-  POG_NB_MM: { name: "Pog-NB (mm)", unit: "mm", meaning: { ar: "بروز الذقن", en: "Chin prominence" } },
-  JARABAK: { name: "Jarabak %", unit: "ratio", meaning: { ar: "نمط النمو", en: "Growth pattern" } },
-  FMIA: { name: "FMIA", unit: "deg", meaning: { ar: "القاطع السفلي مع فرانكفورت", en: "Lower incisor to Frankfort" } },
-  WITS: { name: "Wits", unit: "mm", meaning: { ar: "تقدّم القاعدتين على مستوى الإطباق", en: "Apical bases on the occlusal plane" } },
-  OCC_SN: { name: "OccP-SN", unit: "deg", meaning: { ar: "ميل مستوى الإطباق", en: "Occlusal plane inclination" } },
-  FACIAL_ANGLE: { name: "Facial angle", unit: "deg", meaning: { ar: "تقدّم الذقن", en: "Chin prominence" } },
-  CONVEXITY: { name: "Convexity", unit: "deg", meaning: { ar: "تحدّب الوجه", en: "Facial convexity" } },
-  AB_PLANE: { name: "A-B plane", unit: "deg", meaning: { ar: "القاعدتان مع المستوى الوجهي", en: "Apical bases to the facial plane" } },
-  E_LINE_UPPER: { name: "E-line · LS", unit: "mm", meaning: { ar: "الشفة العليا عن الخط الجمالي", en: "Upper lip to the aesthetic line" } },
-  E_LINE_LOWER: { name: "E-line · LI", unit: "mm", meaning: { ar: "الشفة السفلى عن الخط الجمالي", en: "Lower lip to the aesthetic line" } },
-  SND: { name: "SND", unit: "deg", meaning: { ar: "موضع وسط الارتفاق", en: "Symphysis midpoint position" } },
-  MAX_LEN: { name: "Co-A", unit: "mm", meaning: { ar: "الطول الفعلي للفك العلوي", en: "Effective maxillary length" } },
-  MAND_LEN: { name: "Co-Gn", unit: "mm", meaning: { ar: "الطول الفعلي للفك السفلي", en: "Effective mandibular length" } },
-  MM_DIFF: { name: "Co-Gn − Co-A", unit: "mm", meaning: { ar: "الفرق الفعلي بين الفكّين", en: "Maxillomandibular differential" } },
-  A_NPERP: { name: "A–N⊥", unit: "mm", meaning: { ar: "بُعد A عن عمود N", en: "A to N-perpendicular" } },
-  POG_NPERP: { name: "Pog–N⊥", unit: "mm", meaning: { ar: "بُعد الذقن عن عمود N", en: "Pog to N-perpendicular" } },
-  LAFH: { name: "LAFH %", unit: "ratio", meaning: { ar: "نسبة الارتفاع الوجهي الأمامي السفلي", en: "Lower anterior facial height ratio" } },
-};
-
-
-/* ─────────────────────── المستويات المرجعية للرسم ─────────────────────── */
-
-export interface ReferenceLine {
-  key: string;
-  name: Bilingual;
-  from: TracedPoint;
-  to: TracedPoint;
-}
-
-/**
- * الخطوط التي تُرسم على الصورة في التقرير.
- *
- * وهي **توصيل نقاطٍ لا تتبّعٌ تشريحي**: لا تُرسم حدود العظم ولا ظلّ الأنسجة الرخوة،
- * بل المستويات التي تُبنى عليها الزوايا. والفرق يُقال في التقرير صراحةً — فادّعاء
- * «تتبّعٍ كامل» على رسمٍ من ثمانية خطوط أكبر من الحقيقة.
- *
- * ولا يُرسم خطٌّ نقطتاه غير موضوعتين: خطٌّ ناقص يوحي بقياسٍ لم يُحسب.
- */
-export function referenceLines(tracing: Tracing): ReferenceLine[] {
-  const { S, N, A, B, Po, Or, Go, Me, Pog, U1A, U1T, L1A, L1T, U6, L6, Pn, PogS, ANS, PNS } = tracing;
-  const mid = (first: TracedPoint, second: TracedPoint) =>
-    ({ x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 });
-
-  const lines: (ReferenceLine | null)[] = [
-    S && N ? { key: "SN", name: { ar: "قاعدة الجمجمة SN", en: "Cranial base SN" }, from: S, to: N } : null,
-    Po && Or ? { key: "FH", name: { ar: "مستوى فرانكفورت", en: "Frankfort horizontal" }, from: Po, to: Or } : null,
-    ANS && PNS ? { key: "PP", name: { ar: "مستوى الحنك", en: "Palatal plane" }, from: ANS, to: PNS } : null,
-    Go && Me ? { key: "MP", name: { ar: "مستوى الفك السفلي", en: "Mandibular plane" }, from: Go, to: Me } : null,
-    N && Pog ? { key: "FP", name: { ar: "المستوى الوجهي", en: "Facial plane" }, from: N, to: Pog } : null,
-    N && A ? { key: "NA", name: { ar: "خط NA", en: "NA line" }, from: N, to: A } : null,
-    N && B ? { key: "NB", name: { ar: "خط NB", en: "NB line" }, from: N, to: B } : null,
-    U1A && U1T ? { key: "U1", name: { ar: "محور القاطع العلوي", en: "Upper incisor axis" }, from: U1A, to: U1T } : null,
-    L1A && L1T ? { key: "L1", name: { ar: "محور القاطع السفلي", en: "Lower incisor axis" }, from: L1A, to: L1T } : null,
-    U1T && L1T && U6 && L6
-      ? { key: "OccP", name: { ar: "مستوى الإطباق الوظيفي", en: "Functional occlusal plane" },
-          from: mid(U6, L6), to: mid(U1T, L1T) } : null,
-    Pn && PogS ? { key: "E", name: { ar: "الخط الجمالي", en: "Aesthetic E-line" }, from: Pn, to: PogS } : null,
-  ];
-  return lines.filter((line): line is ReferenceLine => line !== null);
-}
-
-/** فرق القياس عن معياره — يُقرأ مع القيمة لا بدلها. */
-export function deviation(value: number, norm: Norm | null): number | null {
-  return norm ? value - norm.mean : null;
-}

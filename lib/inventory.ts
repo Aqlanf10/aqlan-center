@@ -1,23 +1,31 @@
 /**
- * المخزون — المواد التي تُصرف على الكرسي.
+ * المخزون والمستهلكات السنية — المنطق الخالص.
  *
- * ومشكلة المركز الثالثة تبدأ هنا: «تراكم التراكيب» لا يُقاس بلا معرفة ما صُرف
- * وما بقي. وقبل ذلك مشكلةٌ أبسط: مادّةٌ تنتهي في منتصف اليوم فيُلغى موعد.
+ * دستور هذه الوحدة بندان من المرحلة التاسعة، لا يُمسّان:
  *
- * والتصميم مأخوذٌ عن `aqlan-center-mini` بإذن المالك — وأهمّ ما فيه أن **الرصيد
- * يُشتقّ من الحركات ولا يُخزَّن في عمود**. وعمودُ رصيدٍ يُحدَّث مع كل حركة يفترق
- * عن حركاته عند أول عطل: تُكتب الحركة ويفشل التحديث، فيبقى رقمٌ لا يوافق سجلّه
- * ولا يُعرف أيّهما الصحيح. وهو نفس المبدأ الذي تُبنى عليه القيود من المستندات
- * والزوايا من المعالم.
+ * ١) **الرصيد اشتقاقٌ رياضي من الحركات.** ما يُخزَّن حركةٌ ما — إدخالٌ أو صرفٌ أو
+ *    تسوية — والرصيد مجموعها الموقَّع في أي لحظة. لا حقلَ رصيدٍ في القاعدة يُعدَّل،
+ *    وتعديلُه كحقل رقمي محظور دستوريًا (ZONE_D): المواد تضيع في العيادات لا بسرقة
+ *    كبيرة، بل بحقلٍ يُحرَّر يدويًا بلا حركةٍ يشهد عليها.
+ *
+ * ٢) **كل تسوية مبرَّرها موثَّق.** التسوية هي الحركة الوحيدة التي تُغيّر الرصيد بلا
+ *    ورقة شراء ولا وصفة صرف، فلولاه صارت بابًا خلفيًا أنظف من السرقة: تصفير
+ *    النقص كله بضغطة، والجرد يبدو سليمًا وهو مُزوَّر.
+ *
+ * صلاحيات الدفعات: الإدخال يحمل تاريخ صلاحية (دفعة)، والصرف يستهلك الدفعات
+ * بالأقرب انتهاءً (FEFO) — القاعدة العملية في مستهلكات الأسنان قبل أن تنتهي
+ * مادة على الرف ويُكتشف ذلك يوم الحاجة إليها.
  */
+
+import { quantityAtoms } from "./inventory-domain/quantities";
 
 export type MovementKind = "in" | "out" | "adjust";
 
 export const MOVEMENT_KINDS: MovementKind[] = ["in", "out", "adjust"];
 
 export const MOVEMENT_LABEL: Record<MovementKind, string> = {
-  in: "إدخال",
-  out: "صرف",
+  in: "إدخال (شراء/استلام)",
+  out: "صرف استهلاك",
   adjust: "تسوية جرد",
 };
 
@@ -27,27 +35,25 @@ export function isMovementKind(value: unknown): value is MovementKind {
 
 export interface MovementLike {
   kind: MovementKind;
-  /** موجبٌ للإدخال والصرف؛ والتسوية تحمل إشارتها في القيمة نفسها. */
+  /** موجبٌ للحركات؛ التسوية تحمل إشارتها (جمع أو نقص) في القيمة نفسها. */
   qty: number;
-  /**
-   * ردُّ ما صُرف على زيارة — لا إدخالٌ جديد.
-   *
-   * وأثره على الرصيد أثرُ الإدخال نفسه، لكن أثره على **الصلاحية** معاكس: الإدخال
-   * دفعةٌ جديدة، والردّ إلغاءُ استهلاكٍ يعيد المادّة إلى دفعتها بصلاحيتها الأولى.
-   */
-  isReturn?: boolean;
 }
 
-/** أثر حركةٍ واحدة على الرصيد: الإدخال يزيد، والصرف ينقص، والتسوية كما وُقّعت. */
+/** أثر حركة واحدة على الرصيد — الإدخال يزيد والصرف ينقص والتسوية كما وُقّعت. */
 export function signedQty(kind: MovementKind, qty: number): number {
   if (kind === "out") return -Math.abs(qty);
   if (kind === "adjust") return qty;
   return Math.abs(qty);
 }
 
-/** الرصيد المشتقّ — مجموع الحركات الموقَّع. */
+/**
+ * الرصيد المشتق: مجموع الحركات الموقَّع.
+ *
+ * هذا هو «الاشتقاق الرياضي» نصًّا في معيار القبول — والقاعدة تحسبه بجملة SUM
+ * واحدة داخل المعاملة عند كل حركة، فلا يظهر رصيدٌ في شاشةٍ وخلافه في أخرى.
+ */
 export function deriveBalance(movements: MovementLike[]): number {
-  return movements.reduce((sum, move) => sum + signedQty(move.kind, move.qty), 0);
+  return movements.reduce((sum, m) => sum + signedQty(m.kind, m.qty), 0);
 }
 
 export interface MovementCheck {
@@ -56,276 +62,249 @@ export interface MovementCheck {
 }
 
 /**
- * فحص الحركة قبل كتابتها.
- *
- * ويُعاد الفحص نفسه **داخل المعاملة بعد قفل صفّ البند** — لأن موظفَين يصرفان آخر
- * علبتين في اللحظة نفسها يقرأ كلاهما رصيدًا يكفيه، فيخرج الرصيد سالبًا. والفحص
- * خارج القفل يطمئن ولا يمنع.
+ * فحص حركة قبل كتابتها — تُعاد الفحوص نفسها داخل معاملة القاعدة بعد قفل صفّ
+ * البند، لأن موظفين اثنين يصرفان آخر علبتين في اللحظة نفسها كان سيُنقص أحدهما
+ * رصيدًا لا يكفيه لو فُحص الرصيد خارج القفل.
  */
 export function validateMovement(
-  kind: MovementKind, qty: number, reason: string | null, balance: number,
+  kind: MovementKind,
+  qty: number,
+  reason: string | null,
+  balance: number,
 ): MovementCheck {
-  if (!Number.isFinite(qty)) return { ok: false, message: "الكمية رقمٌ غير صالح." };
-
+  if (!Number.isFinite(qty)) return { ok: false, message: "الكمية رقمٌ غير منطقي." };
+  // Match NUMERIC(12,3) exactly, without rounding a quantity after its value or
+  // stock availability has already been checked. Decimal text avoids rejecting
+  // valid values such as 1.001 because of binary multiplication noise.
+  try {
+    quantityAtoms(String(Math.abs(qty)), 3, true);
+  } catch {
+    return { ok: false, message: "الكمية تتجاوز المدى المدعوم أو ثلاث منازل عشرية." };
+  }
   if (kind === "adjust") {
-    // تسويةٌ بصفر تعني أن الجرد وافق السجلّ — وحينها لا حركة أصلًا.
-    if (qty === 0) return { ok: false, message: "التسوية الصفرية لا معنى لها — إن وافق الجرد السجلّ فلا حركة." };
-    // والسبب إلزامي: التسوية هي البابُ الوحيد الذي يُغيّر الرصيد بلا مستند،
-    // فبلا سببٍ مكتوب يصير بابًا لتغطية النقص لا لتصحيحه.
+    if (qty === 0) {
+      return { ok: false, message: "التسوية الصفرية لا معنى لها — إن صحّ الجرد فلا حركة." };
+    }
     if (!reason || !reason.trim()) {
-      return { ok: false, message: "سبب التسوية إلزامي — لا تُغيَّر كمية بلا مبرر مكتوب." };
+      return { ok: false, message: "سبب التسوية إلزامي — لا تسوية بلا مبرر موثَّق." };
+    }
+    /* (INV-AUDIT) تسوية النقص لا تتجاوز ما على الرف: الجرد يعدّ ما هو موجود، ولا يجد
+       رصيدًا سالبًا — نقصٌ أكبر من الرصيد خطأ إدخال لا جرد. */
+    if (qty < 0 && balance + qty < 0) {
+      return { ok: false, message: `النقص (${-qty}) أكبر من الرصيد الحالي (${balance}) — التسوية تنزل بالرصيد إلى الصفر على الأكثر.` };
     }
     return { ok: true };
   }
-
   if (qty <= 0) return { ok: false, message: "الكمية يجب أن تكون أكبر من صفر." };
   if (kind === "out" && qty > balance) {
-    return { ok: false, message: `الرصيد ${formatQty(balance)} لا يكفي صرف ${formatQty(qty)}.` };
+    return { ok: false, message: `الرصيد الحالي (${balance}) لا يكفي صرف ${qty}.` };
   }
   return { ok: true };
 }
 
-/**
- * الكمية للعرض — بلا أصفارٍ زائدة.
- *
- * الكميات كسريّة (نصف علبة، ٢٫٥ مليلتر)، و«2.500» تُقرأ أبطأ من «2.5» على شاشةٍ
- * يُنظر إليها بين مريضين.
- */
-export function formatQty(value: number): string {
-  if (!Number.isFinite(value)) return "—";
-  return String(Math.round(value * 1000) / 1000);
-}
-
 export type StockStatus = "out" | "low" | "ok";
 
-export const STOCK_STATUS_LABEL: Record<StockStatus, string> = {
-  out: "منتهي",
-  low: "تحت حدّ الطلب",
-  ok: "متوفّر",
-};
-
 /**
- * موضع البند من حدّ الطلب.
- *
- * و«منتهي» تشمل السالب: رصيدٌ سالب يعني صرفًا لم يُقابله إدخال — وهو خللٌ يُصحَّح
- * **بتسويةٍ موثَّقة** لا بحذف حركة. فإخفاؤه بعرضه صفرًا يمحو الدليل على الخلل.
+ * موضع البند من حد الطلب: «منتهي» شامل الصفر والسالب (سالبٌ يعني نقصًا مسجَّلًا
+ * بالحركات — يُصحَّح بتسوية موثَّقة لا بحذف حركة)، و«وصل حد الطلب» عند بلوغه أو النزول عنه.
  */
 export function stockStatus(balance: number, minLevel: number): StockStatus {
   if (balance <= 0) return "out";
-  if (minLevel > 0 && balance < minLevel) return "low";
+  if (minLevel > 0 && balance <= minLevel) return "low";
   return "ok";
 }
 
-/** الدفعة «قريبة الانتهاء» ضمن هذا العدد من الأيام — مهلةٌ تكفي طلب البديل. */
+export const STOCK_STATUS_LABEL: Record<StockStatus, string> = {
+  out: "منتهي",
+  low: "وصل حد الطلب",
+  ok: "متوفر",
+};
+
+/** الدفعة «قريبة الانتهاء» ضمن هذا العدد من الأيام — شهرٌ مهلة طلب البديل. */
+/** الافتراضيّ — يُقرأ من الإعداد `inventory.expiry_soon_days`. */
 export const EXPIRY_SOON_DAYS = 30;
 
 export type ExpiryState = "expired" | "soon" | "ok";
 
-export const EXPIRY_LABEL: Record<ExpiryState, string> = {
-  expired: "منتهية الصلاحية",
-  soon: "تقترب من الانتهاء",
-  ok: "سارية",
-};
-
-/**
- * حال الصلاحية — بالمقارنة بيوم العيادة لا بتوقيت الخادم.
- *
- * واليوم يُمرَّر ولا يُقرأ هنا: اليمن UTC+3، ودالّةٌ تقرأ ساعة الخادم تُنهي صلاحية
- * دفعةٍ قبل أوانها كل مساء.
- */
-export function expiryState(expiryDate: string, today: string): ExpiryState {
-  if (expiryDate <= today) return "expired";
-  const days = daysBetween(today, expiryDate);
-  return days <= EXPIRY_SOON_DAYS ? "soon" : "ok";
+export function expiryState(
+  expiryDate: string,
+  today: string,
+  expirySoonDays: number = EXPIRY_SOON_DAYS,
+): ExpiryState {
+  /* عددٌ فاسد يعود إلى الافتراضي: صنفٌ يُعلَن «يقارب الانتهاء» بلا سببٍ يُفقد
+     التنبيهَ معناه، وصنفٌ لا يُعلَن ينتهي في الرفّ. */
+  const soonDays = Number.isFinite(expirySoonDays) && expirySoonDays > 0
+    ? expirySoonDays
+    : EXPIRY_SOON_DAYS;
+  const e = new Date(`${expiryDate}T00:00:00Z`).getTime();
+  const t = new Date(`${today}T00:00:00Z`).getTime();
+  if (!Number.isFinite(e) || !Number.isFinite(t)) return "ok";
+  const days = Math.round((e - t) / 86400000);
+  if (days < 0) return "expired";
+  if (days <= soonDays) return "soon";
+  return "ok";
 }
 
 export interface BatchLike extends MovementLike {
-  expiryDate?: string | null;
-  /** رقم الحركة — يفصل بين دفعتين بنفس تاريخ الصلاحية. */
-  id?: number;
+  id: number;
+  createdAt: string;
+  expiryDate: string | null;
+}
+
+export interface BatchRemaining {
+  id: number;
+  expiryDate: string | null;
+  inQty: number;
+  remaining: number;
+}
+
+export interface BatchResult {
+  batches: BatchRemaining[];
+  /** صافي التسويات غير المغطّاة بدفعات: يُضاف إلى بقايا الدفعات فيساوي الرصيد بالضبط. */
+  adjustTotal: number;
 }
 
 /**
- * أقرب صلاحيةٍ **لا تزال في المخزن** — لا أقرب صلاحيةٍ دخلت يومًا.
- *
- * والفرق هو الفرق بين تنبيهٍ يُصدَّق وتنبيهٍ يُتجاهَل: دفعةٌ انتهت صلاحيتها وقد
- * صُرفت كلّها قبل شهرين ليست خطرًا، وشاشةٌ تصرخ بها كل صباح تعلّم من يقرأها أن
- * يتجاوز الصفّ الأحمر — فحين يظهر خطرٌ حقيقي لا يراه.
- *
- * فتُوزَّع المصروفات على الدفعات بترتيب الصلاحية (الأقرب انتهاءً تُصرف أولًا، وهو
- * ما ينبغي أن يقع في المخزن فعلًا)، وتُعاد صلاحية أول دفعةٍ بقي منها شيء.
- *
- * والمصروف يُخصم من الدفعات المؤرَّخة أولًا وإن دخل مع البند ما لا تاريخ له: هذا
- * يُنقص التنبيهات ولا يزيدها — وتنبيهٌ متأخر أهون من تنبيهٍ كاذب يُفقد الثقة بالبقية.
+ * ما بقي من كل دفعة: الإدخالات بترتيب الأقرب صلاحيةً ثم الأقدم زمنًا، والصرف وتسوية
+ * النقص يستهلكانها بهذا الترتيب (FEFO). والتسوية الموجبة (بضاعة وُجدت بالجرد دون
+ * دفعة) رصيدٌ بلا دفعة؛ وما خرج زائدًا على الدفعات يُغطّى منه — فيكون `adjustTotal`
+ * = التسويات الموجبة − الزائد، ومجموع بقايا الدفعات زائده يساوي الرصيد المشتق بالضبط.
  */
-export function nearestExpiry(movements: BatchLike[]): string | null {
-  // الردّ يُنقص المستهلك ولا يُضاف دفعةً جديدة: المادّة لم تفارق دفعتها الأولى،
-  // فرجوعُها يعيدها إلى مكانها من الطابور بصلاحيتها. ولو حُسب إدخالًا لبدا بندٌ
-  // عاد إلى الرفّ وهو على وشك الانتهاء كأنه سليم — وهذا تنبيهٌ يُسكت لا يُصدق.
-  const used = Math.max(0, movements.reduce((sum, move) => {
-    if (move.kind === "in" && move.isReturn) return sum - Math.abs(move.qty);
-    const signed = signedQty(move.kind, move.qty);
-    return signed < 0 ? sum - signed : sum;
-  }, 0));
+export function batchRemaining(movements: BatchLike[]): BatchResult {
+  const byBatch = (a: BatchLike, b: BatchLike): number =>
+    (a.expiryDate ?? "9999-12-31").localeCompare(b.expiryDate ?? "9999-12-31")
+    || a.createdAt.localeCompare(b.createdAt)
+    || a.id - b.id;
 
-  const batches = movements
-    .filter((move) => move.kind === "in" && !move.isReturn && move.expiryDate)
-    .sort((a, b) => (a.expiryDate! < b.expiryDate! ? -1
-      : a.expiryDate! > b.expiryDate! ? 1
-      : (a.id ?? 0) - (b.id ?? 0)));
+  const pool: BatchRemaining[] = [];
+  const inputs = new Map(movements.map((movement) => [movement.id, movement]));
+  const chronological = [...movements]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
 
-  let cumulative = 0;
-  for (const batch of batches) {
-    cumulative += Math.abs(batch.qty);
-    if (cumulative > used) return batch.expiryDate ?? null;
+  let uncovered = 0;
+  let positiveAdjust = 0;
+  for (const movement of chronological) {
+    if (movement.kind === "in") {
+      pool.push({ id: movement.id, expiryDate: movement.expiryDate, inQty: Math.abs(movement.qty), remaining: Math.abs(movement.qty) });
+      pool.sort((a, b) => byBatch(inputs.get(a.id)!, inputs.get(b.id)!));
+      continue;
+    }
+    if (movement.kind === "adjust" && movement.qty > 0) { positiveAdjust += movement.qty; continue; }
+    /* الصرف و(INV-AUDIT) تسوية النقص كلاهما يُخرج من الرف بالأقرب انتهاءً: إتلاف دفعةٍ
+       منتهية بتسوية نقصٍ يُسقطها من تنبيه «منتهية» — لا يبقى إنذارٌ عن بضاعةٍ أُتلفت. */
+    let need = Math.abs(movement.qty);
+    for (const batch of pool) {
+      if (need <= 0) break;
+      const take = Math.min(batch.remaining, need);
+      batch.remaining -= take;
+      need -= take;
+    }
+    uncovered += need;
   }
-  return null;
+
+  const adjustTotal = positiveAdjust - uncovered;
+
+  return { batches: pool, adjustTotal };
 }
 
-function daysBetween(from: string, to: string): number {
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return Number.NaN;
-  return Math.round((end - start) / 86400000);
-}
-
-export const ITEM_CATEGORIES = ["consumable", "ortho", "lab", "medicine", "other"] as const;
-
-export type ItemCategory = (typeof ITEM_CATEGORIES)[number];
-
-export const CATEGORY_LABEL: Record<ItemCategory, string> = {
-  consumable: "مستهلكات",
-  ortho: "مواد تقويم",
-  lab: "مواد مختبر",
-  medicine: "أدوية",
+/** تصنيفات البنود — قائمة مفتوحة نصًّا لكن هذه هي المدخلات المتعارفة. */
+export const ITEM_CATEGORY_LABEL: Record<string, string> = {
+  anesthesia: "مخدر",
+  filling: "حشوات",
+  impression: "مواد طبع",
+  ortho: "مستلزمات تقويم",
+  surgical: "جراحة",
+  hygiene: "تعقيم ونظافة",
+  lab_supply: "توريد معمل",
+  office: "قرطاسية ومكتب",
   other: "أخرى",
 };
 
-export function isItemCategory(value: unknown): value is ItemCategory {
-  return typeof value === "string" && (ITEM_CATEGORIES as readonly string[]).includes(value);
+export function itemCategoryLabel(category: string): string {
+  return ITEM_CATEGORY_LABEL[category] ?? category;
 }
 
-/* ------------------------------------------------------------------ *
- * ما تعرضه الشاشة
- * ------------------------------------------------------------------ */
+/* ────────────────────────── قوالب المواد السنية ومؤشرات صحة المخزون ────────────────────────── */
 
-export type InventoryFilter = "attention" | "all" | "inactive";
-
-export const INVENTORY_FILTER_LABEL: Record<InventoryFilter, string> = {
-  attention: "يحتاج تصرّفًا",
-  all: "كل البنود",
-  inactive: "الموقوفة",
-};
-
-export interface ItemLike {
-  status: StockStatus;
-  isActive: boolean;
-  nearestExpiry: string | null;
-}
-
-/** بندٌ يستدعي تصرّفًا اليوم: نفد، أو قارب الحدّ، أو دفعته الباقية تنتهي. */
-export function needsAttention(item: ItemLike, today: string): boolean {
-  if (!item.isActive) return false;
-  if (item.status !== "ok") return true;
-  return item.nearestExpiry ? expiryState(item.nearestExpiry, today) !== "ok" : false;
-}
-
-/**
- * ترتيب العرض — الأسوأ أولًا.
- *
- * وقائمةٌ أبجدية تُقرأ مرة ثم تُهجَر: ما نفد أمس يقع بين حرفين فلا يُرى، فتُفتح
- * الشاشة كل صباح ولا تُغيّر شيئًا. فالمنتهي أولًا، ثم ما قارب الحدّ، ثم الباقي.
- */
-const RANK: Record<StockStatus, number> = { out: 0, low: 1, ok: 2 };
-
-export function sortByNeed<T extends ItemLike & { name: string }>(items: T[], today: string): T[] {
-  return [...items].sort((a, b) => {
-    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-    if (RANK[a.status] !== RANK[b.status]) return RANK[a.status] - RANK[b.status];
-    const expiring = (item: T) =>
-      item.nearestExpiry && expiryState(item.nearestExpiry, today) !== "ok" ? 0 : 1;
-    if (expiring(a) !== expiring(b)) return expiring(a) - expiring(b);
-    return a.name.localeCompare(b.name, "ar");
-  });
-}
-
-export function filterItems<T extends ItemLike>(
-  items: T[], filter: InventoryFilter, today: string,
-): T[] {
-  if (filter === "inactive") return items.filter((item) => !item.isActive);
-  const active = items.filter((item) => item.isActive);
-  return filter === "attention" ? active.filter((item) => needsAttention(item, today)) : active;
-}
-
-/** أرقام الترويسة — تُحسب من البنود نفسها لا من عدّادٍ يُحدَّث على حدة. */
-export function inventorySummary(items: ItemLike[], today: string): {
-  out: number; low: number; expiring: number;
-} {
-  const active = items.filter((item) => item.isActive);
-  return {
-    out: active.filter((item) => item.status === "out").length,
-    low: active.filter((item) => item.status === "low").length,
-    expiring: active.filter((item) =>
-      item.nearestExpiry ? expiryState(item.nearestExpiry, today) !== "ok" : false).length,
-  };
-}
-
-/* ------------------------------------------------------------------ *
- * مواد الزيارة
- * ------------------------------------------------------------------ */
-
-export interface VisitMaterialLike {
-  itemId: number;
-  itemName: string;
-  unit: string;
-  kind: MovementKind;
-  qty: number;
-  isReturn?: boolean;
-}
-
-export interface MaterialTotal {
-  itemId: number;
+export interface DentalSupplyPreset {
   name: string;
+  category: string;
   unit: string;
-  /** ما خرج فعلًا: المصروف ناقص المردود. */
-  used: number;
+  minLevel: number;
+  description: string;
 }
 
-/**
- * صافي ما استُهلك على زيارة.
- *
- * والحركات تُعرض كلّها ولا تُطرح صامتًا: «صُرفت علبتان ورُدّت واحدة» تُقرأ وتُراجَع،
- * و«صُرفت واحدة» تخفي أن اثنتين خرجتا من المخزن يومًا. لكن السؤال «كم استُهلك على
- * هذه الحالة؟» يريد الصافي — فيُحسب هنا، ويبقى السجلّ كاملًا فوقه.
- *
- * ويبقى البند في الحساب ولو صار صافيه صفرًا: صرفٌ رُدّ كلّه واقعةٌ حدثت، وحذفها من
- * الصافي يجعل زيارتين مختلفتين تبدوان سواء.
- */
-/**
- * ما يبقى قابلًا للردّ من بندٍ على زيارة: المصروف ناقص المردود.
- *
- * وبدونه يبقى صفُّ الصرف في السجلّ فيُضغط زرّ الردّ عليه مرّةً بعد مرّة — **فيُصنع
- * مخزونٌ من العدم**، وهو نقيض ما بُنيت عليه الوحدة كلّها. ويُفحص هذا في الخادم
- * تحت القفل كذلك: زرٌّ يُخفى في لسانٍ لا يُخفى في لسانٍ ثانٍ.
- */
-export function outstandingReturn(materials: VisitMaterialLike[], itemId: number): number {
-  return materials.reduce((sum, material) => {
-    if (material.itemId !== itemId) return sum;
-    if (material.kind === "out") return sum + Math.abs(material.qty);
-    if (material.kind === "in" && material.isReturn) return sum - Math.abs(material.qty);
-    return sum;
-  }, 0);
+export const DENTAL_SUPPLY_PRESETS: DentalSupplyPreset[] = [
+  { name: "كاربولات بنج ليدوكايين 2% مع أدرينالين", category: "anesthesia", unit: "علبة (50 كاربولة)", minLevel: 2, description: "تخدير موضعي جراحي مع مضيق أوعية" },
+  { name: "بنج أرتيكائين 4% (سيبتوكائين)", category: "anesthesia", unit: "علبة (50 كاربولة)", minLevel: 2, description: "تخدير موضعي نافذ للعمليات المعقدة" },
+  { name: "إبر بنج قصيرة 30G (للفك العلوي)", category: "anesthesia", unit: "علبة (100 إبرة)", minLevel: 2, description: "إبر تخدير معقمة للاستخدام لمرة واحدة" },
+  { name: "إبر بنج طويلة 27G (لبلوك الفك السفلي)", category: "anesthesia", unit: "علبة (100 إبرة)", minLevel: 2, description: "إبر حصر العصب السنخي السفلي" },
+  { name: "كمبوزيت راتنجي تجميلي لون A2", category: "filling", unit: "حقنة (4g)", minLevel: 3, description: "حشوة ضوئية تجميلية للأسنان الأمامية والخلفية" },
+  { name: "كمبوزيت راتنجي تجميلي لون A3", category: "filling", unit: "حقنة (4g)", minLevel: 3, description: "حشوة ضوئية للمناطق الطبيعية والداكنة" },
+  { name: "حمض تخريش فوسفوري 37% (Etchant Gel)", category: "filling", unit: "حقنة", minLevel: 2, description: "جل تخريش الميناء والعاج" },
+  { name: "مادة لاصقة للأسنان (Bonding Agent)", category: "filling", unit: "عبوة (5ml)", minLevel: 2, description: "مادة ربط وحشو ضوئي" },
+  { name: "مبارد إندو دوارة لعلاج الجذور (Rotary Files)", category: "filling", unit: "طقم", minLevel: 3, description: "مبارد نيكل تيتانيوم لتوسيع القنوات" },
+  { name: "أقماع كوتا بيركا ومعجون حشو قنوات", category: "filling", unit: "علبة", minLevel: 2, description: "سد وحشو قنوات العصب الدائم" },
+  { name: "بودرة طبعات الألجينات (Alginate)", category: "impression", unit: "كيس (500g)", minLevel: 4, description: "مادة طبعات مطاطية أولية للتشخيص والمقاسات" },
+  { name: "سيليكون إضافة للطبعات الدقيقة (Putty/Light)", category: "impression", unit: "طقم", minLevel: 2, description: "طبعات دقيقة لتركيبات الزيركون والجسور" },
+  { name: "أسلاك تقويم نيكل تيتانيوم مقاسات متعددة", category: "ortho", unit: "علبة (10 أسلاك)", minLevel: 5, description: "أسلاك تقويم مرنة للمراحل الأولى" },
+  { name: "مطاط تقويم ملون (Ligature Ties)", category: "ortho", unit: "كيس (1000 حلقة)", minLevel: 3, description: "تثبيت أسلاك التقويم على الحاصرات" },
+  { name: "خيوط جراحية حريرية أو نايلون 3-0 مع إبرة", category: "surgical", unit: "علبة (12 خيط)", minLevel: 2, description: "خياطة جراحية بعد خلع الأسنان والعمليات" },
+  { name: "إسفنج جيلاتيني مرقئ للنزيف (Gelatamp)", category: "surgical", unit: "علبة", minLevel: 2, description: "إيقاف النزيف وتحفيز التجلط في التجويف السني" },
+  { name: "قفازات فحص طبية نيتريل خالية من البودرة", category: "hygiene", unit: "كرتون (100 قفاز)", minLevel: 5, description: "حماية وتعقيم سريري خالي من مسببات الحساسية" },
+  { name: "كمامات طبية ثلاثية الطبقات معقمة", category: "hygiene", unit: "علبة (50 كمامة)", minLevel: 4, description: "وقاية شخصية للطبيب والمساعد والمريض" },
+  { name: "رولات قطن طبي وشاش معقم للأسنان", category: "hygiene", unit: "كيس كبير", minLevel: 3, description: "عزل اللعاب وامتصاص الإفرازات السريرية" },
+];
+
+export interface InventoryHealthSummary {
+  totalItems: number;
+  totalBalance: number;
+  outOfStockCount: number;
+  lowStockCount: number;
+  expiredCount: number;
+  soonExpiringCount: number;
+  healthScore: number; // 0 - 100%
 }
 
-export function netMaterials(materials: VisitMaterialLike[]): MaterialTotal[] {
-  const totals = new Map<number, MaterialTotal>();
-  for (const material of materials) {
-    const row = totals.get(material.itemId)
-      ?? { itemId: material.itemId, name: material.itemName, unit: material.unit, used: 0 };
-    // التسوية لا تُنسب إلى زيارة — وإن وقعت فهي تصحيح جردٍ لا استهلاك مريض.
-    if (material.kind === "out") row.used += Math.abs(material.qty);
-    else if (material.kind === "in" && material.isReturn) row.used -= Math.abs(material.qty);
-    totals.set(material.itemId, row);
+export function calculateInventoryHealth(
+  items: { balance: number; minLevel: number }[],
+  expiredBatchesCount: number,
+  soonBatchesCount: number,
+): InventoryHealthSummary {
+  const totalItems = items.length;
+  if (totalItems === 0) {
+    return {
+      totalItems: 0,
+      totalBalance: 0,
+      outOfStockCount: 0,
+      lowStockCount: 0,
+      expiredCount: 0,
+      soonExpiringCount: 0,
+      healthScore: 100,
+    };
   }
-  return [...totals.values()];
+
+  let totalBalance = 0;
+  let outOfStockCount = 0;
+  let lowStockCount = 0;
+
+  for (const item of items) {
+    totalBalance += Math.max(0, item.balance);
+    const status = stockStatus(item.balance, item.minLevel);
+    if (status === "out") outOfStockCount++;
+    else if (status === "low") lowStockCount++;
+  }
+
+  const penalty = (outOfStockCount * 15) + (lowStockCount * 5) + (expiredBatchesCount * 20) + (soonBatchesCount * 5);
+  const healthScore = Math.max(0, Math.min(100, 100 - penalty));
+
+  return {
+    totalItems,
+    totalBalance,
+    outOfStockCount,
+    lowStockCount,
+    expiredCount: expiredBatchesCount,
+    soonExpiringCount: soonBatchesCount,
+    healthScore,
+  };
 }

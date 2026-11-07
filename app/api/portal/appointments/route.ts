@@ -1,38 +1,22 @@
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, portalAppointments } from "@/lib/db";
-import { toPortalAppointment } from "@/lib/portal";
-import { requirePortalSession } from "@/lib/portalSession";
+import { portalUpcomingAppointments } from "@/lib/db";
+import { requirePortalSession } from "@/lib/portal-server";
 import { clinicDateString } from "@/lib/schedule";
+import { CLINIC_TIME_ZONE } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
-/** مواعيد المريض — مواعيده هو، ورقمُه من التوكن لا من الطلب. */
+/** مواعيد المريض القادمة — بتوقيت العيادة، ومعرّفها من الجلسة لا الطلب. */
 export async function GET() {
   const session = await requirePortalSession();
   if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+    return NextResponse.json({ message: "سجّل الدخول إلى البوابة." }, { status: 401 });
   }
-  const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   try {
-    const appointments = await portalAppointments(session.patientId);
-    return NextResponse.json({
-      today,
-      appointments: appointments.map((one) =>
-        toPortalAppointment(
-          {
-            id: one.id,
-            scheduledDate: one.scheduledDate,
-            scheduledTime: one.scheduledTime,
-            durationMinutes: one.durationMinutes,
-            appointmentType: one.appointmentType ?? null,
-            note: one.note,
-            status: one.status,
-          },
-          one.patientConfirmedAt ?? null,
-          today,
-        )),
-    });
+    const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+    const appointments = await portalUpcomingAppointments(session.patientId, today);
+    return NextResponse.json({ today, appointments });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل مواعيدك." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل المواعيد." }, { status: 500 });
   }
 }

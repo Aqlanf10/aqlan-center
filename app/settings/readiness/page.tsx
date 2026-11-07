@@ -1,119 +1,216 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
-import { settingsTabs } from "@/lib/settingsNav";
-import type { ReadinessCheck, ReadinessLevel } from "@/lib/readiness";
+import { Icon } from "@/components/Icon";
 
-/**
- * جاهزية النظام — **ما الذي يمنع بدء العمل عليه اليوم؟**
- *
- * قرّر المالك أن يكون هذا البرنامج الرسميّ النهائيّ للمركز. وبرنامجٌ يُسلَّم بقول
- * «جرّبه» يُبدأ به وفيه إعداداتٌ على افتراضاتها: سعرُ صرفٍ قديم يجعل كل دفعةٍ
- * بالدولار تُقيَّد خطأً، ولا نسخةَ احتياطية فعطلٌ واحد يُنهي تاريخ المركز.
- *
- * وهذه الشاشة لا تُصلح شيئًا — **تقول ما بقي، ولماذا يهمّ، وأين يُصلَح**، وتضع ما
- * يوقفك في أعلاها. ولا تقول «جاهز» ما دام بندٌ حاجز مفتوحًا.
- */
+interface ReadinessCheck {
+  id: string;
+  category: "clinic" | "finance" | "clinical" | "security" | "operations";
+  title: string;
+  description: string;
+  status: "pass" | "warn" | "fail";
+  details?: string;
+  actionHref?: string;
+  actionLabel?: string;
+}
 
-type Verdict = { ready: boolean; blocked: number; warnings: number; message: string };
-
-const TONE: Record<ReadinessLevel, { chip: string; card: string; label: string }> = {
-  blocked: { chip: "bg-rose-100 text-rose-800", card: "border-rose-300 bg-rose-50", label: "يمنع البدء" },
-  warn: { chip: "bg-amber-100 text-amber-900", card: "border-amber-300 bg-amber-50", label: "يحتاج انتباهك" },
-  ok: { chip: "bg-emerald-100 text-emerald-800", card: "border-slate-200 bg-white", label: "تمام" },
-};
+interface ReadinessData {
+  checks: ReadinessCheck[];
+  summary: {
+    total: number;
+    passed: number;
+    warnings: number;
+    failed: number;
+    ready: boolean;
+  };
+}
 
 export default function ReadinessPage() {
-  const [checks, setChecks] = useState<ReadinessCheck[] | null>(null);
-  const [verdict, setVerdict] = useState<Verdict | null>(null);
-  const [error, setError] = useState("");
+  const [data, setData] = useState<ReadinessData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setError("");
     try {
-      const response = await fetch("/api/settings/readiness", { cache: "no-store" });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        // ولا تُترك الشاشة فارغة على خطأ: صفحةٌ بيضاء تُقرأ «جاهز» وهي لم تسأل.
-        setError(body?.message || "تعذّر قراءة حالة النظام.");
-        setChecks(null);
-        setVerdict(null);
-        return;
-      }
-      setChecks(body.checks ?? []);
-      setVerdict(body.verdict ?? null);
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-      setChecks(null);
-      setVerdict(null);
+      const res = await fetch("/api/settings/readiness", { cache: "no-store" });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload?.message ?? "تعذّر الفحص.");
+      setData(payload as ReadinessData);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذّر الفحص.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const CATEGORY_NAMES: Record<string, { label: string; icon: string }> = {
+    clinic: { label: "هوية وبيانات المركز", icon: "🏥" },
+    finance: { label: "النظام المالي والعملات", icon: "💰" },
+    clinical: { label: "الخدمات والعيادات السريرية", icon: "🦷" },
+    security: { label: "الأمان والمستخدمون والنسخ", icon: "🛡️" },
+    operations: { label: "التشغيل والربط التقني", icon: "⚡" },
   };
 
-  useEffect(() => { void load(); }, []);
-
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-4xl p-4 pb-32">
       <PageHeader
-        title="جاهزية النظام"
-        subtitle="ما الذي يمنع بدء العمل عليه اليوم"
-        links={settingsTabs("/settings/readiness")}
+        title="جاهزية الإطلاق والتشغيل"
+        subtitle="فحص شامل لكافة وحدات وتكوينات النظام للتأكد من جاهزية المركز للعمل اليومي"
+        links={[
+          { href: "/settings", label: "عام" },
+          { href: "/settings/readiness", label: "جاهزية الإطلاق", current: true },
+          { href: "/settings/users", label: "المستخدمون والصلاحيات" },
+          { href: "/settings/audit", label: "سجل التدقيق" },
+          { href: "/settings/export", label: "النسخ والتصدير" },
+          { href: "/settings/ai", label: "الذكاء الاصطناعي" },
+        ]}
       />
 
-      <div className="mb-4">
-        <button type="button" onClick={() => void load()} disabled={loading}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800 disabled:opacity-50">
-          {loading ? "يقرأ…" : "أعد الفحص"}
-        </button>
-      </div>
+      {loading && (
+        <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-xs">
+          <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-brand-navy border-t-transparent mb-3" />
+          <p className="text-sm font-bold text-slate-600">جارٍ إجراء الفحص التلقائي لجاهزية النظام...</p>
+        </div>
+      )}
 
-      {error ? (
-        <p role="alert" className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 text-sm font-bold text-rose-800">
-          {error}
-        </p>
-      ) : null}
+      {error && (
+        <div className="rounded-3xl border border-red-200 bg-red-50 p-6 text-sm font-bold text-red-800">
+          ⚠️ {error}
+        </div>
+      )}
 
-      {verdict ? (
-        <section
-          aria-label="الخلاصة"
-          className={`mb-4 rounded-2xl border-2 p-4 ${verdict.blocked > 0 ? "border-rose-300 bg-rose-50" : verdict.warnings > 0 ? "border-amber-300 bg-amber-50" : "border-emerald-300 bg-emerald-50"}`}
-        >
-          <p className="text-sm font-extrabold text-navy-900">{verdict.message}</p>
-          <p className="mt-1 text-[11px] font-bold text-slate-500">
-            {verdict.blocked} حاجزًا · {verdict.warnings} تحذيرًا · {(checks?.length ?? 0)} بندًا مفحوصًا
-          </p>
-        </section>
-      ) : null}
+      {data && !loading && (
+        <div className="space-y-6">
+          {/* بطاقة النتيجة الإجمالية */}
+          <div
+            className={`rounded-3xl border p-6 shadow-xs transition-all ${
+              data.summary.ready
+                ? "border-emerald-200 bg-emerald-50/70"
+                : "border-amber-200 bg-amber-50/70"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div
+                  className={`flex h-14 w-14 items-center justify-center rounded-2xl text-2xl shadow-xs ${
+                    data.summary.ready
+                      ? "bg-emerald-600 text-white"
+                      : "bg-amber-500 text-white"
+                  }`}
+                >
+                  {data.summary.ready ? "✓" : "!"}
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-navy-900">
+                    {data.summary.ready
+                      ? "النظام جاهز تماماً للتشغيل والخدمة السريرية"
+                      : "توجد بعض التنبيهات التي يُوصى بإكمالها قبل الإطلاق"}
+                  </h2>
+                  <p className="text-xs text-slate-600 font-medium mt-0.5">
+                    تم اجتياز {data.summary.passed} من أصل {data.summary.total} فحص بنجاح.
+                    {data.summary.warnings > 0 && ` (${data.summary.warnings} تنبيهات تحسين)`}
+                    {data.summary.failed > 0 && ` (${data.summary.failed} متطلب بحاجة لضبط)`}
+                  </p>
+                </div>
+              </div>
 
-      <ol className="space-y-3">
-        {(checks ?? []).map((check) => (
-          <li key={check.key} className={`rounded-2xl border-2 p-4 ${TONE[check.level].card}`}>
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="text-sm font-extrabold text-navy-900">{check.title}</h2>
-              <span className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-extrabold ${TONE[check.level].chip}`}>
-                {TONE[check.level].label}
-              </span>
+              <button
+                type="button"
+                onClick={load}
+                className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
+              >
+                <span>🔄</span>
+                <span>إعادة الفحص</span>
+              </button>
             </div>
-            <p className="mt-1 text-xs font-bold text-navy-800">{check.detail}</p>
-            {/* ولماذا يهمّ: بندٌ بلا سببٍ يُقرأ ضجيجًا ويُهمَل بعد أسبوع. */}
-            <p className="mt-2 text-[11px] font-bold leading-5 text-slate-500">{check.why}</p>
-            {check.href && check.level !== "ok" ? (
-              <a href={check.href}
-                className="mt-3 inline-block rounded-xl bg-navy-800 px-3 py-1.5 text-xs font-extrabold text-white">
-                افتح موضع الإصلاح
-              </a>
-            ) : null}
-          </li>
-        ))}
-      </ol>
 
-      {!loading && !error && checks?.length === 0 ? (
-        <p className="text-sm font-bold text-slate-500">لا بنود.</p>
-      ) : null}
+            {/* أشرطة الإحصاء */}
+            <div className="mt-6 grid grid-cols-3 gap-3">
+              <div className="rounded-2xl border border-emerald-200 bg-white p-3 text-center">
+                <span className="text-xs font-bold text-slate-500">ناجح ومكتمل</span>
+                <p className="text-xl font-black text-emerald-600">{data.summary.passed}</p>
+              </div>
+              <div className="rounded-2xl border border-amber-200 bg-white p-3 text-center">
+                <span className="text-xs font-bold text-slate-500">تنبيهات / اقتراحات</span>
+                <p className="text-xl font-black text-amber-600">{data.summary.warnings}</p>
+              </div>
+              <div className="rounded-2xl border border-red-200 bg-white p-3 text-center">
+                <span className="text-xs font-bold text-slate-500">غير مكتمل / حرج</span>
+                <p className="text-xl font-black text-red-600">{data.summary.failed}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* قائمة الفحوصات مقسمة حسب الفئة */}
+          <div className="space-y-5">
+            {Object.entries(CATEGORY_NAMES).map(([catKey, catMeta]) => {
+              const catChecks = data.checks.filter((c) => c.category === catKey);
+              if (catChecks.length === 0) return null;
+
+              return (
+                <div key={catKey} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3">
+                  <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                    <span className="text-lg">{catMeta.icon}</span>
+                    <h3 className="text-sm font-black text-navy-900">{catMeta.label}</h3>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {catChecks.map((check) => (
+                      <div
+                        key={check.id}
+                        className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 transition-all ${
+                          check.status === "pass"
+                            ? "border-slate-100 bg-slate-50/50"
+                            : check.status === "warn"
+                            ? "border-amber-200 bg-amber-50/40"
+                            : "border-red-200 bg-red-50/40"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <span
+                            className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                              check.status === "pass"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : check.status === "warn"
+                                ? "bg-amber-100 text-amber-700"
+                                : "bg-red-100 text-red-700"
+                            }`}
+                          >
+                            {check.status === "pass" ? "✓" : "!"}
+                          </span>
+                          <div>
+                            <h4 className="text-xs font-black text-navy-900">{check.title}</h4>
+                            <p className="text-xs text-slate-600 font-medium mt-0.5 leading-relaxed">
+                              {check.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        {check.actionHref && (
+                          <Link
+                            href={check.actionHref}
+                            className="shrink-0 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-navy-50 hover:text-navy-900 hover:border-brand-navy transition-all"
+                          >
+                            {check.actionLabel || "ضبط الآن"}
+                          </Link>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </main>
   );
 }

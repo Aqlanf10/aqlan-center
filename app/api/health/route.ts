@@ -1,61 +1,62 @@
 import { NextResponse } from "next/server";
-import { connectionStringFromEnv, countUsers } from "@/lib/db";
-import { storageStatus } from "@/lib/files";
-import { setupTokenIsLive } from "@/lib/readiness";
+import { connectionStringFromEnv, getPool } from "@/lib/db";
+import { probeStorageReadiness } from "@/lib/storage-readiness";
+import { logSchemaRegistrationPreflightOnce } from "@/lib/schema-preflight";
+import { logSchemaBaselineVerifyOnce } from "@/lib/schema-baseline-verify";
 
 export const dynamic = "force-dynamic";
 
 /**
- * هل الأداة مضبوطة وجاهزة؟
+ * جاهزية minimal — قراءة لا تشخيص (P2/S11).
  *
- * تُعيد **وجود** كل إعداد لا قيمته: لا رابط قاعدة ولا سرّ ولا رمز يخرج من هنا. الغرض
- * أن يعرف المالك — وأن أعرف أنا عن بُعد — أيّ متغيّر ناقص، بدل تخمين السبب من صفحة
- * بيضاء. بلا هذا المسار، «لماذا لا تعمل؟» تحتاج وصولًا إلى لوحة النشر.
+ * هذا المسار يعود لفاحص المنصة (Railway health check) وأي عابر: يعطي
+ * **قرار الجاهزية وحده** — 200 جاهز أو 503 غير جاهز — ولا شيء غيره.
  *
- * مفتوح بلا جلسة عمدًا: من يحتاجه هو من لا يستطيع الدخول بعد. وما يكشفه — أن إعدادًا
- * ناقص — لا يمنح مهاجمًا شيئًا لا يعرفه من محاولة الدخول نفسها.
+ * ما كان يخرج من هنا سابقًا (نسخة الإصدار، حالة القاعدة والسر، حالة السرّ،
+ * حالة الإعداد الأول وهل يوجد مدير) انتقل إلى `/api/settings/readiness`
+ * للمدير وحده: هذه تفاصيل تشغيلية، ونشرها لكل عابر يمنح من يريد اختبار
+ * أبوابنا خريطةً لما ينقص — دون أن تشتري لفاحص الجاهزية شيئًا لا يحتاجه.
  *
- * ويقول أيضًا أيّ نسخةٍ تعمل الآن. سؤال «هل وصل تعديلي إلى الموقع؟» كان يحتاج لوحة
- * النشر، فيُخمَّن الجواب أو يُنتظر بلا داعٍ. سبعة أحرفٍ من بصمة الإصدار تكفي للجواب
- * ولا تكشف شيئًا عن محتوى المستودع.
+ * Final Production Gate: فحص وصول القاعدة هنا هو SELECT 1 مباشر، لا countUsers
+ * ولا أي دالة أعمال قد تستدعي ensureSchema. healthcheck نفسه لا يجوز أن يكون
+ * سببًا في CREATE/ALTER ضمن قاعدة الإنتاج.
  */
 export async function GET() {
-  const hasDatabase = Boolean(connectionStringFromEnv());
+  let hasDatabase = false;
+  try {
+    hasDatabase = Boolean(connectionStringFromEnv()) || (
+      process.env.USE_LOCAL_DB === "true" && process.env.NODE_ENV !== "production" && !process.env.RAILWAY_PROJECT_ID
+    );
+  } catch { /* إعداد مشروع غير صالح: لا نعلن الجاهزية. */ }
   const secret = process.env.SESSION_SECRET ?? "";
   const hasSessionSecret = secret.length >= 32;
-  const setupTokenLive = setupTokenIsLive(process.env.SETUP_TOKEN);
 
   let databaseReachable: boolean | null = null;
-  let adminExists: boolean | null = null;
   if (hasDatabase) {
     try {
-      adminExists = (await countUsers()) > 0;
+      const pool = getPool();
+      await pool.query("SELECT 1");
       databaseReachable = true;
+      await logSchemaRegistrationPreflightOnce(pool);
+      /* Final Production Gate: تحقق خط الأساس بـSELECT فقط — one-shot محمي
+         بعلم صريح، لا يغيّر هذا الجواب ولا يرمي أخطاء، وتفاصيله لا تخرج هنا. */
+      await logSchemaBaselineVerifyOnce(pool);
     } catch {
       databaseReachable = false;
     }
   }
 
-  const ready = hasDatabase && hasSessionSecret && databaseReachable === true;
-  const missing = [
-    !hasDatabase ? "DATABASE_URL" : null,
-    !hasSessionSecret ? "SESSION_SECRET (32 حرفًا فأكثر)" : null,
-  ].filter(Boolean);
+  /* (P1-FIX-7) جاهزية الإنتاج تشمل التخزين الدائم — القرار يُحسب هنا ولا
+     سببه يخرج: تفاصيل التشخيص في مسار المدير. */
+  const storage = await probeStorageReadiness();
+  const storageBlocksReadiness = storage.production && !storage.durable;
+  const ready = hasDatabase && hasSessionSecret && databaseReachable === true && !storageBlocksReadiness;
 
-  const revision = (process.env.RAILWAY_GIT_COMMIT_SHA ?? "").slice(0, 7);
-  // تخزين الملفّات: غيابُه لا يمنع تشغيل البرنامج، لكنه يمنع رفع الأشعة — ويُقال
-  // هنا كي يُكتشف قبل أن يحاول أحدٌ الرفع، لا بعده.
-  const storage = await storageStatus();
-
-  return NextResponse.json({
-    ready,
-    الإصدار: revision || "غير معروف",
-    الناقص: missing,
-    قاعدة_البيانات: hasDatabase ? (databaseReachable ? "متصلة" : "مضبوطة لكن لا تستجيب") : "غير مضبوطة",
-    تخزين_الملفات: storage.ready ? "جاهز" : storage.message,
-    سر_الجلسات: hasSessionSecret ? "مضبوط" : "ناقص أو قصير",
-    الإعداد_الأول: setupTokenLive
-      ? (adminExists ? "مفعّل — لكن يوجد حساب، احذف SETUP_TOKEN" : "جاهز: افتح /setup")
-      : (adminExists ? "منتهٍ" : "أضف SETUP_TOKEN لإنشاء أول حساب"),
+  if (!ready) {
+    return NextResponse.json({ ready: false }, { status: 503 });
+  }
+  return NextResponse.json({ ready: true }, {
+    status: 200,
+    headers: { "Cache-Control": "no-store" },
   });
 }

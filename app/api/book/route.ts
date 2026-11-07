@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
+import { clientIpFromForwardedFor } from "@/lib/net";
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, countRecentRequests, createBookingRequest } from "@/lib/db";
+import { CLINIC_TIME_ZONE, countRecentRequests, createBookingRequest, getSettings } from "@/lib/db";
 import { validateBookingRequest } from "@/lib/booking";
 import { clinicDateString } from "@/lib/schedule";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { BOOK_RATE_LIMIT, JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { consumeSecurityLimit } from "@/lib/security-rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +29,9 @@ const MAX_PER_SOURCE_PER_DAY = 60;
  * الجدول عديم الفائدة لمن يقرأه: لا يمكن استخراج عنوان منه ولا مطابقته بجدول آخر.
  */
 function sourceHash(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for") ?? "";
-  const address = forwarded.split(",")[0]?.trim();
+  /* (P0.15) العنوان الأخير في السلسلة — الذي أضافه الوسيط الموثوق — لا الأول
+   * الذي يستطيع العميل كتابته فيتحدّى بصمة المصدر الخاصة به. */
+  const address = clientIpFromForwardedFor(request.headers.get("x-forwarded-for"));
   if (!address) return null;
   const salt = process.env.SESSION_SECRET ?? "";
   return createHash("sha256").update(`${salt}|${address}`).digest("hex").slice(0, 32);
@@ -39,10 +44,28 @@ function sourceHash(request: Request): string | null {
  * يستطيعه من يعبث به هو ملء قائمة طلبات — لا إفساد يوم عمل ولا حجز كرسي.
  */
 export async function POST(request: Request) {
+  /* (P2/S10) حدّ نافذة قصيرة موزّع فوق الحدّين اليوميّين القائمين (اللذين
+     لم يُمسّا): سيلٌ متزامن في دقائق لا ينتظر عدّاد اليوم ليوقفه. */
+  const burst = await consumeSecurityLimit({
+    scope: "book",
+    identifier: "public",
+    maximum: BOOK_RATE_LIMIT.maximum,
+    windowMinutes: BOOK_RATE_LIMIT.windowMinutes,
+    headers: request.headers,
+  });
+  if (!burst.allowed) {
+    return NextResponse.json(
+      { message: "طلبات كثيرة. أعد المحاولة بعد قليل." },
+      { status: 429, headers: { "Retry-After": String(Math.max(1, burst.retryAfterSeconds)) } },
+    );
+  }
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    /* (P2/S8) جسم محدود — بيانات حجز صغيرة بطبيعتها، وأي تضخيم إساءة. */
+    body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+  } catch (error) {
+    const bounded = bodyErrorResponse(error);
+    if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -54,7 +77,12 @@ export async function POST(request: Request) {
   }
 
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const validation = validateBookingRequest(source, today);
+  /* أقصى مدى للحجز من الإعداد `scheduling.max_days_ahead` — والافتراضيّ داخل
+     الدالّة يحفظ سلوك اليوم إن غاب المفتاح أو فسد. */
+  const bookingSettings = await getSettings();
+  const validation = validateBookingRequest(
+    source, today, Number(bookingSettings["scheduling.max_days_ahead"]),
+  );
   if (!validation.ok) {
     return NextResponse.json({ message: validation.message }, { status: 400 });
   }

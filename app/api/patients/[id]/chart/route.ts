@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
-import { patientChart, recordAudit, recordToothCondition } from "@/lib/db";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { patientChart, recordAudit, recordToothCondition, ToothVisitConflict } from "@/lib/db";
 import { CONDITION_LABEL, STAGE_LABEL, isValidTooth, toothName,
   type ConditionStage, type ToothCondition } from "@/lib/dental";
 import { requireSession } from "@/lib/session";
+import { canAccessPatient } from "@/lib/patient-access";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
+import { readCanonicalChart } from "@/lib/canonical-patient-reads";
+import { canonicalClinicalRecordRoute, commandCanonicalToothCondition } from "@/lib/canonical-clinical-records";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +22,16 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  // M2 slice 76: owning snapshot, a clinical grant (read:patients.clinical) inside the patient scope.
+  const canonical = await canonicalPatientGet((await context.params).id, readCanonicalChart, "تعذّر تحميل مخطط الأسنان.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+  if (!(await canAccessPatient(session, patientId))) {
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على مخطط هذا المريض." }, { status: 403 });
+  }
 
   try {
     return NextResponse.json(await patientChart(patientId));
@@ -35,6 +47,10 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
  * ليس عمل الاستقبال. والدور يُفحص هنا لا في الواجهة وحدها.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  /* M2 slice 76: one admitted clinical.visits.document transaction inside the patient scope,
+     the clinician link or the owner, the chart.record audit row with the event. */
+  const canonical = await canonicalClinicalRecordRoute(request, async (handle, body) => commandCanonicalToothCondition(handle, (await context.params).id, body), "تعذّر حفظ حالة السن.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (session.role !== "doctor" && session.role !== "admin") {
@@ -42,12 +58,27 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+  if (!(await canAccessPatient(session, patientId))) {
+    return NextResponse.json({ message: "غير مصرّح لك بتعديل مخطط هذا المريض." }, { status: 403 });
+  }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+
+  // Omitted/null means a standalone chart event. A malformed supplied link must
+  // not silently become null (or be coerced from a boolean/array into another visit).
+  let visitId: number | null = null;
+  if (source.visitId !== undefined && source.visitId !== null) {
+    const raw = source.visitId;
+    if ((typeof raw !== "number" && !(typeof raw === "string" && /^\d+$/.test(raw)))
+      || !Number.isInteger(Number(raw)) || Number(raw) <= 0 || Number(raw) > 2_147_483_647) {
+      return NextResponse.json({ message: "رقم الزيارة غير صالح." }, { status: 400 });
+    }
+    visitId = Number(raw);
+  }
 
   const toothCode = Number(source.toothCode);
   if (!isValidTooth(toothCode)) {
@@ -67,7 +98,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       patientId, toothCode, condition, stage,
       surfaces: typeof source.surfaces === "string" ? source.surfaces : null,
       note: typeof source.note === "string" ? source.note.slice(0, 300) : null,
-      visitId: Number(source.visitId) || null,
+      visitId,
       recordedBy: session.username,
     });
     if (!record) return NextResponse.json({ message: "المريض غير موجود." }, { status: 404 });
@@ -79,7 +110,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actor: session.username, actorRole: session.role,
     });
     return NextResponse.json(record, { status: 201 });
-  } catch {
+  } catch (error) {
+    if (error instanceof ToothVisitConflict) {
+      return NextResponse.json({ message: error.message }, { status: 409 });
+    }
     return NextResponse.json({ message: "تعذّر حفظ حالة السن." }, { status: 500 });
   }
 }

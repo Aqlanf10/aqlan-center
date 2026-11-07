@@ -1,10 +1,12 @@
+import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { notFound } from "next/navigation";
-import { getInvoice, getSettingsSafe, printCount } from "@/lib/db";
+import { CLINIC_TIME_ZONE, getInvoice, getPatient, getSettingsSafe, printCount } from "@/lib/db";
 import { formatMoney, isCurrency } from "@/lib/money";
-import { friendlyDateLong } from "@/lib/reminders";
+import { formatClinicDate } from "@/lib/clinic-clock";
+import { invoiceWhatsAppSummaryText, toWhatsAppNumber, whatsAppDirectLink } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton, ReprintMark } from "@/components/PrintButton";
-import { canHandleMoney } from "@/lib/roles";
+import { canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +16,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
   // مفتوحة لكل من يملك جلسة.
   const session = await requireSession();
-  if (!session || !canHandleMoney(session.role)) notFound();
+  if (!session || !canViewMoney(session.role)) notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
@@ -24,17 +26,50 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const printed = await printCount("invoice", id);
   if (!invoice) notFound();
 
+  const patient = await getPatient(invoice.patientId);
+
   const base = isCurrency(invoice.baseCurrency) ? invoice.baseCurrency : "YER";
   const net = Math.max(0, invoice.totalMinor - invoice.discountMinor);
+  const waNumber = patient?.phone ? toWhatsAppNumber(patient.phone) : null;
+  const waText = invoiceWhatsAppSummaryText({
+    patientName: invoice.patientName,
+    invoiceNumber: invoice.invoiceNumber,
+    netAmountText: formatMoney(net, base),
+    clinicName: settings["clinic.name"],
+    clinicPhone: settings["clinic.phone"],
+  });
 
   return (
     <>
-      <PrintButton docType="invoice" docId={id} />
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", justifyContent: "flex-start", marginBottom: "8px" }} className="no-print">
+        <PrintButton docType="invoice" docId={id} />
+        {waNumber && whatsAppDirectLink(waNumber, waText) ? (
+          <a
+            href={whatsAppDirectLink(waNumber, waText) ?? undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              background: "#16a34a",
+              color: "#ffffff",
+              padding: "6px 14px",
+              borderRadius: "10px",
+              fontSize: "12px",
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            📲 إرسال الفاتورة عبر واتساب
+          </a>
+        ) : null}
+      </div>
       <ReprintMark printed={printed > 0} />
       <div className="sheet sheet-a4">
         <PrintHeader settings={settings} title="فاتورة" />
 
-        <div className="line">
+        <PrintMetadata><div className="line">
           <span>رقم الفاتورة</span>
           <span className="num" dir="ltr">{invoice.invoiceNumber}</span>
         </div>
@@ -44,15 +79,15 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         </div>
         <div className="line">
           <span>التاريخ</span>
-          <span>{friendlyDateLong(invoice.createdAt.slice(0, 10))}</span>
-        </div>
+          <span>{formatClinicDate(invoice.createdAt, CLINIC_TIME_ZONE)}</span>
+        </div></PrintMetadata>
         {invoice.status === "cancelled" ? (
           <p className="amount-box" style={{ borderStyle: "dashed" }}>ملغاة</p>
         ) : null}
 
         <div className="rule" />
 
-        <table className="items">
+        <PrintTableFrame><table className="items">
           <thead>
             <tr>
               <th>البند</th>
@@ -64,14 +99,16 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           <tbody>
             {invoice.items.map((item) => (
               <tr key={item.id}>
-                <td>{item.description}</td>
+                <td>{item.description}{item.toothCode != null ? <div className="invoice-tooth-site">
+                  سن {item.toothCode}{item.surfaces ? <> — أسطح <bdi>{item.surfaces}</bdi></> : null}
+                </div> : null}</td>
                 <td className="num" dir="ltr">{item.quantity}</td>
                 <td className="num">{formatMoney(item.unitPriceMinor, base)}</td>
                 <td className="num">{formatMoney(item.totalMinor, base)}</td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></PrintTableFrame>
 
         <div style={{ marginTop: "4mm" }}>
           <div className="line">
@@ -100,6 +137,13 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         <div className="sign-row">
           <span>المحاسب: ................</span>
           <span>المريض: ................</span>
+        </div>
+
+        <div className="invoice-document-reference" style={{ marginTop: "6mm", padding: "3mm", border: "1px solid #cbd5e1", borderRadius: "2mm", display: "flex", alignItems: "center", justifyContent: "space-between", background: "#f8fafc" }}>
+          <div style={{ fontSize: "8pt", color: "#475569" }}>
+            <p style={{ fontWeight: 700, color: "#1e293b", marginBottom: "1mm" }}>بيانات الفاتورة</p>
+            <p>مرجع الفاتورة: <bdi dir="ltr">{invoice.invoiceNumber}-{id}</bdi></p>
+          </div>
         </div>
 
         <PrintFooter settings={settings} />

@@ -1,12 +1,22 @@
 import { NextResponse } from "next/server";
-import { agreedLabPrice, listLabServices } from "@/lib/db";
-import { priceGap } from "@/lib/labCatalog";
-import { createLabOrder, getSettings, labCounts, listLabNames, listLabOrders, listParties } from "@/lib/db";
-import { isCurrency, parseAmount, type Currency } from "@/lib/money";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { createLabOrder, findUserByUsername, getSettings, labCounts, listLabNames, listLabOrders, listLabServices, listParties, recordAudit } from "@/lib/db";
+import { DEFAULT_LAB_DAYS, PENDING_LAB_NAME, labToothInputProblem, parseLabTeeth } from "@/lib/lab";
+import { LabOrderPricingConflict } from "@/lib/lab-order-pricing";
+import { canDoctorViewCostPrices } from "@/lib/doctor-permissions";
+import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { toWhatsAppNumber } from "@/lib/reminders";
-import { isAdmin } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
+import { addDays, clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+
+import { parseLabShadeSpecification } from "@/lib/lab-shades";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { CanonicalLabReadRefusal, readCanonicalLabOrders } from "@/lib/canonical-lab-reads";
+import { CanonicalLabCreateRefusal, commandCanonicalLabCreate } from "@/lib/canonical-lab-create";
 
 export const dynamic = "force-dynamic";
 
@@ -15,25 +25,85 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
-  if (!(await requireSession())) return denied();
-  // اللوحة تسأل عن الأرقام وحدها كل عشرين ثانية، فتُعدّ في Postgres بلا جلب صفوف.
-  const summaryOnly = new URL(request.url).searchParams.get("summary") === "1";
+  /* M2 slice 66: clinical.lab.view inside the patient scope, the money group only with
+     finance.cost-prices.view, in one owning snapshot; never the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      return NextResponse.json(await readCanonicalLabOrders(selected.handle, new URL(request.url).searchParams), { headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalLabReadRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+      return canonicalPatientReadFailure(error, "تعذّر تحميل أعمال المختبر.");
+    }
+  }
+  const session = await requireSession();
+  if (!session) return denied();
+  const url = new URL(request.url);
+  const summaryOnly = url.searchParams.get("summary") === "1";
+  const patientIdRaw = url.searchParams.get("patientId");
+  const patientId = patientIdRaw ? Number(patientIdRaw) : null;
+  // Keep the existing nonzero-integer filter contract, including invalid-ID fallback.
+  const patientFilter = patientId && Number.isInteger(patientId) ? patientId : null;
+  // patient_id is a PostgreSQL INTEGER. These IDs previously matched no rows;
+  // do not turn them into a database overflow now that filtering happens in SQL.
+  const patientOutOfRange = patientFilter !== null
+    && (patientFilter < -2_147_483_648 || patientFilter > 2_147_483_647);
+  const withServices = url.searchParams.get("services") === "1";
+
+  /* صلاحيات الوكيل المساعد: أسعار تكلفة المعامل من «المالية المخفية» — تُحجب
+     عن الطبيب ما لم يصرّح المدير. الطلب نفسه يبقى مرئيًا: مسار العمل سريري. */
+  let hideCosts = false;
+  if (session.role === "doctor") {
+    const user = await findUserByUsername(session.username).catch(() => null);
+    if (!canDoctorViewCostPrices(user?.permissions, session.role)) hideCosts = true;
+  }
+
   try {
     if (summaryOnly) {
       return NextResponse.json(await labCounts());
     }
-    const [orders, labs] = await Promise.all([listLabOrders(), listLabNames()]);
-    return NextResponse.json({ orders, labs });
+    const [rawOrders, labs, labServices] = await Promise.all([
+      patientOutOfRange
+        ? Promise.resolve([])
+        : listLabOrders(patientFilter !== null ? { patientId: patientFilter } : undefined),
+      listLabNames(),
+      withServices ? listLabServices() : Promise.resolve([]),
+    ]);
+    const orders = hideCosts
+      ? rawOrders.map((o) => ({ ...o, costMinor: null, costCurrency: null }))
+      : rawOrders;
+    return NextResponse.json({ orders, labs, ...(withServices ? { labServices } : {}) });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل أعمال المختبر." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  /* M2 slice 68: clinical.lab.order inside the patient scope, with a request key that
+     prevents duplicates; money and posting fields refused; never the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    let body: unknown;
+    try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    const source = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    try {
+      const result = await commandCanonicalLabCreate(selected.handle, source);
+      return NextResponse.json(result, { status: result.replayed ? 200 : 201, headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalLabCreateRefusal) {
+        return NextResponse.json({ code: error.code, message: error.message, ...(error.field ? { field: error.field } : {}) }, { status: error.status, headers: NO_STORE });
+      }
+      return canonicalPatientReadFailure(error, "تعذّر حفظ العمل. أعد المحاولة.");
+    }
+  }
   const session = await requireSession();
   if (!session) return denied();
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -42,42 +112,46 @@ export async function POST(request: Request) {
   if (!Number.isInteger(patientId) || patientId <= 0) {
     return NextResponse.json({ message: "اختر المريض أولًا." }, { status: 400 });
   }
-  const labName = typeof source.labName === "string" ? source.labName.trim() : "";
-  if (!labName || labName.length > 80) {
-    return NextResponse.json({ message: "اكتب اسم المختبر." }, { status: 400 });
-  }
-  /*
-   * العمل من الكتالوج — ومنه يُقرأ السعر المتّفق عليه.
-   *
-   * ويبقى اختياريًّا: أعمالٌ نادرة تُكتب نصًّا، ومنعُها يوقف العمل اليومي على
-   * إدخال كتالوجٍ كامل أوّلًا.
-   */
-  const serviceIdRaw = Number(source.serviceId);
-  const services = await listLabServices();
-  const service = services.find((one) => one.id === serviceIdRaw) ?? null;
-  if (source.serviceId !== undefined && String(source.serviceId).trim() !== "" && !service) {
-    return NextResponse.json({ message: "اختر العمل من الكتالوج." }, { status: 400 });
-  }
 
   /*
-   * ونوع العمل نصًّا **لا يُطلب متى اختير من الكتالوج**: الخدمة هي النوع.
-   *
-   * واشتراطُ الاثنين يجعل مستدعيًا يرسل الخدمة وحدها يُردّ «اختر نوع العمل»
-   * وقد اختاره — ويفتح بابًا لأن يختلف الاسمان على أمرٍ واحد.
+   * الطلب السياقي من الإجراء (§١٩): طبيبُ التاج نفّذ الإجراء فيريد طلب المختبر
+   * من الزيارة نفسها — بلا نموذج ولا اسم مختبر. يُنشأ «لم يُرسل بعد»، ومن يعمل
+   * مع المختبر يكمله من لوحة الأعمال. تاريخه اليوم ومهلته الافتراضية أسبوعًا.
    */
-  const workType = service ? service.name
-    : typeof source.workType === "string" ? source.workType.trim() : "";
+  const visitIdRaw = Number(source.visitId);
+  const visitId = Number.isInteger(visitIdRaw) && visitIdRaw > 0 ? visitIdRaw : null;
+  const toothCodeRaw = Number(source.toothCode);
+  const toothCode = Number.isInteger(toothCodeRaw) && toothCodeRaw > 0 ? toothCodeRaw : null;
+  const quickNeeded = source.status === "needed" && visitId !== null;
+
+  const workType = typeof source.workType === "string" ? source.workType.trim() : "";
   if (!workType || workType.length > 80) {
     return NextResponse.json({ message: "اختر نوع العمل." }, { status: 400 });
   }
-  const sentDate = typeof source.sentDate === "string" ? source.sentDate : "";
-  const dueDate = typeof source.dueDate === "string" ? source.dueDate : "";
-  if (!DATE_PATTERN.test(sentDate) || !DATE_PATTERN.test(dueDate)) {
-    return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
-  }
-  // موعد تسليم قبل الإرسال يجعل العمل «متأخرًا» لحظة إنشائه، فيسمّم قائمة المتأخر كلها.
-  if (dueDate < sentDate) {
-    return NextResponse.json({ message: "موعد التسليم قبل تاريخ الإرسال." }, { status: 400 });
+
+  const todayISO = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
+
+  let labName: string;
+  let sentDate: string;
+  let dueDate: string;
+  if (quickNeeded) {
+    labName = PENDING_LAB_NAME;
+    sentDate = todayISO;
+    dueDate = addDays(todayISO, DEFAULT_LAB_DAYS);
+  } else {
+    labName = typeof source.labName === "string" ? source.labName.trim() : "";
+    if (!labName || labName.length > 80) {
+      return NextResponse.json({ message: "اكتب اسم المختبر." }, { status: 400 });
+    }
+    sentDate = typeof source.sentDate === "string" ? source.sentDate : "";
+    dueDate = typeof source.dueDate === "string" ? source.dueDate : "";
+    if (!DATE_PATTERN.test(sentDate) || !DATE_PATTERN.test(dueDate)) {
+      return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
+    }
+    // موعد تسليم قبل الإرسال يجعل العمل «متأخرًا» لحظة إنشائه، فيسمّم قائمة المتأخر كلها.
+    if (dueDate < sentDate) {
+      return NextResponse.json({ message: "موعد التسليم قبل تاريخ الإرسال." }, { status: 400 });
+    }
   }
 
   let labPhone: string | null = null;
@@ -93,43 +167,16 @@ export async function POST(request: Request) {
   // تكلفة العمل اختيارية، لكن متى ذُكرت لزم معها المختبر المسجّل: تكلفةٌ بلا جهة
   // لا تصير التزامًا يُطالَب به، فتظهر العيادة رابحة وهي مدينة.
   const settings = await getSettings();
-  const base = settings["finance.base_currency"];
-  if (!isCurrency(base)) {
-    return NextResponse.json({ message: "العملة الأساسية في الإعدادات غير صالحة." }, { status: 500 });
-  }
+  // (TD-05) الأساس دستوري من الكود — والإعدادات لأسعار الصرف.
+  const base = CLINIC_BASE_CURRENCY;
 
   const partyIdRaw = Number(source.partyId);
   const labParties = new Set((await listParties("lab")).map((party) => party.id));
   const partyId = Number.isInteger(partyIdRaw) && labParties.has(partyIdRaw) ? partyIdRaw : null;
 
-  /*
-   * الطبيب الذي أمر بالعمل — تُخصم تكلفته من عمولته.
-   *
-   * ويُتحقّق أنّه طبيبٌ مسجَّل لا رقمٌ مُرسل: رقمُ جهةٍ أخرى — مختبرٍ أو موردٍ —
-   * يجعل تكلفةً تُخصم من عمولة من ليس طبيبًا، فتختفي من حساب الأطباء بلا أثر.
-   */
-  const doctorIdRaw = Number(source.doctorId);
-  const doctorParties = new Set((await listParties("doctor")).map((party) => party.id));
-  const doctorPartyId = Number.isInteger(doctorIdRaw) && doctorParties.has(doctorIdRaw)
-    ? doctorIdRaw : null;
-  if (source.doctorId !== undefined && String(source.doctorId).trim() !== "" && doctorPartyId === null) {
-    return NextResponse.json({ message: "اختر الطبيب من قائمة الأطباء." }, { status: 400 });
-  }
-
   let costMinor: number | null = null;
   let costCurrency: Currency | null = null;
   let exchangeRate = 1;
-  let priceNotice: { agreedMinor: number; deltaMinor: number } | null = null;
-  /*
-   * والاتفاقُ بعملةٍ والتكلفةُ بأخرى: يُقال ولا يُقارَن.
-   *
-   * فالمقارنة تحتاج سعرَ صرفٍ ليوم الاتفاق لا ليوم الأمر، ولا يُحفظ. وتحويلُه
-   * بسعر اليوم يُنتج «فرقًا» هو حركةُ الصرف لا خلافًا مع المختبر — فيُنبَّه على
-   * فرقٍ لا وجود له، أو يُسكت عن فرقٍ حقيقيّ ابتلعه الصرف.
-   *
-   * **والسكوت وحده أسوأ**: من يكتب التكلفة يظنّ أنّها قورنت وسكت التنبيه.
-   */
-  let currencyNotice: { agreedCurrency: string; costCurrency: string } | null = null;
   if (source.cost !== undefined && String(source.cost).trim() !== "") {
     costCurrency = isCurrency(source.costCurrency) ? source.costCurrency : base;
     costMinor = parseAmount(String(source.cost), costCurrency);
@@ -142,32 +189,6 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    /*
-     * الفرق عن السعر المتّفق عليه يُقال ولا يُمنع — **وللمدير وحده.**
-     *
-     * فقد يتّفق الطبيب على سعرٍ خاصّ لحالة، أو يزيد المختبر لعملٍ مركّب. وإنما
-     * فرقٌ يمرّ بلا أن يُرى مرّةً يمرّ كلَّ مرّة، وآخرُ الشهر يجد المالك فاتورةً
-     * لا تشبه ما اتّفق عليه.
-     *
-     * **ولا يخرج شيءٌ منه لغير المدير.** فالسعر المتّفق عليه هو هامش العيادة في
-     * كل عمل، و`/api/lab/prices` تمنعه عن غير المدير لهذا السبب بعينه. وهذا
-     * المسار يُنشئ أمرًا بجلسةٍ أيًّا كان دورها — فلو خرج التنبيه فيه لصار بابًا
-     * خلفيًّا يُقرأ منه ما أُغلق في بابه: يرسل الطبيب تكلفةً ويقرأ المتّفق عليه.
-     *
-     * **ولا مقدارَ الفرق ولا مجرّدَ وقوعه**: المرسِل يعرف ما كتب، فالفرقُ معه
-     * يكشف المتّفق طرحًا. و«يختلف / لا يختلف» وحدها تكشفه بالتنصيف: أوامرُ
-     * تُنشأ بتكاليف متدرّجة حتى يسكت التنبيه، فيكون السعر هو آخر ما كُتب.
-     */
-    if (service && partyId && isAdmin(session.role)) {
-      const agreed = await agreedLabPrice(partyId, service.id, sentDate);
-      if (agreed && agreed.currency === costCurrency) {
-        const gap = priceGap(agreed.costMinor, costMinor);
-        if (gap.differs) priceNotice = { agreedMinor: agreed.costMinor, deltaMinor: gap.deltaMinor };
-      } else if (agreed) {
-        currencyNotice = { agreedCurrency: agreed.currency, costCurrency };
-      }
-    }
-
     const rate = rateFromSettings(settings, costCurrency, base);
     if (rate === null) {
       return NextResponse.json({ message: "سعر الصرف غير مضبوط في الإعدادات." }, { status: 409 });
@@ -175,20 +196,105 @@ export async function POST(request: Request) {
     exchangeRate = rate;
   }
 
+  // الترحيل المحاسبي عند الإنشاء: بند المصروف وحساباه وحالة الترحيل —
+  // من نموذج الإرسال للمختبر (المسؤول المالي يحدد البند قبل الإرسال).
+  const expenseCategoryIdRaw = Number(source.expenseCategoryId);
+  const expenseCategoryId = Number.isInteger(expenseCategoryIdRaw) && expenseCategoryIdRaw > 0
+    ? expenseCategoryIdRaw : null;
+  const expenseAccountCode = typeof source.expenseAccountCode === "string" && source.expenseAccountCode.trim()
+    ? source.expenseAccountCode.trim().slice(0, 10) : null;
+  const payableAccountCode = typeof source.payableAccountCode === "string" && source.payableAccountCode.trim()
+    ? source.payableAccountCode.trim().slice(0, 10) : null;
+  const isPosted = source.isPosted !== undefined ? Boolean(source.isPosted) : true;
+
+  const toothNumbers = typeof source.toothNumbers === "string" ? source.toothNumbers.trim() : null;
+  const toothProblem = labToothInputProblem(toothNumbers, workType);
+  if (toothProblem) return NextResponse.json({ message: toothProblem }, { status: 400 });
+  const shadeResult = parseLabShadeSpecification(source.shadeSpecification ?? null, Object.keys(parseLabTeeth(toothNumbers)).map(Number));
+  if (!shadeResult.ok) return NextResponse.json({ message: shadeResult.error }, { status: 400 });
+  if (typeof source.shade === "string" && source.shade.length > 30) return NextResponse.json({ message: "رمز اللون العام أطول من الحد المسموح." }, { status: 400 });
+  const submittedDoctorId = source.doctorId == null || source.doctorId === "" ? null : Number(source.doctorId);
+  if (submittedDoctorId !== null && (!Number.isSafeInteger(submittedDoctorId) || submittedDoctorId <= 0)) {
+    return NextResponse.json({ message: "اختر طبيبًا صحيحًا للإرسالية." }, { status: 400 });
+  }
+  const boundDoctorId = session.role === "doctor" && typeof session.partyId === "number" && session.partyId > 0 ? session.partyId : null;
+  if (session.role === "doctor" && submittedDoctorId !== null && submittedDoctorId !== boundDoctorId) {
+    return NextResponse.json({ message: "لا يمكن إرسال العمل باسم طبيب آخر من هذا الحساب." }, { status: 403 });
+  }
+  const doctorId = session.role === "doctor" ? boundDoctorId : submittedDoctorId;
+  if (!quickNeeded && doctorId === null) {
+    return NextResponse.json({ message: "حدّد الطبيب المعالج قبل إرسال العمل إلى المختبر." }, { status: 400 });
+  }
+
   try {
+    if (doctorId !== null) {
+      const doctors = await listParties("doctor");
+      if (!doctors.some(doctor => doctor.id === doctorId && doctor.kind === "doctor" && doctor.isActive)) {
+        return NextResponse.json({ message: "الطبيب غير متاح أو غير نشط؛ حدّد طبيبًا نشطًا." }, { status: 409 });
+      }
+    }
+    const selectedLabServiceId = Number(source.labServiceId);
+    if (Number.isSafeInteger(selectedLabServiceId) && selectedLabServiceId > 0) {
+      const selectedService = (await listLabServices()).find(service => service.id === selectedLabServiceId && service.isActive);
+      if (!selectedService) return NextResponse.json({ message: "خدمة المختبر غير متاحة؛ أعد اختيار الخدمة." }, { status: 409 });
+      const serviceProblem = labToothInputProblem(toothNumbers, selectedService.name, selectedService.code);
+      if (serviceProblem) return NextResponse.json({ message: serviceProblem }, { status: 400 });
+    }
     const created = await createLabOrder({
-      patientId, labName, labPhone,
-      // اسم العمل من الكتالوج متى اختير — فتُوحَّد التسمية ويصحّ تجميع التقارير.
-      workType,
-      serviceId: service ? service.id : null,
-      details, sentDate, dueDate, note,
-      partyId, doctorPartyId, costMinor, costCurrency, baseCurrency: base, exchangeRate,
+      patientId, labName, labPhone, workType, details, sentDate, dueDate, note,
+      partyId, costMinor, costCurrency, baseCurrency: base, exchangeRate,
       createdBy: session.username,
+      visitId, toothCode,
+      source: source.source === "auto" ? "auto" : "manual",
+      status: quickNeeded ? "needed" : "sent",
+      /* المختبرات السنية V2: الحقول السريرية الموسّعة — تُقرأ إن وُجدت وصفتها. */
+      labServiceId: Number.isInteger(Number(source.labServiceId)) && Number(source.labServiceId) > 0
+        ? Number(source.labServiceId) : null,
+      doctorId,
+      toothNumbers,
+      shadeSpecification: shadeResult.value,
+      shade: typeof source.shade === "string" ? source.shade.slice(0, 30) : null,
+      stumpShade: typeof source.stumpShade === "string" ? source.stumpShade.slice(0, 30) : null,
+      priority: source.priority === "urgent" || source.priority === "rush" ? source.priority : "normal",
+      impressionType: source.impressionType === "digital_scan" || source.impressionType === "alginate"
+        || source.impressionType === "silicone" || source.impressionType === "other"
+        ? source.impressionType : "physical",
+      technicianName: typeof source.technicianName === "string" && source.technicianName.trim()
+        ? source.technicianName.trim().slice(0, 80) : null,
+      actorRole: session.role,
+      /* الترحيل المحاسبي (بنود المصروفات): البند يحدد الحساب إن غاب الصريح. */
+      expenseCategoryId,
+      expenseAccountCode,
+      payableAccountCode,
+      isPosted,
     });
-    if (!created) return NextResponse.json({ message: "تعذّر حفظ العمل." }, { status: 500 });
-    // الأمر يُحفظ، والفرق يُقال معه — لا يُمنع الحفظ ولا يُسكت عن الفرق.
-    return NextResponse.json({ ...created, priceNotice, currencyNotice }, { status: 201 });
-  } catch {
+    if (!created) {
+      // الفهرس الفريد: سنّ واحد في الزيارة طلبٌ واحد — سؤال ثانٍ للسنّ نفسه ليس خطأ
+      // خادم بل عملٌ مسجّل سلفًا.
+      if (visitId && toothCode) {
+        return NextResponse.json(
+          { message: "طلب مختبر مسجَّل سلفًا لهذا السن في هذه الزيارة." },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json({ message: "تعذّر حفظ العمل." }, { status: 500 });
+    }
+    // (TD-06) أمر المختبر يحمل تكلفةً على الذمم — يُسجَّل من أنشأه كما يُسجَّل من مساعد AI.
+    await recordAudit({
+      action: "lab_order.create", entity: "lab_order", entityId: String(created.id),
+      entityLabel: `أمر معمل: ${created.patientName} (${created.labName})`,
+      details: {
+        العمل: created.workType, الموعد: created.dueDate, المصدر: source.source === "auto" ? "auto" : "manual",
+        // التكلفة المحسومة فعلًا (قد تُشتق من جدول تسعير المختبر حين لا تُرسَل صراحةً).
+        ...(created.costMinor != null ? { التكلفة: created.costMinor, العملة: created.costCurrency ?? null } : {}),
+      },
+      actor: session.username, actorRole: session.role,
+    });
+    return NextResponse.json(created, { status: 201 });
+  } catch (error) {
+    if (error instanceof LabOrderPricingConflict) {
+      return NextResponse.json({ code: error.code, message: error.message }, { status: 409 });
+    }
     // المريض المحذوف أو غير الموجود يسقط على قيد المفتاح الأجنبي.
     return NextResponse.json({ message: "تعذّر حفظ العمل. تأكد من المريض وأعد المحاولة." }, { status: 500 });
   }

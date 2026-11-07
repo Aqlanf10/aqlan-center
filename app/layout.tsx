@@ -1,13 +1,17 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import localFont from "next/font/local";
 import "./globals.css";
-import { CLINIC_TIME_ZONE, getSettingsSafe } from "@/lib/db";
+import "@/components/print-document.css";
+import { CLINIC_TIME_ZONE, findUserByUsername, getSettingsSafe, readStoredSettings } from "@/lib/db";
 import { publicSubset } from "@/lib/settings";
 import { SettingsProvider } from "@/components/SettingsProvider";
 import { SessionProvider } from "@/components/SessionProvider";
 import { requireSession } from "@/lib/session";
+import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { AppShell } from "@/components/AppShell";
-import { ServiceWorker } from "@/components/ServiceWorker";
+import { PwaRegister } from "@/components/PwaRegister";
+import { PrintDocumentWatermark } from "@/components/PrintDocumentWatermark";
 
 /**
  * خط الواجهة — مُستضاف معنا لا مطلوب من خادم بعيد.
@@ -30,19 +34,25 @@ const arabic = localFont({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "عيادة عقلان — نظام إدارة المركز",
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSettingsSafe();
+  return {
+  title: `${settings["clinic.name"]} — نظام إدارة المركز`,
   description: "تشغيل يومي: الانتظار والمواعيد والمرضى والمختبر والمالية.",
-  // أيقونة التبويب: شاشة الاستقبال تفتح خمسة تبويبات، وتبويبٌ بلا أيقونة يضيع
-  // بينها. وهي هنا بقرصٍ كحلي خلفها لأن تبويب المتصفّح خلفيته بيضاء أو رمادية.
-  icons: { icon: "/icon.svg" },
-};
+  manifest: "/manifest.webmanifest",
+  // أيقونة التبويب من شعار المالك الحقيقي: app/favicon.ico (١٦/٣٢/٤٨/٦٤) و
+  // app/icon.png وapp/apple-icon.png — Next يولّد روابطها من الملفات نفسها،
+  // فلا مسار يدوي يتقادم عند تغيير الشعار. (scripts/gen-pwa-icons.mjs)
+  };
+}
 
 // اللوحة تُفتح على شاشة الاستقبال وعلى الهاتف معًا، فالتكبير يبقى متاحًا عمدًا:
 // منعه يجعل الأرقام الصغيرة غير مقروءة لمن يحتاج تكبيرها.
-// و`themeColor` يلوّن شريط الحالة حين يُفتح البرنامج مثبَّتًا بشاشةٍ كاملة: بلا
-// لونٍ صريح يظهر شريطٌ أبيض فوق الترويسة الكحلية فتبدو الشاشة مقطوعة من أعلاها.
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0d2137" };
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#0d2137",
+};
 
 /**
  * التخطيط الجذري يقرأ الإعدادات مرة لكل طلب ويمرّرها إلى الشجرة كلها.
@@ -53,21 +63,67 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [settings, session] = await Promise.all([
+  const publicDisplay = (await headers()).get("x-aqlan-public-display") === "1";
+  /* قاعدة اختيار واحدة: كوكي موحّدة تُقبل بإثبات القاعدة الحالي ولا تمر أبدًا بالمسار
+     القديم؛ غيرها يبقى على requireSession كما كان. */
+  const selected = publicDisplay ? { kind: "none" as const } : await selectRequestStaffEnvelope().catch(() => ({ kind: "none" as const }));
+  const canonical = selected.kind === "canonical" || selected.kind === "denied";
+  const [settings, session, canonicalView] = await Promise.all([
     getSettingsSafe(),
     // الجلسة قد تكون غائبة — صفحة الدخول والشاشات العامة تُصيَّر بلا واحدة.
-    requireSession().catch(() => null),
+    publicDisplay || canonical ? Promise.resolve(null) : requireSession().catch(() => null),
+    selected.kind === "canonical" ? admitCanonicalStaffSession(selected.handle).catch(() => null) : Promise.resolve(null),
   ]);
+
+  const publicSettings = publicSubset(settings);
+  if (!publicDisplay && !session) {
+    // Publication/hiding must be reflected on the next public navigation, even
+    // when another server bundle still holds the ordinary five-second cache.
+    // Only this non-sensitive display flag is overlaid; image bytes remain
+    // independently authorized from fresh DB state by the fixed public endpoint.
+    try {
+      const stored = await readStoredSettings();
+      publicSettings["clinic.login_photo_visible"] = stored.get("clinic.login_photo_visible")?.value === "true" ? "true" : "false";
+    } catch { publicSettings["clinic.login_photo_visible"] = "false"; }
+  }
+
+  let user = null;
+  if (session) {
+    user = await findUserByUsername(session.username).catch(() => null);
+  }
+  const sessionValue = canonicalView
+    ? {
+        username: canonicalView.username,
+        role: canonicalView.roleLabel,
+        displayName: canonicalView.displayName,
+        permissions: null,
+        canonical: true,
+        isOwner: canonicalView.isOwner,
+        capabilities: [...canonicalView.capabilities],
+        patientScope: canonicalView.patientScope,
+        appointmentScope: canonicalView.appointmentScope,
+      }
+    : session
+      ? {
+          username: session.username,
+          role: session.role,
+          displayName: user?.displayName || session.username,
+          permissions: user?.permissions || null,
+        }
+      : null;
 
   return (
     <html lang="ar" dir="rtl" className={arabic.variable}>
       <body className="min-h-full bg-canvas font-sans text-navy-900 antialiased">
-        <SettingsProvider value={publicSubset(settings)} timeZone={CLINIC_TIME_ZONE}>
-          <SessionProvider value={session ? { username: session.username, role: session.role } : null}>
-            <AppShell>{children}</AppShell>
-          </SessionProvider>
+        {!publicDisplay ? <PrintDocumentWatermark /> : null}
+        <SettingsProvider value={publicDisplay ? { "clinic.name": settings["clinic.name"] } : publicSettings}>
+          {publicDisplay ? children : <SessionProvider
+            value={sessionValue}
+          >
+            <AppShell clinicTimeZone={CLINIC_TIME_ZONE}>{children}</AppShell>
+          </SessionProvider>}
         </SettingsProvider>
-        <ServiceWorker />
+        <PwaRegister />
       </body>
     </html>
   );

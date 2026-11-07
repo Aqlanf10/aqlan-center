@@ -1,3 +1,4 @@
+import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
 import { CLINIC_TIME_ZONE, ensureSchema, getPool, journalEntries, recordAudit } from "@/lib/db";
 import { csvFile, exportFileName } from "@/lib/csv";
@@ -126,12 +127,12 @@ const TABLES: Record<string, {
   },
   opening_balances: {
     label: "الأرصدة الافتتاحية",
-    headers: ["رقم الملف", "المريض", "الجوال", "المبلغ", "تاريخ الرصيد", "ملاحظة", "أدخله"],
-    sql: `SELECT p.patient_number, p.full_name, p.phone, o.amount_minor,
+    headers: ["رقم الملف", "المريض", "الجوال", "المبلغ", "العملة", "تاريخ الرصيد", "ملاحظة", "أدخله"],
+    sql: `SELECT p.patient_number, p.full_name, p.phone, o.amount_minor, o.currency,
                  o.as_of_date, o.note, o.created_by
             FROM patient_opening_balances o JOIN patients p ON p.id = o.patient_id
            WHERE o.as_of_date BETWEEN $1::date AND $2::date
-           ORDER BY o.amount_minor DESC`,
+           ORDER BY o.currency, o.amount_minor DESC`,
     dated: true,
     tz: false,
   },
@@ -165,15 +166,22 @@ export async function GET(request: Request) {
   if (table === "journal") {
     const from = DATE_PATTERN.test(params.get("from") ?? "") ? params.get("from")! : `${today.slice(0, 4)}-01-01`;
     const to = DATE_PATTERN.test(params.get("to") ?? "") ? params.get("to")! : today;
-    const entries = await journalEntries(from, to);
+    let entries;
+    try { entries = await journalEntries(from, to); }
+    catch (error) {
+      if (error instanceof JournalReadIntegrityError) return NextResponse.json(JOURNAL_REVIEW_RESPONSE, { status: 409 });
+      return NextResponse.json({ message: "تعذّر التصدير." }, { status: 500 });
+    }
+    /* (TD-REG-028) كل سطر بعملته الصريحة — رقمٌ في سطر دفترٍ بلا عملة لا يُعرف أهو ريالٌ يمني أم
+       هللاتٌ سعودية أم سنتات. والمبالغ بوحداتها الصغرى كما في الدفاتر. */
     const rows = entries.flatMap((entry) => entry.lines.map((line) => [
       entry.date, entry.source, entry.reference, entry.description,
-      line.accountCode,
+      line.accountCode, line.currency,
       line.side === "debit" ? line.amountMinor : "",
       line.side === "credit" ? line.amountMinor : "",
     ]));
     const body = csvFile(
-      ["التاريخ", "المصدر", "المرجع", "البيان", "الحساب", "مدين", "دائن"],
+      ["التاريخ", "المصدر", "المرجع", "البيان", "الحساب", "العملة", "مدين (وحدات صغرى)", "دائن (وحدات صغرى)"],
       rows,
     );
     await recordAudit({

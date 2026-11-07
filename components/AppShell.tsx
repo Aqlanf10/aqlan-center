@@ -1,157 +1,250 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
-import { useSession } from "./SessionProvider";
-import { canHandleMoney, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
+import { useSessionActions } from "./SessionProvider";
+import { canHandleMoney, canUseAiChat, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
 import { Icon, Logo, type IconName } from "./Icon";
-import { InstallApp } from "./InstallApp";
+import LoginPage from "@/app/login/page";
+import { CanonicalShell } from "./CanonicalShell";
+import { GlobalSearchModal } from "./GlobalSearchModal";
+import { QuickAppointmentModal } from "./QuickAppointmentModal";
+import { QuickPatientModal } from "./QuickPatientModal";
+import { ShortcutsHelpModal } from "./ShortcutsHelpModal";
+import { AiStaffChatModal } from "./AiStaffChatModal";
+import { playNewMessageChime, playUrgentChime } from "./Chat";
+import { roleCan } from "@/lib/settings-permissions";
+import { isGatedRole, pageVisibleToRole } from "@/lib/role-routes";
 
 /**
- * قشرة البرنامج — تنقّل واحد لكل الشاشات.
- *
- * كانت كل صفحة تحمل صفّ روابطها الخاص، فاختلفت الروابط بين الشاشات وضاع «أين أنا»،
- * وكل وحدة جديدة كانت تعني تعديل ست صفحات. الآن: قائمة واحدة، والصفحة تعرف مكانها
- * منها.
- *
- * الشكل يتبع الجهاز لا العكس: الاستقبال على هاتف طول اليوم فالتنقّل شريط سفلي يُطال
- * بالإبهام؛ والطبيب على شاشة مكتب فالتنقّل عمود جانبي دائم. وهما نفس القائمة.
+ * قشرة البرنامج — تنقّل واحد لكل الشاشات مع شريط علوي ذكي وإجراءات سريعة عالمية.
  */
 
 interface NavItem {
   href: string;
   label: string;
+  mobileLabel?: string;
   icon: IconName;
-  badge?: "requests" | "lab" | "inventory" | "ortho" | "messages";
+  badge?: "requests" | "lab" | "messages";
   /** من يرى هذا الرابط. الغياب يعني الجميع. */
-  needs?: "money" | "admin";
+  needs?: "money" | "admin" | "doctor" | "settings";
 }
 
 const NAV: NavItem[] = [
   { href: "/", label: "اليوم", icon: "tooth" },
   { href: "/appointments", label: "المواعيد", icon: "calendar" },
   { href: "/patients", label: "المرضى", icon: "user" },
-  { href: "/finance", label: "الصندوق", icon: "wallet", needs: "money" },
-  { href: "/ortho", label: "متابعة التقويم", icon: "tooth", badge: "ortho" },
-  { href: "/lab", label: "المختبر", icon: "flask", badge: "lab" },
-  { href: "/inventory", label: "المخزون", icon: "box", badge: "inventory" },
+  /* (REF-2) عملي السريري: الإحالات إليّ ومني والعائدة إليّ ومرضاي اليوم — للأطباء وحدهم. */
+  { href: "/my-work", label: "عملي السريري", icon: "inbox", needs: "doctor" },
+  /* (HR-1/HR-2) الموارد البشرية والمهام: ملفات الطاقم (المدير) والمهام (المدير والاستقبال
+     والطبيب — مهامي ومهام الفريق). الأدوار المقيّدة عند الباب لا يرونها ولا يصلون إليها. */
+  { href: "/hr", label: "الموارد البشرية والمهام", mobileLabel: "الموظفون", icon: "briefcase" },
+  { href: "/ortho", label: "متابعة التقويم", icon: "tooth" },
   { href: "/messages", label: "الرسائل", icon: "chat", badge: "messages" },
+  { href: "/finance", label: "المالية", icon: "wallet", needs: "money" },
+  /* مستحقاتي (صلاحيات الوكيل المساعد): بوابة الطبيب إلى عمولاته الشخصية —
+     يراها الأطباء وحدهم، والشاشة نفسها تحجب مالية المركز ما لم يصرّح المدير. */
+  { href: "/finance/commissions", label: "مستحقاتي", icon: "wallet", needs: "doctor" },
+  { href: "/lab", label: "المختبر", icon: "flask", badge: "lab" },
+  { href: "/inventory", label: "المخزون", icon: "box" },
+  { href: "/waiting-list", label: "قائمة الانتظار", icon: "inbox" },
   { href: "/recall", label: "المتابعة", icon: "phone" },
   { href: "/requests", label: "الطلبات", icon: "inbox", badge: "requests" },
-  { href: "/report", label: "التقرير", icon: "chart" },
-  { href: "/executive", label: "غرفة القيادة", icon: "chart", needs: "admin" },
-  { href: "/settings", label: "الإعدادات", icon: "settings", needs: "admin" },
+  { href: "/reports", label: "التقارير", icon: "chart", needs: "money" },
+  { href: "/executive", label: "القيادة", icon: "crown", needs: "admin" },
+  { href: "/settings", label: "الإعدادات", icon: "settings", needs: "settings" },
 ];
 
 /**
  * الشاشات التي لا قشرة لها: عامة، أو تُعرض على تلفاز، أو قبل الدخول، أو تُطبع.
- *
- * صفحات الطباعة أهمّها هنا: قائمة جانبية وشريط سفلي على ورقة سندٍ يُعطى لمريض.
  */
-const BARE_PATHS = ["/login", "/setup", "/display", "/book", "/print"];
+const BARE_PATHS = ["/login", "/setup", "/display", "/book", "/print", "/portal", "/checkin"];
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({ children, clinicTimeZone }: { children: React.ReactNode; clinicTimeZone: string }) {
   const pathname = usePathname() ?? "/";
+  const router = useRouter();
   const clinicName = useClinicName();
-  const session = useSession();
+  const { session, logout } = useSessionActions();
 
-  // القائمة تُبنى مما يستطيع صاحبها فعله: قائمةٌ نصفها يعطي «ممنوع» تُعلّم المستخدم
-  // ألّا يثق بها.
-  const nav = NAV.filter((item) =>
-    item.needs === "admin" ? isAdmin(session?.role)
-      : item.needs === "money" ? canHandleMoney(session?.role)
-      : true);
-  const [badges, setBadges] = useState<
-    { requests: number; lab: number; inventory: number; ortho: number; messages: number }
-  >({ requests: 0, lab: 0, inventory: 0, ortho: 0, messages: 0 });
+  const restricted = isGatedRole(session?.role);
+  /* جلسة الهوية الموحّدة لها قشرتها: لا عدّادات ولا اختصارات تطرق مسارات قديمة. */
+  const canonical = session?.canonical === true;
+  const nav = NAV.filter((item) => {
+    // (P2-1) الكاشير والمحاسب: القائمة هي قائمة السماح نفسها التي يحرسها الباب.
+    if (restricted && !pageVisibleToRole(session?.role, item.href)) return false;
+    if (item.needs === "settings") return roleCan(session?.role, "settings.view");
+    if (item.needs === "admin") return isAdmin(session?.role);
+    if (item.needs === "money") return canHandleMoney(session?.role);
+    if (item.needs === "doctor") return session?.role === "doctor";
+    return true;
+  });
+  const [badges, setBadges] = useState<{ requests: number; lab: number; messages: number; urgentMessages: number }>({
+    requests: 0, lab: 0, messages: 0, urgentMessages: 0,
+  });
+  const prevMessagesBadgeRef = useRef<number | null>(null);
+  const prevUrgentBadgeRef = useRef<number | null>(null);
+  // إخفاء البانر الأحمر: يبقى مخفيًا ما دام صاحبه عارفًا به، ويعود مسلّحًا
+  // متى نزل العدد إلى الصفر — أي فتح أحدهم الرسائل فقرأ العاجلة — ثم وردت
+  // عاجلة جديدة. مقاطعة من يعرف لا تنبيه، والمعلومة الجديدة تستحق الصراخ.
+  const [urgentDismissed, setUrgentDismissed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [quickMenuOpen, setQuickMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  // نوافذ الإجراءات السريعة العالمية
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [appointmentModalOpen, setAppointmentModalOpen] = useState(false);
+  const [patientModalOpen, setPatientModalOpen] = useState(false);
+  const [aiChatOpen, setAiChatOpen] = useState(false);
+
+  const hasAiChat = canUseAiChat(session?.role, session?.permissions);
+
+  // ساعة وتاريخ لحظي
+  const [clock, setClock] = useState({ date: "", time: "" });
 
   const bare = BARE_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 
   const loadBadges = useCallback(async () => {
     try {
-      const [requests, lab, inventory, ortho, messages] = await Promise.all([
+      const [requests, lab, messages] = await Promise.all([
         fetch("/api/booking-requests?status=new", { cache: "no-store" }),
-        fetch("/api/lab?summary=1", { cache: "no-store" }),
-        fetch("/api/inventory?summary=1", { cache: "no-store" }),
-        fetch("/api/ortho?summary=1", { cache: "no-store" }),
+        fetch("/api/lab?summary=1", { cache: "no-store"}),
         fetch("/api/messages?unread=1", { cache: "no-store" }),
       ]);
-      const next = { requests: 0, lab: 0, inventory: 0, ortho: 0, messages: 0 };
+      const next = { requests: 0, lab: 0, messages: 0, urgentMessages: 0 };
       if (requests.ok) next.requests = ((await requests.json()) as unknown[]).length;
       if (lab.ok) next.lab = Number(((await lab.json()) as { late?: number }).late ?? 0);
-      // بندٌ نفد أو قارب حدّه أو قاربت صلاحيته: كلّها «تصرّفٌ اليوم» وعددٌ واحد
-      // يكفي. وثلاثة أعداد على أيقونةٍ واحدة تُقرأ ولا تُفهم.
-      if (inventory.ok) {
-        next.inventory = Number(((await inventory.json()) as { attention?: number }).attention ?? 0);
-      }
-      // المتأخّرون عن الشدّ وحدهم — لا من يستحقّ هذا الأسبوع: عدّادٌ يعدّ ما ليس
-      // متأخّرًا يبقى مضاءً دائمًا فيصير جزءًا من الأثاث لا تنبيهًا.
-      if (ortho.ok) {
-        next.ortho = Number(((await ortho.json()) as { overdue?: number }).overdue ?? 0);
-      }
-      // رسالةٌ لزميلٍ تنتظر جوابًا: العدّاد هو ما يجعل الشاشة تُفتح أصلًا، وبلاه
-      // تبقى المراسلة صندوقًا لا يفتحه أحد فيعود النداء من الباب.
       if (messages.ok) {
-        next.messages = Number(((await messages.json()) as { unread?: number }).unread ?? 0);
+        const payload = (await messages.json()) as { unread?: number; urgent?: number };
+        next.messages = Number(payload.unread ?? 0);
+        next.urgentMessages = Number(payload.urgent ?? 0);
       }
+      // نغمة الرسالة الجديدة: عند ارتفاع غير المقروء فقط لا عند أول تحميل — فمن
+      // يفتح البرنامج على رسائل قديمة لا يُفاجأ بنغمة، ومن تصله رسالة وهو في
+      // شاشةٍ أخرى يسمعها. والرسالة العاجلة لها نغمة الاستغاثة — ثلاث دقّات
+      // عالية لا نقرتين مهذبتين.
+      const prev = prevMessagesBadgeRef.current;
+      const prevUrgent = prevUrgentBadgeRef.current;
+      if (prevUrgent !== null && next.urgentMessages > prevUrgent) {
+        playUrgentChime();
+      } else if (prev !== null && next.messages > prev) {
+        playNewMessageChime();
+      }
+      prevMessagesBadgeRef.current = next.messages;
+      prevUrgentBadgeRef.current = next.urgentMessages;
       setBadges(next);
     } catch {
-      // العدّادان يبقيان على آخر قيمة: رقمٌ قديم أنفع من اختفاء التنبيه.
+      // العدّادات تبقى على آخر قيمة
     }
   }, []);
 
-  // القائمة تُغلق مع كل انتقال: بقاؤها مفتوحة فوق الشاشة الجديدة يخفي أعلاها.
-  useEffect(() => { setMoreOpen(false); }, [pathname]);
+  // تاريخ المركز وساعته من توقيت الخادم المحسوم، لا من توقيت جهاز المشاهد.
+  useEffect(() => {
+    const updateTime = () => {
+      const d = new Date();
+      const options: Intl.DateTimeFormatOptions = {
+        timeZone: clinicTimeZone,
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      };
+      setClock({
+        date: d.toLocaleDateString("ar-YE", options),
+        time: d.toLocaleTimeString("ar-YE", { timeZone: clinicTimeZone, hour: "2-digit", minute: "2-digit", hour12: true }),
+      });
+    };
+    updateTime();
+    const interval = setInterval(updateTime, 30_000);
+    return () => clearInterval(interval);
+  }, [clinicTimeZone]);
+
+  // إغلاق القوائم عند الانتقال
+  useEffect(() => {
+    setMoreOpen(false);
+    setQuickMenuOpen(false);
+  }, [pathname]);
+
+  // مستمع اختصارات لوحة المفاتيح السريعة العالمية
+  useEffect(() => {
+    // (P2-1) الكاشير والمحاسب بلا مواعيد ولا ملفات مرضى — فلا اختصارات إليها.
+    if (bare || !session || restricted || canonical) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
+      // ⌘K أو Ctrl+K للبحث السريع
+      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        setSearchModalOpen((prev) => !prev);
+      }
+      // Alt+N لموعد جديد
+      if (e.altKey && (e.key === "n" || e.key === "N" || e.key === "ى")) {
+        e.preventDefault();
+        setAppointmentModalOpen(true);
+      }
+      // Alt+P لمريض جديد
+      if (e.altKey && (e.key === "p" || e.key === "P" || e.key === "ح")) {
+        e.preventDefault();
+        setPatientModalOpen(true);
+      }
+      // ? دليل الاختصارات — ما دام المؤشر خارج حقل كتابة
+      if (e.key === "?" || (e.shiftKey && e.key === "؟")) {
+        const target = e.target as HTMLElement | null;
+        const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA"
+          || target?.isContentEditable;
+        if (!typing) {
+          e.preventDefault();
+          setShortcutsOpen(true);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [bare, session, restricted, canonical]);
 
   useEffect(() => {
-    if (bare) return;
+    // (P2-1) عدّادات الطلبات والمختبر والرسائل خارج حدود الكاشير والمحاسب.
+    if (bare || !session || restricted || canonical) return;
     void loadBadges();
-    // دقيقة كافية: هذه تنبيهات لا أرقام تشغيل لحظية، وطلبها كل عشرين ثانية من كل
-    // شاشة كان يضاعف الطلبات بلا فائدة.
     const timer = setInterval(() => { void loadBadges(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, loadBadges]);
+  }, [bare, session, restricted, canonical, loadBadges]);
+
+  // عودة سلاح البانر: نزول العاجلة إلى الصفر يعني أن أحدهم فتحها وقرأها.
+  useEffect(() => {
+    if (badges.urgentMessages === 0 && urgentDismissed) setUrgentDismissed(false);
+  }, [badges.urgentMessages, urgentDismissed]);
+
+  const showUrgentBanner = badges.urgentMessages > 0 && !urgentDismissed;
 
   if (bare) return <>{children}</>;
 
+  if (!session) {
+    return <LoginPage />;
+  }
+
+  if (canonical) return <CanonicalShell>{children}</CanonicalShell>;
+
   const signOut = async () => {
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-    window.location.href = "/login";
+    await logout();
   };
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 
-  // شاشة من الشاشات المخفية خلف «المزيد» مفتوحة الآن — فيُضاء الزر.
-  const rest = nav.slice(4);
-  const restActive = rest.some((item) => isActive(item.href));
-
-  /*
-   * تنبيهات ما خلف «المزيد» تظهر على الزرّ نفسه.
-   *
-   * والاستقبال على هاتفٍ طول اليوم، والشريط السفلي لا يسع إلا أربعة — فما بعدها
-   * مخفيّ. وكان الزرّ يعدّ الطلبات وحدها، فبندٌ نفد أو تراكيبُ تأخّرت لا تُرى على
-   * الجهاز الذي يُنظر إليه فعلًا. **وتنبيهٌ لا يصل إلى الشاشة التي بيد صاحبه ليس
-   * تنبيهًا** — والوحدة تعود إلى ما بُني العدّاد ليمنعه: تُفتح متى تُذكر.
-   *
-   * ويُجمع من القائمة نفسها لا بعدٍّ يدوي: القائمة تتغيّر بالدور — الطبيب لا يرى
-   * الصندوق فينزاح المخفيّ — وعدٌّ مكتوبٌ بالاسم يتخلّف عن أول تغيير.
-   */
-  const restBadges = rest.reduce(
-    (sum, item) => sum + (item.badge ? badges[item.badge] : 0), 0);
+  const restActive = nav.slice(4).some((item) => isActive(item.href));
 
   return (
-    <div className="min-h-full lg:flex">
-      <aside className="hidden w-60 shrink-0 border-l border-slate-200 bg-white lg:flex lg:flex-col">
-        {/* هوية المركز في أعلى كل شاشة: الشعار والاسم الكامل — لا اختصارًا، لأن هذه
-            هي واجهة المركز أمام من يعمل فيه ثماني ساعات يوميًا. */}
+    <div className="min-h-full lg:flex print:block">
+      {/* القائمة الجانبية للشاشات الكبيرة — تختفي في الطباعة: ورقة التقرير
+          تحمل ترويسة المركز، لا قائمة تنقّل البرنامج. */}
+      <aside className="hidden w-60 shrink-0 border-l border-slate-200 bg-white lg:flex lg:flex-col print:hidden">
         <div className="flex items-start gap-2.5 border-b border-slate-100 p-4">
           <Logo className="mt-0.5 h-9 w-9 shrink-0" />
           <div className="min-w-0">
             <p className="text-[13px] font-bold leading-tight text-navy-900">{clinicName}</p>
-            <p className="mt-0.5 text-[10px] font-semibold text-slate-400">نظام إدارة المركز</p>
+            <p className="mt-0.5 text-[10px] font-semibold text-slate-600">نظام إدارة المركز الطبي</p>
           </div>
         </div>
         <nav className="flex-1 space-y-0.5 p-3">
@@ -181,52 +274,282 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50">
             <Icon name="link" className="h-4 w-4 shrink-0" /> صفحة حجز المرضى
           </a>
-          <InstallApp />
         </div>
 
-        {/* من يستعمل البرنامج الآن: يظهر أسفل القائمة لا فوقها — الشاشة للعمل،
-            والهوية تُراجَع عند الحاجة. وزر الخروج بجانبها حيث يُتوقَّع. */}
         {session ? (
-          <div className="flex items-center gap-2 border-t border-slate-100 p-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-100 text-[11px] font-bold text-navy-800">
-              {session.username.slice(0, 2)}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-bold text-navy-900">{session.username}</p>
-              <p className="text-[10px] font-semibold text-slate-400">
-                {ROLE_LABEL[session.role as Role] ?? session.role}
-              </p>
+          <div className="border-t border-slate-100 p-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-100 text-[11px] font-bold text-navy-800">
+                {session.username.slice(0, 2)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-navy-900">{session.displayName || session.username}</p>
+                <p className="text-[10px] font-semibold text-slate-600">
+                  {ROLE_LABEL[session.role as Role] ?? session.role}
+                </p>
+              </div>
+              <a href="/account" aria-label="حسابي — تغيير كلمة المرور"
+                className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="حسابي — تغيير كلمة المرور">
+                <Icon name="user" className="h-4 w-4" />
+              </a>
+              <a href="/login" aria-label="شاشة الدخول"
+                className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="تبديل الحساب / تسجيل الدخول">
+                <Icon name="logout" className="h-4 w-4" />
+              </a>
             </div>
-            <button onClick={signOut} aria-label="خروج"
-              className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-danger-50 hover:text-danger-700">
-              <Icon name="logout" className="h-4 w-4" />
-            </button>
           </div>
         ) : null}
       </aside>
 
-      <div className="flex-1 pb-20 lg:pb-0">
-        {/* شريط الهاتف: كان الاسم الطويل يُقصّ إلى «…وتجميل ا» بجانب كلمة «خروج»،
-            فلا هوية ظهرت ولا زر وُضّح. الشعار يحمل الهوية في مساحة ثابتة، والاسم
-            يأخذ سطرين إن احتاج. */}
-        <div className="flex items-center gap-2.5 border-b border-slate-200 bg-white px-3 py-2 lg:hidden">
+      <div className="flex-1 pb-20 lg:pb-0 flex flex-col min-w-0 print:block print:pb-0">
+        {/* بانر الرسائل العاجلة — ألم مريض لا ينتظر دور الشارة */}
+        {showUrgentBanner && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2.5 border-b border-danger-700 bg-danger-600 px-4 py-2 text-white sm:gap-3 print:hidden"
+          >
+            <span className="relative flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white/50 opacity-75" />
+              <Icon name="alert" className="relative h-4 w-4" />
+            </span>
+            <p className="min-w-0 flex-1 text-xs font-black sm:text-sm">
+              رسالة عاجلة من مريض تنتظر الرد — عدد الرسائل العاجلة غير المقروءة: {badges.urgentMessages}
+            </p>
+            <a
+              href="/messages"
+              className="shrink-0 rounded-xl bg-white px-3.5 py-1.5 text-xs font-black text-danger-700 transition-colors hover:bg-danger-50"
+            >
+              فتح الرسائل
+            </a>
+            <button
+              type="button"
+              onClick={() => setUrgentDismissed(true)}
+              aria-label="إخفاء التنبيه"
+              className="shrink-0 rounded-xl p-1.5 text-white/80 transition-colors hover:bg-danger-700 hover:text-white"
+            >
+              <Icon name="close" className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {/* شريط علوي موحد للشاشات الكبيرة (Desktop & Tablet Header Bar) */}
+        <header className="hidden print:hidden lg:flex items-center justify-between gap-4 border-b border-slate-200 bg-white/80 px-6 py-2.5 backdrop-blur-md sticky top-0 z-30">
+          {/* زر البحث الفوري الشامل */}
+          {restricted ? <span /> : (
+          <button
+            type="button"
+            onClick={() => setSearchModalOpen(true)}
+            className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-1.5 text-xs text-slate-500 hover:border-navy-300 hover:bg-white hover:text-navy-900 transition-all w-80 max-w-sm"
+          >
+            <Icon name="search" className="h-4 w-4 text-slate-600" />
+            <span className="flex-1 text-right font-medium">بحث عن مريض أو شاشة...</span>
+            <kbd className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-600 shadow-2xs">
+              ⌘K
+            </kbd>
+          </button>
+          )}
+
+          {/* الوقت والإجراء السريع وحالة الحساب */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label="دليل اختصارات لوحة المفاتيح"
+              title="دليل الاختصارات (?)"
+              className="flex items-center rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-bold text-slate-500 transition-colors hover:border-navy-300 hover:bg-white hover:text-navy-900"
+            >
+              <kbd className="font-mono text-[10px] font-black">?</kbd>
+            </button>
+            {clock.date && (
+              <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
+                <Icon name="clock" className="h-3.5 w-3.5 text-slate-600" />
+                <span>{clock.date}</span>
+                <span className="text-slate-300">·</span>
+                <span className="text-navy-900">{clock.time}</span>
+              </div>
+            )}
+
+            {/* زر المساعد الذكي للعيادة (للمصرح لهم) */}
+            {hasAiChat && (
+              <button
+                type="button"
+                onClick={() => setAiChatOpen(true)}
+                aria-label="المساعد الذكي للعيادة"
+                title="المساعد الذكي لطاقم المركز (AI Assistant)"
+                className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-xs font-black text-indigo-950 shadow-2xs hover:border-indigo-400 hover:bg-indigo-100 transition-all"
+              >
+                <span className="text-sm">🤖</span>
+                <span className="hidden sm:inline">المساعد الذكي</span>
+              </button>
+            )}
+
+            {/* قائمة الإجراءات السريعة المنسدلة */}
+            {!restricted && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setQuickMenuOpen((prev) => !prev)}
+                className="flex items-center gap-1.5 rounded-xl bg-brand-orange px-3.5 py-1.5 text-xs font-black text-navy-950 shadow-xs hover:bg-orange-600 transition-colors"
+              >
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                <span>إجراء سريع</span>
+              </button>
+
+              {quickMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setQuickMenuOpen(false)}
+                  />
+                  <div className="absolute left-0 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl z-50 animate-in fade-in zoom-in-95 duration-100">
+                    {hasAiChat && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickMenuOpen(false);
+                          setAiChatOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-right text-xs font-bold text-indigo-950 hover:bg-indigo-50"
+                      >
+                        <span className="text-base">🤖</span>
+                        <span>استشارة المساعد الذكي</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        setAppointmentModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-right text-xs font-bold text-slate-700 hover:bg-navy-50 hover:text-navy-900"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-navy-700">📅</span>
+                        <span>حجز موعد سريع</span>
+                      </div>
+                      <kbd className="text-[10px] text-slate-600 font-mono">Alt+N</kbd>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        setPatientModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-right text-xs font-bold text-slate-700 hover:bg-orange-50 hover:text-orange-900"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-orange-600">👤</span>
+                        <span>تسجيل مريض جديد</span>
+                      </div>
+                      <kbd className="text-[10px] text-slate-600 font-mono">Alt+P</kbd>
+                    </button>
+                    {canHandleMoney(session?.role) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickMenuOpen(false);
+                          router.push("/finance");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-right text-xs font-bold text-slate-700 hover:bg-emerald-50 hover:text-emerald-900"
+                      >
+                        <span>🧾</span>
+                        <span>تسجيل سند مالي / قبض</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickMenuOpen(false);
+                        router.push("/lab");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-right text-xs font-bold text-slate-700 hover:bg-purple-50 hover:text-purple-900"
+                    >
+                      <span>🧪</span>
+                      <span>طلب معمل وتركيبات</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+            )}
+          </div>
+        </header>
+
+        {/* شريط الهاتف */}
+        <div className="flex items-center gap-2.5 border-b border-slate-200 bg-white px-3 py-2 lg:hidden print:hidden sticky top-0 z-30">
           <Logo className="h-7 w-7 shrink-0" />
           <span className="line-clamp-2 flex-1 text-[11px] font-bold leading-tight text-navy-900">
             {clinicName}
           </span>
-          <button onClick={signOut} aria-label="خروج"
-            className="shrink-0 rounded-lg p-1.5 text-slate-400">
+          {hasAiChat && (
+            <button
+              onClick={() => setAiChatOpen(true)}
+              aria-label="المساعد الذكي"
+              title="المساعد الذكي للعيادة"
+              className="shrink-0 rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-50"
+            >
+              <span className="text-base">🤖</span>
+            </button>
+          )}
+          {!restricted && (
+          <button
+            onClick={() => setSearchModalOpen(true)}
+            aria-label="بحث سريع"
+            className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+          >
+            <Icon name="search" className="h-4 w-4" />
+          </button>
+          )}
+          <button
+            onClick={signOut}
+            aria-label="خروج"
+            className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+          >
             <Icon name="logout" className="h-4 w-4" />
           </button>
         </div>
-        {children}
+
+        <main className="flex-1">{children}</main>
       </div>
 
-      {/*
-        شريط سفلي على الهاتف: الاستقبال تمسك الجهاز بيد واحدة طول اليوم.
-        أربع شاشات في الشريط والبقية خلف «المزيد» — وهو زر يفتح قائمة فعلًا، لا رابط
-        إلى شاشة واحدة سُمّي «المزيد».
-      */}
+      {/* النوافذ العائمة العالمية */}
+      <GlobalSearchModal
+        isOpen={searchModalOpen}
+        onClose={() => setSearchModalOpen(false)}
+        onOpenNewAppointment={() => setAppointmentModalOpen(true)}
+        onOpenNewPatient={() => setPatientModalOpen(true)}
+      />
+
+      <QuickAppointmentModal
+        isOpen={appointmentModalOpen}
+        onClose={() => setAppointmentModalOpen(false)}
+        onSuccess={() => {
+          setAppointmentModalOpen(false);
+          if (pathname === "/appointments") {
+            window.location.reload();
+          }
+        }}
+      />
+
+      <QuickPatientModal
+        isOpen={patientModalOpen}
+        onClose={() => setPatientModalOpen(false)}
+        onSuccess={(patient) => {
+          setPatientModalOpen(false);
+          router.push(`/patients/${patient.id}`);
+        }}
+      />
+
+      <ShortcutsHelpModal
+        isOpen={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
+
+      <AiStaffChatModal
+        isOpen={aiChatOpen}
+        onClose={() => setAiChatOpen(false)}
+      />
+
+      {/* شريط سفلي على الهاتف */}
       {moreOpen ? (
         <button
           aria-label="إغلاق القائمة"
@@ -235,10 +558,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         />
       ) : null}
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
         {moreOpen ? (
-          <div className="border-b border-slate-100 p-2">
-            {rest.map((item) => (
+          <div className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
+            {nav.slice(4).map((item) => (
               <a
                 key={item.href}
                 href={item.href}
@@ -257,7 +580,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="link" className="h-[18px] w-[18px] shrink-0" /> صفحة حجز المرضى
             </a>
-            <InstallApp variant="sheet" />
+            <a href="/account"
+              className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
+              <Icon name="user" className="h-[18px] w-[18px] shrink-0" /> حسابي وكلمة المرور
+            </a>
           </div>
         ) : null}
 
@@ -266,13 +592,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <a
               key={item.href}
               href={item.href}
+              aria-label={item.mobileLabel ? `${item.mobileLabel}: ${item.label}` : undefined}
               aria-current={isActive(item.href) ? "page" : undefined}
               className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold ${
-                isActive(item.href) ? "text-navy-900" : "text-slate-400"
+                isActive(item.href) ? "text-navy-900" : "text-slate-600"
               }`}
             >
               <Icon name={item.icon} className="h-5 w-5" />
-              {item.label}
+              <span>{item.mobileLabel ?? item.label}</span>
               <Badge item={item} badges={badges} floating />
             </a>
           ))}
@@ -280,14 +607,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMoreOpen((open) => !open)}
             aria-expanded={moreOpen}
             className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold ${
-              moreOpen || restActive ? "text-navy-900" : "text-slate-400"
+              moreOpen || restActive ? "text-navy-900" : "text-slate-600"
             }`}
           >
             <Icon name="menu" className="h-5 w-5" />
             المزيد
-            {!moreOpen && restBadges > 0 ? (
-              <span className="absolute -top-0.5 left-1/4 rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
-                {restBadges}
+            {!moreOpen && badges.requests > 0 ? (
+              <span className="absolute -top-0.5 left-1/4 rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-extrabold text-navy-950">
+                {badges.requests}
               </span>
             ) : null}
           </button>
@@ -299,16 +626,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 function Badge({ item, badges, floating = false }: {
   item: NavItem;
-  badges: { requests: number; lab: number; inventory: number; ortho: number; messages: number };
+  badges: { requests: number; lab: number; messages: number; urgentMessages: number };
   floating?: boolean;
 }) {
   if (!item.badge) return null;
   const count = badges[item.badge];
   if (!count) return null;
+  // شارة الرسائل تحمرّ وتنبض ما دامت عاجلة غير مقروءة — لون واحد للجميع:
+  // البرتقالي «عندك رسائل»، والأحمر «عندك مريض يستغيث».
+  const urgent = item.badge === "messages" && badges.urgentMessages > 0;
   return (
-    <span className={`rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white ${
-      floating ? "absolute -top-0.5 left-1/4" : ""
-    }`}>
+    <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+      urgent ? "animate-pulse bg-danger-600 text-white" : "bg-accent-500 text-navy-950"
+    } ${floating ? "absolute -top-0.5 left-1/4" : ""}`}>
       {count}
     </span>
   );

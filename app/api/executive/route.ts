@@ -1,85 +1,64 @@
+import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
-import {
-  CLINIC_TIME_ZONE, chairMinutes, executiveOperational, getSettings, journalEntries,
-} from "@/lib/db";
-import { trialBalance } from "@/lib/accounting";
-import { chairOccupancy, executiveKpis, periodRange, type PeriodPreset } from "@/lib/executive";
-import { isCurrency } from "@/lib/money";
+import { executiveKpis, CLINIC_TIME_ZONE, findUserByUsername } from "@/lib/db";
+import { executiveCsv } from "@/lib/executive";
+import { exportFileName } from "@/lib/csv";
 import { isAdmin } from "@/lib/roles";
-import { clinicDateString, toMinutes } from "@/lib/schedule";
+import { canDoctorViewClinicProfits } from "@/lib/doctor-permissions";
 import { requireSession } from "@/lib/session";
+import { clinicDateString } from "@/lib/schedule";
 
 export const dynamic = "force-dynamic";
 
-const PRESETS: PeriodPreset[] = ["today", "week", "month", "quarter", "year"];
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const denied = () =>
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 /**
- * غرفة القيادة — للمدير وحده.
+ * غرفة القيادة — للمدير وحده (أو الطبيب المصرّح له بمؤشرات الأرباح).
  *
- * وهي أكثر ما يجب أن يُحجب عن غيره: دخلُ المركز وأرباحه وذممه في شاشةٍ واحدة.
- * والطبيب يعالج، والمال ليس عمله — وإطلاعه على ربح المركز يفتح بابًا لا يُغلق.
+ * هذه الشاشة تكشف ربح العيادة ودخلها وذممها، وهي محجوبة افتراضيًا عن الأطباء
+ * ضمن ميزة «المالية المخفية» (صلاحيات الوكيل المساعد) — تُفتح بتصريح المدير
+ * الصريح، وللاستقبال تبقى مقفلة كما كانت.
  */
 export async function GET(request: Request) {
   const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
+  if (!session) return denied();
+  if (session.role === "doctor") {
+    const user = await findUserByUsername(session.username).catch(() => null);
+    if (!canDoctorViewClinicProfits(user?.permissions, session.role)) {
+      return NextResponse.json(
+        { message: "مؤشرات الأرباح العامة وصافي الدخل مخفية بحسب سياسة المالية المخفية." },
+        { status: 403 },
+      );
+    }
+  } else if (!isAdmin(session.role)) {
     return NextResponse.json({ message: "غرفة القيادة للمدير وحده." }, { status: 403 });
   }
 
-  const given = new URL(request.url).searchParams.get("period");
-  const preset: PeriodPreset = PRESETS.includes(given as PeriodPreset)
-    ? (given as PeriodPreset) : "month";
+  const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  const params = new URL(request.url).searchParams;
+  const requestedFrom = params.get("from") ?? "";
+  const requestedTo = params.get("to") ?? "";
+  const from = DATE_PATTERN.test(requestedFrom) ? requestedFrom : `${today.slice(0, 7)}-01`;
+  const to = DATE_PATTERN.test(requestedTo) ? requestedTo : today;
 
   try {
-    const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-    const { from, to } = periodRange(preset, today);
-    const settings = await getSettings();
-    const base = settings["finance.base_currency"];
-    if (!isCurrency(base)) {
-      return NextResponse.json({ message: "العملة الأساسية في الإعدادات غير صالحة." }, { status: 500 });
+    const kpis = await executiveKpis(from, to);
+    // مركز التقارير الموحّد: التصدير لا يستعلم عن شيء — يُسطّر الكائن نفسه الذي
+    // تقرأه الشاشة، فتضارب شاشةٍ مع تقريرٍ مستحيل بالبناء.
+    if (params.get("format") === "csv") {
+      return new NextResponse("\uFEFF" + executiveCsv(kpis), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${exportFileName("executive", from, to)}"`,
+        },
+      });
     }
-
-    /*
-     * قيدان اثنان لا واحد: الفترة للدخل والتحصيل، والتراكمي للذمم.
-     *
-     * فالذمم **رصيدٌ لا حركة**: «على المرضى ٣ ملايين» جوابٌ عن اليوم كلّه. ولو
-     * حُسبت من قيود الشهر لقالت اللوحة إن الذمم صفرٌ في أوّل يومٍ من كل شهر.
-     */
-    const [periodEntries, allEntries, operational, minutes] = await Promise.all([
-      journalEntries(from, to),
-      journalEntries("1900-01-01", to),
-      executiveOperational({
-        from, to, today,
-        adjustWeeks: Number(settings["ortho.adjust_weeks"]) || 4,
-        retentionWeeks: Number(settings["ortho.retention_weeks"]) || 24,
-      }),
-      chairMinutes(from, to),
-    ]);
-
-    // وقتٌ غير صالح في الإعدادات لا يُسقط الشاشة ولا يُخرج سعةً سالبة: يُرجع إلى
-    // دوامٍ معقول، فالنسبة تقريبٌ للقرار لا رقمٌ محاسبي.
-    const start = toMinutes(settings["clinic.day_start"] ?? "") ?? toMinutes("09:00")!;
-    const end = toMinutes(settings["clinic.day_end"] ?? "") ?? toMinutes("20:00")!;
-    const dayMinutes = Math.max(0, end - start);
-
-    return NextResponse.json({
-      preset,
-      kpis: executiveKpis({
-        from, to, baseCurrency: base,
-        periodBalances: trialBalance(periodEntries),
-        cumulativeBalances: trialBalance(allEntries),
-        operational,
-        occupancy: chairOccupancy({
-          chairs: Number(settings["clinic.chairs"]) || 1,
-          activeDays: minutes.activeDays,
-          occupiedMinutes: minutes.occupiedMinutes,
-          dayMinutes,
-        }),
-      }),
-    });
-  } catch {
-    return NextResponse.json({ message: "تعذّر تحميل غرفة القيادة." }, { status: 500 });
+    return NextResponse.json(kpis);
+  } catch (error) {
+    if (error instanceof JournalReadIntegrityError) return NextResponse.json(JOURNAL_REVIEW_RESPONSE, { status: 409 });
+    return NextResponse.json({ message: "تعذّر تحميل مؤشرات القيادة." }, { status: 500 });
   }
 }

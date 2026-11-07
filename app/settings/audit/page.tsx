@@ -3,11 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AUDIT_LABEL, isSensitive, type AuditAction, type AuditEntry } from "@/lib/audit";
 import { PageHeader } from "@/components/PageHeader";
-import { settingsTabs } from "@/lib/settingsNav";
 import { Icon } from "@/components/Icon";
 import { clinicDateString } from "@/lib/schedule";
 import { friendlyDateLong } from "@/lib/reminders";
-import { useClinicTimeZone } from "@/components/SettingsProvider";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 /**
  * سجل التدقيق.
@@ -30,8 +29,7 @@ const shiftDate = (date: string, days: number) => {
 };
 
 export default function AuditPage() {
-  const clinicZone = useClinicTimeZone();
-  const today = useMemo(() => clinicDateString(new Date(), clinicZone), [clinicZone]);
+  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
   const [from, setFrom] = useState(() => shiftDate(today, 6));
   const [to, setTo] = useState(today);
   const [action, setAction] = useState("");
@@ -70,7 +68,13 @@ export default function AuditPage() {
       <PageHeader
         title="سجل التدقيق"
         subtitle="من فعل ماذا ومتى — يُكتب ولا يُعدَّل ولا يُحذف"
-        links={settingsTabs("/settings/audit")}
+        links={[
+          { href: "/settings", label: "عام" },
+          { href: "/settings/users", label: "المستخدمون والصلاحيات" },
+          { href: "/settings/audit", label: "سجل التدقيق", current: true },
+          { href: "/settings/export", label: "النسخ والتصدير" },
+          { href: "/settings/ai", label: "الذكاء الاصطناعي" },
+        ]}
       />
 
       {error ? (
@@ -151,7 +155,7 @@ export default function AuditPage() {
                   <span className="text-[11px] font-semibold text-slate-500">{entry.actor}</span>
                   <span className="mr-auto text-[11px] font-semibold text-slate-400 ltr-nums">
                     {new Date(entry.createdAt).toLocaleString("ar", {
-                      timeZone: clinicZone, hour: "2-digit", minute: "2-digit",
+                      timeZone: CLINIC_ZONE_FALLBACK, hour: "2-digit", minute: "2-digit",
                       day: "2-digit", month: "2-digit",
                     })}
                   </span>
@@ -170,6 +174,18 @@ export default function AuditPage() {
                       <dt className="font-bold">الوقت الكامل</dt>
                       <dd className="font-semibold">{friendlyDateLong(entry.createdAt.slice(0, 10))}</dd>
                     </div>
+                    {entry.sourceIp ? (
+                      <div className="flex justify-between gap-3 text-slate-400">
+                        <dt className="font-bold">عنوان الجهاز</dt>
+                        <dd className="font-semibold" dir="ltr">{entry.sourceIp}</dd>
+                      </div>
+                    ) : null}
+                    {entry.userAgent ? (
+                      <div className="flex justify-between gap-3 text-slate-400">
+                        <dt className="font-bold">المتصفح</dt>
+                        <dd className="truncate font-semibold" dir="ltr" title={entry.userAgent}>{entry.userAgent}</dd>
+                      </div>
+                    ) : null}
                   </dl>
                 ) : null}
               </li>

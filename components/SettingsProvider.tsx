@@ -2,7 +2,6 @@
 
 import { createContext, useContext } from "react";
 import { SETTING_DEFAULTS, chairCount, type SettingsMap } from "@/lib/settings";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 /**
  * الإعدادات في متناول كل صفحة بلا طلب شبكة.
@@ -13,30 +12,11 @@ import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
  */
 const SettingsContext = createContext<Partial<SettingsMap>>({});
 
-/**
- * منطقةُ توقيت العيادة كما ضُبطت في النشر.
- *
- * وهي ليست «إعدادًا» يُحرّره المالك بل ضبطُ نشر، فلها سياقُها لا مفتاحٌ في
- * جدول الإعدادات. والتخطيط الجذري يمرّرها من `CLINIC_TIME_ZONE` نفسها التي
- * يحسب بها الخادم — فلا ينحرف ما تراه الشاشة عمّا يحسبه الخادم.
- */
-const ClinicZoneContext = createContext<string>(CLINIC_ZONE_FALLBACK);
-
-export function SettingsProvider({ value, timeZone, children }: {
+export function SettingsProvider({ value, children }: {
   value: Partial<SettingsMap>;
-  timeZone?: string;
   children: React.ReactNode;
 }) {
-  return (
-    <ClinicZoneContext.Provider value={timeZone || CLINIC_ZONE_FALLBACK}>
-      <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>
-    </ClinicZoneContext.Provider>
-  );
-}
-
-/** منطقةُ توقيت العيادة — تُقرأ ولا تُكتب حرفيًّا في شاشة. */
-export function useClinicTimeZone(): string {
-  return useContext(ClinicZoneContext);
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 
 export function useSettings(): Partial<SettingsMap> {
@@ -50,6 +30,18 @@ export function useSetting(key: keyof SettingsMap): string {
 
 export function useClinicName(): string {
   return useSetting("clinic.name");
+}
+
+/**
+ * إعدادٌ رقميّ — والفاسد يعود إلى افتراضيّه لا إلى صفر.
+ *
+ * القيمة نصٌّ في الجدول، وقيمةٌ فاسدة تصل الشاشة رقمًا `NaN` فتُلوّن كل صفٍّ أحمر
+ * أو لا تُلوّن شيئًا. الردّ إلى الافتراضي يُبقي الشاشة صادقة حتى مع إعدادٍ معطوب.
+ */
+export function useNumberSetting(key: keyof SettingsMap): number {
+  const raw = useSetting(key);
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : Number(SETTING_DEFAULTS[key]);
 }
 
 export function useChairCount(): number {

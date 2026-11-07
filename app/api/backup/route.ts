@@ -44,32 +44,13 @@ export async function GET() {
   });
 
   const encoder = new TextEncoder();
-  const iterator = backupSqlLines();
   const stream = new ReadableStream({
-    async pull(controller) {
+    async start(controller) {
       try {
-        const next = await iterator.next();
-        if (next.done) {
-          /*
-           * وهنا وحده تُسجَّل **نسخةٌ اكتملت** — بعد آخر سطر، ولا قبله.
-           *
-           * فـ`backup.download` أعلاه لا يشهد بنسخة: يُكتب قبل أوّل بايت، ويكتبه
-           * أيضًا أرشيفُ الأشعّة وحده. فمن بدأ نسخةً ثمّ ألغاها، أو نزّل الأشعّة
-           * فقط، ترك ذلك الأثر نفسه — وقاعدةُ المرضى والمال لم تُنسخ.
-           *
-           * وما يشهد به هذا السطر بالضبط: أنّ الخادم أخرج الملفّ كاملًا وسحبه
-           * المتصفّح إلى آخره. ولا يشهد أنّه حُفظ سليمًا على جهاز المالك — ذلك
-           * لا يُثبته إلّا `npm run verify:backup` أو استعادةٌ فعلية.
-           */
-          await recordAudit({
-            action: "backup.complete",
-            entity: "database",
-            entityLabel: "نسخة قاعدة البيانات",
-            details: { التاريخ: date, الوقت: time },
-            actor: session.username, actorRole: session.role,
-          });
-          controller.close();
-        } else controller.enqueue(encoder.encode(next.value));
+        for await (const line of backupSqlLines()) {
+          controller.enqueue(encoder.encode(line));
+        }
+        controller.close();
       } catch {
         // الملف الناقص أخطر من غيابه: من ينزّله يظنّه نسخة. فيُختم بسطر يُفشل
         // الاستعادة صراحةً — المعاملة تبقى مفتوحة بلا COMMIT ويقولها التعليق.
@@ -79,7 +60,6 @@ export async function GET() {
         controller.close();
       }
     },
-    async cancel() { await iterator.return(undefined); },
   });
 
   return new Response(stream, {

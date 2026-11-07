@@ -1,251 +1,185 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  formatQty, netMaterials, outstandingReturn, type ItemCategory, type StockStatus,
-} from "@/lib/inventory";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-/**
- * المواد المصروفة على الزيارة.
- *
- * وموضعها هنا لا في شاشة المخزون هو الميزة كلّها: المادّة تُصرف على الكرسي بين
- * مريضين، ومن يُطلب منه أن يترك الشاشة ويفتح المخزون ويبحث عن البند ليسجّل علبة
- * قفازات **لن يفعلها**. ثم يفترق الرصيد عن الواقع فلا يُصدَّق شيء منه — والوحدة
- * كلّها تصير عبئًا بلا فائدة.
- *
- * وهي كذلك الجواب على «كم كلّفت هذه الحالة؟»: صرفٌ بلا زيارةٍ يقول كم خرج من
- * المخزن، وصرفٌ مربوطٌ بزيارةٍ يقول على مَن خرج.
- */
-
-interface Item {
-  id: number;
-  name: string;
-  category: ItemCategory;
-  unit: string;
-  balance: number;
-  status: StockStatus;
-}
-
-interface Material {
+interface MaterialLine {
   id: number;
   itemId: number;
   itemName: string;
   unit: string;
-  kind: "in" | "out" | "adjust";
   qty: number;
-  isReturn: boolean;
+  source: "auto" | "manual";
   reason: string | null;
   createdBy: string;
 }
 
-export function VisitMaterials({ visitId, patientId, canWrite }: {
-  visitId: number;
-  patientId: number | null;
-  /** الزيارة الموقَّعة تُقرأ ولا تُصرف عليها — كالإجراءات تمامًا. */
-  canWrite: boolean;
-}) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [materials, setMaterials] = useState<Material[]>([]);
+interface StockItem {
+  id: number;
+  name: string;
+  unit: string;
+  balance: number;
+  isActive: boolean;
+}
+
+function formatQty(qty: number): string {
+  return Number.isInteger(qty) ? String(qty) : qty.toFixed(2).replace(/\.?0+$/, "");
+}
+
+/**
+ * (P4) المواد المصروفة على الزيارة — قسمٌ واحد يجمع:
+ *  أ) ما خُصم تلقائيًا من ربط الخدمات بالمواد عند التوقيع،
+ *  ب) ما أضافه الطبيب يدويًا لهذه الزيارة (كمية إضافية أو مادة غير مربوطة).
+ * الإضافة اليدوية حركة صرف عادية عبر `POST /api/inventory/[id]/movements` بـ visitId —
+ * الخادم يربطها بمريض الزيارة، ويرفض الصرف فوق الرصيد، ويسجّلها في التدقيق.
+ */
+export function VisitMaterials({ visitId, canAdd }: { visitId: number; canAdd: boolean }) {
+  const [lines, setLines] = useState<MaterialLine[]>([]);
+  const [patientId, setPatientId] = useState<number | null>(null);
+  const [items, setItems] = useState<StockItem[]>([]);
+  const [open, setOpen] = useState(false);
   const [itemId, setItemId] = useState("");
   const [qty, setQty] = useState("1");
-  const [error, setError] = useState<string | null>(null);
-  // «لم تُصرف مواد» جملةٌ تُقال عن علمٍ لا عن جهل. فإن لم يصل السجلّ قيل ذلك —
-  // وقائمةٌ فارغة تدّعي أن شيئًا لم يُصرف تُقرأ يقينًا وهي لا تعرف.
-  const [unread, setUnread] = useState(false);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [itemsResponse, usedResponse] = await Promise.all([
-        fetch("/api/inventory", { cache: "no-store" }),
-        fetch(`/api/visits/${visitId}/materials`, { cache: "no-store" }),
-      ]);
-      if (itemsResponse.ok) setItems(((await itemsResponse.json()).items as Item[]));
-      if (usedResponse.ok) {
-        setMaterials(((await usedResponse.json()).materials as Material[]));
-        setUnread(false);
-      } else {
-        setUnread(true);
-      }
+      const response = await fetch(`/api/visits/${visitId}/materials`, { cache: "no-store" });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) return;
+      setLines(Array.isArray(payload?.lines) ? payload.lines : []);
+      setPatientId(typeof payload?.patientId === "number" ? payload.patientId : null);
     } catch {
-      // القائمة تبقى على آخر ما وصل: قسمٌ يختفي وسط شاشة التوثيق أسوأ من قائمةٍ قديمة.
-      setUnread(true);
+      // القسم إضافي — تعذّر تحميله لا يعطّل الزيارة.
     }
   }, [visitId]);
 
   useEffect(() => { void load(); }, [load]);
 
-  const act = useCallback(async (run: () => Promise<Response>) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
+  useEffect(() => {
+    if (!open || items.length > 0) return;
+    void (async () => {
+      try {
+        const response = await fetch("/api/inventory", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json();
+        setItems((payload.items ?? []) as StockItem[]);
+      } catch {
+        setError("تعذّر تحميل بنود المخزون.");
+      }
+    })();
+  }, [open, items.length]);
+
+  const activeItems = useMemo(() => items.filter((item) => item.isActive), [items]);
+  const selected = activeItems.find((item) => item.id === Number(itemId)) ?? null;
+  const auto = lines.filter((line) => line.source === "auto");
+  const manual = lines.filter((line) => line.source === "manual");
+
+  const add = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy || !selected) return;
+    const amount = Number(qty);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("اكتب كمية أكبر من صفر.");
+      return;
+    }
     setBusy(true);
+    setError(null);
+    setNotice(null);
     try {
-      const response = await run();
+      const response = await fetch(`/api/inventory/${selected.id}/movements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "out",
+          qty: amount,
+          visitId,
+          patientId,
+          reason: note.trim() ? `استهلاك إضافي في الزيارة — ${note.trim()}` : "استهلاك إضافي في الزيارة",
+        }),
+      });
       const payload = await response.json().catch(() => null);
-      // رسالة الخادم بالعربية وتقول الرقم: «الرصيد ٣ لا يكفي صرف ٥» — فتُعرض كما هي
-      // ولا تُستبدل بـ«تعذّر». والطبيب حينها يعرف أن عليه أن يطلب لا أن يعيد الضغط.
-      setError(response.ok ? null : (payload?.message ?? "تعذّر تسجيل الصرف."));
+      if (!response.ok) {
+        setError(payload?.message ?? "تعذّر تسجيل الصرف.");
+        return;
+      }
+      setNotice(`تم صرف ${formatQty(amount)} ${selected.unit} من ${selected.name} لهذه الزيارة.`);
+      setItems((current) => current.map((item) => item.id === selected.id
+        ? { ...item, balance: typeof payload?.balance === "number" ? payload.balance : item.balance - amount } : item));
+      setQty("1");
+      setNote("");
+      setOpen(false);
       await load();
     } catch {
       setError("تعذّر الاتصال بالخادم.");
     } finally {
-      inFlight.current = false;
       setBusy(false);
     }
-  }, [load]);
+  };
 
-  const dispense = useCallback(async () => {
-    const id = Number(itemId);
-    if (!id) { setError("اختر المادّة أولًا."); return; }
-    await act(() => fetch(`/api/inventory/${id}/movements`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "out", qty: Number(qty), visitId, patientId }),
-    }));
-    setQty("1");
-  }, [act, itemId, qty, visitId, patientId]);
-
-  /*
-   * الردّ حركةُ ردٍّ موسومة، لا حذفًا للحركة الأولى ولا إدخالًا جديدًا.
-   *
-   * وحذفُها يجعل الرصيد يوافق الواقع ويمحو أن علبةً خرجت ورجعت — فلا يُعرف من
-   * كثرة الردّ أن بندًا يُصرف زيادةً كل يوم. والسجلّ الذي يُصحَّح بالحذف يُصحَّح
-   * بالحذف مرّتين.
-   *
-   * ويُردّ **البند بمقداره الباقي** لا صفُّ السجلّ: صفُّ الصرف يبقى بعد ردّه، فزرٌّ
-   * عليه يُضغط مرّةً بعد مرّة فيُصنع مخزونٌ من العدم. والخادم يرفض الزائد تحت القفل
-   * كذلك — الواجهةُ تُخفي، والقفل يمنع.
-   */
-  const takeBack = useCallback(async (itemId: number, qty: number) => {
-    await act(() => fetch(`/api/inventory/${itemId}/movements`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        kind: "in", qty, visitId, patientId, isReturn: true,
-        reason: `ردُّ ما لم يُستعمل — زيارة ${visitId}`,
-      }),
-    }));
-  }, [act, visitId, patientId]);
-
-  const net = useMemo(
-    () => netMaterials(materials)
-      .map((row) => ({ ...row, outstanding: outstandingReturn(materials, row.itemId) })),
-    [materials],
+  const row = (line: MaterialLine) => (
+    <li key={line.id} className="flex items-center justify-between gap-2 py-1.5">
+      <span className="min-w-0 truncate text-xs font-bold text-slate-700">{line.itemName}</span>
+      <span className="shrink-0 text-xs font-extrabold text-navy-900">{formatQty(line.qty)} {line.unit}</span>
+    </li>
   );
 
-  const usable = items.filter((item) => item.balance > 0);
-  if (!canWrite && materials.length === 0 && !unread) return null;
-
   return (
-    <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4" aria-label="المواد المصروفة">
-      <h3 className="mb-1 text-sm font-bold">المواد المصروفة</h3>
-      <p className="mb-3 text-[11px] font-medium text-slate-500">
-        ما استُهلك على هذه الزيارة — يُخصم من المخزن ويُنسب إلى الحالة.
-      </p>
+    <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-3" aria-label="المواد المصروفة">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-navy-900">المواد المصروفة</h3>
+        {canAdd ? (
+          <button type="button" onClick={() => { setOpen((value) => !value); setError(null); }}
+            className="rounded-xl border border-navy-800 bg-white px-3 py-1.5 text-[11px] font-black text-navy-800">
+            {open ? "إغلاق" : "+ مادة إضافية"}
+          </button>
+        ) : null}
+      </div>
 
-      {error ? (
-        <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-          {error}
-        </p>
-      ) : null}
+      {notice ? <p className="mb-2 rounded-lg bg-emerald-50 px-3 py-2 text-[11px] font-bold text-emerald-800">{notice}</p> : null}
 
-      {canWrite ? (
-        <div className="mb-3 flex flex-wrap gap-2">
-          {/* تسميتان لا تحتوي إحداهما الأخرى: «المادّة» و«كمية المادّة» تجعلان كل
-              بحثٍ بالتسمية يلتقط الاثنين — وهو العطل نفسه الذي عطّل رحلتين. */}
-          <select
-            value={itemId}
-            onChange={(event) => setItemId(event.target.value)}
-            aria-label="المادّة المصروفة"
-            className="min-w-[10rem] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-          >
-            <option value="">— اختر مادّة —</option>
-            {usable.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} — {formatQty(item.balance)} {item.unit}
-                {item.status === "low" ? " (تحت الحدّ)" : ""}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <p className="text-[10px] font-black text-slate-500">تلقائيًا من الخدمات (عند التوقيع)</p>
+          {auto.length > 0 ? <ul className="divide-y divide-slate-100">{auto.map(row)}</ul>
+            : <p className="py-1 text-[11px] text-slate-400">لا شيء بعد.</p>}
+        </div>
+        <div className="rounded-xl bg-sky-50/60 px-3 py-2">
+          <p className="text-[10px] font-black text-sky-800">أُضيفت يدويًا لهذه الزيارة</p>
+          {manual.length > 0 ? <ul className="divide-y divide-sky-100">{manual.map(row)}</ul>
+            : <p className="py-1 text-[11px] text-slate-400">لا شيء.</p>}
+        </div>
+      </div>
+
+      {open ? (
+        <form onSubmit={add} className="mt-3 space-y-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3">
+          <p className="text-[10px] font-semibold leading-4 text-slate-500">
+            للكمية الإضافية أو المادة غير المربوطة بالخدمة — مواد الخدمات تُخصم تلقائيًا عند التوقيع فلا تكرّرها.
+          </p>
+          <select value={itemId} onChange={(event) => setItemId(event.target.value)} aria-label="المادة"
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+            <option value="">— اختر المادة —</option>
+            {activeItems.map((item) => (
+              <option key={item.id} value={item.id} disabled={item.balance <= 0}>
+                {item.name} · المتاح {formatQty(item.balance)} {item.unit}
               </option>
             ))}
           </select>
-          <input
-            value={qty}
-            onChange={(event) => setQty(event.target.value)}
-            aria-label="كمية المصروف"
-            inputMode="decimal"
-            dir="ltr"
-            className="w-24 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-          />
-          <button
-            type="button"
-            onClick={() => { void dispense(); }}
-            disabled={busy || !itemId}
-            className="rounded-xl bg-navy-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
-          >
-            اصرف
+          <div className="grid grid-cols-3 gap-2">
+            <input value={qty} onChange={(event) => setQty(event.target.value)} inputMode="decimal" dir="ltr"
+              aria-label="الكمية" className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-bold" />
+            <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={200}
+              placeholder="ملاحظة (اختياري)" aria-label="ملاحظة الصرف"
+              className="col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
+          </div>
+          {error ? <p className="rounded-lg bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-700">{error}</p> : null}
+          <button type="submit" disabled={busy || !selected}
+            className="w-full rounded-xl bg-navy-900 py-2.5 text-sm font-extrabold text-white disabled:opacity-40">
+            {busy ? "جارٍ الصرف…" : selected ? `صرف لهذه الزيارة — ${selected.name}` : "اختر المادة"}
           </button>
-        </div>
-      ) : null}
-
-      {/* لا مادّةَ في المخزن أصلًا: تُقال العلّة ولا تُترك قائمةٌ فارغة تُفهم عطلًا. */}
-      {canWrite && items.length > 0 && usable.length === 0 ? (
-        <p className="mb-3 text-[11px] font-semibold text-warning-900">
-          لا مادّة برصيدٍ موجب — راجع المخزون قبل الصرف.
-        </p>
-      ) : null}
-      {canWrite && items.length === 0 ? (
-        <p className="mb-3 text-[11px] font-semibold text-slate-500">
-          لا بنود مخزون بعد. يضيفها المدير من شاشة المخزون.
-        </p>
-      ) : null}
-
-      {unread ? (
-        <p className="rounded-xl border border-warning-300 bg-warning-50 px-3 py-2 text-[11px] font-semibold text-warning-900">
-          تعذّر قراءة سجلّ مواد هذه الزيارة — ما يُعرض أدناه قد يكون ناقصًا. حدّث الصفحة.
-        </p>
-      ) : null}
-
-      {!unread && materials.length === 0 ? (
-        <p className="text-xs text-slate-400">لم تُصرف مواد على هذه الزيارة.</p>
-      ) : materials.length === 0 ? null : (
-        <ul className="space-y-1" aria-label="سجلّ مواد الزيارة">
-          {materials.map((material) => (
-            <li key={material.id} className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">
-              <span className="font-bold">{material.itemName}</span>
-              <span className="mr-1.5 text-slate-500">
-                {material.kind === "out" ? "صُرفت" : "رُدّت"} {formatQty(Math.abs(material.qty))} {material.unit}
-              </span>
-              <span className="mr-1.5 text-slate-400">{material.createdBy}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {/*
-        * الصافي وزرّ الردّ في مكانٍ واحد: الردّ يقع على **البند بمقداره الباقي** لا
-        * على صفٍّ في السجلّ. وزرٌّ على كل صفٍّ مصروف يبقى بعد ردّه فيُضغط ثانيةً —
-        * فيدخل المخزنَ ما لم يخرج منه.
-        */}
-      {net.length > 0 ? (
-        <ul className="mt-2 space-y-1" aria-label="صافي مواد الزيارة">
-          {net.map((row) => (
-            <li key={row.itemId} className="flex items-center justify-between gap-2 text-[11px] font-bold text-navy-900">
-              <span className="min-w-0 truncate">
-                {row.name}: {formatQty(row.used)} {row.unit}
-              </span>
-              {canWrite && row.outstanding > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => { void takeBack(row.itemId, row.outstanding); }}
-                  disabled={busy}
-                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-navy-800 disabled:opacity-40"
-                >
-                  ردَّ {formatQty(row.outstanding)} للمخزن
-                </button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+        </form>
       ) : null}
     </section>
   );

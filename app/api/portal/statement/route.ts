@@ -1,73 +1,43 @@
 import { NextResponse } from "next/server";
-import { asPaymentLikes, getSettings, patientLedger } from "@/lib/db";
-import { isCurrency, patientBalance } from "@/lib/money";
-import { requirePortalSession } from "@/lib/portalSession";
+import { CLINIC_TIME_ZONE, ledgerBalancesByCurrency, patientStatementSnapshot } from "@/lib/db";
+import { requirePortalSession } from "@/lib/portal-server";
+import { portalStatementView } from "@/lib/portal-statement";
+import { clinicDateString } from "@/lib/schedule";
+import { historicalOpeningBuckets } from "@/lib/statement-historical-details";
+import { projectPatientStatement, StatementProjectionError } from "@/lib/patient-statement-projection";
 
 export const dynamic = "force-dynamic";
 
 /**
- * كشف حساب المريض في بوابته.
+ * كشف حساب المريض في البوابة.
  *
- * ويستدعي `patientLedger()` **نفسها** التي تخدم شاشة المركز وسند الطباعة — لا
- * استعلامًا موازيًا. فبناءُ ثانٍ يعني رقمًا في البوابة ورقمًا في الصندوق، ثم يُقال
- * للمريض إنه مخطئ وهو يقرأ ما أعطيناه إياه.
- *
- * والمريض يقرأ **حسابه هو**: رقم الملف من التوكن الموقَّع لا من الطلب — ورقمٌ يأتي
- * في الطلب يُبدَّل فيُقرأ حساب غيره.
+ * لا معرّف مريض من العميل — المعرّف من الجلسة الموقّعة وحدها. والحساب يُقرأ من
+ * `patientLedger()` نفسها التي تخدم شاشة الحساب الداخلية، وبنفس خريطة الحساب
+ * في `patientBalance` حرفيًا: نفس الفواتير، نفس الدفعات، نفس الافتتاحي. لو ظهر
+ * رقم مختلف هنا فالخلل في البوابة لا في المصدر.
  */
 export async function GET() {
   const session = await requirePortalSession();
   if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+    return NextResponse.json({ message: "سجّل الدخول إلى البوابة." }, { status: 401 });
   }
-
   try {
-    const [{ invoices, payments, opening }, settings] = await Promise.all([
-      patientLedger(session.patientId),
-      getSettings(),
-    ]);
-    const base = settings["finance.base_currency"];
-    if (!isCurrency(base)) {
-      return NextResponse.json({ message: "تعذّر عرض الحساب الآن." }, { status: 500 });
-    }
-    const balance = patientBalance(
-      invoices.map((invoice) => ({
-        totalMinor: invoice.totalMinor,
-        discountMinor: invoice.discountMinor,
-        status: invoice.status,
-      })),
-      asPaymentLikes(payments),
-      opening?.amountMinor ?? 0,
-    );
-
-    /*
-     * ويُعرض ما يخصّ المريض من الفاتورة لا كلّ ما فيها: التاريخ والرقم والمبلغ
-     * والحالة. ومن يفتح بوابته لا يحتاج «من أنشأ الفاتورة» ولا ملاحظاتها الداخلية،
-     * وكشفُ ما لا يُحتاج تسريبٌ صغيرٌ يتراكم.
-     */
-    return NextResponse.json({
-      balance,
-      baseCurrency: base,
-      opening: opening ? { amountMinor: opening.amountMinor, note: opening.note ?? null } : null,
-      invoices: invoices.map((invoice) => ({
-        id: invoice.id,
-        invoiceNumber: invoice.invoiceNumber,
-        createdAt: invoice.createdAt,
-        totalMinor: invoice.totalMinor,
-        discountMinor: invoice.discountMinor,
-        status: invoice.status,
-      })),
-      payments: payments.map((payment) => ({
-        id: payment.id,
-        receiptNumber: payment.receiptNumber,
-        createdAt: payment.createdAt,
-        kind: payment.kind,
-        amountMinor: payment.amountMinor,
-        currency: payment.currency,
-        baseAmountMinor: payment.baseAmountMinor,
-      })),
-    });
+    // The printed statement's readers, in one snapshot: balances and agreement progress
+    // in a response always describe the same committed state.
+    // Previous-treatment details ride the same snapshot. A malformed saved historical fact withholds that
+    // section only (null); it never fails or alters the balances, which never depend on it.
+    const { ledger: { invoices, payments, openings }, planCurrencies, plans, historicalAgreements, statementEvidence } =
+      await patientStatementSnapshot(session.patientId, clinicDateString(new Date(), CLINIC_TIME_ZONE), { historicalAgreements: "tolerant", patientFacing: true });
+    /* (TD-05 · P1-5ب) بوابة المريض ترى ما يراه الصندوق: أرصدةً بعملاتها المستقلة —
+       بالقاعدة نفسها التي يقرأ بها كشف الحساب (ledgerBalancesByCurrency). */
+    const balances = ledgerBalancesByCurrency(session.patientId, { invoices, payments, openings }, planCurrencies);
+    /* (FIN-INT-8) نفس مستندات الكشف المطبوع ونفس تسمياته، ولا شيء داخلي: لا ملغاة،
+       ولا اسم موظف ولا ملاحظة ولا وردية. الأرصدة من الحساب الكانوني كما هي. */
+    const historicalBuckets = historicalAgreements ? historicalOpeningBuckets(historicalAgreements, openings, payments) : null;
+    if (!statementEvidence) throw new StatementProjectionError();
+    const projected = projectPatientStatement({ patientId: session.patientId, ledger: { invoices, payments, openings }, planCurrencies, evidence: statementEvidence });
+    return NextResponse.json(portalStatementView({ invoices, payments, openings }, balances, "YER", plans, historicalBuckets, projected), { headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل حسابك." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل كشف الحساب." }, { status: 500 });
   }
 }

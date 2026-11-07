@@ -1,126 +1,69 @@
 import { NextResponse } from "next/server";
-import { fillProvisionalPrices, getSettings, listServices, priceServices, provisionalPriceCount, recordAudit, unpricedServiceCount } from "@/lib/db";
-import { provisionalFills } from "@/lib/provisionalPrices";
-import { isCurrency, parseAmount } from "@/lib/money";
-import { readPriceBatch } from "@/lib/servicePricing";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { listServices, priceServiceBatch, recordAudit } from "@/lib/db";
+import { parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { readPriceBatch } from "@/lib/servicePricing";
 
 export const dynamic = "force-dynamic";
 
 /**
- * تسعير عدّة أعمالٍ دفعةً واحدة — **للمدير وحده**، كتعديل السعر المفرد.
+ * تسعير الأعمال دفعةً واحدة — **الخطوة التي تفصل المركز عن بدء التشغيل**.
+ * (من مستودع الوكيل الآخر.)
  *
- * وأعمال المركز الستّة والثمانون أُدخلت بلا أسعار، وتسعيرُها واحدةً واحدةً ستّةٌ
- * وثمانون ذهابًا وإيابًا. ومن يقف في المنتصف يترك نصف الدليل مسعّرًا ونصفه لا.
+ * تسعيرُها واحدةً واحدةً حفظٌ وذهابٌ وإياب، ومن يبدأ ذلك يقف في المنتصف فيبقى
+ * نصف الدليل مسعّرًا ونصفه لا — وهي أسوأ حالٍ من الاثنتين. فالدفعة كلُّها أو
+ * لا شيء منها: رقمٌ خاطئ في سطرٍ واحد يردّها كلَّها باسم صاحبه.
  */
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
-export async function GET() {
+export async function POST(request: Request) {
   const session = await requireSession();
-  if (!session) return denied();
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
   if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "الأسعار للمدير وحده." }, { status: 403 });
+    return NextResponse.json({ message: "تسعير الدليل للمدير وحده." }, { status: 403 });
   }
-  try {
-    return NextResponse.json({
-      unpriced: await unpricedServiceCount(),
-      provisional: await provisionalPriceCount(),
-    });
-  } catch {
-    return NextResponse.json({ message: "تعذّر قراءة حالة التسعير." }, { status: 500 });
-  }
-}
-
-/**
- * يملأ غير المسعَّر بأسعارٍ تخمينية للتجربة — **للمدير وحده**.
- *
- * طلبها المالك ليبدأ التجربة قبل أن يُقرّ قائمته. وهي تعمل: تُفوتَر بها زيارة —
- * **ولذلك تُوسَم**، وتبقى موسومةً في شاشة الأسعار وشاشة الجاهزية حتى تُستبدل.
- */
-export async function POST() {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "التسعير للمدير وحده." }, { status: 403 });
-  }
-  /*
-   * والقائمة التخمينية **بالريال اليمني**، فتُردّ إن كانت عملة المركز غيره.
-   *
-   * أرقامُها وحداتٌ صغرى، وريالُ اليمن بلا كسر (وحدته الصغرى واحد)، فـ٣٬٠٠٠ كشفٌ
-   * بثلاثة آلاف ريال. ولو كانت العملة دولارًا لصارت ٣٬٠٠٠ سنتًا — ثلاثين دولارًا،
-   * رقمٌ آخر تمامًا يمرّ صامتًا إلى فواتير المرضى.
-   */
-  const base = (await getSettings())["finance.base_currency"];
-  if (base !== "YER") {
-    return NextResponse.json(
-      { message: "القائمة التخمينية بالريال اليمني، وعملة المركز غيره. سعّر الأعمال بنفسك." },
-      { status: 409 });
-  }
-
-  try {
-    const fills = provisionalFills(await listServices(true));
-    if (fills.length === 0) {
-      return NextResponse.json(
-        { message: "لا خدمةَ بلا سعرٍ لها تقديرٌ في الدليل." }, { status: 409 });
-    }
-    const { filled } = await fillProvisionalPrices(fills);
-    await recordAudit({
-      action: "settings.update", entity: "services",
-      entityLabel: `أسعار تخمينية لـ${filled} خدمة`,
-      details: { المرشَّح: fills.length, المملوء: filled, النوع: "تخميني — للتجربة" },
-      actor: session.username, actorRole: session.role,
-    });
-    return NextResponse.json({
-      filled, unpriced: await unpricedServiceCount(), provisional: await provisionalPriceCount(),
-    }, { status: 201 });
-  } catch {
-    return NextResponse.json({ message: "تعذّر ملء الأسعار التخمينية." }, { status: 500 });
-  }
-}
-
-export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "تعديل الأسعار للمدير وحده." }, { status: 403 });
-  }
-
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
-  const source = (body ?? {}) as Record<string, unknown>;
-
-  const settings = await getSettings();
-  const base = settings["finance.base_currency"];
-  // والعملة تُقرأ ولا تُفترَض: سعرٌ يُخزَّن بوحدةٍ ويُفوتَر بأخرى رقمٌ خاطئ في كل فاتورة.
-  if (!isCurrency(base)) {
-    return NextResponse.json({ message: "العملة الأساسية في الإعدادات غير صالحة." }, { status: 500 });
+  const entries = (body as Record<string, unknown>)?.entries;
+  if (!Array.isArray(entries)) {
+    return NextResponse.json({ message: "لا أسعار في الطلب." }, { status: 400 });
   }
 
-  // والأسماء تُقرأ مرّةً لتُذكر في رسالة الخطأ: «سطرٌ ما» في ٨٦ سطرًا لا يُبحث عنه.
+  // (TD-05) العملة الأساسية دستورية من الكود — لا إعدادٌ يبدّلها.
+  const base: Currency = CLINIC_BASE_CURRENCY;
   const services = await listServices(true);
-  const nameOf = (id: number) => services.find((one) => one.id === id)?.name ?? null;
+  const nameOf = (id: number) => services.find((service) => service.id === id)?.name ?? null;
 
   const batch = readPriceBatch(
-    Array.isArray(source.prices) ? source.prices : [],
+    entries,
     (input) => parseAmount(input, base),
     nameOf,
   );
-  if (!batch.ok) return NextResponse.json({ message: batch.message }, { status: 400 });
-
+  if (!batch.ok) {
+    return NextResponse.json({ message: batch.message }, { status: 400 });
+  }
   try {
-    const { updated } = await priceServices(batch.prices);
-    // ويُقال ما تغيّر فعلًا لا ما أُرسل: رقمٌ لا وجود له لا يُحدِّث صفًّا.
+    const result = await priceServiceBatch(batch.prices, session.username);
+    if (!result.ok) return NextResponse.json({ message: result.message }, { status: 400 });
+    // (P1-4) الدفعة سطرُ تدقيقٍ واحد يحمل كل سعرٍ قبل وبعد.
+    const priceOf = new Map(services.map((service) => [service.id, service.priceMinor]));
     await recordAudit({
-      action: "settings.update", entity: "services", entityLabel: `تسعير ${updated} خدمة`,
-      details: { المُرسَل: batch.prices.length, المحفوظ: updated },
+      action: "service.prices.batch",
+      entity: "service", entityLabel: `${batch.prices.length} خدمة`,
+      details: {
+        الأسعار: batch.prices.map((price) => ({
+          الخدمة: nameOf(price.id), رقم: price.id, قبل: priceOf.get(price.id) ?? null, بعد: price.priceMinor,
+        })),
+      },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json({ updated, sent: batch.prices.length, unpriced: await unpricedServiceCount() });
+    return NextResponse.json({ updated: result.updated });
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الأسعار." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حفظ الدفعة." }, { status: 500 });
   }
 }

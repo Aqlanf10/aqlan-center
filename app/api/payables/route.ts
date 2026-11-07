@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import { createPayable, getSettings, partyBalances, partyStatement } from "@/lib/db";
-import { isCurrency, parseAmount, type Currency } from "@/lib/money";
-import { canHandleMoney } from "@/lib/roles";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { createPayable, getParty, getSettings, partyBalances, partyNativeBalanceSnapshot, partyStatement, recordAudit } from "@/lib/db";
+import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
+import { canHandleMoney, canViewMoney } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
 
@@ -15,23 +17,42 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!canViewMoney(session.role)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
-  const partyId = Number(new URL(request.url).searchParams.get("partyId"));
+  const params = new URL(request.url).searchParams;
+  const nativeView = params.has("view");
+  if (nativeView && (params.getAll("view").length !== 1 || params.get("view") !== "party-balances-v1"
+      || [...params.keys()].some((key) => key !== "view"))) {
+    return NextResponse.json({ message: "نطاق أرصدة الجهات غير صالح." }, { status: 400, headers: { "Cache-Control": "private, no-store" } });
+  }
+  const partyId = Number(params.get("partyId"));
 
   try {
-    const settings = await getSettings();
-    const base = settings["finance.base_currency"];
-    const baseCurrency = isCurrency(base) ? base : "YER";
+    if (nativeView) {
+      const snapshot = await partyNativeBalanceSnapshot();
+      return NextResponse.json({ view: "party-balances-v1", partyIdentities: snapshot.partyIdentities,
+        balancesByCurrency: snapshot.balancesByCurrency,
+        observedAt: new Date().toISOString() }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    // (TD-05) العملة الأساسية دستورية من الكود.
+    const baseCurrency = CLINIC_BASE_CURRENCY;
 
     if (Number.isInteger(partyId) && partyId > 0) {
-      const statement = await partyStatement(partyId);
-      return NextResponse.json({ ...statement, baseCurrency });
+      const [party, statement] = await Promise.all([getParty(partyId), partyStatement(partyId)]);
+      if (!party) {
+        return NextResponse.json({ message: "الجهة غير موجودة." }, { status: 404 });
+      }
+      return NextResponse.json({
+        ...statement, baseCurrency,
+        party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone },
+      });
     }
     return NextResponse.json({ balances: await partyBalances(), baseCurrency });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المستحقات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل المستحقات." }, {
+      status: 500, ...(nativeView ? { headers: { "Cache-Control": "private, no-store" } } : {}),
+    });
   }
 }
 
@@ -43,7 +64,7 @@ export async function POST(request: Request) {
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -66,26 +87,40 @@ export async function POST(request: Request) {
 
   const dueDate = typeof source.dueDate === "string" && DATE_PATTERN.test(source.dueDate)
     ? source.dueDate : null;
-  const category = typeof source.category === "string" && source.category.trim()
-    ? source.category.trim().slice(0, 40) : "supplier";
+  const requestedCategory = typeof source.category === "string" && source.category.trim()
+    ? source.category.trim().slice(0, 40) : null;
 
   const settings = await getSettings();
-  const base = settings["finance.base_currency"];
-  if (!isCurrency(base)) {
-    return NextResponse.json({ message: "العملة الأساسية في الإعدادات غير صالحة." }, { status: 500 });
-  }
+  // (TD-05) الأساس دستوري من الكود — والإعدادات تبقى لأسعار الصرف.
+  const base = CLINIC_BASE_CURRENCY;
   const exchangeRate = rateFromSettings(settings, currency, base);
   if (exchangeRate === null) {
     return NextResponse.json({ message: "سعر الصرف غير مضبوط في الإعدادات." }, { status: 409 });
   }
 
   try {
+    const party = await getParty(partyId);
+    if (!party) return NextResponse.json({ message: "الجهة غير موجودة." }, { status: 404 });
+    // The manual form omits category. Resolve its default from the stored party,
+    // while retaining explicit categories and the existing non-lab fallback.
+    const category = requestedCategory ?? (party.kind === "lab" ? "lab" : "supplier");
     const payable = await createPayable({
       partyId, category, description, amountMinor, currency,
       baseCurrency: base, exchangeRate, labOrderId: null, dueDate,
       createdBy: session.username,
     });
     if (!payable) return NextResponse.json({ message: "تعذّر حفظ الالتزام." }, { status: 500 });
+    /* (P0-2) الالتزام أصل رصيد المورد وحارس سداده — تسجيله يُدقَّق. */
+    await recordAudit({
+      action: "payable.create",
+      entity: "payable", entityId: payable.id, entityLabel: payable.description,
+      details: {
+        الجهة: payable.partyName, البيان: payable.description, المبلغ: payable.amountMinor,
+        العملة: payable.currency, سعر_الصرف: payable.exchangeRate,
+        المكافئ: payable.baseAmountMinor, الاستحقاق: payable.dueDate, التصنيف: payable.category,
+      },
+      actor: session.username, actorRole: session.role,
+    });
     return NextResponse.json(payable, { status: 201 });
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الالتزام. تأكد من الجهة." }, { status: 500 });

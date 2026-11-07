@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
-import { countActiveAdmins, listUsers, updateUser } from "@/lib/db";
-import { hashPassword } from "@/lib/auth";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { countActiveAdmins, linkUserDoctor, listUsers, recordAudit, updateUser } from "@/lib/db";
+import { hashPassword, legacySessionEvidence } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
+import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +19,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
   }
 
+  const evidence=legacySessionEvidence(session);
+  if(!evidence)return NextResponse.json({message:"انتهت الجلسة. سجّل الدخول من جديد."},{status:401});
+
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -22,12 +29,42 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
-  const patch: { displayName?: string; role?: string; isActive?: boolean; passwordHash?: string } = {};
+  /*
+   * ربط حساب الطبيب بجهته (§٣٥/٣٧): به يعرف الخادم مرضى هذا الحساب فيحجب ما ليس
+   * لهم. والفكّ (null) يعيده إلى السلوك القديم — يرى الكل — حتى يُربط من جديد.
+   */
+  if (source.action === "link_doctor") {
+    const rawParty = Number(source.partyId);
+    const partyId = Number.isInteger(rawParty) && rawParty > 0 ? rawParty : null;
+    const updated = await linkUserDoctor(id, partyId, {
+      actor: session.username, actorRole: session.role, reason: "ربط حساب الطبيب بجهته",
+    }, {evidence});
+    if (!updated) {
+      return NextResponse.json(
+        { message: "الجهة ليست طبيبًا فاعلًا، أو المستخدم غير موجود." },
+        { status: 404 },
+      );
+    }
+    await recordAudit({
+      action: "user.update", entity: "user", entityId: id,
+      entityLabel: updated.username,
+      details: { الربط: partyId ? `طبيب رقم ${partyId}` : "فكّ الربط" },
+      actor: session.username, actorRole: session.role,
+    });
+    return NextResponse.json(updated);
+  }
+
+  const patch: {
+    displayName?: string; role?: string; isActive?: boolean; passwordHash?: string;
+    specialty?: string; branch?: string;
+    permissions?: DoctorPermissions; commissionConfig?: DoctorCommissionConfig;
+    clearCommissionConfig?: boolean;
+  } = {};
 
   if (typeof source.displayName === "string") {
     const displayName = source.displayName.trim();
@@ -48,6 +85,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     patch.passwordHash = await hashPassword(source.password);
   }
 
+  /* التخصص والفرع والصلاحيات والعمولة (صلاحيات الوكيل المساعد). */
+  if (typeof source.specialty === "string") patch.specialty = source.specialty.trim();
+  if (typeof source.branch === "string") patch.branch = source.branch.trim();
+  if (source.permissions && typeof source.permissions === "object") {
+    patch.permissions = source.permissions as DoctorPermissions;
+  }
+  /* (P0-1) الإعداد المتقدّم يُتحقَّق منه صارمًا؛ و`null` يزيله فيعود الطبيب إلى
+     نسبة جهته — والحالتان مستقبليتان من لحظة الحفظ ومدقَّقتان قبل/بعد. */
+  if (source.commissionConfig === null) {
+    patch.clearCommissionConfig = true;
+  } else if (source.commissionConfig !== undefined) {
+    const checked = validateDoctorCommissionConfigInput(source.commissionConfig);
+    if (!checked.ok) return NextResponse.json({ message: checked.message }, { status: 400 });
+    patch.commissionConfig = checked.value;
+  }
+  const commissionReason = typeof source.reason === "string" && source.reason.trim()
+    ? source.reason.trim().slice(0, 300) : null;
+
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ message: "لا يوجد ما يُحدَّث." }, { status: 400 });
   }
@@ -67,8 +122,44 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     }
 
-    const updated = await updateUser(id, patch);
+    const previous = patch.commissionConfig || patch.clearCommissionConfig
+      ? (await listUsers()).find((user) => user.id === id) ?? null
+      : null;
+    const updated = await updateUser(id, patch, {
+      actor: session.username, actorRole: session.role, reason: commissionReason,
+    }, {evidence});
     if (!updated) return NextResponse.json({ message: "المستخدم غير موجود." }, { status: 404 });
+
+    /* تعديل الصلاحيات أو العمولة يُدوَّن بتدقيقٍ خاص به (صلاحيات الوكيل المساعد):
+       من فتح المالية المخفية لطبيبٍ أو غيّر نسبته يترك أثرًا باسمه وتاريخه. */
+    if (patch.permissions) {
+      await recordAudit({
+        action: updated.role === "cashier" || updated.role === "accountant"
+          ? "user.finance-permissions.update" : "doctor.permissions.update", entity: "user", entityId: id,
+        entityLabel: updated.username,
+        details: updated.role === "cashier" || updated.role === "accountant"
+          ? { المستخدم: updated.displayName, الصلاحيات: "تعديل تفصيلي" }
+          : { الطبيب: updated.displayName, الصلاحيات: "تعديل تفصيلي" },
+        actor: session.username, actorRole: session.role,
+      }).catch(() => {});
+    }
+    /* (P0-1) حسابٌ مربوط بجهة طبيب: التغيير المالي دُوِّن داخل updateUser على
+       الجهة (قبل/بعد/السريان). حسابٌ بلا جهة لا أثر مالي له بعد — يُدوَّن هنا على
+       المستخدم بقيمته قبل وبعد، فيُعرف ما سيسري إن رُبط. */
+    if ((patch.commissionConfig || patch.clearCommissionConfig) && !updated.partyId) {
+      await recordAudit({
+        action: "doctor.commission.update", entity: "user", entityId: id,
+        entityLabel: updated.username,
+        details: {
+          الطبيب: updated.displayName,
+          قبل_القيمة: previous?.commissionConfig ?? null,
+          بعد_القيمة: patch.clearCommissionConfig ? null : patch.commissionConfig,
+          ملاحظة: "حسابٌ بلا جهة طبيب — لا أثر على العمولات حتى يُربط، ويسري من لحظة الربط",
+          السبب: commissionReason,
+        },
+        actor: session.username, actorRole: session.role,
+      }).catch(() => {});
+    }
     return NextResponse.json(updated);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ التعديل." }, { status: 500 });

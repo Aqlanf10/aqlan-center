@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays, checkSlot, dayLoad, nextFreeTime, overlappingCount, sessionAfterWeeks, toMinutes, toTime,
+  distributeAppointmentsToChairs,
   type Appointment,
 } from "../lib/schedule";
 
@@ -93,7 +94,7 @@ describe("أقرب وقت فارغ", () => {
 describe("حِمل اليوم", () => {
   it("يقيس المحجوز مقابل الطاقة الحقيقية للكرسيين", () => {
     // 09:00–21:00 = 720 دقيقة × كرسيين = 1440
-    const load = dayLoad([appt({ id: 1, durationMinutes: 60 }), appt({ id: 2, durationMinutes: 60 })], DATE, 2);
+    const load = dayLoad([appt({ id: 1, durationMinutes: 60 }), appt({ id: 2, durationMinutes: 60 })], DATE, 2, "09:00", "21:00");
     expect(load.capacityMinutes).toBe(1440);
     expect(load.bookedMinutes).toBe(120);
     expect(load.booked).toBe(2);
@@ -116,3 +117,26 @@ describe("الجلسة القادمة", () => {
     expect(addDays("2028-02-27", 2)).toBe("2028-02-29"); // 2028 كبيسة
   });
 });
+
+describe("توزيع المواعيد على كراسي العيادة (Multi-Chair)", () => {
+  it("يوزع موعدين متزامنين على كرسيين مختلفين", () => {
+    const appts = [
+      appt({ id: 1, scheduledTime: "10:00", durationMinutes: 30 }),
+      appt({ id: 2, scheduledTime: "10:00", durationMinutes: 30 }),
+      appt({ id: 3, scheduledTime: "10:30", durationMinutes: 30 }),
+    ];
+    const chairs = distributeAppointmentsToChairs(appts, DATE, 2);
+    expect(chairs).toHaveLength(2);
+    expect(chairs[0].appointments.map((a) => a.id)).toEqual([1, 3]);
+    expect(chairs[1].appointments.map((a) => a.id)).toEqual([2]);
+  });
+
+  it("يدعم كائن الموعد Appointment حقلي doctorId و doctorName", () => {
+    const item = appt({ id: 10, scheduledTime: "11:00", durationMinutes: 30 });
+    item.doctorId = 7;
+    item.doctorName = "د. عبد الرؤوف عقلان";
+    expect(item.doctorId).toBe(7);
+    expect(item.doctorName).toBe("د. عبد الرؤوف عقلان");
+  });
+});
+

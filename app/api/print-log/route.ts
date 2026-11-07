@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { canPrintDoc, isPrintableDoc } from "@/lib/prints";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { recordAudit, recordPrint } from "@/lib/db";
+import { canHandleMoney, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
+const DOC_TYPES = ["receipt", "invoice", "voucher", "statement", "prescription"] as const;
 
 /**
  * يسجّل طبعة مستند ويقول إن كانت إعادة.
@@ -17,27 +20,26 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
+
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
   const docType = String(source.docType ?? "");
   const docId = String(source.docId ?? "");
-  if (!isPrintableDoc(docType) || !docId) {
+  if (!(DOC_TYPES as readonly string[]).includes(docType) || !docId) {
     return NextResponse.json({ message: "مستند غير معروف." }, { status: 400 });
   }
-  /*
-   * الصلاحية بعد معرفة النوع لا قبله.
-   *
-   * فالمالية للإدارة والاستقبال، والسريرية للطبيب والمدير — وشرطٌ واحد للاثنين
-   * يمنع الطبيب من تسجيل طبعة ورقةٍ هي أصلًا من اختصاصه وحده.
-   */
-  if (!canPrintDoc(session.role, docType)) {
-    return NextResponse.json(
-      { message: "هذا المستند ليس من صلاحيتك." },
-      { status: 403 },
-    );
+
+  /* الوصفات وثائق سريرية: طباعتها وإعادة طباعتها للطبيب والمدير — والسندات
+     المالية للإدارة والاستقبال. فحص النوع قبل فحص الدور. */
+  if (docType === "prescription") {
+    if (!isAdmin(session.role) && session.role !== "doctor") {
+      return NextResponse.json({ message: "طباعة الوصفات للطبيب والمدير." }, { status: 403 });
+    }
+  } else if (!canHandleMoney(session.role)) {
+    return NextResponse.json({ message: "المستندات المالية للإدارة والاستقبال." }, { status: 403 });
   }
 
   try {

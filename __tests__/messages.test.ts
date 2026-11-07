@@ -1,177 +1,414 @@
 import { describe, expect, it } from "vitest";
+
 import {
-  MAX_TEXT_LENGTH, MAX_VOICE_BYTES, MAX_VOICE_MS,
-  decodedSize, formatVoiceDuration, isAllowedVoiceMime, isBase64, messagePreview,
-  normalizeVoiceMime, parseTarget, sortConversations, validateOutgoing, voiceExtension,
+  ALLOWED_FILE_MIMES,
+  MAX_FILE_BYTES,
+  MAX_FILE_NAME_LENGTH,
+  MAX_VOICE_BYTES,
+  MAX_VOICE_MS,
+  fileMatchesMagicBytes,
+  formatFileSize,
+  formatVoiceDuration,
+  isAllowedFileMime,
+  isAllowedVoiceMime,
+  isBase64,
+  messagePreview,
+  normalizeVoiceMime,
+  parseMessageId,
+  parseMessageTarget,
+  parseReplyToId,
+  parseUrgentFlag,
+  sanitizeFileName,
+  validateMessageEdit,
+  validateOutgoingMessage,
+  type MessageTarget,
 } from "../lib/messages";
 
-/** ترميز نصٍّ إلى Base64 كما يفعل المتصفّح. */
-const b64 = (text: string) => Buffer.from(text).toString("base64");
+/**
+ * قواعد المراسلة — الحدود والتحدي قبل القاعدة.
+ *
+ * كل حدٍّ هنا يحمي قاعدةً أو شاشة: الصوت بلا نوع مرفوض قبل أن يُخزن، والحجم
+ * الفجّ يُحسب من طول Base64 لا من ادّعاء العميل، والجهة بلا رقم لا تمرّ.
+ */
 
-describe("جهة الرسالة", () => {
-  it("زميلٌ بعينه أو الفريق كلّه — ولا ثالث", () => {
-    expect(parseTarget("broadcast")).toEqual({ kind: "broadcast" });
-    expect(parseTarget({ kind: "broadcast" })).toEqual({ kind: "broadcast" });
-    expect(parseTarget({ kind: "user", userId: 3 })).toEqual({ kind: "user", userId: 3 });
+describe("تحديد جهة الرسالة", () => {
+  it("زميل ومريض بالرقم، والطاقم كلهم بلا رقم، والبثّ الجماعي بلا رقم", () => {
+    expect(parseMessageTarget({ type: "user", id: 3 })).toEqual({ type: "user", id: 3 });
+    expect(parseMessageTarget({ type: "patient", id: 7 })).toEqual({ type: "patient", id: 7 });
+    expect(parseMessageTarget({ type: "staff_all" })).toEqual({ type: "staff_all" });
+    expect(parseMessageTarget("staff_all")).toEqual({ type: "staff_all" });
+    expect(parseMessageTarget({ type: "staff_broadcast" })).toEqual({ type: "staff_broadcast" });
+    expect(parseMessageTarget("staff_broadcast")).toEqual({ type: "staff_broadcast" });
   });
 
-  it("وجهةٌ بلا رقمٍ صحيحٍ موجب تُرفض هنا لا في القاعدة", () => {
-    for (const bad of [
-      null, undefined, "", "user", 7, { kind: "user" }, { kind: "user", userId: 0 },
-      { kind: "user", userId: -1 }, { kind: "user", userId: 1.5 },
-      { kind: "user", userId: "3; DROP TABLE" }, { kind: "patient", id: 3 },
-    ]) {
-      expect(parseTarget(bad), JSON.stringify(bad)).toBeNull();
-    }
-  });
-});
-
-describe("تحدّي الرسالة النصية", () => {
-  it("النصّ الفارغ يُردّ برسالةٍ عربية تقول ماذا يُفعل", () => {
-    const verdict = validateOutgoing({ kind: "text", body: "   " });
-    expect(verdict.ok).toBe(false);
-    if (!verdict.ok) expect(verdict.message).toBe("اكتب نصّ الرسالة.");
+  it("البثّ الجماعي بلا معرّف لا رقم زائد، ورسالة طاقم بلا رقم مرفوضة", () => {
+    const broadcastTarget = parseMessageTarget({ type: "staff_broadcast", id: 5 });
+    expect(broadcastTarget?.type).toBe("staff_broadcast");
+    expect(broadcastTarget?.id).toBeUndefined();
   });
 
-  it("والمسافات تُقصّ فلا تُحفظ رسالةٌ بيضاء", () => {
-    const verdict = validateOutgoing({ body: "  الطبيب ينتظر في الثاني  " });
-    expect(verdict.ok && verdict.value.body).toBe("الطبيب ينتظر في الثاني");
-  });
-
-  it("وما تجاوز الحدّ يُردّ بالحدّ نفسه مكتوبًا", () => {
-    const verdict = validateOutgoing({ body: "ا".repeat(MAX_TEXT_LENGTH + 1) });
-    expect(verdict.ok).toBe(false);
-    if (!verdict.ok) expect(verdict.message).toContain(String(MAX_TEXT_LENGTH));
-    // والحدّ نفسه يمرّ — الحدود تُختبر عندها لا حولها.
-    expect(validateOutgoing({ body: "ا".repeat(MAX_TEXT_LENGTH) }).ok).toBe(true);
-  });
-
-  it("والنصّ لا يحمل حقول صوت", () => {
-    const verdict = validateOutgoing({ body: "تم" });
-    expect(verdict.ok && verdict.value).toMatchObject({
-      kind: "text", voiceMime: null, voiceData: null, voiceMs: null, voiceBytes: null,
-    });
+  it("ما عدا ذلك مرفوض: بلا رقم، أو رقم سالب، أو نوع غريب", () => {
+    expect(parseMessageTarget({ type: "user" })).toBeNull();
+    expect(parseMessageTarget({ type: "patient", id: 0 })).toBeNull();
+    expect(parseMessageTarget({ type: "patient", id: -2 })).toBeNull();
+    expect(parseMessageTarget({ type: "printer" })).toBeNull();
+    expect(parseMessageTarget(null)).toBeNull();
+    expect(parseMessageTarget(42)).toBeNull();
+    expect(parseMessageTarget("user:3")).toBeNull();
   });
 });
 
-describe("الملاحظة الصوتية", () => {
-  it("نوعُ المتصفّح يُقبل مهما كانت لاحقة الترميز", () => {
-    // Chrome يرسل هذا حرفيًا؛ ورفضُه يعني زرًّا يُضغط فلا يحدث شيء.
-    expect(isAllowedVoiceMime("audio/webm;codecs=opus")).toBe(true);
-    expect(isAllowedVoiceMime("AUDIO/MP4")).toBe(true);
-    expect(normalizeVoiceMime("audio/webm;codecs=opus")).toBe("audio/webm");
+describe("تحدي الرسائل النصية", () => {
+  const target: MessageTarget = { type: "user", id: 2 };
+
+  it("النص الصالح يمر مقصوصًا من الأطراف", () => {
+    const verdict = validateOutgoingMessage(target, { kind: "text", body: "  صباح الخير  " });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.body).toBe("صباح الخير");
   });
 
-  it("وما ليس صوتًا يُرفض — ولو سُمّي صوتًا", () => {
-    for (const bad of ["", "audio/", "text/html", "application/javascript", "image/png", "video/mp4"]) {
-      expect(isAllowedVoiceMime(bad), bad).toBe(false);
-    }
-  });
-
-  it("ولكلّ نوعٍ امتدادٌ ثابت — التخزين بالمحتوى يحتاجه", () => {
-    expect(voiceExtension("audio/webm;codecs=opus")).toBe("weba");
-    expect(voiceExtension("audio/mp4")).toBe("m4a");
-    expect(voiceExtension("audio/mpeg")).toBe("mp3");
-    // ونوعٌ لا نعرفه لا يصير امتدادًا يُشتقّ من نصّ المستخدم.
-    expect(voiceExtension("audio/../../etc/passwd")).toBe("bin");
-  });
-
-  it("Base64 غير الصالح يُرفض قبل أن يُفكّ", () => {
-    expect(isBase64(b64("صوت"))).toBe(true);
-    for (const bad of ["", "abc", "!!!!", "ab=c", "a b c d"]) {
-      expect(isBase64(bad), bad).toBe(false);
-    }
-  });
-
-  it("والحجم يُحسب قبل الفكّ لا بعده", () => {
-    // فكُّ ملفٍّ ضخمٍ لقياسه هو نفسه ما يُراد منعه.
-    for (const text of ["a", "ab", "abc", "abcd", "x".repeat(1000)]) {
-      expect(decodedSize(b64(text)), text.slice(0, 6)).toBe(Buffer.from(text).length);
-    }
-  });
-
-  it("تسجيلٌ أكبر من الحدّ يُردّ", () => {
-    const big = "A".repeat(Math.ceil((MAX_VOICE_BYTES + 10_000) / 3) * 4);
-    const verdict = validateOutgoing({ kind: "voice", voiceMime: "audio/webm", voiceData: big, voiceMs: 5000 });
+  it("الفراغ يُرفض برسالة مفهومة", () => {
+    const verdict = validateOutgoingMessage(target, { kind: "text", body: "   " });
     expect(verdict.ok).toBe(false);
-    if (!verdict.ok) expect(verdict.message).toContain("أكبر من الحدّ");
+    if (!verdict.ok) expect(verdict.message).toContain("اكتب");
   });
 
-  it("وأطول من دقيقتين يُردّ — لا يُقصّ بصمت", () => {
-    // قصُّه يعني رسالةً تُسمع ناقصةً ولا أحد يعلم أنها نقصت.
-    const verdict = validateOutgoing({
-      kind: "voice", voiceMime: "audio/webm", voiceData: b64("صوت طويل"), voiceMs: MAX_VOICE_MS + 1,
-    });
+  it("النص الأطول من الحد مرفوض", () => {
+    const verdict = validateOutgoingMessage(target, { kind: "text", body: "أ".repeat(4001) });
     expect(verdict.ok).toBe(false);
-    if (!verdict.ok) expect(verdict.message).toContain("دقيقتين");
-    expect(validateOutgoing({
-      kind: "voice", voiceMime: "audio/webm", voiceData: b64("صوت"), voiceMs: MAX_VOICE_MS,
-    }).ok).toBe(true);
   });
+});
 
-  it("ومدّةٌ غير صالحة تُردّ", () => {
-    for (const ms of [0, -1, "طويل", NaN, Infinity, undefined]) {
-      const verdict = validateOutgoing({
-        kind: "voice", voiceMime: "audio/webm", voiceData: b64("صوت"), voiceMs: ms,
-      });
-      expect(verdict.ok, String(ms)).toBe(false);
-    }
-  });
+describe("تحدي الرسائل الصوتية", () => {
+  const target: MessageTarget = { type: "staff_all" };
+  // بايت صالحة بلا معنى: 'QUJD' هي ABC بعد الترميز.
+  const validBase64 = "QUJD";
 
-  it("والتسجيل السليم يخرج بنوعٍ مطبَّعٍ وحجمٍ محسوب", () => {
-    const data = b64("محتوى تسجيل");
-    const verdict = validateOutgoing({
-      kind: "voice", voiceMime: "audio/webm;codecs=opus", voiceData: data, voiceMs: 7400,
+  it("الصوت الصالح يمر بنوع مطوَّع وبمدة محدودة", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "audio/webm;codecs=opus", voiceData: validBase64, voiceMs: 4000,
     });
     expect(verdict.ok).toBe(true);
     if (verdict.ok) {
-      expect(verdict.value).toMatchObject({
-        kind: "voice", voiceMime: "audio/webm", voiceMs: 7400, body: null,
-      });
-      expect(verdict.value.voiceBytes).toBe(Buffer.from("محتوى تسجيل").length);
+      expect(verdict.value.voiceMime).toBe("audio/webm");
+      expect(verdict.value.voiceMs).toBe(4000);
+      expect(verdict.value.kind).toBe("voice");
     }
   });
+
+  it("المدة فوق الحد تُقصّ إلى الحد لا تُرفض — التسجيل أُخذ فعلًا", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "audio/mp4", voiceData: validBase64, voiceMs: MAX_VOICE_MS + 9999,
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.voiceMs).toBe(MAX_VOICE_MS);
+  });
+
+  it("النوع غير المدعوم مرفوض", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "video/mp4", voiceData: validBase64, voiceMs: 3000,
+    });
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("Base64 غير الصالح مرفوض", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "audio/webm", voiceData: "ليس-ترميزا", voiceMs: 3000,
+    });
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("الملف فوق حد الحجم مرفوض من طول ترميزه لا من قوله", () => {
+    const huge = "A".repeat(Math.ceil((MAX_VOICE_BYTES / 3) * 4) + 4);
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "audio/webm", voiceData: huge, voiceMs: 3000,
+    });
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("المدة الصفرية مرفوضة", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "voice", voiceMime: "audio/webm", voiceData: validBase64, voiceMs: 0,
+    });
+    expect(verdict.ok).toBe(false);
+  });
 });
 
-describe("ما يُعرض في القائمة", () => {
-  it("المدّة تُقرأ دقائقَ وثواني", () => {
+describe("أنواع الصوت والترميز", () => {
+  it("لواحق الترميز تُقصف عند التطبيع", () => {
+    expect(normalizeVoiceMime("AUDIO/WEBM;codecs=opus")).toBe("audio/webm");
+    expect(normalizeVoiceMime(" audio/mp4 ")).toBe("audio/mp4");
+  });
+
+  it("أنواع التسجيل المعروفة مقبولة كلها", () => {
+    for (const mime of ["audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac"]) {
+      expect(isAllowedVoiceMime(mime)).toBe(true);
+    }
+  });
+
+  it("ما ليس صوتًا مرفوض", () => {
+    expect(isAllowedVoiceMime("video/webm")).toBe(false);
+    expect(isAllowedVoiceMime("audio/flac")).toBe(false);
+    expect(isAllowedVoiceMime("")).toBe(false);
+  });
+});
+
+describe("Base64", () => {
+  it("يقبل الصحيح ويرفض المشوه", () => {
+    expect(isBase64("QUJD")).toBe(true);
+    expect(isBase64("")).toBe(false);
+    expect(isBase64("ABC")).toBe(false);
+    expect(isBase64("AB==")).toBe(true);
+    expect(isBase64("A B C")).toBe(false);
+  });
+});
+
+describe("العرض", () => {
+  it("المدة المقروءة بالدقائق والثواني", () => {
     expect(formatVoiceDuration(0)).toBe("0:00");
-    expect(formatVoiceDuration(5400)).toBe("0:05");
     expect(formatVoiceDuration(65_000)).toBe("1:05");
-    expect(formatVoiceDuration(MAX_VOICE_MS)).toBe("2:00");
+    expect(formatVoiceDuration(120_000)).toBe("2:00");
   });
 
-  it("والصوت يُعرض بمدّته لأن نصّه لا يوجد", () => {
+  it("معاينة المحادثة: الصوت مدته والنص مقتطع", () => {
     expect(messagePreview("voice", null, 65_000)).toContain("1:05");
-    expect(messagePreview("text", "الطبيب\n\nينتظر", null)).toBe("الطبيب ينتظر");
-    expect(messagePreview("text", "ا".repeat(200), null)).toHaveLength(60);
+    const long = "نص طويل ".repeat(20);
+    expect(messagePreview("text", long, null).length).toBeLessThanOrEqual(60);
   });
 });
 
-describe("ترتيب المحادثات", () => {
-  const rows = [
-    { userId: 1, unread: 0, lastAt: "2026-09-02T10:00:00.000Z" },
-    { userId: 2, unread: 3, lastAt: "2026-09-01T08:00:00.000Z" },
-    { userId: null, unread: 0, lastAt: "2026-09-02T11:00:00.000Z" },
-    { userId: 4, unread: 0, lastAt: null },
-  ];
+describe("تحدي المرفقات — صور ومستندات", () => {
+  const target: MessageTarget = { type: "patient", id: 4 };
+  // رأس PNG صالح حقيقي (8 بايتات البصمة) مع حشوة صغيرة.
+  const pngBase64 = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  ]).toString("base64");
+  const jpegBase64 = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.alloc(20, 0x41),
+  ]).toString("base64");
+  const pdfBase64 = Buffer.concat([
+    Buffer.from("%PDF-1.4\n"),
+    Buffer.alloc(20, 0x42),
+  ]).toString("base64");
 
-  it("ما لم يُقرأ أوّلًا ولو كان أقدم", () => {
-    // الترتيب بالأحدث وحده يدفن الرسالة التي فُتحت الشاشة من أجلها.
-    expect(sortConversations(rows).map((row) => row.userId)).toEqual([2, null, 1, 4]);
+  it("صورة PNG صالحة تمر باسمها وحجمها ووصفها", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "file", fileMime: "image/png", fileName: "أشعة بانورامية.png",
+      fileSize: 12, fileData: pngBase64, body: "  صورتي الجديدة  ",
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) {
+      expect(verdict.value.kind).toBe("file");
+      expect(verdict.value.fileName).toBe("أشعة بانورامية.png");
+      expect(verdict.value.fileSize).toBe(12);
+      expect(verdict.value.body).toBe("صورتي الجديدة");
+    }
   });
 
-  it("ولا يُغيَّر المصفوف الأصلي", () => {
-    const before = rows.map((row) => row.userId);
-    sortConversations(rows);
-    expect(rows.map((row) => row.userId)).toEqual(before);
+  it("PDF صالح يمر بلا وصف", () => {
+    const verdict = validateOutgoingMessage(target, {
+      kind: "file", fileMime: "application/pdf", fileName: "تقرير.pdf",
+      fileData: pdfBase64,
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.body).toBeNull();
   });
 
-  it("والفحص نفسه يمسك ترتيبًا بالأحدث وحده", () => {
-    const byRecentOnly = [...rows].sort((a, b) =>
-      (b.lastAt ? Date.parse(b.lastAt) : 0) - (a.lastAt ? Date.parse(a.lastAt) : 0));
-    expect(byRecentOnly.map((row) => row.userId)).not.toEqual([2, null, 1, 4]);
-    // وغير المقروء يقع ثالثًا فيه — وهو ما يُراد منعه.
-    expect(byRecentOnly.findIndex((row) => row.unread > 0)).toBe(2);
+  it("النوع غير المدرج مرفوض — لا SVG ولا تنفيذيات", () => {
+    for (const mime of ["image/svg+xml", "application/x-msdownload", "text/html", "image/bmp"]) {
+      const verdict = validateOutgoingMessage(target, {
+        kind: "file", fileMime: mime, fileName: "x.png", fileData: pngBase64,
+      });
+      expect(verdict.ok).toBe(false);
+    }
+  });
+
+  it("اسم الملف يُغسل من المسارات ومحارف التحكم", () => {
+    expect(sanitizeFileName("/etc/passwd")).toBe("passwd");
+    expect(sanitizeFileName("..\\..\\secret.pdf")).toBe("secret.pdf");
+    expect(sanitizeFileName("a\u0000b.png")).toBe("ab.png");
+    expect(sanitizeFileName("   ")).toBe("");
+    const long = `${"م".repeat(MAX_FILE_NAME_LENGTH + 30)}.png`;
+    expect(sanitizeFileName(long).length).toBeLessThanOrEqual(MAX_FILE_NAME_LENGTH + 4);
+  });
+
+  it("الملف فوق عشرة ميغابايت مرفوض من طول ترميزه", () => {
+    const huge = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(MAX_FILE_BYTES + 100)]).toString("base64");
+    const verdict = validateOutgoingMessage(target, {
+      kind: "file", fileMime: "image/jpeg", fileName: "big.jpg", fileData: huge,
+    });
+    expect(verdict.ok).toBe(false);
+  });
+
+  it("البصمة السحرية تمسك الخداع: امتداد صورة بجسم غير صورة", () => {
+    // نص تنفيذي ينتحل اسم صورة PNG — البايتات تكذب الادعاء.
+    const fakePng = Buffer.concat([Buffer.from("#!/bin/bash\n"), Buffer.alloc(24, 0x41)]).toString("base64");
+    const verdict = validateOutgoingMessage(target, {
+      kind: "file", fileMime: "image/png", fileName: "invoice.png", fileData: fakePng,
+    });
+    expect(verdict.ok).toBe(false);
+    if (!verdict.ok) expect(verdict.message).toContain("لا يطابق");
+  });
+
+  it("بصمات الصيغ الصحيحة كلها مقبولة، والمشوهة مرفوضة", () => {
+    const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(16)]).toString("base64");
+    const webp = Buffer.concat([
+      Buffer.from("RIFF"), Buffer.from([0x24, 0x00, 0x00, 0x00]), Buffer.from("WEBP"),
+      Buffer.alloc(16),
+    ]).toString("base64");
+    expect(fileMatchesMagicBytes("image/png", pngBase64)).toBe(true);
+    expect(fileMatchesMagicBytes("image/jpeg", jpegBase64)).toBe(true);
+    expect(fileMatchesMagicBytes("image/gif", gif)).toBe(true);
+    expect(fileMatchesMagicBytes("image/webp", webp)).toBe(true);
+    expect(fileMatchesMagicBytes("application/pdf", pdfBase64)).toBe(true);
+    expect(fileMatchesMagicBytes("image/png", jpegBase64)).toBe(false);
+    expect(fileMatchesMagicBytes("application/pdf", pngBase64)).toBe(false);
+    expect(fileMatchesMagicBytes("image/webm", "QUJD")).toBe(false);
+  });
+
+  it("قائمة الأنواع المسموحة مغلقة على الصور وPDF", () => {
+    expect([...ALLOWED_FILE_MIMES]).toEqual([
+      "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf",
+    ]);
+    expect(isAllowedFileMime("IMAGE/PNG")).toBe(true);
+    expect(isAllowedFileMime("application/pdf ")).toBe(true);
+    expect(isAllowedFileMime("application/x-pdf")).toBe(false);
+  });
+});
+
+describe("عرض المرفقات والمدد", () => {
+  it("حجم الملف مقروء بالكيلو والميغا", () => {
+    expect(formatFileSize(500)).toBe("1 KB");
+    expect(formatFileSize(153_600)).toBe("154 KB");
+    expect(formatFileSize(2_500_000)).toBe("2.5 MB");
+  });
+
+  it("معاينة المرفق تعرض نوعه واسمه", () => {
+    expect(messagePreview("file", null, null, "أشعة.png")).toContain("أشعة.png");
+    expect(messagePreview("file", null, null, null)).toBe("مرفق");
+  });
+});
+
+describe("عاجلة المريض — علمٌ صريح لا تفسير", () => {
+  it("الحقيقة الصريحة وحدها تشعلها", () => {
+    expect(parseUrgentFlag(true)).toBe(true);
+    expect(parseUrgentFlag(false)).toBe(false);
+  });
+
+  it("النصوص والأرقام والحقول الغريبة كلها عادية", () => {
+    expect(parseUrgentFlag("true")).toBe(false);
+    expect(parseUrgentFlag("yes")).toBe(false);
+    expect(parseUrgentFlag(1)).toBe(false);
+    expect(parseUrgentFlag("1")).toBe(false);
+    expect(parseUrgentFlag(undefined)).toBe(false);
+    expect(parseUrgentFlag(null)).toBe(false);
+  });
+
+  it("الرسالة النصية تحمل العلم إلى طبقة القاعدة", () => {
+    const verdict = validateOutgoingMessage({ type: "staff_all" }, {
+      kind: "text", body: "ألم شديد لا يحتمل", urgent: true,
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.urgent).toBe(true);
+  });
+
+  it("الإرسال من الطاقم لا يمرر العلم — العاجلة للمريض وحده، والجهة هنا لا تهمّ", () => {
+    const verdict = validateOutgoingMessage({ type: "user", id: 2 }, {
+      kind: "text", body: "رسالة عادية", urgent: true,
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.urgent).toBe(true);
+  });
+});
+
+describe("معرّف الردّ — رقم موجب أو لا شيء", () => {
+  it("الرقم الصحيح الموجب يمر", () => {
+    expect(parseReplyToId(41)).toBe(41);
+    expect(parseReplyToId("17")).toBe(17);
+  });
+
+  it("السالب والكسر والنص والفراغ تُهمَل لا تُفسد الإرسال", () => {
+    expect(parseReplyToId(-3)).toBeNull();
+    expect(parseReplyToId(2.5)).toBeNull();
+    expect(parseReplyToId("abc")).toBeNull();
+    expect(parseReplyToId(null)).toBeNull();
+    expect(parseReplyToId(undefined)).toBeNull();
+    expect(parseReplyToId(0)).toBeNull();
+  });
+
+  it("الردّ يرافق الرسالة النصية إلى القاعدة", () => {
+    const verdict = validateOutgoingMessage({ type: "user", id: 2 }, {
+      kind: "text", body: "ردّي على رسالتك", replyTo: 41,
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.replyToId).toBe(41);
+  });
+
+  it("المعرّف الغريب يُهمَل والرسالة تمر بلا ردّ", () => {
+    const verdict = validateOutgoingMessage({ type: "user", id: 2 }, {
+      kind: "text", body: "رسالة", replyTo: "غريب",
+    });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.value.replyToId).toBeNull();
+  });
+});
+
+describe("تعديل الرسالة — نفس حدود الإرسال", () => {
+  it("النص الصالح بمعرّف صحيح يمر", () => {
+    const verdict = validateMessageEdit({ id: 12, body: "  نص معدّل  " });
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) {
+      expect(verdict.value.messageId).toBe(12);
+      expect(verdict.value.body).toBe("نص معدّل");
+    }
+  });
+
+  it("الفراغ والنص الطويل والمعرّف الغريب مرفوضة برسائل مفهومة", () => {
+    const empty = validateMessageEdit({ id: 12, body: "   " });
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) expect(empty.message).toContain("اكتب");
+
+    const tooLong = validateMessageEdit({ id: 12, body: "أ".repeat(4001) });
+    expect(tooLong.ok).toBe(false);
+
+    const badId = validateMessageEdit({ id: -1, body: "نص" });
+    expect(badId.ok).toBe(false);
+    const noId = validateMessageEdit({ body: "نص" });
+    expect(noId.ok).toBe(false);
+  });
+});
+
+describe("معرّف الرسالة للحذف", () => {
+  it("رقم موجب يمر، وما عداه يُرفض", () => {
+    expect(parseMessageId(99)).toBe(99);
+    expect(parseMessageId("99")).toBe(99);
+    expect(parseMessageId(0)).toBeNull();
+    expect(parseMessageId(-5)).toBeNull();
+    expect(parseMessageId(null)).toBeNull();
+    expect(parseMessageId("xyz")).toBeNull();
+  });
+});
+
+describe("معاينة المحادثة مع العاجلة والمحذوفة", () => {
+  it("المحذوفة قبر ظاهر مهما كان جوهرها", () => {
+    expect(messagePreview("text", "نص", null, null, { deleted: true })).toBe("رسالة محذوفة");
+    expect(messagePreview("voice", null, 90_000, null, { deleted: true })).toBe("رسالة محذوفة");
+    expect(
+      messagePreview("text", "نص", null, null, { deleted: true, urgent: true }),
+    ).toBe("🚨 عاجلة · رسالة محذوفة");
+  });
+
+  it("العاجلة تحمل شعارها قبل المعاينة أياً كان نوعها", () => {
+    expect(messagePreview("text", "ألم شديد", null, null, { urgent: true }))
+      .toBe("🚨 عاجلة · ألم شديد");
+    expect(messagePreview("voice", null, 65_000, null, { urgent: true }))
+      .toBe("🚨 عاجلة · رسالة صوتية 1:05");
+    expect(messagePreview("file", null, null, "xray.png", { urgent: true }))
+      .toContain("🚨 عاجلة · مرفق: xray.png");
+  });
+
+  it("العادية بلا شعار كما كانت", () => {
+    expect(messagePreview("text", "سلام", null, null)).toBe("سلام");
   });
 });

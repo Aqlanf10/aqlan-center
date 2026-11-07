@@ -1,10 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatMoney, isCurrency, type Currency } from "@/lib/money";
-import { useSetting, useClinicTimeZone } from "@/components/SettingsProvider";
+import { CLINIC_BASE_CURRENCY, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
 import { addDays, clinicDateString } from "@/lib/schedule";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { CommissionDetailPanel } from "@/components/finance/CommissionDetailPanel";
+import { CommissionOverridesPanel } from "@/components/finance/CommissionOverridesPanel";
+import { useSession } from "@/components/SessionProvider";
 
 /**
  * عمولات الأطباء.
@@ -22,28 +25,34 @@ import { addDays, clinicDateString } from "@/lib/schedule";
 
 interface CommissionRow {
   doctorId: number; doctorName: string; commissionPercent: number;
-  accruedMinor: number; earnedMinor: number;
-  labCostMinor: number; labShareMinor: number;
-  materialCostMinor: number; materialShareMinor: number; unratedCoveredMinor: number;
-  netEarnedMinor: number; uncoveredLabCostMinor: number;
-  paidMinor: number; dueMinor: number;
+  /* (P-01 owner review — تصحيح ٢) عملة الصف: استحقاقه ومصروفه ودَينه كلها بها —
+     الطبيب الواحد يظهر بعدة صفوف، صفٍّ لكل عملة، ولا يُجمع بينها. */
+  currency: Currency;
+  accruedMinor: number; earnedMinor: number; paidMinor: number; dueMinor: number;
+  /** الرصيد التراكمي حتى نهاية التقرير: موجب = للطبيب، سالب = مديونية عليه. */
+  balanceMinor: number;
+  /* إهلاك المواد بنسب التخصصات (من مستودع الوكيل الآخر) — بعملة الصف — تُعرض
+     دائمًا، وتُخصم من المستحق إذا فعّلها المالك من إعدادات نسب الإهلاك. */
+  materialRateCostMinor: number;
+  unratedCoveredMinor: number;
+  netEarnedMinor: number;
+  materialRateApplied: boolean;
 }
 
 export default function CommissionsPage() {
-  const baseSetting = useSetting("finance.base_currency");
-  const clinicZone = useClinicTimeZone();
-  const today = useMemo(() => clinicDateString(new Date(), clinicZone), [clinicZone]);
+  // (TD-05) الأساس دستوري من الكود.
+  const baseSetting = CLINIC_BASE_CURRENCY;
+  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
   const monthStart = `${today.slice(0, 7)}-01`;
 
-  const [base, setBase] = useState<Currency>(isCurrency(baseSetting) ? baseSetting : "YER");
+  const [base, setBase] = useState<Currency>(baseSetting);
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(today);
   const [rows, setRows] = useState<CommissionRow[]>([]);
-  const [deductsLabCost, setDeductsLabCost] = useState(false);
-  const [deductsMaterialCost, setDeductsMaterialCost] = useState(false);
-  const [unattributed, setUnattributed] = useState(0);
+  const [isPersonalOnly, setIsPersonalOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const session = useSession();
 
   const load = useCallback(async (start: string, end: string) => {
     setLoading(true);
@@ -52,9 +61,7 @@ export default function CommissionsPage() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       setRows(payload.rows as CommissionRow[]);
-      setDeductsLabCost(Boolean(payload.deductsLabCost));
-      setDeductsMaterialCost(Boolean(payload.deductsMaterialCost));
-      setUnattributed(Number(payload.unattributedLabCostMinor) || 0);
+      setIsPersonalOnly(Boolean(payload.isPersonalOnly));
       if (isCurrency(payload.baseCurrency)) setBase(payload.baseCurrency);
       setError(null);
     } catch (loadError) {
@@ -66,19 +73,52 @@ export default function CommissionsPage() {
 
   useEffect(() => { void load(from, to); }, [from, to, load]);
 
-  const totalDue = rows.reduce((sum, row) => sum + Math.max(0, row.dueMinor), 0);
+  /* (تصحيح ٢) الإجمالي لكل عملة على حدة — لا رقمًا واحدًا يمزج عملات. */
+  const totalDueByCurrency = useMemo(() => {
+    const totals = new Map<Currency, number>();
+    for (const row of rows) {
+      if (row.balanceMinor > 0) totals.set(row.currency, (totals.get(row.currency) ?? 0) + row.balanceMinor);
+    }
+    return [...totals.entries()];
+  }, [rows]);
+  const totalDebtByCurrency = useMemo(() => {
+    const totals = new Map<Currency, number>();
+    for (const row of rows) {
+      if (row.balanceMinor < 0) totals.set(row.currency, (totals.get(row.currency) ?? 0) + (-row.balanceMinor));
+    }
+    return [...totals.entries()];
+  }, [rows]);
   const lastMonthStart = `${addDays(monthStart, -1).slice(0, 7)}-01`;
 
   return (
     <main className="mx-auto max-w-3xl p-4 pb-24">
       <header className="mb-4">
-        <h1 className="text-xl font-extrabold leading-tight">عمولات الأطباء</h1>
-        <p className="text-xs text-slate-500">المستحق يُحسب على المحصّل لا على المفوتر</p>
-        <nav className="mt-2 flex flex-wrap gap-1.5">
-          <a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>
-          <a href="/finance/parties" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الأطباء والنسب</a>
-          <a href="/finance/reports" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">التقرير</a>
-        </nav>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl font-extrabold leading-tight">
+              {isPersonalOnly ? "مستحقاتي وعمولاتي" : "عمولات الأطباء"}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {isPersonalOnly
+                ? "المستحق يُحسب على المحصّل الفعلي من حالاتك المعالجة"
+                : "المستحق يُحسب على المحصّل لا على المفوتر"}
+            </p>
+          </div>
+          {isPersonalOnly && (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-black text-amber-900 shadow-xs">
+              <span>🔒</span>
+              <span>المالية المخفية: مستحقاتك الشخصية فقط</span>
+            </div>
+          )}
+        </div>
+
+        {!isPersonalOnly && (
+          <nav className="mt-2 flex flex-wrap gap-1.5">
+            <a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>
+            <a href="/finance/parties" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الأطباء والنسب</a>
+            <a href="/finance/reports" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">التقرير</a>
+          </nav>
+        )}
       </header>
 
       <div className="mb-3 flex flex-wrap gap-1.5">
@@ -111,137 +151,126 @@ export default function CommissionsPage() {
       ) : null}
 
       <section className="mb-4 rounded-2xl border-2 border-brand-blue bg-white p-4 text-center">
-        <p className="text-2xl font-extrabold">{formatMoney(totalDue, base)}</p>
+        {totalDueByCurrency.length === 0 ? (
+          <p className="text-2xl font-extrabold">—</p>
+        ) : totalDueByCurrency.map(([currency, total]) => (
+          <p key={currency} className="text-2xl font-extrabold">
+            {formatMoney(total, currency)}
+          </p>
+        ))}
         <p className="mt-1 text-[11px] font-bold text-slate-500">
-          مستحق للأطباء عن {friendlyDateLong(from)} — {friendlyDateLong(to)}
+          {isPersonalOnly
+            ? `رصيد مستحق لك حتى ${friendlyDateLong(to)} — بعد ترحيل أي زيادة أو مديونية سابقة`
+            : `رصيد مستحق للأطباء حتى ${friendlyDateLong(to)} — بعد ترحيل الأرصدة السابقة`}
         </p>
       </section>
+
+      {totalDebtByCurrency.length > 0 ? (
+        <section className="mb-4 rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-center">
+          {totalDebtByCurrency.map(([currency, total]) => (
+            <p key={currency} className="text-xl font-extrabold text-red-800">
+              {formatMoney(total, currency)}
+            </p>
+          ))}
+          <p className="mt-1 text-[11px] font-bold text-red-700">
+            {isPersonalOnly ? "مديونية عليك للمركز حتى نهاية الفترة" : "إجمالي مديونيات الأطباء للمركز حتى نهاية الفترة"}
+          </p>
+        </section>
+      ) : null}
 
       {loading && rows.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
       ) : rows.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">
-          لا عمولات في هذه المدة. تأكد من إسناد بنود الفواتير إلى الأطباء ومن ضبط نسبهم.
+          {isPersonalOnly
+            ? "لا توجد مستحقات مسجلة لحسابك في هذه المدة."
+            : "لا عمولات في هذه المدة. تأكد من إسناد بنود الفواتير إلى الأطباء ومن ضبط نسبهم."}
         </p>
       ) : (
         <ul className="space-y-2">
           {rows.map((row) => (
-            <li key={row.doctorId} className="rounded-2xl border border-slate-200 bg-white p-3">
+            <li key={`${row.doctorId}-${row.currency}`} className="rounded-2xl border border-slate-200 bg-white p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-base font-extrabold">{row.doctorName}</span>
+                <span className="text-base font-extrabold">
+                  {row.doctorName}
+                  <span className="ms-2 rounded-full bg-navy-50 px-2 py-0.5 text-[11px] font-bold text-navy-800">{row.currency}</span>
+                </span>
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
                   {row.commissionPercent}%
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-xl bg-slate-50 p-2">
-                  <p className="text-sm font-bold">{formatMoney(row.accruedMinor, base)}</p>
+                  <p className="text-sm font-bold">{formatMoney(row.accruedMinor, row.currency)}</p>
                   <p className="text-[11px] text-slate-500">على الفواتير</p>
                 </div>
                 <div className="rounded-xl bg-emerald-50 p-2">
                   <p className="text-sm font-extrabold text-emerald-800">
-                    {/* والصافي يُعرض متى فُعّل أيُّ خصم — لا خصمُ المختبر وحده. */}
-                    {formatMoney(deductsLabCost || deductsMaterialCost ? row.netEarnedMinor : row.earnedMinor, base)}
+                    {formatMoney(row.materialRateApplied ? row.netEarnedMinor : row.earnedMinor, row.currency)}
                   </p>
-                  <p className="text-[11px] text-emerald-700">المستحق</p>
+                  <p className="text-[11px] text-emerald-700">
+                    {row.materialRateApplied ? "الصافي بعد إهلاك المواد" : "المستحق"}
+                  </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2">
-                  <p className="text-sm font-bold">{formatMoney(row.paidMinor, base)}</p>
+                  <p className="text-sm font-bold">{formatMoney(row.paidMinor, row.currency)}</p>
                   <p className="text-[11px] text-slate-500">صُرف</p>
                 </div>
               </div>
               {/*
-                * الخصم يُعرض سطرًا لا يُطرح صامتًا.
-                *
-                * فالطبيب يسأل «لماذا نقص عمّا حسبتُه؟» — والجواب يجب أن يكون
-                * على الشاشة نفسها: هذا المكتسب، وهذه تكلفة مختبره، وهذا الصافي.
+                * إهلاك المواد (من مستودع الوكيل الآخر): تقديرٌ متّفقٌ عليه يُقرأ
+                * ولا يُطبَّق صامتًا — والتفعيل قرار المالك من إعدادات النسب.
                 */}
-              {deductsLabCost && row.labCostMinor > 0 ? (
-                <p className="mt-2 rounded-xl bg-amber-50 px-2.5 py-1.5 text-center text-[11px] font-bold text-amber-900">
-                  المكتسب {formatMoney(row.earnedMinor, base)} − حصّته من تكلفة مختبره{" "}
-                  {formatMoney(row.labShareMinor, base)}{" "}
-                  <span className="font-normal">
-                    ({row.commissionPercent}% من {formatMoney(row.labCostMinor, base)})
-                  </span>{" "}
-                  = {formatMoney(row.netEarnedMinor, base)}
-                </p>
-              ) : null}
-              {/*
-                * وإهلاك المواد سطرٌ مستقلّ عن سطر المختبر.
-                *
-                * فهما خصمان مختلفا المصدر: ذاك تكلفةٌ مدفوعةٌ لمختبرٍ بفاتورة،
-                * وهذا تقديرٌ بنسبةٍ قرّرها المالك. وجمعُهما في رقمٍ واحد يجعل
-                * الطبيب لا يعرف أيّهما يناقش.
-                */}
-              {deductsMaterialCost && row.materialCostMinor > 0 ? (
-                <p className="mt-2 rounded-xl bg-sky-50 px-2.5 py-1.5 text-center text-[11px] font-bold text-sky-900">
-                  وحصّته من إهلاك مواد عمله {formatMoney(row.materialShareMinor, base)}{" "}
-                  <span className="font-normal">
-                    ({row.commissionPercent}% من {formatMoney(row.materialCostMinor, base)} مقدَّرةً بنسب التخصّصات)
-                  </span>
-                </p>
-              ) : null}
-              {/*
-                * ومحصَّلٌ في تخصّصٍ بلا نسبةٍ يُقال ولا يُقدَّر.
-                *
-                * فصفرٌ صامت يقول «لا موادّ لهذا العمل»، والحقيقة أنّ أحدًا لم
-                * يحدّد نسبته — والفرق بينهما مالٌ يُخصم أو لا يُخصم.
-                */}
-              {deductsMaterialCost && row.unratedCoveredMinor > 0 ? (
-                <p className="mt-2 rounded-xl bg-slate-100 px-2.5 py-1.5 text-center text-[11px] font-bold text-slate-700">
-                  ومن محصَّله {formatMoney(row.unratedCoveredMinor, base)} في تخصّصٍ بلا نسبةِ إهلاكٍ
-                  محدَّدة — لم يُخصم منه شيء.{" "}
-                  <a href="/settings/material-rates" className="underline">حدّد النسبة</a>
-                </p>
-              ) : null}
-              {/*
-                * وسطرُ الفائض مستقلّ عن سطر المختبر.
-                *
-                * كان داخله، فطبيبٌ فاض عليه **إهلاكُ المواد** وحده يرى صافيًا صفرًا
-                * بلا سببٍ مكتوب: لا خصمَ مختبرٍ له فلا يظهر السطر الحاوي. والفائض
-                * يجمع الخصمين معًا، فمكانُه بعدهما لا داخل أحدهما.
-                */}
-              {(deductsLabCost || deductsMaterialCost) && row.uncoveredLabCostMinor > 0 ? (
-                <p className="mt-2 rounded-xl bg-amber-100 px-2.5 py-1.5 text-center text-[11px] font-bold text-amber-900">
-                  وتبقّى من التكاليف {formatMoney(row.uncoveredLabCostMinor, base)} لم تُخصم —
-                  لا تُرحَّل إلى مدّةٍ أخرى ولا تُجعل العمولة دَينًا عليه، فقرّر فيها.
+              {row.materialRateCostMinor > 0 || row.unratedCoveredMinor > 0 ? (
+                <p className="mt-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-center text-[11px] font-bold text-amber-800">
+                  إهلاك مواد مقدَّر (نسب التخصصات): {formatMoney(row.materialRateCostMinor, row.currency)}
+                  {row.unratedCoveredMinor > 0
+                    ? ` · محصَّلٌ بلا نسبةٍ محدَّدة: ${formatMoney(row.unratedCoveredMinor, row.currency)}` : ""}
+                  {row.materialRateApplied ? " — خُصم من المستحق" : " — يُعرض ولا يُخصم (الخصم مغلق)"}
                 </p>
               ) : null}
               <p className={`mt-2 text-center text-sm font-extrabold ${
-                row.dueMinor > 0 ? "text-brand-blue" : row.dueMinor < 0 ? "text-red-700" : "text-slate-400"
+                row.balanceMinor > 0 ? "text-brand-blue" : row.balanceMinor < 0 ? "text-red-700" : "text-slate-400"
               }`}>
-                {row.dueMinor > 0
-                  ? `الباقي له: ${formatMoney(row.dueMinor, base)}`
-                  : row.dueMinor < 0
-                    ? `صُرف له زيادة: ${formatMoney(-row.dueMinor, base)}`
-                    : "لا مستحق"}
+                {row.balanceMinor > 0
+                  ? `الرصيد التراكمي له: ${formatMoney(row.balanceMinor, row.currency)}`
+                  : row.balanceMinor < 0
+                    ? `مديونية على الطبيب للمركز: ${formatMoney(-row.balanceMinor, row.currency)}`
+                    : "الرصيد التراكمي مسدّد"}
               </p>
-              {row.dueMinor > 0 ? (
-                <a href="/finance" className="mt-2 block rounded-xl bg-brand-orange py-2 text-center text-xs font-bold text-white">
-                  اصرف من الصندوق بسند عمولة
-                </a>
+              {row.dueMinor !== row.balanceMinor ? (
+                <p className="mt-1 text-center text-[11px] text-slate-500">
+                  نتيجة الفترة فقط: {row.dueMinor > 0
+                    ? `له ${formatMoney(row.dueMinor, row.currency)}`
+                    : row.dueMinor < 0
+                      ? `زيادة مصروفة ${formatMoney(-row.dueMinor, row.currency)}`
+                      : "صفر"}
+                </p>
+              ) : null}
+              {row.balanceMinor > 0 ? (
+                isPersonalOnly ? (
+                  <div className="mt-2 rounded-xl bg-slate-50 py-2 text-center text-xs font-bold text-slate-600">
+                    يُصرف من الاستقبال أو الإدارة بسند صرف عمولة
+                  </div>
+                ) : (
+                  <a href="/finance" className="mt-2 block rounded-xl bg-brand-orange py-2 text-center text-xs font-bold text-white">
+                    اصرف من الصندوق بسند عمولة
+                  </a>
+                )
               ) : null}
             </li>
           ))}
         </ul>
       )}
 
-      {/*
-        * تكلفةٌ في المدّة لا طبيب مكتوبٌ عليها.
-        *
-        * ولا تُوزَّع بالتساوي ولا بالنسبة: توزيعٌ بلا سجلّ يخصم من طبيبٍ مالًا
-        * لم يثبت أنّه عمله. فتُعرض ليُنسبها المالك في شاشة المختبر.
-        */}
-      {deductsLabCost && unattributed > 0 ? (
-        <p className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
-          تكلفة مختبرٍ في هذه المدّة بلا طبيبٍ مكتوب عليها: {formatMoney(unattributed, base)} —
-          لم تُخصم من أحد. اكتب الطبيب على أوامر المختبر لتُنسب إليه.
-        </p>
-      ) : null}
+      {/* (COMM-DETAIL-1) التفصيل من المحرّك نفسه — والنسب الخاصة بالحالات للمدير وحده. */}
+      <CommissionDetailPanel from={from} to={to} base={base} />
+      {session?.role === "admin" ? <CommissionOverridesPanel today={today} /> : null}
 
       <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-400">
-        الفرق بين «على الفواتير» و«المستحق» هو المرضى الذين لم يدفعوا. الصرف يكون على
-        المستحق: عمولةٌ على فاتورة لم تُحصَّل تعني أن تدفع عن مريض لم يدفع.
+        الفرق بين «على الفواتير» و«المستحق» هو المرضى الذين لم يدفعوا. الرصيد التراكمي
+        يرحّل أي زيادة صُرفت للطبيب من الفترات السابقة؛ فلا تُدفع عمولة جديدة قبل تغطية
+        مديونيته للمركز في العملة نفسها.
       </p>
     </main>
   );

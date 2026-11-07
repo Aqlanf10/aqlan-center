@@ -1,4 +1,5 @@
 import type { ToothCondition } from "./dental";
+import type { Currency } from "./money";
 
 /**
  * الزيارة السريرية — المنطق الخالص.
@@ -14,16 +15,23 @@ import type { ToothCondition } from "./dental";
 
 /** إجراء منفَّذ في زيارة: خدمةٌ من الدليل، وسنٌّ إن كان الإجراء على سن. */
 export interface VisitProcedureInput {
-  planItemId?: number | null;
-  catalogCode?: string | null;
+  /** Explicit durable laboratory identity; never inferred from a disposable row ID. */
+  labWork?: import("./lab-work-intent-contract").LabWorkDraft | null;
   serviceId: number;
   toothCode: number | null;
   surfaces: string | null;
   quantity: number;
-  /** السعر لحظة التنفيذ — يُنسخ من الدليل ويجوز للطبيب تعديله بمبرّر. */
+  /** السعر لحظة التنفيذ — يُنسخ من الدليل ويجوز للطبيب تعديله بمبرّر.
+   *
+   * ما لم يكن الإجراء مربوطًا ببند خطة (`planItemId`): حينها السعر يأتي من الخطة
+   * وفق قاعدة الفوترة — الرحلة V2 — ولا يُكتب من لوحة المفاتيح. */
   unitPriceMinor: number;
+  /** (P1-6) سبب الانحراف عن سعر الدليل — مطلوب لأي خصم أو رفع، ويُدقَّق. */
+  priceReason?: string | null;
   doctorId: number | null;
   note: string | null;
+  /** بند الخطة الذي جاء منه الإجراء إن أُضيف من «مخطَّط لليوم». */
+  planItemId?: number | null;
 }
 
 /**
@@ -45,15 +53,7 @@ export const CATEGORY_TO_CONDITION: Record<string, ToothCondition> = {
   ortho: "bracket",
 };
 
-const CATALOG_CONDITIONS: Record<string,ToothCondition> = {
-  composite:'filling',glass_ionomer:'filling',temporary:'filling',core:'filling',inlay:'filling',filling_repair:'filling',child_filling:'filling',
-  rct:'rct',rct_anterior:'rct',rct_premolar:'rct',rct_molar:'rct',rct_retreatment:'rct',pulpectomy:'rct',
-  simple_extraction:'extracted',surgical_extraction:'extracted',wisdom_extraction:'extracted',retained_root:'extracted',child_extraction:'extracted',
-  zirconia:'crown',porcelain_metal:'crown',emax:'crown',temporary_crown:'crown',recement_crown:'crown',child_crown:'crown',implant_crown:'crown',
-  bridge:'bridge',bridge_cement:'bridge',implant:'implant',veneer:'veneer',composite_veneer:'veneer',sealant:'sealant',fixed_ortho:'bracket',bracket_repair:'bracket',
-};
-export function conditionForCategory(category: string | null, catalogCode?:string|null): ToothCondition | null {
-  if(catalogCode) return CATALOG_CONDITIONS[catalogCode] ?? null;
+export function conditionForCategory(category: string | null): ToothCondition | null {
   if (!category) return null;
   return CATEGORY_TO_CONDITION[category] ?? null;
 }
@@ -70,8 +70,10 @@ export interface ClinicalVisitInput {
 }
 
 export interface ProcedureLine {
-  planItemId?: number | null;
-  catalogCode?: string | null;
+  labWork?: import("./lab-work-intent-contract").LabWorkDraft;
+  labWorkOrderId?: number | null;
+  /** رقم سطر الإجراء — هو مصدر الفوترة (`source_id`) في سطر الفاتورة. */
+  id: number;
   serviceId: number;
   serviceName: string;
   category: string | null;
@@ -81,6 +83,15 @@ export interface ProcedureLine {
   unitPriceMinor: number;
   totalMinor: number;
   doctorId: number | null;
+  /** بند الخطة المرتبط إن جاء الإجراء من «مخطَّط لليوم». */
+  planItemId: number | null;
+  /* (المراجعة النهائية للمالك — TD-05) العملة ملك البند لا الزيارة: كل سطر
+     إجراء مرتبط ببند خطة يحمل عملة خطة ذلك البند معه — `null` للسطر الحر
+     (أساس المركز). لا يُستنتج شيء من عملةٍ واحدة على مستوى الزيارة: زيارةٌ
+     بأسطرٍ من خططٍ بعملاتٍ مختلفة تظل أسطرها كلٌّ بعملته، والتوقيع المختلط
+     يُرفض كما هو (fail-closed). */
+  planCurrency?: Currency | null;
+  note: string | null;
 }
 
 /** مجموع الزيارة — نفس الحساب الذي تُبنى عليه الفاتورة، فلا رقمان لعمل واحد. */
@@ -104,11 +115,19 @@ export function canSign(input: {
   procedures: { quantity: number; unitPriceMinor: number }[];
   diagnosis: string | null;
   treatmentDone: string | null;
+  /**
+   * (VISIT-FLOW-1) شدّة تقويمٍ لهذه الزيارة — مسجّلةٌ سلفًا من تبويب التقويم أو مرسلةٌ مع
+   * التوقيع. هي عملٌ سريريٌّ موثَّق (السلك والمطاط وما أُنجز)، فزيارة الشدّة وحدها تُوقَّع
+   * ولا يُطلب من الطبيب إجراءٌ مسعَّر يولّد فاتورةً لا مكان لها.
+   */
+  hasOrthoSession?: boolean;
+  /** (ENDO-3) سجلّ علاج جذورٍ مهيكلٌ لهذه الزيارة (تشخيص/قنوات/أطوال) — عملٌ سريريٌّ موثَّق يكفي للتوقيع. */
+  hasEndoRecord?: boolean;
 }): { ok: true } | { ok: false; message: string } {
   if (input.status === "signed") {
     return { ok: false, message: "الزيارة موقَّعة سلفًا. التصحيح يكون بملحق." };
   }
-  const hasClinical = Boolean(input.diagnosis?.trim() || input.treatmentDone?.trim());
+  const hasClinical = Boolean(input.diagnosis?.trim() || input.treatmentDone?.trim() || input.hasOrthoSession || input.hasEndoRecord);
   if (input.procedures.length === 0 && !hasClinical) {
     return { ok: false, message: "سجّل إجراءً أو تشخيصًا قبل توقيع الزيارة." };
   }

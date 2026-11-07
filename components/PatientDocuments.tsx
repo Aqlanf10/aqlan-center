@@ -2,12 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KIND_LABEL, formatBytes, type DocumentKind } from "@/lib/storage";
+import type { Patient } from "@/lib/patient";
+import {
+  PHOTO_STAGE_LABEL, PHOTO_VIEW_LABEL, type PhotoStage, type PhotoView,
+} from "@/lib/ortho-photos";
 import { friendlyDateLong } from "@/lib/reminders";
 import { clinicDateString } from "@/lib/schedule";
 import { useSession } from "./SessionProvider";
 import { isAdmin } from "@/lib/roles";
-import { CephTracer } from "./CephTracer";
-import { useClinicTimeZone } from "@/components/SettingsProvider";
+import { ConsentModal } from "./ConsentModal";
+import { BeforeAfterSlider } from "./BeforeAfterSlider";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { newRequestKey } from "@/lib/request-key";
 
 /**
  * الأشعة والمستندات.
@@ -32,31 +38,75 @@ interface PatientDocument {
   removedAt: string | null;
   removedBy: string | null;
   removedNote: string | null;
+  orthoCaseId: number | null;
+  adjustmentId: number | null;
+  photoStage: string | null;
+  photoView: string | null;
 }
 
 const KINDS = Object.keys(KIND_LABEL) as DocumentKind[];
 
-export function PatientDocuments({ patientId }: { patientId: number }) {
+interface PatientDocumentsProps {
+  patientId: number;
+  patientName?: string;
+  patientPhone?: string | null;
+  /** (PAT-3) صورة المريض الحالية، وما يُستدعى بعد تغييرها — يمرّره ملف المريض. */
+  photoDocumentId?: number | null;
+  onPhotoChange?: (patient: Patient) => void;
+}
+
+export function PatientDocuments(props: PatientDocumentsProps) {
+  // Patient navigation must discard selected files, previews and pending UI state.
+  return <PatientDocumentsForPatient key={props.patientId} {...props} />;
+}
+
+function PatientDocumentsForPatient({
+  patientId,
+  patientName = "المريض",
+  patientPhone,
+  photoDocumentId = null,
+  onPhotoChange,
+}: PatientDocumentsProps) {
   const session = useSession();
-  const admin = isAdmin(session?.role);
-  const clinicZone = useClinicTimeZone();
-  const today = clinicDateString(new Date(), clinicZone);
+  // Canonical sessions: the explicit hide grant (the server enforces it either way).
+  const admin = isAdmin(session?.role) || session?.isOwner === true || (session?.capabilities ?? []).includes("patients.documents.delete");
+  const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
 
   const [documents, setDocuments] = useState<PatientDocument[]>([]);
   const [ready, setReady] = useState(true);
   const [storageMessage, setStorageMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // (PAT-3) صورة المريض من مستنداته — تمييز المتشابهة أسماؤهم في الترويسة.
+  const setAsPhoto = async (documentId: number) => {
+    const response = await fetch(`/api/patients/${patientId}/photo`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documentId }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) { setError(payload?.message ?? "تعذّر تعيين الصورة."); return; }
+    setError(null);
+    onPhotoChange?.(payload as Patient);
+  };
   const [busy, setBusy] = useState(false);
+  // One key per upload: a double press or a retry after a lost response keeps one document (canonical receipt; legacy ignores it).
+  const uploadKey = useRef(newRequestKey());
   const [viewing, setViewing] = useState<PatientDocument | null>(null);
-  const [tracing, setTracing] = useState<PatientDocument | null>(null);
-  const canTrace = admin || session?.role === "doctor";
+
+  const [showConsentModal, setShowConsentModal] = useState(false);
+  const [showSliderModal, setShowSliderModal] = useState(false);
+  const [sliderBeforeUrl, setSliderBeforeUrl] = useState<string>("");
+  const [sliderAfterUrl, setSliderAfterUrl] = useState<string>("");
+  const [sliderTitle, setSliderTitle] = useState<string>("مقارنة تطور العلاج");
 
   const [kind, setKind] = useState<DocumentKind>("xray");
   const [title, setTitle] = useState("");
   const [takenOn, setTakenOn] = useState(today);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const [photoStage, setPhotoStage] = useState<PhotoStage>("progress");
+  const [photoView, setPhotoView] = useState<PhotoView | "">("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,7 +129,8 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
 
   const upload = async (event: React.FormEvent) => {
     event.preventDefault();
-    const file = fileInput.current?.files?.[0];
+    // The displayed selection owns the bytes; never prefer a stale alternate picker.
+    const file = picked;
     if (!file || busy) return;
     setBusy(true);
     setError(null);
@@ -89,12 +140,20 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
       form.set("kind", kind);
       form.set("title", title.trim() || file.name);
       form.set("takenOn", takenOn);
+      form.set("requestKey", uploadKey.current);
+      if (kind === "photo") {
+        form.set("photoStage", photoStage);
+        if (photoView) form.set("photoView", photoView);
+      }
       const response = await fetch(`/api/patients/${patientId}/documents`, { method: "POST", body: form });
       const payload = await response.json().catch(() => null);
       if (!response.ok) { setError(payload?.message ?? "تعذّر الرفع."); return; }
+      uploadKey.current = newRequestKey();
       setTitle("");
       setPicked(null);
+      setPhotoView("");
       if (fileInput.current) fileInput.current.value = "";
+      if (cameraInput.current) cameraInput.current.value = "";
       await load();
     } catch {
       setError("تعذّر الاتصال بالخادم.");
@@ -121,6 +180,34 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
     }
   };
 
+  const imageDocs = documents.filter((d) => d.isImage && !d.removedAt);
+
+  const openComparisonSlider = (beforeDoc?: PatientDocument, afterDoc?: PatientDocument) => {
+    if (beforeDoc && afterDoc) {
+      setSliderBeforeUrl(`/api/documents/${beforeDoc.id}`);
+      setSliderAfterUrl(`/api/documents/${afterDoc.id}`);
+      setSliderTitle(`مقارنة: ${beforeDoc.title} ⟷ ${afterDoc.title}`);
+      setShowSliderModal(true);
+      return;
+    }
+
+    if (imageDocs.length < 2) return;
+
+    const initial = imageDocs.find((d) => d.photoStage === "initial") || imageDocs[imageDocs.length - 1];
+    const after = imageDocs.find((d) => d.photoStage === "debond" || d.photoStage === "retention" || d.photoStage === "progress") || imageDocs[0];
+
+    if (initial && after && initial.id !== after.id) {
+      setSliderBeforeUrl(`/api/documents/${initial.id}`);
+      setSliderAfterUrl(`/api/documents/${after.id}`);
+      setSliderTitle("مقارنة مراحل العلاج (قبل وبعد)");
+    } else {
+      setSliderBeforeUrl(`/api/documents/${imageDocs[imageDocs.length - 1].id}`);
+      setSliderAfterUrl(`/api/documents/${imageDocs[0].id}`);
+      setSliderTitle("مقارنة الصور السريرية");
+    }
+    setShowSliderModal(true);
+  };
+
   return (
     <div>
       {error ? (
@@ -143,6 +230,35 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
           ))}
         </div>
       ) : null}
+
+      {/* شريط الأدوات السريرية: الإقرارات الطبية ومقارنة الابتسامة */}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 to-navy-50/40 p-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowConsentModal(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-navy-800 active:scale-95 transition-all"
+          >
+            <span>✍️</span>
+            <span>إقرار طبي رقمي جديد</span>
+          </button>
+
+          {imageDocs.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => openComparisonSlider()}
+              className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 active:scale-95 transition-all"
+            >
+              <span>✨</span>
+              <span>مقارنة قبل / بعد ({imageDocs.length} صور)</span>
+            </button>
+          )}
+        </div>
+
+        <div className="text-[11px] font-semibold text-slate-500">
+          إجمالي المستندات: <span className="font-mono font-bold text-navy-900">{documents.length}</span>
+        </div>
+      </div>
 
       <form onSubmit={upload} className="mb-3 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="mb-2 flex flex-wrap items-end gap-2">
@@ -177,17 +293,62 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
           * تراه عين الاستقبال في هذه الشاشة. فيُخفى الحقل ويبقى عاملًا، ويُرسم
           * فوقه زرٌّ عربي يقول اسم الملف المختار.
           */}
+        {kind === "photo" ? (
+          <div className="mb-2 grid grid-cols-2 gap-2">
+            <label>
+              <span className="mb-1 block text-[10px] font-bold text-slate-500">دور الصورة</span>
+              <select value={photoStage} onChange={(event) => setPhotoStage(event.target.value as PhotoStage)}
+                aria-label="دور الصورة"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
+                {(Object.keys(PHOTO_STAGE_LABEL) as PhotoStage[]).map((value) => (
+                  <option key={value} value={value}>{PHOTO_STAGE_LABEL[value]}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="mb-1 block text-[10px] font-bold text-slate-500">وجه الصورة</span>
+              <select value={photoView} onChange={(event) => setPhotoView(event.target.value as PhotoView | "")}
+                aria-label="وجه الصورة"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
+                <option value="">— بلا وجه محدد —</option>
+                {(Object.keys(PHOTO_VIEW_LABEL) as PhotoView[]).map((value) => (
+                  <option key={value} value={value}>{PHOTO_VIEW_LABEL[value]}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
+
         <div className="flex flex-wrap items-center gap-2">
           <input ref={fileInput} type="file" id="document-file" aria-label="ملف الأشعة"
             accept="image/jpeg,image/png,image/webp,application/pdf"
-            onChange={(event) => setPicked(event.target.files?.[0]?.name ?? null)}
+            disabled={busy}
+            onChange={(event) => {
+              setPicked(event.target.files?.[0] ?? null);
+              if (cameraInput.current) cameraInput.current.value = "";
+            }}
             className="sr-only" />
           <label htmlFor="document-file"
             className="cursor-pointer rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-800">
             اختر ملفًّا
           </label>
+          {/* كاميرا الجوال من داخل الملف: العنصر المخفي بـ`capture` يفتح الكاميرا
+              مباشرة، والصورة تدخل مسار الرفع نفسه — لا مجلّد جوالٍ يضيع. */}
+          <input ref={cameraInput} type="file" id="document-camera" aria-label="كاميرا التصوير"
+            accept="image/*" capture="environment" disabled={busy}
+            onChange={(event) => {
+              const cameraFile = event.target.files?.[0];
+              setPicked(cameraFile ?? null);
+              if (fileInput.current) fileInput.current.value = "";
+              if (cameraFile) setKind("photo");
+            }}
+            className="sr-only" />
+          <button type="button" disabled={busy} onClick={() => cameraInput.current?.click()}
+            className="rounded-lg bg-navy-800 px-3 py-1.5 text-xs font-extrabold text-white">
+            📷 التقاط صورة الآن
+          </button>
           <span className="min-w-0 flex-1 truncate text-[11px] text-slate-500">
-            {picked ?? "لم يُختَر ملف بعد — صورة أو PDF"}
+            {picked?.name ?? "لم يُختَر ملف بعد — صورة أو PDF"}
           </span>
           <button type="submit" disabled={busy || !ready || !picked}
             className="rounded-lg bg-navy-800 px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-40">
@@ -212,7 +373,6 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
               <button type="button" onClick={() => setViewing(document)}
                 className="block w-full text-right">
                 {document.isImage ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={`/api/documents/${document.id}`} alt={document.title}
                     loading="lazy"
                     className="h-36 w-full bg-slate-900 object-contain" />
@@ -227,18 +387,45 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
                   </p>
                 </div>
               </button>
-              <div className="flex items-center gap-2 border-t border-slate-100 px-2.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-2.5 py-1.5">
                 <a href={`/api/documents/${document.id}?download=1`}
                   className="text-[11px] font-bold text-navy-800 underline decoration-slate-300 underline-offset-4">
                   نزّل
                 </a>
-                {/* التتبّع على الأشعة الجانبية — والزرّ على الصور وحدها لا على PDF. */}
-                {document.isImage && !document.removedAt && canTrace ? (
-                  <button type="button" onClick={() => setTracing(document)}
-                    className="text-[11px] font-bold text-navy-800 underline decoration-slate-300 underline-offset-4">
-                    تتبّع سيفالومتري
-                  </button>
+                {onPhotoChange && document.isImage && !document.removedAt ? (
+                  photoDocumentId === document.id ? (
+                    <span className="text-[11px] font-bold text-emerald-700">✓ صورة المريض</span>
+                  ) : (
+                    <button type="button" onClick={() => void setAsPhoto(document.id)}
+                      className="text-[11px] font-bold text-violet-700 hover:text-violet-900">
+                      👤 اجعلها صورة المريض
+                    </button>
+                  )
                 ) : null}
+                {document.kind === "consent" && (
+                  <a
+                    href={`/print/consent/${patientId}?docId=${document.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-bold text-sky-700 hover:text-sky-900 flex items-center gap-1"
+                  >
+                    <span>🖨️</span>
+                    <span>طباعة الإقرار (A4)</span>
+                  </a>
+                )}
+                {document.isImage && imageDocs.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const other = imageDocs.find((d) => d.id !== document.id) || document;
+                      openComparisonSlider(other, document);
+                    }}
+                    className="text-[11px] font-bold text-amber-700 hover:text-amber-900 flex items-center gap-0.5"
+                  >
+                    <span>✨</span>
+                    <span>مقارنة</span>
+                  </button>
+                )}
                 {document.removedAt ? (
                   <span className="text-[11px] text-slate-500">
                     مخفيّ — {document.removedBy}
@@ -255,11 +442,6 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
           ))}
         </ul>
       )}
-
-      {tracing ? (
-        <CephTracer documentId={tracing.id} title={tracing.title}
-          canWrite={Boolean(canTrace)} onClose={() => setTracing(null)} />
-      ) : null}
 
       {viewing ? (
         <div role="dialog" aria-label={viewing.title}
@@ -281,7 +463,6 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
               </button>
             </div>
             {viewing.isImage ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={`/api/documents/${viewing.id}`} alt={viewing.title}
                 className="max-h-[70vh] w-full bg-slate-900 object-contain" />
             ) : (
@@ -291,6 +472,26 @@ export function PatientDocuments({ patientId }: { patientId: number }) {
           </div>
         </div>
       ) : null}
+
+      <ConsentModal
+        isOpen={showConsentModal}
+        onClose={() => setShowConsentModal(false)}
+        patientId={patientId}
+        patientName={patientName}
+        onSigned={() => void load()}
+      />
+
+      {sliderBeforeUrl && sliderAfterUrl && (
+        <BeforeAfterSlider
+          isOpen={showSliderModal}
+          onClose={() => setShowSliderModal(false)}
+          patientName={patientName}
+          patientPhone={patientPhone}
+          beforeImageUrl={sliderBeforeUrl}
+          afterImageUrl={sliderAfterUrl}
+          procedureName={sliderTitle}
+        />
+      )}
     </div>
   );
 }

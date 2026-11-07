@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, financeSummary } from "@/lib/db";
+import { CLINIC_TIME_ZONE, financeSummary, findUserByUsername } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
+import { financeReportAccess, projectFinanceSummary } from "@/lib/finance-report-visibility";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -13,9 +13,15 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  // التقارير المالية تكشف دخل العيادة كاملًا — للمدير وحده لا لكل من يملك جلسة.
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "التقارير المالية للمدير وحده." }, { status: 403 });
+  const user = session.role === "doctor"
+    ? await findUserByUsername(session.username).catch(() => null)
+    : null;
+  const access = financeReportAccess(session.role, user?.permissions, session.financeAccess);
+  if (!access.revenue) {
+    return NextResponse.json(
+      { message: "لا تملك صلاحية عرض إيرادات المركز العامة." },
+      { status: 403 },
+    );
   }
 
   const params = new URL(request.url).searchParams;
@@ -26,7 +32,7 @@ export async function GET(request: Request) {
   const [start, end] = from <= to ? [from, to] : [to, from];
 
   try {
-    return NextResponse.json(await financeSummary(start, end));
+    return NextResponse.json(projectFinanceSummary(await financeSummary(start, end), access));
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل التقرير." }, { status: 500 });
   }

@@ -1,33 +1,38 @@
 import { notFound } from "next/navigation";
-import { CLINIC_TIME_ZONE, getPatient, getSettingsSafe, patientAppointmentsFrom } from "@/lib/db";
+import {
+  CLINIC_TIME_ZONE, getPatient, getSettingsSafe, patientAppointmentsFrom,
+} from "@/lib/db";
 import { upcomingAppointments } from "@/lib/patientCard";
 import { clinicDateString } from "@/lib/schedule";
 import { friendlyDateLong, friendlyTime } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
-import { canPrintDoc } from "@/lib/prints";
 import { requireSession } from "@/lib/session";
+import { canAccessPatient } from "@/lib/patient-access";
 
 export const dynamic = "force-dynamic";
 
 /**
- * بطاقة المريض — ربع ورقة A4 تخرج بيده فيها رقمُ ملفّه وموعدُه القادم.
+ * بطاقة المريض — ربع ورقة A6 تخرج بيده فيها رقمُ ملفّه وموعدُه القادم.
+ * (منقولة من مستودع الوكيل الآخر لمكوّناتنا.)
  *
  * تحلّ **الزحمة** بعينها: المريض يأتي فلا يذكر رقم ملفّه ولا موعده، فيقف عند
  * الاستقبال بينما يُبحث عن اسمه بين المتشابهين — و«محمد أحمد» في تعز ليس واحدًا.
  * وبطاقةٌ في جيبه تختصر البحث إلى رقم.
  *
  * **وهي عكس الوصفة عمدًا.** الوصفة تُجمَّد لحظة إصدارها لأنها وثيقةٌ يُصرف بها
- * دواء. أما البطاقة فقيمتها كلُّها في أنها تقول الحال الآن: موعدٌ نُقل بعد طبعها
- * يجعل الورقة القديمة خطأً، فتُبنى عند كل طبعة من الملف الحيّ — **وتحمل تاريخ
- * طبعها**، فبطاقةٌ بلا تاريخٍ تُقرأ بعد ستة أشهر على أنها اليوم.
+ * دواء. أما البطاقة فقيمتها كلُّها في أنها **تقول الحال الآن**: موعدٌ نُقل بعد
+ * طبعها يجعل الورقة القديمة خطأً، فلا تُجمَّد — تُبنى عند كل طبعة من الملف الحيّ،
+ * **وتحمل تاريخ طبعها** فبطاقةٌ بلا تاريخٍ تُقرأ بعد ستة أشهر على أنها اليوم.
  *
  * **ولا تحمل تشخيصًا ولا مبلغًا ولا تنبيهًا طبيًّا.** ورقةٌ تُحمل في جيبٍ وتُنسى
  * على طاولة، ووضعُ حساسيةِ المريض أو رصيده عليها إفشاءٌ لا يحتاجه غرضُها.
+ * **ولا تحمل رابط البوّابة**: الدخول إليها رقمُ الجوال ورقمُ الملف، والبطاقة
+ * تحمل الاثنين — فالرابط المطبوع يجعلها مفتاحًا كاملًا لمن يجدها.
  */
 export default async function PatientCardPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
-  if (!session || !canPrintDoc(session.role, "patient-card")) notFound();
+  if (!session) notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
@@ -37,17 +42,20 @@ export default async function PatientCardPage({ params }: { params: Promise<{ id
   const [patient, settings] = await Promise.all([getPatient(id), getSettingsSafe()]);
   // ومريضٌ لا وجود له ٤٠٤، لا بطاقةً باسمٍ فارغ على ترويسة المركز.
   if (!patient) notFound();
+  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+   * تعتمد على الوكيل العام الذي يمرر /print/*. */
+  if (!(await canAccessPatient(session, id).catch(() => false))) notFound();
+
 
   const next = upcomingAppointments(await patientAppointmentsFrom(id, today), today);
 
   return (
     <>
       {/* ولا علامةَ «نسخة معاد طباعتها»: إعادةُ طبع بطاقةٍ ضاعت من مريضٍ أمرٌ
-          عاديّ يوميّ، ووسمُها بعلامةٍ معناها «احذر، صدرت من قبل» يُفرغ العلامة
-          من معناها في الأوراق المالية التي وُضعت لها. والطبعة تُسجَّل في السجل
-          مع ذلك: بياناتُ مريضٍ خرجت، ومن أخرجها يُعرف. */}
-      <PrintButton docType="patient-card" docId={id} />
-      <div className="sheet sheet-a6">
+          عاديٌّ يوميّ، ووسمُها بعلامةٍ معناها «احذر، صدرت من قبل» يُفرغ العلامة
+          من معناها في الأوراق المالية التي وُضعت لها. */}
+      <PrintButton />
+      <div className="sheet sheet-a6 patient-card-sheet">
         <PrintHeader settings={settings} title="بطاقة المريض" compact />
 
         <p className="amount-box" dir="ltr">{patient.patientNumber}</p>
@@ -64,7 +72,7 @@ export default async function PatientCardPage({ params }: { params: Promise<{ id
           <span>تاريخ التسجيل</span>
           {/* وبتوقيت العيادة كتاريخ الطبع تمامًا: `createdAt` طابعٌ بتوقيت غرينتش،
               وقصُّ عشرة أحرفٍ منه يعطي اليوم السابق لمن سُجّل بين منتصف الليل
-              والثالثة فجرًا — والعيادة تسجّل في تلك الساعات في ليالي رمضان. */}
+              والثالثة فجرًا. */}
           <span>{friendlyDateLong(clinicDateString(new Date(patient.createdAt), CLINIC_TIME_ZONE))}</span>
         </div>
 
@@ -83,6 +91,12 @@ export default async function PatientCardPage({ params }: { params: Promise<{ id
             لا موعد مسجَّل — اتصل بالمركز لحجز موعدك.
           </p>
         )}
+
+        <div className="rule-light" />
+        <p style={{ fontSize: "9pt", fontWeight: 700, margin: "1mm 0 0" }}>
+          متابعة مواعيدك وحسابك من جوّالك: ادخل بوّابة المرضى برقم ملفّك أعلاه
+          ورقم جوّالك المسجَّل لدينا.
+        </p>
 
         {/* وتاريخ الطبع يقول إلى متى تصحّ الورقة. */}
         <p style={{ fontSize: "8pt", fontWeight: 700, marginTop: "3mm", opacity: 0.75 }}>

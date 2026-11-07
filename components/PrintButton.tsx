@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import type { PrintableDoc } from "@/lib/prints";
 
 /**
  * زر الطباعة — ويسجّل الطبعة قبل أن يطبع.
@@ -13,7 +12,7 @@ import type { PrintableDoc } from "@/lib/prints";
  * ويطبع حتى لو تعذّر التسجيل: ورقةٌ بلا علامة أهون من مريض ينتظر سنده.
  */
 export function PrintButton({ docType, docId }: {
-  docType?: PrintableDoc;
+  docType?: "receipt" | "invoice" | "voucher" | "statement" | "prescription";
   docId?: string | number;
 } = {}) {
   const [busy, setBusy] = useState(false);

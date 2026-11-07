@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile, rename, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isSafeKey, storageKey } from "./storage";
 
@@ -45,7 +44,7 @@ export interface StorageStatus {
 
 function configuredDirectory(): string | null {
   const raw = process.env.DOCUMENTS_DIR?.trim();
-  return raw ? resolve(/* turbopackIgnore: true */ raw) : null;
+  return raw ? resolve(raw) : null;
 }
 
 export async function storageStatus(): Promise<StorageStatus> {
@@ -58,11 +57,11 @@ export async function storageStatus(): Promise<StorageStatus> {
     };
   }
   try {
-    await mkdir(directory, { recursive: true });
+    await mkdir(/*turbopackIgnore: true*/ directory, { recursive: true });
     // كتابةٌ فعلية: مجلّدٌ موجود لا يعني مجلّدًا قابلًا للكتابة — والقرص المُلحق
     // قد يُركَّب للقراءة فقط بخطأٍ في الإعداد، فيفشل أول رفعٍ لا هذا الفحص.
-    const probe = join(directory, ".write-probe");
-    await writeFile(probe, "ok");
+    const probe = join(/*turbopackIgnore: true*/ directory, ".write-probe");
+    await writeFile(/*turbopackIgnore: true*/ probe, "ok");
     return { ready: true, directory, message: "جاهز" };
   } catch {
     return {
@@ -87,21 +86,17 @@ export async function putFile(bytes: Buffer, extension: string): Promise<StoredF
 
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const key = storageKey(sha256, extension);
-  const path = join(/* turbopackIgnore: true */ status.directory, key);
+  const path = join(/*turbopackIgnore: true*/ status.directory, key);
 
   try {
-    const existing = await stat(path);
+    const existing = await stat(/*turbopackIgnore: true*/ path);
     return { sha256, key, sizeBytes: existing.size, deduplicated: true };
   } catch {
     // غير موجود — يُكتب.
   }
 
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-    await rename(temporary, path);
-  } finally { await unlink(temporary).catch(() => {}); }
+  await mkdir(/*turbopackIgnore: true*/ dirname(path), { recursive: true });
+  await writeFile(/*turbopackIgnore: true*/ path, bytes);
   return { sha256, key, sizeBytes: bytes.length, deduplicated: false };
 }
 
@@ -110,8 +105,25 @@ export async function readFileByKey(key: string): Promise<Buffer | null> {
   const status = await storageStatus();
   if (!status.directory) return null;
   try {
-    return await readFile(join(/* turbopackIgnore: true */ status.directory, key));
+    return await readFile(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ status.directory, key));
   } catch {
     return null;
   }
 }
+
+/**
+ * (إعادة الضبط) حذف ملفٍّ بمفتاحه — بعد مسح كل سجلٍّ يشير إليه. مفتاحٌ غير آمن أو
+ * ملفٌ غائب لا يُعدّ خطأً: الغاية ألّا يبقى، لا أن يكون موجودًا.
+ */
+export async function removeFileByKey(key: string): Promise<boolean> {
+  if (!isSafeKey(key)) return false;
+  const directory = configuredDirectory();
+  if (!directory) return false;
+  try {
+    await rm(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ directory, key), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+

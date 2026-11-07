@@ -30,7 +30,12 @@ export const FULL_RATE_BP = 10_000;
 export function parseRateBp(input: unknown): number | null {
   if (typeof input === "number" && Number.isFinite(input)) return bpOf(input);
   if (typeof input !== "string") return null;
-  const text = input.replace(/[,٪%\s]/g, "").trim();
+  // الأرقام العربية والفواصل: الفاصلة العربية العشرية٫ تُصبح نقطةً لا تُمحى،
+  // والفاصلة الإنجليزية والآلاف العربية والنسبة تُنزع.
+  const text = input
+    .replace(/[\u066B]/g, ".")
+    .replace(/[\u066C,،٪%\s]/g, "")
+    .trim();
   if (text === "") return null;
   const value = Number(text);
   return Number.isFinite(value) ? bpOf(value) : null;

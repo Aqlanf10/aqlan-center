@@ -1,7 +1,9 @@
-import { millimetresPerUnit, type Bilingual, type Calibration, type Tracing, type TracedPoint } from "./ceph";
+import type { LandmarkCode, LandmarkMap } from "./ceph";
 
 /**
- * التراكب — رسمُ دراستين فوق بعضهما لتُرى الحركة بالعين.
+ * التراكب — رسمُ تحليلين فوق بعضهما لتُرى الحركة بالعين.
+ * (فكرة ومَخرَج مستودع الوكيل الآخر aqlan-center-main، معاد كتابته لنظام
+ * إحداثياتنا: **بكسل الصورة الطبيعي + ملم/بكسل** لا كسورًا ونسب أبعاد.)
  *
  * الجدول يقول «SNA نزل ستّ درجات»؛ والتراكب يُري **أين تحرّك الوجه** — أنزل
  * الفكّ العلوي أم دار؟ أدارت الذقن للأمام أم نمت؟ وهذا ما يُقرأ في ثانية ولا
@@ -10,63 +12,56 @@ import { millimetresPerUnit, type Bilingual, type Calibration, type Tracing, typ
  * ### التسجيل: على قاعدة الجمجمة SN عند S
  *
  * وهي التراكب «العام» الكلاسيكي: تُثبَّت الصورتان على خطّ S→N ويُطابَق موضع S،
- * فما تحرّك بعد ذلك تحرّك فعلًا. واخترناها لأن معلَميها (S وN) **مطلوبان في كل
- * تتبّع** — فتعمل على كل دراسة، بخلاف تراكب الفكّ العلوي الذي يحتاج ANS وPNS.
+ * فما تحرّك بعد ذلك تحرّك فعلًا. واخترناها لأن معلميها (S وN) مطلوبان في كل
+ * تتبّع — فتعمل على كل تحليل، بخلاف تراكب الفكّ العلوي الذي يحتاج ANS وPNS.
  *
  * ### وقاعدةُ القياس هي الحدّ الحاكم
  *
- * الإحداثيات كسورٌ من الصورة، والصورتان قد تختلفان في المقاس والتكبير. فلا
- * يُعرف كم يساوي «الكسر» بالمليمتر إلا من **المعايرة**. ولذلك:
+ * معالمنا ببكسلٍ طبيعي، فكلٌّ من التحليلين في فضائه الخاص: مختلفُ الأبعاد
+ * ومختلفُ `mm_per_pixel`. فالحساب يجري في **فضاء المليمتر** — وهو المشترك الوحيد
+ * الصادق بين الصورتين — ثم يُعاد الرسم ببكسل الصورة الأولى.
  *
- *   **لا تراكب بلا معايرةٍ على الدراستين معًا.**
+ *   **لا تراكب بلا معايرةٍ على التحليلين معًا.**
  *
  * وقد يُغرى المرء بالتحجيم على طول SN حتى تتطابق الصورتان — وهذا **يمحو النموّ**:
  * قاعدة الجمجمة تطول في الطفل، فجعلُ طولها واحدًا في الصورتين يُلغي بالضبط ما
- * جاء التراكب ليُظهره. فالتحجيم هنا من المعايرة وحدها، ولا شيء غيرها.
+ * جاء التراكب ليُظهره. فلا تحجيم هنا أصلًا: المليمتر وحدةٌ واحدة في الرسمين.
  */
 
 export interface SuperimposeInput {
-  points: Tracing;
-  calibration: Calibration | null;
-  /** العرض ÷ الارتفاع — تدخل لأن الإحداثيات كسورٌ من بُعدين مختلفين. */
-  aspect: number;
+  /** المعالم ببكسل الصورة الطبيعي. */
+  points: LandmarkMap;
+  /** ملم/بكسل لهذه الصورة — من معايرتها. */
+  mmPerPixel: number | null;
 }
 
 export interface Superimposition {
-  /** معالمُ الدراسة الثانية منقولةً إلى فضاء الأولى — تُرسم على صورتها. */
-  points: Tracing;
-  /** ما ضُرب فيه مقاس الثانية لتصير بوحدات الأولى. */
-  scale: number;
-  /** ما دارته الثانية لتستقيم على خطّ SN — بالدرجات، موجبها عكس عقارب الساعة. */
-  rotationDegrees: number;
-  /** طول SN بالمليمتر في كلٍّ — فيُرى النموّ رقمًا لا رسمًا فقط. */
+  /** معالمُ التحليل الأحدث منقولةً إلى بكسل صورة الأقدم — تُرسم على صورتها. */
+  points: LandmarkMap;
+  /** طوله بالمليمتر في كلٍّ — فيُرى نموّ قاعدة الجمجمة رقمًا لا رسمًا فقط. */
   cranialBaseBefore: number;
   cranialBaseAfter: number;
+  /** ما دار به الأحدث ليستقيم على SN الأقدم — بالدرجات. */
+  rotationDegrees: number;
 }
 
 export type SuperimposeResult =
   | { ok: true; value: Superimposition }
-  /*
-   * وسببُ التعذّر بلغتين — لا بالعربية وحدها.
-   *
-   * فهو يخرج على الورقة الإنجليزية كما يخرج على الشاشة، وهناك يُقرأ بعد عنوانٍ
-   * إنجليزي — **وهو أحوج ما يكون إلى أن يُفهم**: الرسالة تقول ما ينقص وما
-   * يُفعل، لا «تعذّر».
-   */
-  | { ok: false; message: Bilingual };
+  | { ok: false; message: string };
 
-/** إلى فضاء الحساب: أفقيٌّ مضروبٌ في النسبة، ورأسيٌّ مقلوب — كما في التحليل. */
-const toAnalysis = (point: TracedPoint, aspect: number) => ({ x: point.x * aspect, y: -point.y });
+/** إلى فضاء المليمتر: البكسل مضروبًا في المقياس، والمحور الرأسي مقلوب. */
+const toMm = (point: { x: number; y: number }, mmPerPixel: number) =>
+  ({ x: point.x * mmPerPixel, y: -point.y * mmPerPixel });
 
-/** ومنه إلى الكسور من جديد — لتُرسم على الصورة. */
-const toFraction = (point: { x: number; y: number }, aspect: number): TracedPoint =>
-  ({ x: point.x / aspect, y: -point.y });
+/** ومنه إلى بكسل صورة الأساس — لتُرسم عليها. */
+const toBasePx = (point: { x: number; y: number }, mmPerPixel: number): { x: number; y: number } =>
+  ({ x: point.x / mmPerPixel, y: -point.y / mmPerPixel });
 
 /**
- * يضع الدراسة الثانية على الأولى.
+ * يضع التحليل الأحدث على الأقدم.
  *
- * والترتيب معنيّ: `base` هي التي تبقى مكانها وتُرسم عليها صورتها، و`target` هي
- * التي تُنقل. والمستدعي هو من يرتّبهما زمنيًّا.
+ * والترتيب معنيّ: `base` هي الأقدم التي تبقى مكانها وتُرسم عليها صورتها،
+ * و`target` هي الأحدث التي تُنقل. والمستدعي هو من يرتّبهما زمنيًا.
  */
 export function superimposeOnSN(base: SuperimposeInput, target: SuperimposeInput): SuperimposeResult {
   const baseS = base.points.S;
@@ -76,41 +71,23 @@ export function superimposeOnSN(base: SuperimposeInput, target: SuperimposeInput
   if (!baseS || !baseN || !targetS || !targetN) {
     return {
       ok: false,
-      message: {
-        ar: "التراكب يحتاج المعلمين S وN في الدراستين — ضعهما ثم أعد المحاولة.",
-        en: "Superimposition needs landmarks S and N on both studies — place them and retry.",
-      },
+      message: "التراكب يحتاج المعلمين S وN في التحليلين — ضعهما ثم أعد المحاولة.",
     };
   }
 
-  if (!base.calibration || !target.calibration) {
+  if (base.mmPerPixel == null || target.mmPerPixel == null
+      || !Number.isFinite(base.mmPerPixel) || base.mmPerPixel <= 0
+      || !Number.isFinite(target.mmPerPixel) || target.mmPerPixel <= 0) {
     return {
       ok: false,
-      message: {
-        ar: "التراكب يحتاج معايرة الصورتين — بلا مقياسٍ معلوم لا يُعرف كم يساوي الفرق.",
-        en: "Superimposition needs both images calibrated — without a known scale the difference has no size.",
-      },
-    };
-  }
-  const baseMm = millimetresPerUnit(base.calibration, base.aspect);
-  const targetMm = millimetresPerUnit(target.calibration, target.aspect);
-  if (!baseMm || !targetMm) {
-    return {
-      ok: false,
-      message: {
-        ar: "معايرة إحدى الصورتين غير صالحة.",
-        en: "The calibration of one of the two images is not valid.",
-      },
+      message: "التراكب يحتاج معايرة الصورتين — بلا مقياسٍ معلوم لا يُعرف كم يساوي الفرق.",
     };
   }
 
-  // مقاسُ الثانية بوحدات الأولى: مليمترٌ واحد يجب أن يكون طولًا واحدًا في الرسمين.
-  const scale = targetMm / baseMm;
-
-  const bs = toAnalysis(baseS, base.aspect);
-  const bn = toAnalysis(baseN, base.aspect);
-  const ts = toAnalysis(targetS, target.aspect);
-  const tn = toAnalysis(targetN, target.aspect);
+  const bs = toMm(baseS, base.mmPerPixel);
+  const bn = toMm(baseN, base.mmPerPixel);
+  const ts = toMm(targetS, target.mmPerPixel);
+  const tn = toMm(targetN, target.mmPerPixel);
 
   const baseAngle = Math.atan2(bn.y - bs.y, bn.x - bs.x);
   const targetAngle = Math.atan2(tn.y - ts.y, tn.x - ts.x);
@@ -118,16 +95,16 @@ export function superimposeOnSN(base: SuperimposeInput, target: SuperimposeInput
   const cos = Math.cos(rotation);
   const sin = Math.sin(rotation);
 
-  const moved: Tracing = {};
+  const moved: LandmarkMap = {};
   for (const [code, point] of Object.entries(target.points)) {
     if (!point) continue;
-    const p = toAnalysis(point, target.aspect);
-    // الإزاحة إلى S، ثم التحجيم بالمعايرة، ثم الدوران، ثم الوضع عند S الأولى.
-    const dx = (p.x - ts.x) * scale;
-    const dy = (p.y - ts.y) * scale;
-    moved[code as keyof Tracing] = toFraction(
+    const p = toMm(point, target.mmPerPixel);
+    // الإزاحة إلى S، ثم الدوران، ثم الوضع عند S الأقدم — كله بالمليمتر.
+    const dx = p.x - ts.x;
+    const dy = p.y - ts.y;
+    moved[code as LandmarkCode] = toBasePx(
       { x: bs.x + dx * cos - dy * sin, y: bs.y + dx * sin + dy * cos },
-      base.aspect,
+      base.mmPerPixel,
     );
   }
 
@@ -138,11 +115,40 @@ export function superimposeOnSN(base: SuperimposeInput, target: SuperimposeInput
     ok: true,
     value: {
       points: moved,
-      scale,
+      // بالمليمتر لا بالبكسل — فرقُ الطولين هو نموّ قاعدة الجمجمة، ويُقرأ رقمًا.
+      cranialBaseBefore: spanOf(bs, bn),
+      cranialBaseAfter: spanOf(ts, tn),
       rotationDegrees: (rotation * 180) / Math.PI,
-      // بالمليمتر لا بالكسور — فرقُ الطولين هو نموّ قاعدة الجمجمة، ويُقرأ رقمًا.
-      cranialBaseBefore: spanOf(bs, bn) * baseMm,
-      cranialBaseAfter: spanOf(ts, tn) * targetMm,
     },
   };
+}
+
+/**
+ * خطوطٌ استدلالية تُرسم فوق الصورة في التراكب والمقارنة — لكلتا الحالتين.
+ *
+ * مجموعة قياسية من خطوط التشخيح السريري: قاعدة الجمجمة والفكان والخط الوجهي،
+ * فترى العين في ثانيةٍ ما يقوله الجدول بالأرقام. كل خط باسم معلميه — والمعلم
+ * الغائب يسقط خطّه بصمت لا يُرسم خطأً.
+ */
+export const REFERENCE_LINES: [LandmarkCode, LandmarkCode, string][] = [
+  ["S", "N", "SN — قاعدة الجمجمة"],
+  ["ANS", "PNS", "ANS-PNS — مستوى الفك العلوي"],
+  ["Me", "Go", "Me-Go — جسم الفك السفلي"],
+  ["N", "Pog", "N-Pog — الخط الوجهي"],
+  ["N", "A", "NA"],
+  ["N", "B", "NB"],
+  ["U1", "L1", "U1-L1 — القواطع"],
+  ["Pog", "Go", "Pog-Go"],
+];
+
+/** يبني خطوط التحليل من معالمه — لرسمها في SVG. */
+export function referenceLines(points: LandmarkMap) {
+  const lines: { from: { x: number; y: number }; to: { x: number; y: number }; label: string }[] = [];
+  for (const [a, b, label] of REFERENCE_LINES) {
+    const from = points[a];
+    const to = points[b];
+    if (!from || !to) continue;
+    lines.push({ from, to, label });
+  }
+  return lines;
 }

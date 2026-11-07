@@ -1,8 +1,13 @@
+import { legacySessionEvidence } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createStaffUser, findUserByUsername, listUsers, recordAudit } from "@/lib/db";
 import { hashPassword } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
+import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +33,7 @@ export async function POST(request: Request) {
   if (!isAdmin(session.role)) return forbidden();
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -54,18 +59,43 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "اختر الدور." }, { status: 400 });
   }
 
+  /* التخصص والفرع والصلاحيات والعمولة (صلاحيات الوكيل المساعد) — اختيارية.
+     الصلاحيات المرسلة تُخزّن كما جاءت من المدير؛ والخادم يدمجها بالقيم
+     الافتراضية الآمنة عند القراءة، فحقلٌ ناقص لا يفتح ما أُغلق. */
+  const specialty = typeof source.specialty === "string" ? source.specialty.trim() : undefined;
+  const branch = typeof source.branch === "string" ? source.branch.trim() : undefined;
+  const permissions = (source.permissions && typeof source.permissions === "object")
+    ? (source.permissions as DoctorPermissions)
+    : undefined;
+  /* (P0-1) إعداد العمولة يُتحقَّق منه قبل الحفظ: نسبةٌ خارج المدى تُرفض برسالة،
+     لا تُستبدل بالافتراضي بصمت. */
+  let commissionConfig: DoctorCommissionConfig | undefined;
+  if (source.commissionConfig !== undefined && source.commissionConfig !== null) {
+    const checked = validateDoctorCommissionConfigInput(source.commissionConfig);
+    if (!checked.ok) return NextResponse.json({ message: checked.message }, { status: 400 });
+    commissionConfig = checked.value;
+  }
+
   try {
     if (await findUserByUsername(username)) {
       return NextResponse.json({ message: "اسم الدخول مستخدم بالفعل." }, { status: 409 });
     }
+    const evidence=legacySessionEvidence(session);
+    if(!evidence)return NextResponse.json({message:"انتهت الجلسة. سجّل الدخول من جديد."},{status:401});
     const created = await createStaffUser({
       username, displayName, role: source.role,
       passwordHash: await hashPassword(password),
-    });
+      specialty, branch, permissions, commissionConfig,
+    }, { actor: session.username, actorRole: session.role, reason: "إنشاء مستخدم" }, {evidence});
     await recordAudit({
       action: "user.create", entity: "user", entityId: created.id,
       entityLabel: created.username,
-      details: { الدور: created.role, الاسم: created.displayName },
+      details: {
+        الدور: created.role, الاسم: created.displayName,
+        ...(specialty ? { التخصص: specialty } : {}),
+        ...(permissions ? { الصلاحيات: "مخصّصة" } : {}),
+        ...(commissionConfig ? { العمولة: "مخصّصة" } : {}),
+      },
       actor: session.username, actorRole: session.role,
     });
     return NextResponse.json({

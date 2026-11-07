@@ -1,68 +1,96 @@
 /**
- * مُنتظَرو اليوم — من حجز ولم يصل بعد.
+ * مُنتظَرو اليوم — من حجز لهذا اليوم ولم يصل بعد، وكم تأخّر.
  *
- * شاشةُ العمليات اليومية كانت **لا تعرف مواعيد اليوم إطلاقًا**. فمريضٌ حجز قبل
- * شهرٍ يقف أمام الاستقبال، فتُكتب اسمُه من جديد ويُنتظر البحث ويُختار من
- * المتشابهين — والطابور خلفه. والقدرة موجودة في الخادم منذ بُنيت المواعيد
- * (`arriveAppointment` تفتح الزيارة في معاملة واحدة)، لكنّها في شاشةٍ أخرى:
- * فتنتقل الاستقبال بين شاشتين في أزحم لحظة، أو لا تنتقل فتكتب باليد.
+ * شاشة «اليوم» تعرض من وصل: الطابور والكراسي ومن نُودي عليهم. ولا تعرض من
+ * **يُنتظَر**. فموظفة الاستقبال التي تريد أن تعرف «مَن بقي من مواعيد الصباح؟»
+ * تترك شاشة العمل وتفتح شاشة المواعيد وتقرأ جدول اليوم كاملًا وتستثني الواصلين
+ * بعينها — في ذروة الزحمة، وهي الوقت الذي لا تملك فيه ذلك.
  *
- * **والقائمة مشتقّة لا محفوظة**: من وصل تنقلب حالة موعده إلى `arrived` فيسقط من
- * هنا وحده. ولو كانت عمودًا يُصان لبقي مريضٌ في «المنتظَرين» بعد جلوسه على
- * الكرسي، ولا شيء يكشف ذلك إلّا عينُ من يقرأ.
+ * وأثر ذلك ليس بطئًا فقط: الموعد الذي تأخّر صاحبه عشرين دقيقة لا يظهر لأحد، فلا
+ * يُتَّصل به ولا يُعاد ترتيب الكرسي الفارغ — يجلس الكرسي فارغًا وأمامه صفٌّ ينتظر.
+ *
+ * الحساب هنا خالص بلا قاعدة ولا شبكة، ليُختبر وحده: التأخير أهمّ رقمٍ في الفقرة،
+ * وعرضُه خاطئًا أسوأ من عدم عرضه — «لم يتأخّر» عن متأخّرٍ نصفَ ساعة يُسكِت
+ * الاستقبال عن مكالمةٍ كانت ستُنقذ الكرسي.
  */
-
 import { toMinutes, type Appointment } from "./schedule";
+import { hasPendingLabWork } from "./lab-readiness";
+
+/**
+ * بعدها يُعدّ المريض متأخّرًا فعلًا — ربع ساعةٍ سماحٌ معتاد في العيادات.
+ *
+ * صار هذا **الافتراضيَّ** لا القاعدة: القيمة تُقرأ من الإعداد
+ * `ops.late_tolerance_minutes`. وبقاؤه هنا مقصود — الدالّة تبقى خالصةً تُختبر بلا
+ * قاعدة، ومَن لم يمرّر شيئًا يحصل على سلوك اليوم نفسه حرفًا بحرف.
+ */
+export const LATE_MINUTES = 15;
 
 export interface ExpectedArrival {
-  appointmentId: number;
+  id: number;
   patientId: number;
   patientName: string;
   patientPhone: string | null;
   scheduledTime: string;
-  /** كم دقيقة مضت على موعده — وصفرٌ لمن لم يحن وقته بعد. */
+  appointmentType: string | null;
+  doctorName: string | null;
+  /** دقائق التأخّر عن الموعد — صفرٌ لمن لم يحن موعده بعد، فلا سالب يُعرض. */
   lateMinutes: number;
-  /** أأكّد حضوره من البوّابة؟ — يُعرض ولا يُغني عن تسجيل الوصول. */
-  confirmed: boolean;
+  late: boolean;
+  /** عمل مختبرٍ لم يصل لهذا المريض — يُقال للاستقبال لحظة وصوله لا بعد جلوسه. */
+  labPending: boolean;
 }
 
 /**
- * من يُنتظَر الآن، مرتّبين بوقت موعدهم.
+ * يُرشّح المحجوزين وحدهم ويحسب تأخّر كلٍّ منهم عن موعده.
  *
- * **و`booked` وحدها تُنتظَر.** فمن وصل له صفٌّ في اللوحة، والملغى ومن لم يحضر
- * قد فُصل فيهما. وعرضُ أيٍّ من هؤلاء هنا يجعل الاستقبال تضغط «حضر» على من هو
- * جالسٌ على الكرسي أصلًا.
+ * `booked` دون سواها: الواصل صار في الطابور، والملغى والمتغيّب أُغلقا، والمنتهي
+ * انصرف. عرضُ أيٍّ منها هنا يجعل الفقرة قائمةَ يومٍ ثانيةً لا قائمةَ انتظار.
  *
- * و`nowTime` بساعة العيادة (`clinicTimeString`) لا بساعة الخادم: التأخّر محسوبٌ
- * بالفرق بينها وبين وقت الموعد، وساعةُ غرينتش تقول عن مريضٍ في موعده إنّه
- * تأخّر ثلاث ساعات.
+ * @param nowTime الساعة الآن بصيغة HH:MM — تُمرَّر ولا تُقرأ من الساعة هنا، فالدالة
+ *                تبقى قابلةً للاختبار بلحظةٍ معلومة لا بلحظة تشغيل الاختبار.
  */
 export function expectedArrivals(
-  appointments: readonly Appointment[],
+  appointments: Appointment[],
   nowTime: string,
+  lateToleranceMinutes: number = LATE_MINUTES,
 ): ExpectedArrival[] {
+  /* حدٌّ غير معقول (سالب أو غير رقم) يعود إلى الافتراضي: إعدادٌ فاسد لا يُعطّل
+     الشاشة، ولا يجعل كل مريضٍ متأخّرًا من اللحظة الأولى. */
+  const threshold = Number.isFinite(lateToleranceMinutes) && lateToleranceMinutes >= 0
+    ? lateToleranceMinutes
+    : LATE_MINUTES;
   const now = toMinutes(nowTime);
   return appointments
-    .filter((one) => one.status === "booked")
-    .map((one) => {
-      const at = toMinutes(one.scheduledTime);
+    .filter((appointment) => appointment.status === "booked")
+    .map((appointment) => {
+      const at = toMinutes(appointment.scheduledTime);
+      /* وقتٌ غير مفهوم لا يُحسب تأخيرًا مختلقًا: يُعرض الموعد بلا رقم تأخّر. */
+      const lateMinutes = now == null || at == null ? 0 : Math.max(0, now - at);
       return {
-        appointmentId: one.id,
-        patientId: one.patientId,
-        patientName: one.patientName,
-        patientPhone: one.patientPhone,
-        scheduledTime: one.scheduledTime,
-        // ولا تأخّرَ بالسالب: موعدُ العصر ليس «متأخّرًا سالبَ مئتي دقيقة» صباحًا.
-        lateMinutes: now === null || at === null ? 0 : Math.max(0, now - at),
-        confirmed: Boolean(one.patientConfirmedAt),
+        id: appointment.id,
+        patientId: appointment.patientId,
+        patientName: appointment.patientName,
+        patientPhone: appointment.patientPhone,
+        scheduledTime: appointment.scheduledTime,
+        appointmentType: appointment.appointmentType ?? null,
+        doctorName: appointment.doctorName ?? null,
+        lateMinutes,
+        late: lateMinutes >= threshold,
+        labPending: hasPendingLabWork(appointment.labReadiness),
       };
     })
-    // والترتيب بالوقت لا برقم الحجز: من حجز أمس لموعد التاسعة قبل من حجز
-    // الأسبوع الماضي لموعد الحادية عشرة — والاستقبال تقرأ الطابور بالساعة.
-    .sort((one, two) => one.scheduledTime.localeCompare(two.scheduledTime) || one.appointmentId - two.appointmentId);
+    .sort((a, b) => a.scheduledTime.localeCompare(b.scheduledTime));
 }
 
-/** بعد هذا الحدّ يصير التأخّر ظاهرًا يستحقّ اتصالًا. */
-export const LATE_MINUTES = 15;
-
-export const isLate = (arrival: ExpectedArrival): boolean => arrival.lateMinutes >= LATE_MINUTES;
+/** نصٌّ عربيٌّ سليم للتأخير — لا «1 دقيقة» ولا «2 دقائق». */
+export function lateText(minutes: number): string {
+  if (minutes <= 0) return "";
+  if (minutes === 1) return "متأخّر دقيقة";
+  if (minutes === 2) return "متأخّر دقيقتين";
+  if (minutes < 11) return `متأخّر ${minutes} دقائق`;
+  if (minutes < 60) return `متأخّر ${minutes} دقيقة`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const hoursText = hours === 1 ? "ساعة" : hours === 2 ? "ساعتين" : `${hours} ساعات`;
+  return rest === 0 ? `متأخّر ${hoursText}` : `متأخّر ${hoursText} و${rest} دقيقة`;
+}

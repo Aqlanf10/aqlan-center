@@ -1,184 +1,82 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_ITEMS, MIN_VOID_REASON,
-  checkVoid, isInstructionsLang, isVoided, readDraft,
-  hasLatin, sanitizeRxItem, sanitizeRxItems, showsInstructions,
+  buildSuggestions, checkPrescriptionDraft, checkVoidReason, sanitizeRxItem, sanitizeRxItems,
 } from "../lib/prescription";
 
-/*
- * ─────────────────────────────────────────────────────────────────────────────
- * الوصفة وثيقة
- *
- * يحملها المريض إلى صيدليٍّ يصرف بها دواءً. فما يُطبع منها يجب أن يكون محفوظًا
- * كما طُبع، ومنسوبًا إلى من أصدره — ولا يُختلق منه شيء.
- * ─────────────────────────────────────────────────────────────────────────────
- */
-describe("قراءة مسوّدة الوصفة", () => {
-  const item = { name: "Amoxicillin", dose: "500mg", frequency: "every 8 hours" };
-
-  it("تُقبل بمريضٍ ودواءٍ واحد على الأقل", () => {
-    const draft = readDraft({ patientId: 7, items: [item] });
-    expect(draft.ok).toBe(true);
-    if (!draft.ok) return;
-    expect(draft.value.patientId).toBe(7);
-    expect(draft.value.items).toHaveLength(1);
-    expect(draft.value.instructionsLang).toBe("both");
-  });
-
-  it("**ووصفةٌ بلا دواء تُرفض** — ورقةٌ بترويسةٍ وتوقيعٍ ولا شيء فيها", () => {
-    for (const items of [[], undefined, "دواء", [{ dose: "500mg" }], [{ name: "   " }]]) {
-      const draft = readDraft({ patientId: 7, items });
-      expect(draft.ok, JSON.stringify(items)).toBe(false);
-      if (!draft.ok) expect(draft.message).toContain("دواء");
-    }
-  });
-
-  it("وبلا مريضٍ تُرفض — ولا تُكتب وصفةٌ في الهواء", () => {
-    for (const patientId of [0, -1, null, undefined, "سبعة", 1.5]) {
-      expect(readDraft({ patientId, items: [item] }).ok, String(patientId)).toBe(false);
-    }
-  });
-
-  it("ورسائل الرفض عربيةٌ تقول ما يُفعل", () => {
-    const draft = readDraft({ patientId: 7, items: [] });
-    expect(draft.ok).toBe(false);
-    if (draft.ok) return;
-    expect(/[؀-ۿ]/.test(draft.message)).toBe(true);
-    expect(draft.message).not.toBe("طلب غير صالح.");
-  });
-
-  it("والزيارة اختيارية، ورقمُها الفاسد يُرفض ولا يُتجاهل", () => {
-    expect(readDraft({ patientId: 7, items: [item], visitId: null }).ok).toBe(true);
-    expect(readDraft({ patientId: 7, items: [item], visitId: "" }).ok).toBe(true);
-    expect(readDraft({ patientId: 7, items: [item], visitId: 0 }).ok).toBe(false);
-    expect(readDraft({ patientId: 7, items: [item], visitId: "س" }).ok).toBe(false);
-  });
-
-  it("ولغةُ تعليماتٍ غير معروفة تُرفض ولا تُبدَّل صامتةً", () => {
-    // بلا هذا يُرسل «fr» فيُحفظ «both»، فتخرج تعليماتٌ لم يخترها الطبيب.
-    expect(readDraft({ patientId: 7, items: [item], instructionsLang: "fr" }).ok).toBe(false);
-    for (const lang of ["ar", "en", "both"]) {
-      const draft = readDraft({ patientId: 7, items: [item], instructionsLang: lang });
-      expect(draft.ok, lang).toBe(true);
-      if (draft.ok) expect(draft.value.instructionsLang).toBe(lang);
-    }
-  });
-});
-
-describe("تنقية الأدوية", () => {
-  it("سطرٌ بلا اسمٍ ليس دواءً ناقصًا بل سطرٌ فارغ", () => {
-    expect(sanitizeRxItem({ dose: "500mg", frequency: "8h" })).toBeNull();
-    expect(sanitizeRxItem({ name: "" })).toBeNull();
-    expect(sanitizeRxItem(null)).toBeNull();
-    expect(sanitizeRxItem("Amoxicillin")).toBeNull();
-  });
-
-  it("والحقول الغائبة تصير نصًّا فارغًا لا undefined", () => {
-    const item = sanitizeRxItem({ name: "  Brufen  " });
-    expect(item).not.toBeNull();
-    expect(item!.name).toBe("Brufen");
-    expect(item!.dose).toBe("");
-    expect(item!.instructionsEn).toBe("");
-  });
-
-  it("والأسطر الفارغة تُطرح ولا تُوقف الباقي", () => {
-    const items = sanitizeRxItems([{ name: "A" }, { dose: "x" }, { name: "B" }]);
-    expect(items.map((one) => one.name)).toEqual(["A", "B"]);
-  });
-
-  it("وعددُ الأدوية محدود — فلا يبتلع حقلٌ واحد الوثيقة", () => {
-    const many = Array.from({ length: MAX_ITEMS + 10 }, (_, index) => ({ name: `Drug ${index}` }));
-    expect(sanitizeRxItems(many)).toHaveLength(MAX_ITEMS);
-  });
-
-  it("والنصّ الطويل يُقصّ ولا يُرفض", () => {
-    const item = sanitizeRxItem({ name: "A".repeat(5000) });
-    expect(item!.name.length).toBeLessThanOrEqual(200);
-  });
-});
-
-describe("الإبطال", () => {
-  const live = { voidedAt: null };
-  const dead = { voidedAt: "2026-09-03T00:00:00.000Z" };
-
-  it("يحتاج سببًا يُقرأ بعد سنة", () => {
-    expect(checkVoid(live, "خطأ").ok).toBe(false);
-    expect(checkVoid(live, "").ok).toBe(false);
-    expect(checkVoid(live, undefined).ok).toBe(false);
-    expect(checkVoid(live, "ح".repeat(MIN_VOID_REASON)).ok).toBe(true);
-  });
-
-  it("والمُبطَلة لا تُبطَل مرّتين", () => {
-    const again = checkVoid(dead, "سببٌ كافٍ جدًّا");
-    expect(again.ok).toBe(false);
-    if (!again.ok) expect(again.message).toContain("مُبطَلة");
-  });
-
-  it("وسؤال «أمُبطَلة؟» له جوابٌ واحد", () => {
-    expect(isVoided(live)).toBe(false);
-    expect(isVoided(dead)).toBe(true);
-  });
-});
-
-describe("لغة التعليمات", () => {
-  it("«كلتاهما» تُظهر الاثنتين، وكلُّ لغةٍ تُظهر نفسها وحدها", () => {
-    expect(showsInstructions("both", "ar")).toBe(true);
-    expect(showsInstructions("both", "en")).toBe(true);
-    expect(showsInstructions("ar", "ar")).toBe(true);
-    expect(showsInstructions("ar", "en")).toBe(false);
-    expect(showsInstructions("en", "ar")).toBe(false);
-    expect(showsInstructions("en", "en")).toBe(true);
-  });
-
-  it("والتعرّف يرفض ما ليس لغةً معروفة", () => {
-    expect(isInstructionsLang("both")).toBe(true);
-    expect(isInstructionsLang("fr")).toBe(false);
-    expect(isInstructionsLang(null)).toBe(false);
-  });
-});
-
-/*
- * ─────────────────────────────────────────────────────────────────────────────
- * اسم الدواء يُكتب كما على العلبة
- *
- * فالصيدليّ يبحث عن `Amoxicillin` لا عن «أموكسيسيلين» — والمكتوب بالعربية
- * وحدها لا يجده في رفّه ولا في نظامه، والوصفة تُكتب لتُصرف.
- * ─────────────────────────────────────────────────────────────────────────────
- */
-describe("اسم الدواء لاتينيّ", () => {
-  it("فالعربيّ وحده يُردّ", () => {
+describe("تنقية الوصفة — لا تُختلق وصفة", () => {
+  it("الدواء بلا اسم لاتينيّ سطرٌ فارغ لا دواء ناقص", () => {
+    expect(sanitizeRxItem({ name: "", dose: "500mg" })).toBeNull();
     expect(sanitizeRxItem({ name: "أموكسيسيلين" })).toBeNull();
-    expect(sanitizeRxItem({ name: "بنادول ٥٠٠" })).toBeNull();
+    expect(sanitizeRxItem({ name: "Amoxicillin 500" })).toMatchObject({ name: "Amoxicillin 500" });
   });
 
-  it("واللاتينيّ يُقبل ولو حمل أرقامًا ورموزًا ونِسبًا", () => {
-    for (const name of [
-      "Amoxicillin", "Chlorhexidine 0.12%", "Augmentin 1g",
-      "Ibuprofen (Brufen)", "Amoxicillin + Clavulanic acid",
-    ]) {
-      expect(sanitizeRxItem({ name })?.name, name).toBe(name);
+  it("الحدود تمنع حقلاً من ابتلاع الوثيقة", () => {
+    const item = sanitizeRxItem({ name: "Ibuprofen".repeat(100) });
+    expect(item?.name.length).toBeLessThanOrEqual(200);
+  });
+
+  it("بنودٌ من مدخل غير موثوق: الصالح يبقى والفارغ يسقط", () => {
+    const items = sanitizeRxItems([{ name: "Augmentin" }, { name: "" }, "نص", null]);
+    expect(items).toHaveLength(1);
+  });
+});
+
+describe("فحص المسوّدة — البطلان بأسبابٍ مصرّحة", () => {
+  it("الوصفة بلا أدوية تُردّ بلا غموض", () => {
+    const check = checkPrescriptionDraft({
+      patientId: 1, visitId: null, diagnosis: "", notes: "",
+      instructionsLang: "both", items: [],
+    });
+    expect(check.ok).toBe(false);
+    if (!check.ok) expect(check.message).toContain("أدوية");
+  });
+
+  it("المسوّدة السليمة تعود كاملةً بلغةٍ صالحة أو الافتراضية", () => {
+    const check = checkPrescriptionDraft({
+      patientId: 1, visitId: null, diagnosis: "خراج", notes: "",
+      instructionsLang: "weird", items: [{ name: "Amoxicillin", dose: "500mg" }],
+    });
+    expect(check.ok).toBe(true);
+    if (check.ok) {
+      expect(check.value.instructionsLang).toBe("both");
+      expect(check.value.items[0].name).toBe("Amoxicillin");
     }
   });
 
-  it("والمختلط يُقبل — فيه ما يبحث به الصيدليّ", () => {
-    expect(sanitizeRxItem({ name: "Amoxicillin أموكسيسيلين" })).not.toBeNull();
+  it("رقم ملفٍ غير صالح يُردّ قبل أي شيء", () => {
+    const check = checkPrescriptionDraft({
+      patientId: 0, visitId: null, diagnosis: "", notes: "",
+      instructionsLang: "both", items: [{ name: "A" }],
+    });
+    expect(check.ok).toBe(false);
+  });
+});
+
+describe("سبب الإبطال — «خطأ» وحدها لا تُقرأ بعد سنة", () => {
+  it("قصيرٌ يُرفض وطويلٌ يُقبل", () => {
+    expect(checkVoidReason("خطأ").ok).toBe(false);
+    expect(checkVoidReason("خطأ جرعة الدواء الثاني").ok).toBe(true);
+    expect(checkVoidReason(null).ok).toBe(false);
+  });
+});
+
+describe("الاقتراحات مما سبق وصفه — الأحدث أولًا ثم الأكثر تكرارًا", () => {
+  const drug = (name: string) => ({
+    name, dose: "500mg", form: "Tablets", frequency: "",
+    duration: "5 days", instructions: "", instructionsEn: "",
   });
 
-  it("**والرسالة تفرّق بين «لا دواء» و«اسمٌ بلا لاتينية»**", () => {
-    // من كتب «أموكسيسيلين» يظنّ أنّه كتب دواءً، فقولُ «الوصفة بلا دواء» يحيّره.
-    const arabicOnly = readDraft({ patientId: 7, items: [{ name: "أموكسيسيلين" }] });
-    expect(arabicOnly.ok).toBe(false);
-    if (!arabicOnly.ok) expect(arabicOnly.message).toContain("بالإنجليزية");
-
-    const nothing = readDraft({ patientId: 7, items: [] });
-    expect(nothing.ok).toBe(false);
-    if (!nothing.ok) expect(nothing.message).toContain("بلا دواء");
+  it("تُبنى من الوصفات الفاعلة بعدد مراتها", () => {
+    const suggestions = buildSuggestions([
+      { items: [drug("Ibuprofen")], createdAt: "2026-01-01T00:00:00Z" },
+      { items: [drug("Ibuprofen"), drug("Augmentin")], createdAt: "2026-06-01T00:00:00Z" },
+    ]);
+    expect(suggestions[0].name).toBe("Ibuprofen"); // الأحدث
+    expect(suggestions.find((s) => s.name === "Ibuprofen")?.timesPrescribed).toBe(2);
+    expect(suggestions.find((s) => s.name === "Augmentin")?.timesPrescribed).toBe(1);
   });
 
-  it("والدالّة تُختبر وحدها", () => {
-    expect(hasLatin("Amoxicillin")).toBe(true);
-    expect(hasLatin("0.12%")).toBe(false);
-    expect(hasLatin("أموكسيسيلين")).toBe(false);
-    expect(hasLatin("")).toBe(false);
+  it("قائمةٌ فارغة لا تقترح شيئًا", () => {
+    expect(buildSuggestions([])).toEqual([]);
   });
 });

@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { createParty, listParties } from "@/lib/db";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { createParty, listParties, recordAudit } from "@/lib/db";
+import { PARTY_AUDIT_FIELDS, auditSnapshot } from "@/lib/audit-diff";
 import { isPartyKind } from "@/lib/expenses";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
@@ -10,10 +13,22 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
-  if (!(await requireSession())) return denied();
+  const session = await requireSession();
+  if (!session) return denied();
   const kind = new URL(request.url).searchParams.get("kind");
   try {
-    return NextResponse.json(await listParties(isPartyKind(kind) ? kind : undefined));
+    const parties = await listParties(isPartyKind(kind) ? kind : undefined);
+    if (!isAdmin(session.role)) {
+      return NextResponse.json(
+        parties.map((p) => {
+          if (p.kind === "doctor" && p.id !== session.partyId) {
+            return { ...p, commissionPercent: 0 };
+          }
+          return p;
+        }),
+      );
+    }
+    return NextResponse.json(parties);
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الجهات." }, { status: 500 });
   }
@@ -28,7 +43,7 @@ export async function POST(request: Request) {
   }
 
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
@@ -53,10 +68,18 @@ export async function POST(request: Request) {
     ? source.note.trim().slice(0, 300) : null;
 
   try {
-    return NextResponse.json(
-      await createParty({ name, kind: source.kind, phone, commissionPercent: percentRaw, note }),
-      { status: 201 },
+    const party = await createParty(
+      { name, kind: source.kind, phone, commissionPercent: percentRaw, note },
+      { actor: session.username, actorRole: session.role, reason: "إنشاء جهة" },
     );
+    // (P1-4) إنشاء الجهة نفسه يُدقَّق (سجلّ النسبة الزمني لا يغني عنه لغير الأطباء).
+    await recordAudit({
+      action: "party.create",
+      entity: "party", entityId: party.id, entityLabel: party.name,
+      details: auditSnapshot(party as unknown as Record<string, unknown>, PARTY_AUDIT_FIELDS),
+      actor: session.username, actorRole: session.role,
+    });
+    return NextResponse.json(party, { status: 201 });
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الجهة." }, { status: 500 });
   }

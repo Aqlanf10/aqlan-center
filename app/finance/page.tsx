@@ -1,69 +1,48 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CURRENCIES,
-  CURRENCY_LABEL,
-  CURRENCY_SHORT,
-  formatMoney,
-  isCurrency,
-  parseAmount,
-  type Currency,
-} from "@/lib/money";
-import { useSetting, useClinicTimeZone } from "@/components/SettingsProvider";
-import {
-  EXPENSE_CATEGORIES,
-  EXPENSE_CATEGORY_LABEL,
-  categoryForParty,
-  expectedInBox,
-  type ExpenseCategory,
-  type PartyKind,
-} from "@/lib/expenses";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CLINIC_BASE_CURRENCY, isCurrency, type Currency } from "@/lib/money";
+import { useClinicName, useSetting } from "@/components/SettingsProvider";
+import { useSession } from "@/components/SessionProvider";
+import { canHandleMoney, canViewFinancialReports, isAdmin } from "@/lib/roles";
+import { expectedInBox, type ExpenseCategory } from "@/lib/expenses";
 import { friendlyDateLong } from "@/lib/reminders";
 import { clinicDateString } from "@/lib/schedule";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { CollectPaymentModal } from "@/components/CollectPaymentModal";
+import { LabReconciliationModal } from "@/components/LabReconciliationModal";
+import { CaseProfitabilityModal } from "@/components/CaseProfitabilityModal";
 
-/**
- * الصندوق: وردية واحدة مفتوحة، وجرد آخر اليوم.
- *
- * الوردية ليست بيروقراطية: بلا إغلاق يومي لا أحد يعرف أن الصندوق نقص، ويظهر النقص
- * بعد شهر رقمًا لا يُفسَّر. وبلا وردية مفتوحة لا تُقبل دفعة أصلًا — دفعةٌ خارج
- * الورديات مالٌ دخل ولا يظهر في أي إغلاق.
- *
- * والجرد **بالورق لا بالمكافئ**: من يعدّ الصندوق يعدّ دولارات ودولارات وريالات كلًّا
- * على حدة، فالمقارنة تجري لكل عملة وحدها.
- */
-
-interface Shift {
-  id: number;
-  openedBy: string;
-  openedAt: string;
-  opening: Record<Currency, number>;
-  closedBy: string | null;
-  closedAt: string | null;
-  counted: Record<Currency, number> | null;
-  note: string | null;
-  status: "open" | "closed";
-}
-
-interface Payment {
-  id: number; receiptNumber: string; patientId: number; patientName: string;
-  kind: "payment" | "refund"; amountMinor: number; currency: Currency;
-  exchangeRate: number; baseAmountMinor: number; method: string; createdAt: string;
-}
-
-interface Expense {
-  id: number; voucherNumber: string; category: ExpenseCategory;
-  partyName: string | null; payeeText: string | null;
-  amountMinor: number; currency: Currency; exchangeRate: number;
-  baseAmountMinor: number; note: string | null; createdAt: string;
-}
-
-interface Party { id: number; name: string; kind: PartyKind; commissionPercent: number; isActive: boolean }
+import { FinanceKpis, type FinanceTab, type ShiftReadState } from "@/components/finance/FinanceKpis";
+import { QuickCollectModal } from "@/components/finance/QuickCollectModal";
+import {
+  CashShiftTab,
+  type ShiftData,
+  type PaymentItem,
+  type ExpenseItem,
+  type PartyItem,
+} from "@/components/finance/CashShiftTab";
+import {
+  ReceivablesLabsTab,
+  type DebtPatientRow,
+  type LabSummaryRow,
+} from "@/components/finance/ReceivablesLabsTab";
+import {
+  CommissionsProfitabilityTab,
+  type CommissionRowItem,
+} from "@/components/finance/CommissionsProfitabilityTab";
+import { AccountingReportsTab } from "@/components/finance/AccountingReportsTab";
+import type { LabDeliveryRisk } from "@/lib/lab-reconciliation";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { financeAccessFor } from "@/lib/finance-permissions";
+import { useLabBalanceOverview } from "@/components/finance/useLabBalanceOverview";
 
 interface Feed {
-  open: Shift | null;
+  /** Resolved server zone; optional for compatibility with an older shift feed. */
+  clinicTimeZone?: string;
+  open: ShiftData | null;
   totals: { byCurrency: Record<Currency, number>; baseTotalMinor: number; paymentCount: number };
   expenseTotals: {
     byCategory: Record<ExpenseCategory, number>;
@@ -71,465 +50,801 @@ interface Feed {
     baseTotalMinor: number;
     count: number;
   };
-  payments: Payment[];
-  expenses: Expense[];
-  recent: Shift[];
+  payments: PaymentItem[];
+  /** Separate display-only metadata; canonical payments/totals remain unchanged. */
+  receiptProvenance?: unknown;
+  expenses: ExpenseItem[];
+  recent: ShiftData[];
+  /** (P1-3) الدرج بالقاعدة الواحدة — نقدٌ فقط؛ التحويل لا يدخل المتوقَّع. */
+  drawer?: { expected: Record<Currency, number> } | null;
 }
 
-const emptyAmounts = (): Record<Currency, string> => ({ YER: "", SAR: "", USD: "" });
+interface PlansSummary {
+  activePlansCount: number;
+  overdueCount: number;
+}
+
+interface LabReconciliationOverview {
+  labs: LabSummaryRow[];
+  risks: LabDeliveryRisk[];
+  totalRisksCount: number;
+}
+
+interface CommissionsData {
+  rows: CommissionRowItem[];
+  totals: {
+    totalDueMinor: number;
+    totalEarnedMinor: number;
+    totalAccruedMinor: number;
+    totalPaidMinor: number;
+  };
+  isPersonalOnly: boolean;
+}
+
+interface AccountBalanceItem {
+  code: string;
+  name: string;
+  kind: "asset" | "liability" | "equity" | "revenue" | "expense";
+  /** (TD-REG-028) عملة الرصيد. */
+  currency: Currency;
+  debitMinor: number;
+  creditMinor: number;
+}
+
+interface AccountingData {
+  balances: AccountBalanceItem[];
+  cumulativeBalances: AccountBalanceItem[];
+  to: string;
+  entryCount: number;
+}
+
+interface CollectInvoiceTarget {
+  id: number;
+  invoiceNumber: string;
+  totalMinor: number;
+  discountMinor: number;
+  baseCurrency?: Currency;
+  status?: string;
+}
+
+interface CollectPlanTarget {
+  id: number;
+  title: string;
+  baseCurrency?: Currency;
+  status?: string;
+}
+
+interface SelectedCollectPatient {
+  id: number;
+  name: string;
+  dueMinor?: number;
+  currency?: Currency;
+  invoices?: CollectInvoiceTarget[];
+  plans?: CollectPlanTarget[];
+  presetInvoice?: { id: number; baseCurrency: Currency } | null;
+}
 
 export default function FinancePage() {
-  const baseSetting = useSetting("finance.base_currency");
-  const base: Currency = isCurrency(baseSetting) ? baseSetting : "YER";
-  const clinicZone = useClinicTimeZone();
-  const today = useMemo(() => clinicDateString(new Date(), clinicZone), [clinicZone]);
+  const session = useSession();
+  const principalKey = `${session?.username ?? ""}:${session?.role ?? ""}`;
+  const admin = isAdmin(session?.role);
+  /* (P2-1) المحاسب يقرأ الدفاتر والميزان كالمدير — ولا يقبض ولا يصرف. */
+  const financeReader = canViewFinancialReports(session?.role);
+  const readOnlyMoney = !canHandleMoney(session?.role);
+  const access = financeAccessFor(session?.role, session?.permissions?.financeAccess);
+  const canCollect = !readOnlyMoney && (session?.role !== "cashier" || access.collectPayments);
+  const canExpense = !readOnlyMoney && (session?.role !== "cashier" || access.createExpenses);
+  const canShift = !readOnlyMoney && (session?.role !== "cashier" || access.operateShift);
+  const canReconcile = admin;
+  const labAuthorityKey = admin && session?.username.trim()
+    ? JSON.stringify([session.username, session.role, session.permissions ?? null]) : null;
+  const { state: labBalanceState, reload: reloadLabBalances } = useLabBalanceOverview(labAuthorityKey);
+  const canSeeCommissions = session?.role !== "cashier" && (session?.role !== "accountant" || access.viewCommissions);
+  const canSeeReports = financeReader && (session?.role !== "accountant" || access.viewReports);
+  const clinicName = useClinicName();
+  const clinicPhone = useSetting("clinic.phone");
+  // (TD-05) الأساس دستوري من الكود.
+  const base: Currency = CLINIC_BASE_CURRENCY;
+  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
 
+  // التبويب النشط
+  const [activeTab, setActiveTab] = useState<FinanceTab>("cash");
+
+  // البيانات المالية الرئيسية
   const [feed, setFeed] = useState<Feed | null>(null);
+  const [storedShiftReadState, setShiftReadState] = useState<ShiftReadState>("loading");
+  const [readPrincipal, setReadPrincipal] = useState(principalKey);
+  const [feedPrincipal, setFeedPrincipal] = useState<string | null>(null);
+  const shiftReadState = readPrincipal === principalKey ? storedShiftReadState : "loading";
+  const [shiftReadError, setShiftReadError] = useState<string | null>(null);
+  // A newer read invalidates the old snapshot immediately, before React renders.
+  const financeRequest = useRef({ id: 0, shiftReady: false, shiftContext: "" });
+  const [parties, setParties] = useState<PartyItem[]>([]);
+  const [debtRows, setDebtRows] = useState<DebtPatientRow[]>([]);
+  const [plansStats, setPlansStats] = useState<PlansSummary>({ activePlansCount: 0, overdueCount: 0 });
+  const [storedLabOverview, setLabOverview] = useState<{ principal: string; data: LabReconciliationOverview } | null>(null);
+  const labOverview = canReconcile && storedLabOverview?.principal === principalKey ? storedLabOverview.data : null;
+  const [commissionsData, setCommissionsData] = useState<CommissionsData | null>(null);
+  const [commissionsError, setCommissionsError] = useState<string | null>(null);
+  const [accountingData, setAccountingData] = useState<AccountingData | null>(null);
+  const [accountingReadState, setAccountingReadState] = useState<"loading" | "ready" | "error">("loading");
+  const [accountingError, setAccountingError] = useState<string | null>(null);
+
+  // حالات التحميل والعمليات
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [opening, setOpening] = useState(emptyAmounts);
-  const [counted, setCounted] = useState(emptyAmounts);
-  const [note, setNote] = useState("");
-  const [closing, setClosing] = useState(false);
-  const [parties, setParties] = useState<Party[]>([]);
-  const [spending, setSpending] = useState(false);
-  const [expenseForm, setExpenseForm] = useState({
-    category: "lab" as ExpenseCategory, partyId: "", payee: "",
-    amount: "", currency: base as Currency, note: "",
-  });
-  const [lastVoucherId, setLastVoucherId] = useState<number | null>(null);
 
+  // النوافذ المنبثقة التفاعلية
+  const [isQuickCollectOpen, setIsQuickCollectOpen] = useState(false);
+  const [selectedCollectPatient, setSelectedCollectPatient] = useState<SelectedCollectPatient | null>(null);
+  const [isLabReconcileOpen, setIsLabReconcileOpen] = useState(false);
+  const [selectedLabPartyId, setSelectedLabPartyId] = useState<number | null>(null);
+  const [isProfitabilityOpen, setIsProfitabilityOpen] = useState(false);
+
+  // سندات تم إصدارها للتو
+  const [lastVoucherId, setLastVoucherId] = useState<number | null>(null);
+  const [lastReceiptId, setLastReceiptId] = useState<number | null>(null);
+
+  // حالات الفتح السريع في تبويب الصندوق
+  const [spending, setSpending] = useState(false);
+  const [closing, setClosing] = useState(false);
+
+  // تحميل كافة البيانات المالية بالتوازي
   const load = useCallback(async () => {
+    const requestId = ++financeRequest.current.id;
+    void reloadLabBalances();
+    setLabOverview(null);
+    financeRequest.current.shiftReady = false;
+    setShiftReadState("loading");
+    setReadPrincipal(principalKey);
+    setShiftReadError(null);
+    let accountingReadFinished = !canSeeReports;
+    // Also discard prior figures when report access is absent; that state is
+    // hidden by the existing effective permission, never presented as empty books.
+    setAccountingReadState("loading");
+    setAccountingError(null);
+    setAccountingData(null);
     setLoading(true);
     try {
-      const [response, partiesResponse] = await Promise.all([
+      const promises: Promise<Response>[] = [
         fetch("/api/shifts", { cache: "no-store" }),
         fetch("/api/parties", { cache: "no-store" }),
+        fetch("/api/finance/debts", { cache: "no-store" }),
+        fetch("/api/plans", { cache: "no-store" }),
+        canReconcile ? fetch("/api/finance/lab-reconciliation", { cache: "no-store" }) : Promise.resolve(new Response(null, { status: 204 })),
+        canSeeCommissions ? fetch("/api/finance/commissions", { cache: "no-store" }) : Promise.resolve(new Response(null, { status: 204 })),
+      ];
+
+      // إذا كان المستخدم مديراً، جلب ملخص اليومية المحاسبية وميزان المراجعة
+      if (canSeeReports) {
+        promises.push(fetch("/api/accounting", { cache: "no-store" }));
+      }
+
+      const results = await Promise.allSettled(promises);
+      if (requestId !== financeRequest.current.id) return;
+
+      const [shiftsRes, partiesRes, debtsRes, plansRes, labReconcileRes, commissionsRes, accountingRes] =
+        results;
+
+      // These two read contracts share one request generation, but decode
+      // independently: a pending/failed body must not block the other status.
+      await Promise.all([
+        (async () => {
+          // Only a successful, explicit null means closed. Read failures never
+          // promote the previous snapshot back to an actionable current shift.
+          try {
+            if (shiftsRes.status === "rejected") throw shiftsRes.reason;
+            const shiftPayload = await shiftsRes.value.json();
+            if (!shiftsRes.value.ok) throw new Error(shiftPayload?.message ?? "تعذّر تحميل بيانات الصندوق.");
+            if (!shiftPayload || !(shiftPayload.open === null || (
+              typeof shiftPayload.open?.id === "number" && shiftPayload.open.status === "open"
+            ))) throw new Error("تعذّر التحقق من حالة الوردية.");
+            if (requestId !== financeRequest.current.id) return;
+            const context = `${principalKey}:${shiftPayload.open?.id ?? "closed"}`;
+            if (financeRequest.current.shiftContext && financeRequest.current.shiftContext !== context) {
+              setSpending(false);
+              setClosing(false);
+              setIsQuickCollectOpen(false);
+              setSelectedCollectPatient(null);
+              setIsLabReconcileOpen(false);
+            }
+            financeRequest.current.shiftContext = context;
+            setFeed(shiftPayload as Feed);
+            setFeedPrincipal(principalKey);
+            financeRequest.current.shiftReady = true;
+            setShiftReadState("ready");
+          } catch (err) {
+            if (requestId !== financeRequest.current.id) return;
+            setShiftReadError(err instanceof Error ? err.message : "تعذّر تحميل بيانات الصندوق.");
+            setShiftReadState("error");
+          }
+        })(),
+        (async () => {
+          // Keep the accounting read independent from the cash request outcome.
+          // Missing/error history must never become an empty or stale balance sheet.
+          if (canSeeReports) {
+            try {
+              if (!accountingRes || accountingRes.status !== "fulfilled") throw new Error("تعذّر تحميل الدفاتر المحاسبية.");
+              const accPayload = await accountingRes.value.json().catch(() => null);
+              if (!accountingRes.value.ok) throw new Error(accPayload?.message ?? "تعذّر تحميل الدفاتر المحاسبية.");
+              if (!Array.isArray(accPayload?.balances) || !Array.isArray(accPayload?.cumulativeBalances)
+                || typeof accPayload?.to !== "string" || !Number.isInteger(accPayload?.entryCount)) {
+                throw new Error("تعذّر قراءة بيانات الدفاتر المحاسبية.");
+              }
+              if (requestId === financeRequest.current.id) {
+                setAccountingData({
+                  balances: accPayload.balances,
+                  cumulativeBalances: accPayload.cumulativeBalances,
+                  to: accPayload.to,
+                  entryCount: accPayload.entryCount,
+                });
+                setAccountingReadState("ready");
+                setAccountingError(null);
+              }
+            } catch (accountingReadError) {
+              if (requestId === financeRequest.current.id) {
+                setAccountingData(null);
+                setAccountingReadState("error");
+                setAccountingError(accountingReadError instanceof Error ? accountingReadError.message : "تعذّر تحميل الدفاتر المحاسبية.");
+              }
+            } finally {
+              accountingReadFinished = true;
+            }
+          }
+        })(),
       ]);
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
-      setFeed(payload as Feed);
-      if (partiesResponse.ok) setParties(await partiesResponse.json());
+      if (requestId !== financeRequest.current.id) return;
+
+      // ٢. جهات التعامل والموردين
+      if (partiesRes.status === "fulfilled" && partiesRes.value.ok) {
+        setParties(await partiesRes.value.json());
+      }
+
+      // ٣. ديون المرضى
+      if (debtsRes.status === "fulfilled" && debtsRes.value.ok) {
+        const debtPayload = await debtsRes.value.json();
+        setDebtRows(debtPayload.rows || []);
+      }
+
+      // ٤. خطط الأقساط العلاجية
+      if (plansRes.status === "fulfilled" && plansRes.value.ok) {
+        const plansPayload = await plansRes.value.json();
+        const plans: { status: string; approvedAgreement?: { available: boolean }; progress?: { overdueMinor: number } }[] =
+          plansPayload.plans || [];
+        const active = plans.filter((p) => p.status === "active");
+        const overdue = active.filter((p) => p.approvedAgreement?.available !== false && (p.progress?.overdueMinor || 0) > 0);
+        setPlansStats({ activePlansCount: active.length, overdueCount: overdue.length });
+      }
+
+      // ٥. تسويات معامل الأسنان ومخاطر التسليم
+      if (canReconcile && labReconcileRes.status === "fulfilled" && labReconcileRes.value.ok) {
+        const clinicalPayload = await labReconcileRes.value.json();
+        if (requestId !== financeRequest.current.id) return;
+        if (Array.isArray(clinicalPayload?.labs) && Array.isArray(clinicalPayload?.risks)) {
+          setLabOverview({ principal: principalKey, data: clinicalPayload });
+        }
+      }
+
+      // ٦. عمولات الأطباء (مع مراعاة الصلاحيات)
+      if (canSeeCommissions && commissionsRes.status === "fulfilled" && commissionsRes.value.ok) {
+        const commPayload = await commissionsRes.value.json();
+        setCommissionsData({
+          rows: commPayload.rows || [],
+          totals: commPayload.totals || {
+            totalDueMinor: 0,
+            totalEarnedMinor: 0,
+            totalAccruedMinor: 0,
+            totalPaidMinor: 0,
+          },
+          isPersonalOnly: Boolean(commPayload.isPersonalOnly),
+        });
+        setCommissionsError(null);
+      } else if (commissionsRes.status === "fulfilled" && commissionsRes.value.status === 403) {
+        setCommissionsError("الاطلاع على كشف عمولات الأطباء محجوز للمدير أو الطبيب المصرح له.");
+      }
+
       setError(null);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
+    } catch (err) {
+      if (requestId !== financeRequest.current.id) return;
+      if (!accountingReadFinished) {
+        setAccountingReadState("error");
+        setAccountingError("تعذّر تحميل الدفاتر المحاسبية.");
+      }
+      setError(err instanceof Error ? err.message : "تعذّر تحميل البيانات المالية.");
+      if (!financeRequest.current.shiftReady) setShiftReadState("error");
     } finally {
-      setLoading(false);
+      if (requestId === financeRequest.current.id) setLoading(false);
     }
-  }, []);
+  }, [canReconcile, canSeeCommissions, canSeeReports, principalKey, reloadLabBalances]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const request = financeRequest.current;
+    void load();
+    return () => { ++request.id; request.shiftReady = false; };
+  }, [load]);
 
+  // احتساب النقدية المتوقعة بالدرج
   const expected = useMemo(() => {
     if (!feed?.open) return null;
+    if (feed.drawer) return feed.drawer.expected;
     return expectedInBox(feed.open.opening, feed.totals.byCurrency, feed.expenseTotals.byCurrency);
   }, [feed]);
 
-  const open = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const response = await fetch("/api/shifts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ opening }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر فتح الوردية."); return; }
-      setOpening(emptyAmounts());
-      setError(null);
-      await load();
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-    } finally {
-      setBusy(false);
+  // إجمالي ديون المرضى — (P-01/D-1) داخل كل عملة على حدة، لا رقمٌ واحد يمزجها.
+  const totalDebtsByCurrency = useMemo(() => {
+    const totals: Record<Currency, number> = { YER: 0, SAR: 0, USD: 0 };
+    for (const row of debtRows) {
+      const currency = isCurrency(row.currency) ? row.currency : base;
+      totals[currency] += row.dueMinor || 0;
     }
-  }, [busy, opening, load]);
+    return totals;
+  }, [debtRows, base]);
 
-  const spend = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const response = await fetch("/api/expenses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(expenseForm),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر تسجيل الصرف."); return; }
-      setLastVoucherId((payload as { id: number }).id);
-      setExpenseForm((current) => ({ ...current, amount: "", note: "", payee: "" }));
-      setSpending(false);
-      setError(null);
-      await load();
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, expenseForm, load]);
+  // عدد المدينين (مرضى لا صفوف عملات).
+  const debtorsCount = useMemo(
+    () => new Set(debtRows.map((row) => row.patientId)).size,
+    [debtRows],
+  );
 
-  const close = useCallback(async () => {
-    if (busy || !feed?.open) return;
-    setBusy(true);
-    try {
-      const response = await fetch("/api/shifts", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: feed.open.id, counted, note }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر الإغلاق."); return; }
-      setCounted(emptyAmounts());
-      setNote("");
-      setClosing(false);
-      setError(null);
-      await load();
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, feed, counted, note, load]);
+  // فتح الوردية
+  const handleOpenShift = useCallback(
+    async (openingAmounts: Record<Currency, string>) => {
+      if (busy || !financeRequest.current.shiftReady) return;
+      setBusy(true);
+      try {
+        const res = await fetch("/api/shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ opening: openingAmounts }),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          setError(payload?.message ?? "تعذّر فتح الوردية.");
+          return;
+        }
+        setError(null);
+        await load();
+      } catch {
+        setError("تعذّر الاتصال بالخادم.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, load]
+  );
+
+  // إغلاق الوردية
+  const handleCloseShift = useCallback(
+    async (countedAmounts: Record<Currency, string>, noteText: string, differenceReason: string) => {
+      if (busy || !financeRequest.current.shiftReady || !feed?.open) return "failed" as const;
+      setBusy(true);
+      try {
+        const res = await fetch("/api/shifts", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: feed.open.id, counted: countedAmounts, note: noteText,
+            differenceReason: differenceReason.trim() || undefined,
+          }),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          setError(payload?.message ?? "تعذّر إغلاق الوردية.");
+          // (P1-3) الجرد أعمى: الفرق يُكشف بعد العدّ، ويُطلب سببه قبل الإقفال.
+          return payload?.code === "difference_reason_required" ? "needs_reason" as const : "failed" as const;
+        }
+        setClosing(false);
+        setError(null);
+        await load();
+        return "closed" as const;
+      } catch {
+        setError("تعذّر الاتصال بالخادم.");
+        return "failed" as const;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, feed, load]
+  );
+
+  // تسجيل سند صرف نثري
+  const handleCreateExpense = useCallback(
+    async (form: {
+      category: ExpenseCategory;
+      partyId: string;
+      payee: string;
+      amount: string;
+      currency: Currency;
+      note: string;
+      prepayment?: boolean;
+      prepaymentReason?: string;
+    }) => {
+      if (busy || !financeRequest.current.shiftReady) return;
+      setBusy(true);
+      try {
+        const res = await fetch("/api/expenses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(form),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          setError(payload?.message ?? "تعذّر تسجيل سند الصرف.");
+          return;
+        }
+        setLastVoucherId((payload as { id: number }).id);
+        setSpending(false);
+        setError(null);
+        await load();
+        return (payload as { id: number }).id;
+      } catch {
+        setError("تعذّر الاتصال بالخادم.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, load]
+  );
+
+  // حذف سند صرف (للمدير مع التدقيق)
+  const handleRemoveExpense = useCallback(
+    async (voucherId: number, voucherNumber: string) => {
+      if (busy || !financeRequest.current.shiftReady) return;
+      if (
+        !window.confirm(
+          `تأكيد إبطال سند الصرف ${voucherNumber}؟\nلن يُمحى السجل التاريخي — يُسجَّل قيد معاكس يصافي حسابات الوردية، ويُوثَّق السبب في سجل التدقيق.`
+        )
+      ) {
+        return;
+      }
+      setBusy(true);
+      try {
+        const res = await fetch(`/api/expenses?id=${voucherId}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "إبطال من الصندوق المالي" }),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          setError(payload?.message ?? "تعذّر حذف السند.");
+          return;
+        }
+        setError(null);
+        await load();
+      } catch {
+        setError("تعذّر الاتصال بالخادم.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, load]
+  );
+
+  // فتح التحصيل السريع: الدين الأجنبي يجب أن يحمل هدف تسوية صريحًا.
+  // لا نفتح SAR/USD كدفعة حرة؛ نحمل فواتير/خطط المريض بنفس العملة ونترك
+  // الخادم على قاعدة fail-closed الحالية. إذا كانت هناك فاتورة مفتوحة واحدة
+  // فقط نحددها مسبقًا، وإلا يختار المحصّل الهدف صراحةً داخل النافذة.
+  const openCollectForPatient = useCallback(
+    async (patient: { id: number; name: string; dueMinor?: number; currency?: Currency }) => {
+      if (!financeRequest.current.shiftReady) return;
+      const requestId = financeRequest.current.id;
+      const currency = isCurrency(patient.currency) ? patient.currency : base;
+      if (currency === base) {
+        setSelectedCollectPatient({ ...patient, currency });
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/patients/${patient.id}/ledger`, { cache: "no-store" });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+          setError(payload?.message ?? "تعذّر تحميل أهداف تسوية المديونية.");
+          return;
+        }
+
+        const rawInvoices = (Array.isArray(payload?.invoices) ? payload.invoices : []) as CollectInvoiceTarget[];
+        const rawPlans = (Array.isArray(payload?.plans) ? payload.plans : []) as CollectPlanTarget[];
+        const invoices = rawInvoices.filter(
+          (invoice) => invoice.status === "open" && invoice.baseCurrency === currency,
+        );
+        const plans = rawPlans.filter(
+          (plan) => plan.status === "active" && plan.baseCurrency === currency,
+        );
+        const presetInvoice = invoices.length === 1
+          ? { id: invoices[0].id, baseCurrency: currency }
+          : null;
+
+        if (requestId !== financeRequest.current.id || !financeRequest.current.shiftReady) return;
+        setError(null);
+        setSelectedCollectPatient({
+          ...patient,
+          currency,
+          invoices,
+          plans,
+          presetInvoice,
+        });
+      } catch {
+        setError("تعذّر الاتصال بالخادم لتحميل هدف التسوية.");
+      }
+    },
+    [base],
+  );
+
+  // إعادة تحميل عمولات الأطباء لفترة محددة
+  const handleCommissionDateChange = useCallback(
+    async (start: string, end: string) => {
+      try {
+        const res = await fetch(`/api/finance/commissions?from=${start}&to=${end}`, {
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          setCommissionsData({
+            rows: payload.rows || [],
+            totals: payload.totals || {
+              totalDueMinor: 0,
+              totalEarnedMinor: 0,
+              totalAccruedMinor: 0,
+              totalPaidMinor: 0,
+            },
+            isPersonalOnly: Boolean(payload.isPersonalOnly),
+          });
+          setCommissionsError(null);
+        }
+      } catch {
+        /* تجاهل الخطأ المؤقت */
+      }
+    },
+    []
+  );
 
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main className="mx-auto max-w-5xl p-4 pb-28">
+      {/* الترويسة الرئيسية والروابط الرسمية */}
       <PageHeader
-        title="الصندوق"
-        subtitle={friendlyDateLong(today)}
+        title="الإدارة والرقابة المالية الطبية"
+        subtitle={`${clinicName} — العمليات المالية — ${friendlyDateLong(today)}`}
         links={financeLinks("/finance")}
       />
 
-      {error ? (
-        <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
+      {/* شريط التنقل بالركائز الأربع المعيارية للمركز */}
+      <FinanceNavigation currentHref="/finance" />
+
+      {readOnlyMoney ? (
+        <div role="note" className="mb-4 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs font-bold text-sky-900">
+          وضع الاطلاع: دورك يقرأ المالية وتقاريرها — القبض والصرف وفتح الوردية للمدير والاستقبال والكاشير.
+        </div>
       ) : null}
 
-      {loading && !feed ? (
-        <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
-      ) : !feed?.open ? (
-        <section className="mb-5 rounded-2xl border-2 border-brand-orange bg-white p-4" aria-label="فتح الوردية">
-          <h2 className="mb-1 text-sm font-bold">لا توجد وردية مفتوحة</h2>
-          <p className="mb-3 text-xs leading-relaxed text-slate-500">
-            لا يمكن قبض أي مبلغ قبل فتح الوردية. اكتب ما في الصندوق الآن — واتركه فارغًا
-            إن كان صفرًا.
-          </p>
-          <div className="mb-3 grid gap-2 sm:grid-cols-3">
-            {CURRENCIES.map((currency) => (
-              <label key={currency} className="block">
-                <span className="mb-1 block text-[11px] font-bold text-slate-500">{CURRENCY_LABEL[currency]}</span>
-                <input
-                  value={opening[currency]}
-                  onChange={(event) => setOpening((current) => ({ ...current, [currency]: event.target.value }))}
-                  inputMode="decimal"
-                  dir="ltr"
-                  placeholder="0"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
-                />
-              </label>
-            ))}
-          </div>
-          <button onClick={open} disabled={busy}
-            className="w-full rounded-xl bg-brand-orange py-2.5 text-sm font-extrabold text-white disabled:opacity-50">
-            افتح الوردية
-          </button>
-        </section>
+      {/* رسالة الخطأ العامة إن وُجدت */}
+      {error ? (
+        <div role="alert" className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-800">
+          <p>{error}</p>
+        </div>
+      ) : null}
+
+      {shiftReadError ? (
+        <div role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-800">
+          {shiftReadError}
+        </div>
+      ) : null}
+      <div className="mb-4 flex items-center justify-between gap-3">
+        {shiftReadState !== "ready" ? <p role="status" className="text-xs text-slate-600">
+          {shiftReadState === "loading" ? "جارٍ التحقق من أحدث بيانات الوردية…" : "حالة الوردية غير متاحة. أعد المحاولة قبل إجراء عمليات الصندوق."}
+        </p> : <span />}
+        <button type="button" onClick={() => void load()} disabled={shiftReadState === "loading" || busy}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-900 disabled:opacity-50">
+          {shiftReadState === "error" ? "إعادة المحاولة" : "تحديث بيانات الصندوق"}
+        </button>
+      </div>
+
+      {/* لوحة المؤشرات الحيوية الخمس وشريط الإجراءات السريعة والتبويبات الأربعة */}
+      <FinanceKpis
+        canMutate={!readOnlyMoney}
+        canCollect={canCollect}
+        canExpense={canExpense}
+        canShift={canShift}
+        canReconcile={canReconcile}
+        canViewCommissions={canSeeCommissions}
+        canViewReports={canSeeReports}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        baseCurrency={base}
+        shiftReadState={shiftReadState}
+        isShiftOpen={Boolean(feed?.open)}
+        openedBy={feed?.open?.openedBy}
+        expectedInBox={expected}
+        shiftTotals={feed?.totals ?? null}
+        expenseTotals={feed?.expenseTotals ?? null}
+        totalDebtsByCurrency={totalDebtsByCurrency}
+        debtorsCount={debtorsCount}
+        overduePlansCount={plansStats.overdueCount}
+        labBalanceState={labBalanceState}
+        onOpenQuickCollect={() => setIsQuickCollectOpen(true)}
+        onOpenNewExpense={() => {
+          setActiveTab("cash");
+          setSpending(true);
+        }}
+        onOpenCloseShift={() => {
+          setActiveTab("cash");
+          setClosing(true);
+        }}
+        onOpenLabReconcile={() => {
+          setSelectedLabPartyId(null);
+          setIsLabReconcileOpen(true);
+        }}
+        onOpenProfitability={() => setIsProfitabilityOpen(true)}
+      />
+
+      {/* محتوى التبويبات الأربعة */}
+      {activeTab === "cash" ? (
+        <div>
+          {shiftReadState !== "ready" ? (
+            <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-400">
+              {shiftReadState === "loading" ? "جارٍ تحميل بيانات الصندوق…" : "بيانات الصندوق غير متاحة حتى ينجح التحديث."}
+            </div>
+          ) : null}
+          {/* Keep same-shift drafts mounted, but no stale UI can be seen or used.
+              A new shift/principal gets a fresh form, never the old counted cash. */}
+          {feed && feedPrincipal === principalKey ? <div hidden={shiftReadState !== "ready"} inert={shiftReadState !== "ready"}>
+            <CashShiftTab
+              key={`${principalKey}:${feed.open?.id ?? "closed"}`}
+              canMutate={!readOnlyMoney}
+              canCollect={canCollect}
+              canExpense={canExpense}
+              canShift={canShift}
+              shift={feed?.open ?? null}
+              payments={feed?.payments ?? []}
+              receiptProvenance={feed?.receiptProvenance}
+              expenses={feed?.expenses ?? []}
+              recentShifts={feed?.recent ?? []}
+              expectedInBox={expected}
+              baseCurrency={base}
+              clinicTimeZone={feed?.clinicTimeZone ?? CLINIC_ZONE_FALLBACK}
+              parties={parties}
+              isAdmin={admin}
+              busy={busy}
+              onOpenShift={handleOpenShift}
+              onCloseShift={handleCloseShift}
+              onCreateExpense={handleCreateExpense}
+              onRemoveExpense={handleRemoveExpense}
+              onOpenQuickCollect={() => setIsQuickCollectOpen(true)}
+              lastVoucherId={lastVoucherId}
+              onClearLastVoucher={() => setLastVoucherId(null)}
+              lastReceiptId={lastReceiptId}
+              onClearLastReceipt={() => setLastReceiptId(null)}
+              onReceiptCorrected={(correctedId, replacementId) => {
+                setLastReceiptId((current) => (current === correctedId ? replacementId : current));
+                void load();
+              }}
+              spending={spending}
+              setSpending={setSpending}
+              closing={closing}
+              setClosing={setClosing}
+            />
+          </div> : null}
+        </div>
+      ) : activeTab !== "accounting" && loading && !feed ? (
+        <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-400">
+          جارٍ تحميل المنظومة المالية…
+        </div>
+      ) : activeTab === "receivables" ? (
+        /* التبويب ٢: الذمم والتحصيل والمعامل */
+        <ReceivablesLabsTab
+          canMutate={!readOnlyMoney}
+          canCollect={canCollect && shiftReadState === "ready"}
+          canReconcile={canReconcile && shiftReadState === "ready"}
+          debtRows={debtRows}
+          baseCurrency={base}
+          clinicName={clinicName}
+          clinicPhone={clinicPhone}
+          labSummaries={labOverview?.labs ?? []}
+          labBalanceState={labBalanceState}
+          onReloadLabBalances={() => void reloadLabBalances()}
+          labRisks={labOverview?.risks ?? []}
+          onOpenCollectForPatient={(p) => {
+            void openCollectForPatient(p);
+          }}
+          onOpenLabReconcileForParty={(partyId) => {
+            setSelectedLabPartyId(partyId);
+            setIsLabReconcileOpen(true);
+          }}
+        />
+      ) : activeTab === "commissions" ? (
+        /* التبويب ٣: عمولات الأطباء والربحية */
+        <CommissionsProfitabilityTab
+          rows={commissionsData?.rows ?? []}
+          baseCurrency={base}
+          isPersonalOnly={commissionsData?.isPersonalOnly ?? false}
+          isAdmin={admin}
+          onOpenProfitability={() => setIsProfitabilityOpen(true)}
+          onDateRangeChange={handleCommissionDateChange}
+          loading={loading}
+          error={commissionsError}
+        />
       ) : (
-        <>
-          <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4" aria-label="الوردية المفتوحة">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-sm font-bold">وردية مفتوحة</span>
-              <span className="text-[11px] font-bold text-slate-400">
-                فتحها {feed.open.openedBy} · {new Date(feed.open.openedAt).toLocaleTimeString("ar-YE-u-nu-latn", { hour: "2-digit", minute: "2-digit" })}
-              </span>
-            </div>
-            <div className="mb-3 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl bg-emerald-50 px-2 py-2">
-                <p className="text-sm font-extrabold text-emerald-800">{formatMoney(feed.totals.baseTotalMinor, base)}</p>
-                <p className="text-[11px] font-bold text-emerald-700">قُبض</p>
-              </div>
-              <div className="rounded-xl bg-red-50 px-2 py-2">
-                <p className="text-sm font-extrabold text-red-700">{formatMoney(feed.expenseTotals.baseTotalMinor, base)}</p>
-                <p className="text-[11px] font-bold text-red-600">صُرف</p>
-              </div>
-              <div className="rounded-xl bg-slate-100 px-2 py-2">
-                <p className="text-sm font-extrabold">
-                  {formatMoney(feed.totals.baseTotalMinor - feed.expenseTotals.baseTotalMinor, base)}
-                </p>
-                <p className="text-[11px] font-bold text-slate-600">الصافي</p>
-              </div>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-3">
-              {CURRENCIES.map((currency) => (
-                <div key={currency} className="rounded-xl border border-slate-200 p-2 text-center">
-                  <p className="text-sm font-extrabold">{formatMoney(expected?.[currency] ?? 0, currency)}</p>
-                  <p className="text-[11px] text-slate-500">
-                    {CURRENCY_LABEL[currency]} — المتوقَّع في الصندوق
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            {!closing ? (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {/* الصرف عملية يومية لا عملية خطر. كان بأحمر التلف، والأحمر الذي
-                    يُضغط عشر مرات في اليوم يُفقد الأحمر معناه — فحين يظهر أحمرٌ
-                    حقيقي (حذف، عكس قيد) لا يراه أحد. */}
-                <button onClick={() => setSpending((open) => !open)}
-                  className="flex-1 rounded-xl bg-navy-900 py-2.5 text-sm font-extrabold text-white hover:bg-navy-800">
-                  {spending ? "إغلاق" : "سند صرف"}
-                </button>
-                <button onClick={() => setClosing(true)}
-                  className="flex-1 rounded-xl border border-slate-300 bg-white py-2.5 text-sm font-bold text-slate-700">
-                  إغلاق الوردية وجرد الصندوق
-                </button>
-              </div>
-            ) : (
-              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <p className="mb-2 text-xs font-bold text-slate-600">اعدد ما في الصندوق فعلًا:</p>
-                <div className="mb-2 grid gap-2 sm:grid-cols-3">
-                  {CURRENCIES.map((currency) => {
-                    const countedMinor = parseAmount(counted[currency] || "0", currency);
-                    const difference = countedMinor === null || !expected
-                      ? null : countedMinor - expected[currency];
-                    return (
-                      <label key={currency} className="block">
-                        <span className="mb-1 block text-[11px] font-bold text-slate-500">
-                          {CURRENCY_SHORT[currency]} — المتوقَّع {formatMoney(expected?.[currency] ?? 0, currency)}
-                        </span>
-                        <input
-                          value={counted[currency]}
-                          onChange={(event) => setCounted((current) => ({ ...current, [currency]: event.target.value }))}
-                          inputMode="decimal"
-                          dir="ltr"
-                          placeholder="0"
-                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                        />
-                        {/* الفرق يظهر قبل الحفظ لا بعده: من يرى النقص وهو واقف عند
-                            الصندوق يعيد العدّ؛ ومن يراه غدًا لا يستطيع شيئًا. */}
-                        {difference !== null && difference !== 0 ? (
-                          <span className={`mt-1 block text-[11px] font-bold ${difference < 0 ? "text-red-600" : "text-amber-600"}`}>
-                            {difference < 0 ? "نقص" : "زيادة"} {formatMoney(Math.abs(difference), currency)}
-                          </span>
-                        ) : null}
-                      </label>
-                    );
-                  })}
-                </div>
-                <input
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                  placeholder="ملاحظة (اختياري) — سبب الفرق مثلًا"
-                  className="mb-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-                <div className="flex gap-2">
-                  <button onClick={close} disabled={busy}
-                    className="flex-1 rounded-xl bg-navy-800 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">
-                    أغلق الوردية
-                  </button>
-                  <button onClick={() => setClosing(false)}
-                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-600">
-                    إلغاء
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {lastVoucherId ? (
-            <div className="mb-4 rounded-2xl border border-emerald-300 bg-emerald-50 p-3 text-center">
-              <p className="mb-2 text-sm font-bold text-emerald-800">سُجّل الصرف.</p>
-              <a href={`/print/voucher/${lastVoucherId}`} target="_blank" rel="noopener"
-                onClick={() => setLastVoucherId(null)}
-                className="inline-block rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white">
-                اطبع سند الصرف
-              </a>
-            </div>
-          ) : null}
-
-          {spending ? (
-            <section className="mb-4 rounded-2xl border-2 border-navy-800 bg-white p-4" aria-label="سند صرف">
-              <h2 className="mb-3 text-sm font-bold">سند صرف</h2>
-
-              <label className="mb-2 block">
-                <span className="mb-1 block text-[11px] font-bold text-slate-500">البند</span>
-                <select
-                  value={expenseForm.category}
-                  onChange={(event) => setExpenseForm((current) => ({ ...current, category: event.target.value as ExpenseCategory }))}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                >
-                  {EXPENSE_CATEGORIES.map((category) => (
-                    <option key={category} value={category}>{EXPENSE_CATEGORY_LABEL[category]}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="mb-2 block">
-                <span className="mb-1 block text-[11px] font-bold text-slate-500">جهة الصرف</span>
-                <select
-                  value={expenseForm.partyId}
-                  onChange={(event) => {
-                    const party = parties.find((item) => String(item.id) === event.target.value);
-                    setExpenseForm((current) => ({
-                      ...current,
-                      partyId: event.target.value,
-                      // التصنيف يتبع نوع الجهة: من يختار مختبرًا يقصد مستحقات مختبر.
-                      category: party ? categoryForParty(party.kind) : current.category,
-                    }));
-                  }}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">— جهة غير مسجّلة —</option>
-                  {parties.filter((party) => party.isActive).map((party) => (
-                    <option key={party.id} value={party.id}>{party.name}</option>
-                  ))}
-                </select>
-              </label>
-
-              {!expenseForm.partyId ? (
-                <input
-                  value={expenseForm.payee}
-                  onChange={(event) => setExpenseForm((current) => ({ ...current, payee: event.target.value }))}
-                  placeholder="اسم المستفيد"
-                  aria-label="اسم المستفيد"
-                  className="mb-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              ) : null}
-
-              <div className="mb-2 flex flex-wrap gap-2">
-                <input
-                  value={expenseForm.amount}
-                  onChange={(event) => setExpenseForm((current) => ({ ...current, amount: event.target.value }))}
-                  placeholder="المبلغ" aria-label="المبلغ" inputMode="decimal" dir="ltr"
-                  className="min-w-[8rem] flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-base font-bold"
-                />
-                <select
-                  value={expenseForm.currency}
-                  onChange={(event) => setExpenseForm((current) => ({ ...current, currency: event.target.value as Currency }))}
-                  aria-label="العملة"
-                  className="w-36 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm"
-                >
-                  {CURRENCIES.map((option) => (
-                    <option key={option} value={option}>{CURRENCY_LABEL[option]}</option>
-                  ))}
-                </select>
-              </div>
-
-              <input
-                value={expenseForm.note}
-                onChange={(event) => setExpenseForm((current) => ({ ...current, note: event.target.value }))}
-                placeholder="البيان (اختياري)"
-                aria-label="البيان"
-                className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              />
-
-              <button onClick={spend} disabled={busy || !expenseForm.amount.trim()}
-                className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">
-                سجّل الصرف واطبع السند
-              </button>
-            </section>
-          ) : null}
-
-          {feed.expenses.length > 0 ? (
-            <section className="mb-5" aria-label="مصروفات الوردية">
-              <h2 className="mb-2 text-sm font-bold">مصروفات الوردية ({feed.expenses.length})</h2>
-              <ul className="space-y-2">
-                {feed.expenses.map((expense) => (
-                  <li key={expense.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 p-3">
-                    <div className="min-w-[9rem] flex-1">
-                      <p className="truncate text-sm font-extrabold">{expense.partyName ?? expense.payeeText}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {expense.voucherNumber} · {EXPENSE_CATEGORY_LABEL[expense.category]}
-                        {expense.note ? ` · ${expense.note}` : ""}
-                      </p>
-                    </div>
-                    <div className="text-left">
-                      <p className="text-sm font-extrabold text-red-700">
-                        −{formatMoney(expense.amountMinor, expense.currency)}
-                      </p>
-                      {expense.currency !== base ? (
-                        <p className="text-[11px] text-slate-400">= {formatMoney(expense.baseAmountMinor, base)}</p>
-                      ) : null}
-                    </div>
-                    <a href={`/print/voucher/${expense.id}`} target="_blank" rel="noopener"
-                      className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">
-                      طباعة
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          <section className="mb-5" aria-label="حركة الوردية">
-            <h2 className="mb-2 text-sm font-bold">حركة الوردية ({feed.payments.length})</h2>
-            {feed.payments.length === 0 ? (
-              <p className="rounded-2xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-400">
-                لم يُقبض شيء بعد.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {feed.payments.map((payment) => (
-                  <li key={payment.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3 ${
-                    payment.kind === "refund" ? "border-red-200 bg-red-50" : "border-slate-200 bg-white"
-                  }`}>
-                    <div className="min-w-[9rem] flex-1">
-                      <a href={`/patients/${payment.patientId}`} className="block truncate text-sm font-extrabold underline decoration-slate-300 underline-offset-4">
-                        {payment.patientName}
-                      </a>
-                      <p className="text-[11px] text-slate-500">
-                        {payment.receiptNumber} · {payment.kind === "refund" ? "استرداد" : "قبض"}
-                        {payment.currency !== base ? ` · سعر ${payment.exchangeRate}` : ""}
-                      </p>
-                    </div>
-                    <div className="text-left">
-                      <p className={`text-sm font-extrabold ${payment.kind === "refund" ? "text-red-700" : ""}`}>
-                        {payment.kind === "refund" ? "−" : ""}{formatMoney(payment.amountMinor, payment.currency)}
-                      </p>
-                      {payment.currency !== base ? (
-                        <p className="text-[11px] text-slate-400">= {formatMoney(payment.baseAmountMinor, base)}</p>
-                      ) : null}
-                    </div>
-                    <a
-                      href={`/print/receipt/${payment.id}`}
-                      target="_blank"
-                      rel="noopener"
-                      className="shrink-0 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800"
-                    >
-                      طباعة السند
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
+        /* التبويب ٤: الدفاتر والتقارير المحاسبية */
+        <AccountingReportsTab
+          readState={readPrincipal === principalKey ? accountingReadState : "loading"}
+          error={accountingError}
+          onRetry={() => void load()}
+          balances={accountingData?.balances ?? []}
+          cumulativeBalances={accountingData?.cumulativeBalances ?? []}
+          throughDate={accountingData?.to ?? ""}
+          baseCurrency={base}
+          isAdmin={canSeeReports}
+          entryCount={accountingData?.entryCount ?? 0}
+        />
       )}
 
-      {feed?.recent?.length ? (
-        <section aria-label="ورديات سابقة">
-          <h2 className="mb-2 text-sm font-bold">ورديات سابقة</h2>
-          <ul className="space-y-2">
-            {feed.recent.filter((shift) => shift.status === "closed").slice(0, 8).map((shift) => (
-              <li key={shift.id} className="rounded-2xl border border-slate-200 bg-white p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold">
-                    {friendlyDateLong(shift.openedAt.slice(0, 10))} · {shift.openedBy}
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    أغلقها {shift.closedBy}
-                  </span>
-                </div>
-                {shift.counted ? (
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    الجرد: {CURRENCIES.filter((c) => shift.counted![c] > 0).map((c) => formatMoney(shift.counted![c], c)).join(" · ") || "صفر"}
-                  </p>
-                ) : null}
-                {shift.note ? <p className="mt-1 text-[11px] text-slate-600">{shift.note}</p> : null}
-              </li>
-            ))}
-          </ul>
-        </section>
+      {/* نافذة اختيار المريض لإصدار سند قبض سريع */}
+      {canCollect && shiftReadState === "ready" ? <QuickCollectModal
+        isOpen={isQuickCollectOpen}
+        onClose={() => setIsQuickCollectOpen(false)}
+        onSelectPatient={(p) => {
+          void openCollectForPatient(p);
+        }}
+        debtors={debtRows}
+        currency={base}
+      /> : null}
+
+      {/* نافذة تحصيل الدفعة وإصدار سند القبض والطباعة */}
+      {canCollect && shiftReadState === "ready" && selectedCollectPatient ? (
+        <CollectPaymentModal
+          patientId={selectedCollectPatient.id}
+          patientName={selectedCollectPatient.name}
+          isOpen={Boolean(selectedCollectPatient)}
+          onClose={() => setSelectedCollectPatient(null)}
+          onSuccess={(paymentId) => {
+            setSelectedCollectPatient(null);
+            setLastReceiptId(paymentId);
+            void load();
+          }}
+          suggestedMinor={
+            selectedCollectPatient.dueMinor && selectedCollectPatient.dueMinor > 0
+              && (selectedCollectPatient.currency === base || selectedCollectPatient.presetInvoice)
+              ? selectedCollectPatient.dueMinor
+              : undefined
+          }
+          suggestedCurrency={selectedCollectPatient.currency}
+          invoices={selectedCollectPatient.invoices ?? []}
+          plans={selectedCollectPatient.plans ?? []}
+          presetInvoice={selectedCollectPatient.presetInvoice ?? null}
+          contextLabel={
+            selectedCollectPatient.dueMinor && selectedCollectPatient.dueMinor > 0
+              ? `سداد مديونية مستحقة: ${selectedCollectPatient.name}${
+                  selectedCollectPatient.currency !== base && !selectedCollectPatient.presetInvoice
+                    ? " — اختر الفاتورة أو الخطة المستهدفة ثم أدخل مبلغ السداد"
+                    : ""
+                }`
+              : undefined
+          }
+        />
+      ) : null}
+
+      {/* معالج تسوية ومطابقة كشوفات المعامل */}
+      {canReconcile && shiftReadState === "ready" && isLabReconcileOpen ? (
+        <LabReconciliationModal
+          initialPartyId={selectedLabPartyId}
+          onClose={() => {
+            setIsLabReconcileOpen(false);
+            setSelectedLabPartyId(null);
+          }}
+          onSuccess={() => {
+            setIsLabReconcileOpen(false);
+            setSelectedLabPartyId(null);
+            void load();
+          }}
+        />
+      ) : null}
+
+      {/* محاكي فحص وهوامش ربحية الحالات السريرية */}
+      {isProfitabilityOpen ? (
+        <CaseProfitabilityModal
+          currency={base}
+          onClose={() => setIsProfitabilityOpen(false)}
+        />
       ) : null}
     </main>
   );

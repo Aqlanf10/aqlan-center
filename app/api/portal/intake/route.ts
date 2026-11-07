@@ -1,57 +1,55 @@
 import { NextResponse } from "next/server";
-import { latestIntake, recordAudit, submitIntake } from "@/lib/db";
-import { validateIntake } from "@/lib/intake";
-import { requirePortalSession } from "@/lib/portalSession";
+import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { createIntakeForm, latestIntakeForm, recordAudit } from "@/lib/db";
+import { validateIntake } from "@/lib/portal";
+import { requirePortalSession } from "@/lib/portal-server";
 
 export const dynamic = "force-dynamic";
 
 /**
- * استمارة التاريخ الطبي.
+ * الاستمارة الصحية الرقمية.
  *
- * وتُقرأ آخرُ استمارةٍ لا كلُّها: البوابة تُري المريض ما قاله آخر مرّة ليُحدّثه،
- * وتاريخُه كلّه للطاقم لا له — هو يعرفه.
+ * القراءة تعيد آخر نسخة لتُعرى الشاشة؛ والكتابة تُضيف نسخة جديدة لا تستبدل —
+ * تاريخ الصحة لا يُعدَّل. كل إرسال يُدقَّق بهوية صاحبه.
  */
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 export async function GET() {
   const session = await requirePortalSession();
-  if (!session) return denied();
+  if (!session) {
+    return NextResponse.json({ message: "سجّل الدخول إلى البوابة." }, { status: 401 });
+  }
   try {
-    return NextResponse.json({ intake: await latestIntake(session.patientId) });
+    const latest = await latestIntakeForm(session.patientId);
+    return NextResponse.json({ latest });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل استمارتك." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الاستمارة." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
   const session = await requirePortalSession();
-  if (!session) return denied();
-
+  if (!session) {
+    return NextResponse.json({ message: "سجّل الدخول إلى البوابة." }, { status: 401 });
+  }
   let body: unknown;
-  try { body = await request.json(); } catch {
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
-  const answers = validateIntake(body);
-  if (!answers.ok) return NextResponse.json({ message: answers.message }, { status: 400 });
-
+  const validation = validateIntake(body);
+  if (!validation.ok) {
+    return NextResponse.json({ message: validation.message }, { status: 400 });
+  }
   try {
-    /*
-     * تُكتب **لهذا المريض** — رقمه من التوكن الموقَّع لا من الطلب.
-     *
-     * ولا تُكتب في `patients.medical_alert`: ذاك حقلُ الطبيب. وقولُ المريض «لا
-     * حساسية» لا يصير تنبيهًا سريريًّا لأنه كُتب — الطبيب يقرأ ثم يقرّر، وخلطُ
-     * الاثنين يجعل نصّ مريضٍ بلا مراجعةٍ يظهر بشارة الخطر الحمراء على ملفّه.
-     */
-    const saved = await submitIntake(session.patientId, answers.value);
-    void recordAudit({
-      action: "chart.record", entity: "patient_intake", entityId: saved.id,
-      entityLabel: `استمارة صحّية من البوابة — ${session.patientNumber}`,
-      details: { الحالات: answers.value.conditions.length },
-      actor: `مريض ${session.patientNumber}`, actorRole: "patient",
+    const created = await createIntakeForm(session.patientId, validation.value);
+    await recordAudit({
+      action: "portal.intake",
+      entity: "patient",
+      entityId: session.patientId,
+      details: { formId: created.id, conditions: validation.value.conditions.length },
+      actor: `مريض: ${session.fullName}`,
     });
-    return NextResponse.json({ intake: saved }, { status: 201 });
+    return NextResponse.json(created, { status: 201 });
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ استمارتك." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر إرسال الاستمارة الآن." }, { status: 500 });
   }
 }
