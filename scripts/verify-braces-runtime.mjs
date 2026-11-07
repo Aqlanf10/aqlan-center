@@ -213,6 +213,9 @@ export async function verifyRuntimeArtifacts(projectRoot = root) {
     }
   }
   // Trace the actual build, including NFT files not copied into standalone.
+  const resolvedProjectRoot = path.resolve(projectRoot);
+  const realProjectRoot = await realpath(projectRoot);
+  const verifiedNftInputs = new Map();
   const pending = [path.join(projectRoot, ".next")];
   while (pending.length) {
     const directory = pending.pop();
@@ -226,25 +229,35 @@ export async function verifyRuntimeArtifacts(projectRoot = root) {
       }
       if (entry.isDirectory()) pending.push(full);
       else if (entry.name.endsWith(".nft.json")) {
-        const trace = await jsonFile(full);
+        const rawTrace = await readFile(full);
+        const trace = JSON.parse(rawTrace.toString("utf8"));
         invariant(isRecord(trace) && trace.version === 1 && Array.isArray(trace.files) && trace.files.every((file) => typeof file === "string"), "invalid NFT input inventory");
         invariant(trace.files.length > 0, "empty NFT input inventory");
         for (const file of trace.files) {
           const input = path.resolve(path.dirname(full), file);
-          invariant(input.startsWith(`${path.resolve(projectRoot)}${path.sep}`), "NFT input escapes project");
+          invariant(input.startsWith(`${resolvedProjectRoot}${path.sep}`), "NFT input escapes project");
           invariant(!bracesPath(slash(input)), `braces input in runtime NFT trace: ${file}`);
-          const inputStat = await lstat(input);
-          if (inputStat.isSymbolicLink()) {
-            const alias = await inspectModuleAlias(input, projectRoot, rootManifest, rootLock);
-            buildAliases.set(alias.alias, alias);
-            tracedAliases.add(alias.alias);
+          let resolvedInput = verifiedNftInputs.get(input);
+          if (!resolvedInput) {
+            const inputStat = await lstat(input);
+            if (inputStat.isSymbolicLink()) {
+              const alias = await inspectModuleAlias(input, projectRoot, rootManifest, rootLock);
+              resolvedInput = { kind: "alias", alias };
+            } else {
+              const physical = await realpath(input);
+              invariant(inputStat.isFile() && physical.startsWith(`${realProjectRoot}${path.sep}`), `NFT input missing/non-file/escaping: ${file}`);
+              resolvedInput = { kind: "file", physical };
+            }
+            verifiedNftInputs.set(input, resolvedInput);
+          }
+          if (resolvedInput.kind === "alias") {
+            buildAliases.set(resolvedInput.alias.alias, resolvedInput.alias);
+            tracedAliases.add(resolvedInput.alias.alias);
           } else {
-            const physical = await realpath(input);
-            invariant(inputStat.isFile() && physical.startsWith(`${await realpath(projectRoot)}${path.sep}`), `NFT input missing/non-file/escaping: ${file}`);
-            invariant(!bracesPath(slash(physical)), `braces physical input in runtime NFT trace: ${file}`);
+            invariant(!bracesPath(slash(resolvedInput.physical)), `braces physical input in runtime NFT trace: ${file}`);
           }
         }
-        inventory[slash(path.relative(projectRoot, full))] = sha256(await readFile(full));
+        inventory[slash(path.relative(projectRoot, full))] = sha256(rawTrace);
         traces += 1;
       }
     }

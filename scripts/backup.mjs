@@ -18,9 +18,43 @@ import { resolve } from "node:path";
  *   الاستعادة:  pg_restore --clean --if-exists -d "$DATABASE_URL" الملف.dump
  */
 
-const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "";
-if (!url.trim()) {
+const rawUrl = (process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "").trim();
+if (!rawUrl) {
   console.error("خطأ: DATABASE_URL غير مضبوط.");
+  process.exit(1);
+}
+
+function resolveScopedBackupUrl(raw, env = process.env) {
+  const projectId = env.RAILWAY_PROJECT_ID?.trim();
+  if (!projectId) return raw;
+  const projectDatabases = {
+    "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a": "aqlan_center_mini_v2",
+    "69ad4134-ac96-4c4d-9cb1-17cfef5bb012": "aqlan_center_staging_v2",
+  };
+  const databaseName = projectDatabases[projectId];
+  if (!databaseName) {
+    throw new Error("تم إيقاف النسخ الاحتياطي: هوية مشروع Railway غير معتمدة.");
+  }
+  let target;
+  try { target = new URL(raw); } catch {
+    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
+  }
+  if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
+    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
+  }
+  const rawDb = decodeURIComponent(target.pathname.replace(/^\/+/, ""));
+  if (!rawDb || (rawDb !== "railway" && rawDb !== databaseName)) {
+    throw new Error("رابط قاعدة البيانات غير معتمد لهذا المشروع على Railway.");
+  }
+  target.pathname = `/${databaseName}`;
+  return target.toString();
+}
+
+let url;
+try {
+  url = resolveScopedBackupUrl(rawUrl, process.env);
+} catch (error) {
+  console.error(`خطأ: ${error instanceof Error ? error.message : "رفض نطاق قاعدة البيانات."}`);
   process.exit(1);
 }
 

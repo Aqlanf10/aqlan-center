@@ -48,6 +48,9 @@ export function validatedRestoreFullTarget(raw, env = process.env) {
     if (env.DATABASE_ENVIRONMENT?.trim().toLowerCase() !== 'staging') {
       deny('remote restore requires explicit staging declaration');
     }
+    if (name === 'aqlan_center_mini_v2' || name === 'railway') {
+      deny('protected production or default service database target disallowed in staging restore');
+    }
     if ([...url.searchParams].length !== 1 ||
         url.searchParams.get('sslmode') !== 'verify-full' ||
         [...url.searchParams][0][0] !== 'sslmode') {

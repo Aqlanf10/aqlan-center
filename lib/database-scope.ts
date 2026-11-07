@@ -103,6 +103,9 @@ function removePgSslOverridesWhenUsingTrustedCa(
   target.searchParams.delete("sslrootcert");
 }
 
+/** Default database name provisioned automatically by a Railway PostgreSQL service. */
+export const RAILWAY_DEFAULT_SERVICE_DATABASE_NAME = "railway";
+
 export function databaseUrlForProject(
   rawConnectionString: string,
   environment: RailwayEnvironment = process.env,
@@ -116,9 +119,35 @@ export function databaseUrlForProject(
   if (!databaseName) {
     throw new Error("تعذّر تحديد قاعدة البيانات المخصصة لهذا المشروع.");
   }
-  const target = new URL(rawConnectionString);
+  let target: URL;
+  try {
+    target = new URL(rawConnectionString);
+  } catch {
+    // Do not surface Node's raw Invalid URL error (`error.input`), which would
+    // expose credentials embedded in the connection string.
+    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
+  }
   if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
     throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
+  }
+  let rawDatabaseName = "";
+  try {
+    rawDatabaseName = decodeURIComponent(target.pathname.replace(/^\/+/, ""));
+  } catch {
+    throw new Error("اسم قاعدة البيانات في الرابط غير صالح.");
+  }
+  // Fail-closed cross-project guard: inside Railway, only the service default
+  // (`railway`) or this project's own logical database is an authorized input.
+  // A staging runtime given `/aqlan_center_mini_v2` (or Mini given staging) is
+  // rejected before any connection or write can occur.
+  if (
+    !rawDatabaseName
+    || (rawDatabaseName !== RAILWAY_DEFAULT_SERVICE_DATABASE_NAME
+      && rawDatabaseName !== databaseName)
+  ) {
+    throw new Error(
+      "رابط قاعدة البيانات غير معتمد لهذا المشروع على Railway — يُرفض أي رابط يشير إلى قاعدة مشروع آخر أو قاعدة غير مصرح بها.",
+    );
   }
   target.pathname = `/${databaseName}`;
   removePgSslOverridesWhenUsingTrustedCa(target, environment);

@@ -53,6 +53,16 @@ describe("read-only preflight connection contract", () => {
     expect(() => preflightConnection({ ...env, RAILWAY_PROJECT_ID: "other-project" })).toThrow(
       expect.objectContaining({ code: "PROJECT_SCOPE_INVALID" }),
     );
+    expect(() => preflightConnection({
+      ...env,
+      RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
+      DATABASE_URL: `postgresql://db.example.test/${AQLAN_CENTER_MINI_DATABASE_NAME}`,
+    })).toThrow(expect.objectContaining({ code: "PROJECT_SCOPE_INVALID" }));
+    expect(() => preflightConnection({
+      ...env,
+      RAILWAY_PROJECT_ID: AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID,
+      DATABASE_URL: `postgresql://db.example.test/${AQLAN_CENTER_STAGING_DATABASE_NAME}`,
+    })).toThrow(expect.objectContaining({ code: "PROJECT_SCOPE_INVALID" }));
     expect(() => preflightConnection({ ...env, RAILWAY_PROJECT_ID: "" })).toThrow(
       expect.objectContaining({ code: "APPLICATION_DATABASE_REQUIRED" }),
     );

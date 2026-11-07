@@ -103,4 +103,43 @@ describe("Railway database project scope", () => {
     const local = "postgresql://localhost/aqlan_center_test";
     expect(databaseUrlForProject(local, {})).toBe(local);
   });
+
+  it("rejects cross-project and unauthorized database URLs before any connection, without leaking secrets", () => {
+    const secret = "s3cr3t-pass-never-log";
+    // Staging project must never accept Mini's database name.
+    expect(() =>
+      databaseUrlForProject(
+        `postgresql://postgres:${secret}@postgres.railway.internal:5432/${AQLAN_CENTER_MINI_DATABASE_NAME}`,
+        { RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID },
+      ),
+    ).toThrow(/غير معتمد/);
+
+    // Mini project must never accept staging's database name.
+    expect(() =>
+      databaseUrlForProject(
+        `postgresql://postgres:${secret}@postgres.railway.internal:5432/${AQLAN_CENTER_STAGING_DATABASE_NAME}`,
+        { RAILWAY_PROJECT_ID: AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID },
+      ),
+    ).toThrow(/غير معتمد/);
+
+    // Arbitrary unrecognized database names inside Railway are rejected.
+    expect(() =>
+      databaseUrlForProject(
+        `postgresql://postgres:${secret}@postgres.railway.internal:5432/unexpected_clinic_db`,
+        { RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID },
+      ),
+    ).toThrow(/غير معتمد/);
+
+    // Malformed URLs with embedded credentials never leak the raw string or password.
+    let caughtMessage = "";
+    try {
+      databaseUrlForProject(`not-a-url-with-${secret}`, {
+        RAILWAY_PROJECT_ID: AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID,
+      });
+    } catch (error) {
+      caughtMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(caughtMessage).toMatch(/PostgreSQL/);
+    expect(caughtMessage).not.toContain(secret);
+  });
 });
