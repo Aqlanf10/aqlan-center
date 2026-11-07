@@ -76,6 +76,8 @@ jobs:
         # Preserve complete raw reports. Only the exact reviewed braces advisory
         # may receive a disposition after independent fail-closed verification;
         # every other advisory, malformed report or failed lookup blocks.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node --import tsx scripts/ci-audit.mjs
 
       - name: Upload exact dependency audit evidence

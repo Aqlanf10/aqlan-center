@@ -10,7 +10,20 @@ import { runAuditJson, preserveRawAudit } from "./dependency-security/audit-proc
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 export async function fetchOfficialJson(url, fetchImpl = fetch) {
-  const response = await fetchImpl(url, { headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "Cache-Control": "no-cache", "User-Agent": "aqlan-scoped-braces-verifier" }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
+  const parsedUrl = new URL(url);
+  const githubToken = parsedUrl.origin === "https://api.github.com" ? process.env.GITHUB_TOKEN?.trim() : "";
+  const response = await fetchImpl(url, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Cache-Control": "no-cache",
+      "User-Agent": "aqlan-scoped-braces-verifier",
+      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
+    },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
   invariant(response.ok && response.url === url, `official lookup failed: ${url}`);
   invariant(!/rel="next"/.test(response.headers.get("link") ?? ""), "official advisory result pagination unexpected");
   invariant(/json/.test(response.headers.get("content-type") ?? ""), "official endpoint returned non-JSON");
