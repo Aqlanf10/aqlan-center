@@ -142,7 +142,7 @@ import {
   convertMinor, crossRateText, isGuardedPartyKind, maxPaymentFor, partyOutstandingIn, rateOf,
   type PartyBucket, type RateMap, type SettlementQuote, type SupplierPaymentRefusal,
 } from "./supplier-payments";
-import { sslForConnection } from "./db-tls";
+import { sslForConnection, stripPgSslQueryParams } from "./db-tls";
 import {
   assertCorrectDatabaseProject,
   allowLocalDemoData,
@@ -200,9 +200,10 @@ import {
  * من سلسلة الشهادة وsslmode=verify-full، ويُبقي هذا الاسم للتوافق مع مستدعيه.
  * القرار الموسَّع موثَّق في docs/PRODUCTION_HARDENING_REPORT.md.
  */
-export function sslFor(connectionString: string): { rejectUnauthorized: boolean } | false {
-  const decision = sslForConnection(connectionString);
-  return decision === false ? false : { rejectUnauthorized: decision.rejectUnauthorized };
+export function sslFor(
+  connectionString: string,
+): { rejectUnauthorized: boolean; ca?: string[]; servername?: string } | false {
+  return sslForConnection(connectionString);
 }
 
 export interface QueryResult<T = any> {
@@ -361,9 +362,10 @@ export function getPool(): DbPool {
      محاولة تلقائية للكتابات المالية عمدًا (idempotency مسؤولية الطبقة الأعلى
      بمفاتيح صريحة — انظر recordPayment). */
   const poolMax = clampPoolMax(process.env.DB_POOL_MAX);
+  const ssl = sslForConnection(connectionString);
   pool = new Pool({
-    connectionString,
-    ssl: sslForConnection(connectionString),
+    connectionString: stripPgSslQueryParams(connectionString),
+    ssl,
     max: poolMax,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,

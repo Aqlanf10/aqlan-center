@@ -50,17 +50,18 @@ async function main(): Promise<number> {
     console.error(`رفض نطاق مشروع قاعدة البيانات قبل أي اتصال: ${error instanceof Error ? error.message : "نطاق غير معتمد"}`);
     return 1;
   }
-  const { decideTls } = await import("../lib/db-tls");
+  const { decideTls, stripPgSslQueryParams } = await import("../lib/db-tls");
   const { classifyDbTarget } = await import("../lib/db-target");
   const target = classifyDbTarget(effectiveUrl, process.env);
 
-  let tlsMode: string;
+  let tlsDecision: ReturnType<typeof decideTls>;
   try {
-    tlsMode = decideTls(effectiveUrl).mode;
+    tlsDecision = decideTls(effectiveUrl);
   } catch (error) {
     console.error(`رفض سياسة TLS قبل أي اتصال: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
+  const tlsMode = tlsDecision.mode;
 
   console.log("─".repeat(60));
   console.log("هدف الهجرة (بلا كلمة سر):");
@@ -95,8 +96,8 @@ async function main(): Promise<number> {
   console.log(`الملفات: ${files.map((file) => file.version).join("، ")}`);
 
   const client = new Client({
-    connectionString: effectiveUrl,
-    ssl: decideTls(effectiveUrl).ssl === false ? false : { ...(decideTls(effectiveUrl).ssl as object) },
+    connectionString: stripPgSslQueryParams(effectiveUrl),
+    ssl: tlsDecision.ssl === false ? false : { ...(tlsDecision.ssl as object) },
   });
   try {
     await client.connect();

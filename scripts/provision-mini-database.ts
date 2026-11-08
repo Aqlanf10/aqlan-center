@@ -9,8 +9,8 @@ import {
   ensureSchema,
   getPool,
   rawConnectionStringFromEnv,
-  sslFor,
 } from "../lib/db";
+import { pgTlsClientConfig } from "../lib/db-tls";
 
 async function main(): Promise<void> {
   assertCorrectDatabaseProject();
@@ -21,24 +21,27 @@ async function main(): Promise<void> {
   }
   const tunnelPort = process.env.RAILWAY_DB_TUNNEL_PORT?.trim();
   const adminUrl = new URL(configuredConnectionString);
+  let tunnelServername: string | undefined;
   if (tunnelPort) {
     if (!/^\d{2,5}$/.test(tunnelPort)) {
       throw new Error("RAILWAY_DB_TUNNEL_PORT غير صالح.");
     }
+    tunnelServername = adminUrl.hostname;
     adminUrl.hostname = "127.0.0.1";
     adminUrl.port = tunnelPort;
-    adminUrl.searchParams.set("sslmode", "no-verify");
   }
-  const adminConnectionString = adminUrl.toString();
-  process.env.DATABASE_URL = adminConnectionString;
+  const adminTls = pgTlsClientConfig(adminUrl.toString(), {
+    servername: tunnelServername,
+  });
+  process.env.DATABASE_URL = adminTls.connectionString;
   const targetDatabaseName = effectiveDatabaseNameForProject(process.env) ?? AQLAN_CENTER_MINI_DATABASE_NAME;
   if (!/^[a-z][a-z0-9_]*$/.test(targetDatabaseName)) {
     throw new Error("اسم قاعدة البيانات المخصصة غير آمن.");
   }
 
   const admin = new Client({
-    connectionString: adminConnectionString,
-    ssl: sslFor(adminConnectionString),
+    connectionString: adminTls.connectionString,
+    ssl: adminTls.ssl,
   });
 
   await admin.connect();

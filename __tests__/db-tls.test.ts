@@ -1,8 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
+import net from "node:net";
+import tls from "node:tls";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decideTls, parseDatabaseHost, sslModeFromUrl } from "../lib/db-tls";
+import { Client } from "pg";
+import {
+  decideTls,
+  parseDatabaseHost,
+  pgTlsClientConfig,
+  sslModeFromUrl,
+  stripPgSslQueryParams,
+} from "../lib/db-tls";
+import { sslFor } from "../lib/db";
 
 /**
  * اختبارات قرار TLS لاتصال PostgreSQL (P1.19).
@@ -153,5 +164,272 @@ describe("قرار TLS لاتصال PostgreSQL", () => {
     expect(localIdentity?.host).toBe("127.0.0.1");
     expect(localIdentity?.port).toBe("5433");
     expect(parseDatabaseHost("not a url")).toBeNull();
+  });
+
+  it("يرفض sslmode=no-verify في سياق الإنتاج أو عند تفعيل شهادة الجذر (P0)", () => {
+    const noVerify = "postgresql://u:pw@postgres.railway.internal:5432/aqlan?sslmode=no-verify";
+    expect(() => decideTls(noVerify, { productionRuntime: true })).toThrow(/sslmode=no-verify/);
+    expect(() => decideTls(noVerify, { rootCertPem: TEST_CA })).toThrow(/sslmode=no-verify/);
+  });
+
+  it("sslFor في lib/db.ts يحافظ على شهادة الجذر ca ولا يسقطها، ويزيل معاملات SSL المتعارضة من الرابط", () => {
+    vi.stubEnv("PGSSL_ROOT_CERT_PEM", TEST_CA);
+    expect(sslFor(REMOTE)).toEqual({ rejectUnauthorized: true, ca: [TEST_CA] });
+    const withQuery = "postgresql://u:pw@postgres.railway.internal:5432/aqlan?sslmode=verify-full&application_name=web";
+    const stripped = stripPgSslQueryParams(withQuery);
+    expect(stripped).not.toContain("sslmode=");
+    expect(stripped).toContain("application_name=web");
+  });
+});
+
+function derLen(len: number): Buffer {
+  if (len < 0x80) return Buffer.from([len]);
+  const bytes: number[] = [];
+  let rem = len;
+  while (rem > 0) {
+    bytes.unshift(rem & 0xff);
+    rem >>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derTlv(tag: number, body: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([tag]), derLen(body.length), body]);
+}
+
+function derSeq(...items: Buffer[]): Buffer {
+  return derTlv(0x30, Buffer.concat(items));
+}
+
+function derNameCn(cn: string): Buffer {
+  const oidCn = Buffer.from([0x06, 0x03, 0x55, 0x04, 0x03]);
+  const val = derTlv(0x0c, Buffer.from(cn, "utf8"));
+  return derSeq(derTlv(0x31, derSeq(oidCn, val)));
+}
+
+function buildEphemeralX509Pem(params: {
+  subjectCn: string;
+  issuerCn: string;
+  subjectPublicKey: crypto.KeyObject;
+  issuerPrivateKey: crypto.KeyObject;
+  isCa: boolean;
+  dnsSans?: string[];
+}): string {
+  const algEcdsaSha256 = derSeq(Buffer.from([0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]));
+  const version = derTlv(0xa0, Buffer.from([0x02, 0x01, 0x02]));
+  const serialBytes = crypto.randomBytes(16);
+  serialBytes[0] &= 0x7f;
+  serialBytes[0] |= 0x01;
+  const serial = derTlv(0x02, serialBytes);
+  const validity = derSeq(
+    derTlv(0x17, Buffer.from("260101000000Z", "ascii")),
+    derTlv(0x17, Buffer.from("360101000000Z", "ascii")),
+  );
+  const spki = params.subjectPublicKey.export({ type: "spki", format: "der" }) as Buffer;
+
+  const exts: Buffer[] = [];
+  // basicConstraints (2.5.29.19), critical = TRUE
+  const bcValue = params.isCa ? derSeq(Buffer.from([0x01, 0x01, 0xff])) : derSeq();
+  exts.push(
+    derSeq(
+      Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x13]),
+      Buffer.from([0x01, 0x01, 0xff]),
+      derTlv(0x04, bcValue),
+    ),
+  );
+  if (params.isCa) {
+    // keyUsage (2.5.29.15), critical = TRUE, keyCertSign | cRLSign
+    exts.push(
+      derSeq(
+        Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x0f]),
+        Buffer.from([0x01, 0x01, 0xff]),
+        derTlv(0x04, Buffer.from([0x03, 0x02, 0x01, 0x06])),
+      ),
+    );
+  } else if (params.dnsSans && params.dnsSans.length > 0) {
+    // subjectAltName (2.5.29.17)
+    const sanItems = params.dnsSans.map((d) => derTlv(0x82, Buffer.from(d, "ascii")));
+    exts.push(
+      derSeq(
+        Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x11]),
+        derTlv(0x04, derSeq(...sanItems)),
+      ),
+    );
+  }
+
+  const tbs = derSeq(
+    version,
+    serial,
+    algEcdsaSha256,
+    derNameCn(params.issuerCn),
+    validity,
+    derNameCn(params.subjectCn),
+    spki,
+    derTlv(0xa3, derSeq(...exts)),
+  );
+  const sig = crypto.sign("sha256", tbs, params.issuerPrivateKey);
+  const certDer = derSeq(tbs, algEcdsaSha256, derTlv(0x03, Buffer.concat([Buffer.from([0x00]), sig])));
+  const b64 = certDer.toString("base64").match(/.{1,64}/g)!.join("\n");
+  return `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
+}
+
+async function withMockPgTlsServer(
+  serverCertPem: string,
+  serverKeyPem: string,
+  fn: (port: number) => Promise<void>,
+): Promise<void> {
+  const PG_SSL_REQUEST = Buffer.from([0x00, 0x00, 0x00, 0x08, 0x04, 0xd2, 0x16, 0x2f]);
+  // Minimal PostgreSQL backend frames after TLS upgrade: AuthenticationOk ('R') + ReadyForQuery ('Z', 'I')
+  const AUTH_OK = Buffer.from([0x52, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00]);
+  const READY_FOR_QUERY = Buffer.from([0x5a, 0x00, 0x00, 0x00, 0x05, 0x49]);
+  // Simple Query response for SELECT 1: RowDescription + DataRow('1') + CommandComplete + ReadyForQuery
+  const SIMPLE_SELECT_1_REPLY = Buffer.concat([
+    Buffer.from([
+      0x54, 0x00, 0x00, 0x00, 0x1b, 0x00, 0x01,
+      0x6f, 0x6b, 0x00, // "ok\0"
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x17, // int4 OID 23
+      0x00, 0x04, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00,
+    ]),
+    Buffer.from([
+      0x44, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x01,
+      0x00, 0x00, 0x00, 0x01, 0x31, // "1"
+    ]),
+    Buffer.from([
+      0x43, 0x00, 0x00, 0x00, 0x0d,
+      0x53, 0x45, 0x4c, 0x45, 0x43, 0x54, 0x20, 0x31, 0x00, // "SELECT 1\0"
+    ]),
+    READY_FOR_QUERY,
+  ]);
+
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((rawSocket) => {
+    sockets.add(rawSocket);
+    rawSocket.once("close", () => sockets.delete(rawSocket));
+    rawSocket.once("error", () => {});
+    rawSocket.once("data", (chunk) => {
+      if (!chunk.equals(PG_SSL_REQUEST)) {
+        rawSocket.destroy();
+        return;
+      }
+      rawSocket.write("S");
+      const tlsSock = new tls.TLSSocket(rawSocket, {
+        isServer: true,
+        cert: serverCertPem,
+        key: serverKeyPem,
+      });
+      tlsSock.on("error", () => {
+        rawSocket.destroy();
+      });
+      let startupHandled = false;
+      tlsSock.on("data", (buf) => {
+        if (!startupHandled) {
+          startupHandled = true;
+          tlsSock.write(Buffer.concat([AUTH_OK, READY_FOR_QUERY]));
+          return;
+        }
+        if (buf[0] === 0x51) {
+          // 'Q' Simple Query
+          tlsSock.write(SIMPLE_SELECT_1_REPLY);
+        } else if (buf[0] === 0x58) {
+          // 'X' Terminate
+          tlsSock.end();
+        }
+      });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address() as net.AddressInfo;
+  try {
+    await fn(addr.port);
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+describe("مصافحة TLS الحقيقية لبروتوكول PostgreSQL (سلسلة الشهادات + هوية المضيف SAN)", () => {
+  const trustedCaKeys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const trustedCaPem = buildEphemeralX509Pem({
+    subjectCn: "root-ca",
+    issuerCn: "root-ca",
+    subjectPublicKey: trustedCaKeys.publicKey,
+    issuerPrivateKey: trustedCaKeys.privateKey,
+    isCa: true,
+  });
+
+  const rogueCaKeys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const rogueCaPem = buildEphemeralX509Pem({
+    subjectCn: "rogue-root-ca",
+    issuerCn: "rogue-root-ca",
+    subjectPublicKey: rogueCaKeys.publicKey,
+    issuerPrivateKey: rogueCaKeys.privateKey,
+    isCa: true,
+  });
+
+  const serverKeys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const serverCertPem = buildEphemeralX509Pem({
+    subjectCn: "localhost",
+    issuerCn: "root-ca",
+    subjectPublicKey: serverKeys.publicKey,
+    issuerPrivateKey: trustedCaKeys.privateKey,
+    isCa: false,
+    dnsSans: ["localhost", "postgres.railway.internal"],
+  });
+  const serverKeyPem = serverKeys.privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+
+  it("ينجح التحقق الكامل من سلسلة CA وهوية المضيف (DNS SAN) حتى مع وجود sslmode=verify-full في الرابط", async () => {
+    await withMockPgTlsServer(serverCertPem, serverKeyPem, async (port) => {
+      const cfg = pgTlsClientConfig(
+        `postgresql://postgres:synthetic@127.0.0.1:${port}/aqlan_center_staging_v2?sslmode=verify-full`,
+        {
+          rootCertPem: trustedCaPem,
+          servername: "postgres.railway.internal",
+          productionRuntime: true,
+        },
+      );
+      expect(cfg.mode).toBe("verified");
+      const client = new Client({ connectionString: cfg.connectionString, ssl: cfg.ssl });
+      try {
+        await client.connect();
+        const res = await client.query("SELECT 1 AS ok");
+        expect(res.rows).toEqual([{ ok: 1 }]);
+      } finally {
+        await client.end().catch(() => {});
+      }
+    });
+  });
+
+  it("اختبار سلبي: يرفض الاتصال فورًا إذا كانت شهادة الخادم موقّعة من CA غير موثوقة", async () => {
+    await withMockPgTlsServer(serverCertPem, serverKeyPem, async (port) => {
+      const cfg = pgTlsClientConfig(
+        `postgresql://postgres:synthetic@127.0.0.1:${port}/aqlan_center_staging_v2?sslmode=require`,
+        {
+          rootCertPem: rogueCaPem,
+          servername: "postgres.railway.internal",
+          productionRuntime: true,
+        },
+      );
+      const client = new Client({ connectionString: cfg.connectionString, ssl: cfg.ssl });
+      await expect(client.connect()).rejects.toThrow(/certificate|unable to verify|self[- ]signed/i);
+      await client.end().catch(() => {});
+    });
+  });
+
+  it("اختبار سلبي: يرفض الاتصال فورًا إذا طابقت CA لكن اسم الخادم لا يطابق SAN الشهادة", async () => {
+    await withMockPgTlsServer(serverCertPem, serverKeyPem, async (port) => {
+      const cfg = pgTlsClientConfig(
+        `postgresql://postgres:synthetic@127.0.0.1:${port}/aqlan_center_staging_v2`,
+        {
+          rootCertPem: trustedCaPem,
+          servername: "impostor-db.railway.internal",
+          productionRuntime: true,
+        },
+      );
+      const client = new Client({ connectionString: cfg.connectionString, ssl: cfg.ssl });
+      await expect(client.connect()).rejects.toThrow(/Hostname\/IP does not match certificate's altnames|ERR_TLS_CERT_ALTNAME_INVALID/i);
+      await client.end().catch(() => {});
+    });
   });
 });

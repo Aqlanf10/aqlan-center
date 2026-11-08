@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import "./load-env.mjs";
 import { spawn } from "node:child_process";
-import { mkdirSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 /**
  * نسخة احتياطية من قاعدة البيانات.
@@ -72,13 +73,43 @@ const parts = new Intl.DateTimeFormat("en-CA", {
 const stamp = `${parts.year}-${parts.month}-${parts.day}_${parts.hour}${parts.minute}`;
 const target = resolve(outputDir, `aqlan-center-${stamp}.dump`);
 
+const childEnv = { ...process.env };
+let tempCaDir = null;
+const parsedBackupUrl = new URL(url);
+const isLocalBackupHost = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsedBackupUrl.hostname.toLowerCase());
+if (!isLocalBackupHost) {
+  const inlineCa = process.env.PGSSL_ROOT_CERT_PEM?.trim();
+  const caPath = process.env.PGSSL_ROOT_CERT?.trim();
+  if (inlineCa) {
+    if (!inlineCa.startsWith("-----BEGIN CERTIFICATE-----") || !inlineCa.endsWith("-----END CERTIFICATE-----")) {
+      console.error("خطأ: PGSSL_ROOT_CERT_PEM غير صالح.");
+      process.exit(1);
+    }
+    tempCaDir = mkdtempSync(join(tmpdir(), "aqlan-pgdump-ca-"));
+    const tempCaFile = join(tempCaDir, "root.crt");
+    writeFileSync(tempCaFile, `${inlineCa}\n`, { mode: 0o600 });
+    childEnv.PGSSLROOTCERT = tempCaFile;
+    childEnv.PGSSLMODE = "verify-full";
+  } else if (caPath) {
+    childEnv.PGSSLROOTCERT = caPath;
+    childEnv.PGSSLMODE = "verify-full";
+  }
+}
+const cleanupTempCa = () => {
+  if (tempCaDir) {
+    try { rmSync(tempCaDir, { recursive: true, force: true }); } catch {}
+    tempCaDir = null;
+  }
+};
+
 const child = spawn(
   "pg_dump",
   ["--format=custom", "--no-owner", "--no-privileges", "--file", target, url],
-  { stdio: ["ignore", "inherit", "inherit"] },
+  { stdio: ["ignore", "inherit", "inherit"], env: childEnv },
 );
 
 child.on("error", (error) => {
+  cleanupTempCa();
   console.error(
     error.code === "ENOENT"
       ? "خطأ: الأمر pg_dump غير مثبّت على هذا الجهاز. ثبّت postgresql-client أولًا."
@@ -88,6 +119,7 @@ child.on("error", (error) => {
 });
 
 child.on("close", (code) => {
+  cleanupTempCa();
   if (code !== 0) {
     console.error(`فشل pg_dump برمز ${code}. لم تُكتب نسخة صالحة.`);
     process.exit(code ?? 1);
