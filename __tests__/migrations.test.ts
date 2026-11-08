@@ -243,11 +243,15 @@ describe("نظام الهجرات المُرقَّمة", { timeout: 60_000 }, ()
   it("انحراف دقيق (عمود أساسي محذوف) → BASELINE_SCHEMA_MISMATCH ولا يُسجَّل 0001 (P1-FIX-1)", async () => {
     await ensureSchema();
     const pool = getPool();
+    const before = await pool.query<{ version: string; checksum: string }>(
+      'SELECT version, checksum FROM schema_migrations ORDER BY version',
+    );
     await pool.query("ALTER TABLE payments DROP COLUMN note");
     await expect(migrate(pool, { apply: true, files: realFiles })).rejects.toThrow(/BASELINE_SCHEMA_MISMATCH/);
     // No baseline adoption on drift. Only the pre-existing runtime extensions remain.
-    const { rows } = await pool.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version');
-    expect(rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0087', '0089']);
+    const { rows } = await pool.query<{ version: string; checksum: string }>('SELECT version, checksum FROM schema_migrations ORDER BY version');
+    expect(rows).toEqual(before.rows);
+    expect(rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0087', '0089', '0090', '0091', '0092', '0093', '0106', '0108', '0109', '0110', '0111', '0112', '0113', '0114', '0115', '0116', '0117', '0118', '0119', '0120', '0121', '0122']);
     expect(rows.some(row => row.version === BASELINE_VERSION)).toBe(false);
   });
 

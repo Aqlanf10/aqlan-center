@@ -15,7 +15,6 @@ import {
   CURRENCY_LABEL,
   CURRENCY_SHORT,
   formatMoney,
-  parseAmount,
   toInputAmount,
   type Currency,
 } from "@/lib/money";
@@ -120,8 +119,8 @@ function PatientPlansContent({ patientId, context, onOpenClinicalContext, onNavi
   const [lastReceiptIsInstallment, setLastReceiptIsInstallment] = useState(true);
   const [consentFor, setConsentFor] = useState<number | null>(null);
 
-  const readRef = useRef({ active: false, generation: 0, controller: null as AbortController | null });
   const [completionReadGeneration, setCompletionReadGeneration] = useState(0);
+  const readRef = useRef({ active: false, generation: 0, controller: null as AbortController | null });
   const load = useCallback(async () => {
     const lifetime = readRef.current;
     if (!lifetime.active) return;
@@ -152,6 +151,7 @@ function PatientPlansContent({ patientId, context, onOpenClinicalContext, onNavi
       if (!Array.isArray(payload?.plans)) throw new Error("تعذّر التحقق من بيانات الخطط.");
       setReadDenied(false);
       if (payload.canSeeFinancial !== true) { setLastReceipt(null); setPayFor(null); setPayAmount(""); }
+      setCompletionReadGeneration(generation);
       setPlans(payload.plans as Plan[]);
       setPlannedVisits(Array.isArray(payload.plannedVisits) ? payload.plannedVisits : []);
       setCanSeeFinancial(payload.canSeeFinancial === true);

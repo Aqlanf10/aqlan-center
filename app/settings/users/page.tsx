@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ROLES, ROLE_HINT, ROLE_LABEL, type Role } from "@/lib/roles";
-import { friendlyDateLong } from "@/lib/reminders";
+import { useSession } from "@/components/SessionProvider";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ROLES, ROLE_LABEL, type Role } from "@/lib/roles";
 import {
   type DoctorPermissions,
   type DoctorCommissionConfig,
@@ -59,6 +59,13 @@ const EMPTY_SPECIAL_RATE = {
 };
 
 export default function UsersAndDoctorsPage() {
+  const session = useSession();
+  const principalKey = JSON.stringify([session?.userId, session?.username, session?.role, session?.permissions]);
+  const principalOwner = useMemo(() => ({ key: principalKey }), [principalKey]);
+  const livePrincipal = useRef<object | null>(null);
+  const editorPrincipal = useRef<object | null>(null);
+  const pendingSend = useRef<object | null>(null);
+  const currentPrincipal = useCallback(() => livePrincipal.current === principalOwner, [principalOwner]);
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
   const [doctorParties, setDoctorParties] = useState<DoctorParty[]>([]);
@@ -75,6 +82,23 @@ export default function UsersAndDoctorsPage() {
   const [activeEditorTab, setActiveEditorTab] = useState<"basic" | "permissions" | "commission">("basic");
 
   const editorOwner = useRef<object | null>(null);
+
+  useLayoutEffect(() => {
+    livePrincipal.current = principalOwner;
+    setUsers([]);
+    setDoctorParties([]);
+    setClinicServices([]);
+    setEditingUser(null);
+    setBusy(false);
+    setError(null);
+    setSuccess(null);
+    return () => {
+      if (livePrincipal.current === principalOwner) livePrincipal.current = null;
+      editorOwner.current = null;
+      editorPrincipal.current = null;
+      pendingSend.current = null;
+    };
+  }, [principalOwner]);
 
   // State for adding a new special service rate
   const [newSpecialRate, setNewSpecialRate] = useState({ ...EMPTY_SPECIAL_RATE });
@@ -94,6 +118,7 @@ export default function UsersAndDoctorsPage() {
   // Edit Form State
   const [editForm, setEditForm] = useState<{
     owner: object | null;
+    principal: object | null;
     commissionBaseline: DoctorCommissionConfig;
     legacyServiceRatesReadOnly: boolean;
     displayName: string;
@@ -106,6 +131,7 @@ export default function UsersAndDoctorsPage() {
     commissionConfig: DoctorCommissionConfig;
   }>({
     owner: null,
+    principal: null,
     commissionBaseline: DEFAULT_DOCTOR_COMMISSION_CONFIG,
     legacyServiceRatesReadOnly: false,
     displayName: "",
@@ -119,6 +145,7 @@ export default function UsersAndDoctorsPage() {
   });
 
   const load = useCallback(async () => {
+    if (!currentPrincipal()) return;
     setLoading(true);
     try {
       const [usersRes, servicesRes, partiesRes] = await Promise.all([
@@ -127,11 +154,13 @@ export default function UsersAndDoctorsPage() {
         fetch("/api/parties?kind=doctor", { cache: "no-store" }).catch(() => null),
       ]);
       const payload = await usersRes.json();
+      if (!currentPrincipal()) return;
       if (!usersRes.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       setUsers(payload as StaffAccount[]);
 
       if (servicesRes && servicesRes.ok) {
         const servs = await servicesRes.json().catch(() => []);
+        if (!currentPrincipal()) return;
         if (Array.isArray(servs)) {
           setClinicServices(servs as ClinicServiceItem[]);
         }
@@ -141,18 +170,27 @@ export default function UsersAndDoctorsPage() {
          يبقى الطبيب على السلوك القديم حتى يربطه المدير. */
       if (partiesRes && partiesRes.ok) {
         const parties = await partiesRes.json().catch(() => []);
+        if (!currentPrincipal()) return;
         if (Array.isArray(parties)) {
           setDoctorParties(parties as DoctorParty[]);
         }
       }
       setError(null);
     } catch (loadError) {
+      if (!currentPrincipal()) return;
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
-      setLoading(false);
+      if (currentPrincipal()) setLoading(false);
     }
-  }, []);
+  }, [currentPrincipal]);
 
+  // Exact server-derived username identity: no normalization or delegation.
+  // The existing PATCH remains the authoritative permission check.
+  const isOwnAdminClinicalIdentity = editForm.principal === principalOwner && editingUser?.role === "admin" &&
+    editForm.role === "admin" && session?.role === "admin" &&
+    typeof session.username === "string" && session.username.length > 0 &&
+    session.username === editingUser.username &&
+    (session.userId === undefined || session.userId === editingUser.id);
   const handleAddSpecialRate = useCallback((override?: {
     name: string;
     percent: number;
@@ -254,28 +292,35 @@ export default function UsersAndDoctorsPage() {
   }, [load]);
 
   const send = useCallback(
-    async (run: () => Promise<Response>) => {
-      if (busy) return false;
+    async (run: () => Promise<Response>, onSuccess?: (payload: unknown) => void) => {
+      if (!currentPrincipal() || busy || pendingSend.current) return false;
+      const request = {};
+      pendingSend.current = request;
       setBusy(true);
       setError(null);
       setSuccess(null);
       try {
         const response = await run();
         const payload = await response.json().catch(() => null);
+        if (!currentPrincipal()) return false;
         if (!response.ok) {
           setError(payload?.message ?? "تعذّر التنفيذ.");
           return false;
         }
         await load();
+        if (!currentPrincipal()) return false;
+        onSuccess?.(payload);
         return true;
       } catch {
+        if (!currentPrincipal()) return false;
         setError("تعذّر الاتصال بالخادم.");
         return false;
       } finally {
-        setBusy(false);
+        if (pendingSend.current === request) pendingSend.current = null;
+        if (currentPrincipal()) setBusy(false);
       }
     },
-    [busy, load],
+    [busy, load, currentPrincipal],
   );
 
   const closeEditor = () => {
@@ -285,6 +330,7 @@ export default function UsersAndDoctorsPage() {
   };
 
   const openEditor = (user: StaffAccount, initialTab: "basic" | "permissions" | "commission" = "basic") => {
+    if (!currentPrincipal()) return;
     // The GET projection may contain a legacy map plus a synthesized empty rule
     // array. Re-parsing loses that map, so detect it before producing the draft.
     const legacyServiceRatesReadOnly = Object.keys(user.commissionConfig?.serviceRates ?? {}).length > 0
@@ -292,11 +338,13 @@ export default function UsersAndDoctorsPage() {
     const commissionBaseline = parseDoctorCommissionConfig(user.commissionConfig);
     const owner = {};
     editorOwner.current = owner;
+    editorPrincipal.current = principalOwner;
     setNewSpecialRate({ ...EMPTY_SPECIAL_RATE });
     setEditingUser(user);
     setActiveEditorTab(user.role === "doctor" || user.role === "reception" || user.role === "cashier" || user.role === "accountant" ? initialTab : "basic");
     setEditForm({
       owner,
+      principal: principalOwner,
       commissionBaseline,
       legacyServiceRatesReadOnly,
       displayName: user.displayName,
@@ -1019,30 +1067,41 @@ export default function UsersAndDoctorsPage() {
                     {/* ربط حساب الطبيب بجهته (V2 §٣٥/٣٧/٣٩) — أساس عزل الخادم.
                         من دون ربطٍ يرى الطبيب كل المرضى (السلوك القديم) حتى يربطه
                         المدير؛ وربطه يخصّص رؤيته لمرضاه في كل استعلام. */}
-                    {editForm.role === "doctor" && (
+                    {(editForm.role === "doctor" || isOwnAdminClinicalIdentity) && (
                       <div className="sm:col-span-2">
                         <label className="mb-1 block font-bold text-slate-700">
-                          جهة «طبيب» المرتبطة — أساس عزل مرضى الحساب في الخادم
+                          {isOwnAdminClinicalIdentity
+                            ? "هويتي الطبية — ربط حسابي بجهة الطبيب الخاصة بي"
+                            : "جهة «طبيب» المرتبطة — أساس عزل مرضى الحساب في الخادم"}
                         </label>
                         <select
                           value={editingUser.partyId ?? ""}
-                          onChange={(e) =>
-                            send(() =>
+                          onChange={async (e) => {
+                            const owner = editorOwner.current;
+                            if (!currentPrincipal() || editorPrincipal.current !== principalOwner || !owner || owner !== editForm.owner) return;
+                            const refreshOwnIdentity = isOwnAdminClinicalIdentity;
+                            const partyId = e.target.value ? Number(e.target.value) : null;
+                            await send(() =>
                               fetch(`/api/users/${editingUser.id}`, {
                                 method: "PATCH",
                                 headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({
-                                  action: "link_doctor",
-                                  partyId: e.target.value ? Number(e.target.value) : null,
-                                }),
+                                body: JSON.stringify({ action: "link_doctor", partyId }),
                               }),
-                            )
-                          }
+                              (payload) => {
+                                if (!refreshOwnIdentity || !owner || editorOwner.current !== owner || !payload || typeof payload !== "object") return;
+                                const updated = payload as Record<string, unknown>;
+                                if (updated.id !== editingUser.id || updated.username !== editingUser.username || updated.role !== "admin" || updated.partyId !== partyId || (updated.partyName !== null && typeof updated.partyName !== "string")) return;
+                                setEditingUser((current) => current && current.id === updated.id
+                                  ? { ...current, partyId, partyName: updated.partyName as string | null }
+                                  : current);
+                              },
+                            );
+                          }}
                           disabled={busy}
                           aria-label="ربط الطبيب"
                           className="w-full rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2 text-xs font-bold text-sky-900"
                         >
-                          <option value="">— بلا ربط (يرى كل المرضى) —</option>
+                          <option value="">{isOwnAdminClinicalIdentity ? "— لا توجد هوية طبية مرتبطة —" : "— بلا ربط (يرى كل المرضى) —"}</option>
                           {doctorParties.map((doctor) => (
                             <option key={doctor.id} value={doctor.id}>
                               {doctor.name}
@@ -1050,7 +1109,9 @@ export default function UsersAndDoctorsPage() {
                           ))}
                         </select>
                         <p className="mt-1 text-[11px] text-slate-500">
-                          {editingUser.partyName
+                          {isOwnAdminClinicalIdentity
+                            ? "اختر جهة الطبيب الخاصة بك فقط. هذا الربط لا يمنح صلاحية إصدار وصفة باسم طبيب آخر أو التفويض عنه."
+                            : editingUser.partyName
                             ? `مربوط حاليًا بـ${editingUser.partyName} — يرى مرضاه وحالاته فقط`
                             : "غير مربوط — يرى كل المرضى حتى يُربط"}
                         </p>
@@ -2322,6 +2383,11 @@ export default function UsersAndDoctorsPage() {
                       </div>
                     </div>
 
+                    {editForm.role === "reception" && <label className="flex gap-3 rounded-xl border p-4">
+                      <input type="checkbox" checked={editForm.permissions.canPrintSavedPrescriptions === true}
+                        onChange={event => { if (currentPrincipal() && editorPrincipal.current === principalOwner && editorOwner.current === editForm.owner) setEditForm(current => ({ ...current, permissions: { ...current.permissions, canPrintSavedPrescriptions: event.target.checked } })); }} />
+                      <span>إعادة طباعة الوصفات المحفوظة الفاعلة فقط — دون إنشاء أو تعديل أو إبطال</span>
+                    </label>}
                     {/* Section: AI Chatbot Permissions */}
                     <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 shadow-xs">
                       <h4 className="mb-3 flex items-center gap-2 text-xs font-black text-indigo-950">

@@ -11,6 +11,7 @@
  * محاولات الدخول) أو فعلٌ لا يكتب شيئًا.
  */
 export const AUDIT_EXEMPT: Readonly<Record<string, string>> = {
+  "POST /api/ceph/[id]/ai-analyze": "قراءة وصفية محلية للقياسات فقط؛ لا توليد خارجي ولا حفظ تشخيص أو معالم، وطلب القالب مرفوض 409. عقد المسار مثبت في audit-coverage وتختبر ceph-narrative-route عدم استدعاء الكتّاب أو الذكاء الخارجي؛ الحفظ الفعلي يبقى مدققًا في مسارات ceph المخصصة.",
   "POST /api/auth/logout": "الخروج يمحو كوكي الجلسة فقط — لا يكتب في القاعدة.",
   "POST /api/auth/setup": "تهيئة أول مدير على قاعدة فارغة بمفتاح SETUP_TOKEN — قبل وجود أي فاعل؛ الحساب نفسه سجلّها.",
   "POST /api/portal/logout": "خروج بوابة المريض يمحو الكوكي فقط.",
@@ -29,6 +30,7 @@ export const AUDIT_EXEMPT: Readonly<Record<string, string>> = {
   "PUT /api/plans/[id]/agreement-amendment": "استعلام قراءةٍ فقط عن حالة محاولة تعديل اتفاق بمفتاحها (محفوظة/مرفوضة لقِدمها/غير محسومة): PUT لحمل جسم البصمة، ولا يكتب صفًّا ولا يغيّر رصيدًا؛ قفل استشاري للمعاملة فقط. الكتابة نفسها في POST وتُدقَّق داخل معاملتها.",
   "DELETE /api/reports/saved": "حذف تقرير محفوظ شخصي.",
   "PUT /api/invoices/[id]/add-service": "معاينة إضافة خدمة إلى فاتورة: قراءة فقط داخل REPEATABLE READ READ ONLY بلا تخصيص أرقام أو كتابة فواتير أو تدقيق نجاح. الحفظ الفعلي في POST ويُدقَّق داخل معاملته.",
+  "POST /api/ortho/[id]/case-study/media": "معاينة صورة دراسة التقويم: قراءة مصدر خاص بعد التحقق من النطاق والصلاحية والبصمة، وإرجاع مشتق في الذاكرة فقط؛ لا تحفظ وصفة أو ملفًا أو سجلًا سريريًا ولا تغيّر الأصل. اختبارات PostgreSQL تقارن حالة القاعدة والملف قبل المعاينة وبعدها.",
   "POST /api/invoices/clinical-preview": "معاينة الربط السريري للفاتورة قبل حفظها — قراءةٌ فقط لا تكتب شيئًا؛ الحفظ يُدقَّق في invoice.create.",
   "POST /api/hr/identity-preview": "معاينة هوية الطاقم بمعرفات صريحة داخل REPEATABLE READ READ ONLY؛ بلا حفظ أو تطبيق أو تخصيص تسلسل. اختبارات PostgreSQL وHTTP تقارن جميع الجداول والتسلسلات قبل المعاينة وبعدها.",
   "POST /api/patients/[id]/legacy-treatments/preview": "معاينة تسجيل علاجٍ بدأ قبل النظام — معاملة READ ONLY لا تكتب شيئًا؛ الحفظ يُدقَّق في legacy_treatment.create.",

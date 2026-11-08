@@ -93,6 +93,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
   const sessionValue = canonicalView
     ? {
+        userId: canonicalView.userId,
         username: canonicalView.username,
         role: canonicalView.roleLabel,
         displayName: canonicalView.displayName,
@@ -105,6 +106,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       }
     : session
       ? {
+          userId: session.userId,
           username: session.username,
           role: session.role,
           displayName: user?.displayName || session.username,

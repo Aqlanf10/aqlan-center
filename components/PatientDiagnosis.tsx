@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { compareSavedDiagnoses } from "@/lib/ortho-diagnosis-comparison";
+import { OrthoDiagnosisComparison } from "./OrthoDiagnosisComparison";
 import { friendlyDateLong } from "@/lib/reminders";
 import { useSession } from "./SessionProvider";
 import { DiagnosisChoiceField } from "./DiagnosisChoiceField";
@@ -40,9 +42,9 @@ function decodeVersions(payload: unknown, caseId: number): DiagnosisVersionView[
 }
 
 type Owner = { scope: readonly unknown[] };
-type OwnerRuntime = { owner: Owner; active: boolean; ready: boolean; readSequence: number; controller: AbortController | null; saving: boolean; timer: ReturnType<typeof setTimeout> | null };
+type Lifetime = { owner: Owner; active: boolean; ready: boolean; readSequence: number; controller: AbortController | null; saving: boolean; timer: ReturnType<typeof setTimeout> | null };
 type Writer = { owner: Owner };
-type Snapshot = { owner: Owner; status: "loading" | "ready" | "error"; versions: DiagnosisVersionView[] };
+type Snapshot = { sequence: number; owner: Owner; status: "loading" | "ready" | "error"; versions: DiagnosisVersionView[] };
 
 type DiagnosisProps = { patientId: number; orthoCaseId: number } & (
   | { readOnly: true; referenceVisitId: number; onError?: (message: string | null) => void }
@@ -54,55 +56,54 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
   const canRead = !!session?.username?.trim() && ["admin", "doctor", "reception", "assistant"].includes(session.role);
   const canWrite = !readOnly && canRead && (session?.role === "doctor" || session?.role === "admin");
   const permissionScope = JSON.stringify(session?.permissions ?? null);
-  const owner = useMemo<Owner>(() => ({ scope: [patientId, orthoCaseId, session?.username, session?.role, permissionScope, readOnly, referenceVisitId] }),
-    [patientId, orthoCaseId, session?.username, session?.role, permissionScope, readOnly, referenceVisitId]);
-  // Render snapshots keep immutable identity; effect-owned refs retire async work
-  // without mutating values already handed to React.
-  const runtimeRef = useRef<OwnerRuntime | null>(null);
+  const owner = useMemo<Owner>(() => ({ scope: [patientId, orthoCaseId, session?.userId, session?.username, session?.role, permissionScope, readOnly, referenceVisitId] }),
+    [patientId, orthoCaseId, session?.userId, session?.username, session?.role, permissionScope, readOnly, referenceVisitId]);
+  const lifetime = useRef<Lifetime | null>(null);
   const writerRef = useRef<Writer | null>(null);
+  const isCurrentOwner = useCallback(() => lifetime.current?.owner === owner && lifetime.current.active, [owner]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [pair, setPair] = useState<{ snapshot: Snapshot; leftId: string; rightId: string } | null>(null);
   const [writer, setWriter] = useState<Writer | null>(null);
   const [savingOwner, setSavingOwner] = useState<Owner | null>(null);
   useLayoutEffect(() => {
-    const runtime: OwnerRuntime = { owner, active: true, ready: false, readSequence: 0, controller: null, saving: false, timer: null };
-    runtimeRef.current = runtime;
+    const committed: Lifetime = { owner, active: true, ready: false, readSequence: 0, controller: null, saving: false, timer: null };
+    lifetime.current = committed;
     return () => {
-      runtime.active = false; runtime.ready = false; runtime.controller?.abort();
-      if (runtime.timer !== null) clearTimeout(runtime.timer);
-      if (runtimeRef.current === runtime) runtimeRef.current = null;
-      if (writerRef.current?.owner === owner) writerRef.current = null;
+      committed.active = false; committed.ready = false; committed.controller?.abort();
+      if (committed.timer !== null) clearTimeout(committed.timer);
     };
   }, [owner]);
 
   const load = useCallback(async () => {
-    const runtime = runtimeRef.current;
-    if (!runtime || runtime.owner !== owner || !runtime.active) return;
-    runtime.ready = false;
-    runtime.controller?.abort();
-    if (runtime.timer !== null) clearTimeout(runtime.timer);
+    const committed = lifetime.current;
+    if (!committed || committed.owner !== owner || !committed.active) return;
+    committed.ready = false;
+    committed.controller?.abort();
+    if (committed.timer !== null) clearTimeout(committed.timer);
     const controller = new AbortController();
-    runtime.controller = controller;
-    const sequence = ++runtime.readSequence;
-    const current = () => runtime.active && !controller.signal.aborted && runtime.readSequence === sequence;
-    setSnapshot({ owner, status: "loading", versions: [] });
+    committed.controller = controller;
+    const sequence = ++committed.readSequence;
+    const current = () => committed.active && !controller.signal.aborted && committed.readSequence === sequence;
+    setPair(null);
+    setSnapshot({ sequence, owner, status: "loading", versions: [] });
     const timeout = setTimeout(() => {
       if (!current()) return;
       controller.abort();
-      setSnapshot({ owner, status: "error", versions: [] });
+      setSnapshot({ sequence, owner, status: "error", versions: [] });
     }, READ_TIMEOUT_MS);
-    runtime.timer = timeout;
+    committed.timer = timeout;
     try {
       if (!canRead || !positiveId(patientId) || !positiveId(orthoCaseId)) throw new Error(readFailure);
       const response = await fetch(`/api/patients/${patientId}/diagnoses?orthoCaseId=${orthoCaseId}`,
         { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error(readFailure);
       const versions = decodeVersions(await response.json(), orthoCaseId);
-      if (current()) { runtime.ready = true; setSnapshot({ owner, status: "ready", versions }); }
+      if (current()) { committed.ready = true; setSnapshot({ sequence, owner, status: "ready", versions }); }
     } catch {
-      if (current()) setSnapshot({ owner, status: "error", versions: [] });
+      if (current()) setSnapshot({ sequence, owner, status: "error", versions: [] });
     } finally {
       clearTimeout(timeout);
-      if (runtime.timer === timeout) runtime.timer = null;
+      if (committed.timer === timeout) committed.timer = null;
     }
   }, [owner, patientId, orthoCaseId, canRead]);
   useEffect(() => { void load(); }, [load]);
@@ -111,14 +112,39 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
   const failed = snapshot?.owner === owner && snapshot.status === "error";
   const versions = ready ? snapshot.versions : [];
   const current = versions[0];
+  const pairSelection = pair?.snapshot === snapshot ? pair : null;
+  const pairCurrent = () => {
+    const committed = lifetime.current;
+    return committed?.owner === owner && committed.active && committed.ready && snapshot?.owner === owner
+      && snapshot.status === "ready" && snapshot.sequence === committed.readSequence;
+  };
+  const choosePair = (side: "leftId" | "rightId", id: string) => {
+    if (!pairCurrent() || !snapshot || id !== "" && !versions.some(entry => String(entry.id) === id)) return;
+    setPair(previous => ({ snapshot,
+      leftId: previous?.snapshot === snapshot ? previous.leftId : "",
+      rightId: previous?.snapshot === snapshot ? previous.rightId : "", [side]: id }));
+  };
+  const comparison = ready && pairSelection?.leftId && pairSelection.rightId
+    ? compareSavedDiagnoses(versions, { orthoCaseId, leftId: Number(pairSelection.leftId), rightId: Number(pairSelection.rightId) }) : null;
   const writing = writer?.owner === owner;
   const saving = savingOwner === owner;
 
+  const openWriter = () => {
+    const committed = lifetime.current;
+    if (committed?.owner !== owner || !committed.active || !committed.ready || committed.saving) return;
+    const next = { owner }; writerRef.current = next; setWriter(next);
+  };
+  const cancelWriter = () => {
+    const committed = lifetime.current;
+    if (committed?.owner !== owner || !committed.active || !writer || writerRef.current !== writer || committed.saving) return;
+    writerRef.current = null; setWriter(null);
+  };
+
   const save = async (content: Record<string, string>, label: string) => {
-    const runtime = runtimeRef.current;
-    if (!runtime || runtime.owner !== owner || !runtime.active || !canWrite || !runtime.ready
-      || !writer || writerRef.current !== writer || writer.owner !== owner || runtime.saving) return;
-    runtime.saving = true;
+    const committed = lifetime.current;
+    if (!committed || committed.owner !== owner || !committed.active || !canWrite || !committed.ready
+      || !writer || writerRef.current !== writer || writer.owner !== owner || committed.saving) return;
+    committed.saving = true;
     setSavingOwner(owner);
     onError?.(null);
     try {
@@ -127,19 +153,18 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
         body: JSON.stringify({ content, label, orthoCaseId }),
       });
       const payload = await response.json().catch(() => null);
-      if (!runtime.active) return;
+      if (!committed.active) return;
       if (!response.ok) { onError?.(payload?.message ?? "تعذّر الحفظ."); return; }
-      if (writerRef.current !== writer) return;
       writerRef.current = null;
       setWriter(null);
       // The POST has settled. A bounded refresh must not keep the write latch
       // held if an old transport ignores abort after its read deadline.
       void load();
     } catch {
-      if (runtime.active) onError?.("تعذّر الاتصال بالخادم.");
+      if (committed.active) onError?.("تعذّر الاتصال بالخادم.");
     } finally {
-      runtime.saving = false;
-      if (runtime.active) setSavingOwner(null);
+      committed.saving = false;
+      if (committed.active) setSavingOwner(null);
     }
   };
 
@@ -182,7 +207,7 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
         {failed ? (
           <div role="alert" className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
             <p>{readFailure}</p>
-            <button type="button" onClick={() => { if (runtimeRef.current?.owner === owner && runtimeRef.current.active) void load(); }}
+            <button type="button" onClick={() => { if (isCurrentOwner()) void load(); }}
               className="mt-2 min-h-11 rounded-lg px-2 font-bold underline">إعادة تحميل التشخيص</button>
           </div>
         ) : !ready ? (
@@ -202,24 +227,28 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
             ) : null}
           </>
         ) : versions.map(entry)}
+
+        {ready && versions.length > 1 && <section aria-label="مقارنة قيدين محفوظين للتشخيص" className="space-y-3 rounded-xl border border-slate-200 p-3">
+          <h5 className="text-sm font-bold">مقارنة قيدين محفوظين للتشخيص</h5>
+          <p className="text-xs text-slate-600">اختر القيدين صراحةً؛ ترتيب العرض لا يعني قبل العلاج وبعده. قد يكون كل قيد تحديثًا جزئيًا. لا تُدمج الحقول ولا يُستنتج تحسّن أو تشخيص حالي من الاختلاف.</p>
+          <div className="grid gap-3 sm:grid-cols-2">{(["leftId", "rightId"] as const).map((side, index) => <label key={side} className="text-xs font-bold">
+            قيد المقارنة {index === 0 ? "الأول" : "الثاني"}
+            <select aria-label={`قيد المقارنة ${index === 0 ? "الأول" : "الثاني"}`} className="mt-1 min-h-11 w-full rounded-lg border bg-white px-2"
+              value={pairSelection?.[side] ?? ""} onChange={event => choosePair(side, event.target.value)}>
+              <option value="">اختر قيدًا محفوظًا…</option>
+              {versions.map(entry => <option key={entry.id} value={String(entry.id)}>قيد #{entry.id} · نسخة {entry.version} · {entry.createdAt} · {entry.createdBy}</option>)}
+            </select>
+          </label>)}</div>
+          {comparison?.ok ? <OrthoDiagnosisComparison comparison={comparison} /> : comparison ? <p role="alert" className="text-xs">تعذّرت مقارنة الاختيار؛ اختر قيدين مختلفين من سجل هذه الحالة.</p> : <p className="text-xs">لم يُحدّد قيدان للمقارنة بعد.</p>}
+        </section>}
         {canWrite && ready && (!writing ? (
-          <button type="button" onClick={() => {
-            const runtime = runtimeRef.current;
-            if (runtime?.owner === owner && runtime.active && runtime.ready && !runtime.saving) {
-              const next = { owner }; writerRef.current = next; setWriter(next);
-            }
-          }}
+          <button type="button" onClick={openWriter}
             className="w-full rounded-xl border border-navy-800 bg-white py-2 text-xs font-bold text-navy-800 hover:bg-navy-50 transition-colors">
             {current ? "+ تحديث التشخيص (نسخة جديدة — لا يمسح القديم)" : "+ سجّل تشخيص هذه الحالة"}
           </button>
         ) : (
-          <DiagnosisForm key={`${patientId}:${orthoCaseId}:${session?.username}:${session?.role}`} saving={saving}
-            onCancel={() => {
-              const runtime = runtimeRef.current;
-              if (runtime?.owner === owner && runtime.active && writer && writerRef.current === writer && !runtime.saving) {
-                writerRef.current = null; setWriter(null);
-              }
-            }} onSave={save} />
+          <DiagnosisForm key={`${patientId}:${orthoCaseId}:${session?.userId}:${session?.username}:${session?.role}`} saving={saving}
+            onCancel={cancelWriter} onSave={save} />
         ))}
       </div>
     </div>

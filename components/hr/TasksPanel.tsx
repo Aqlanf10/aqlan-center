@@ -67,6 +67,8 @@ interface TaskCounts {
   planned: number; in_progress: number; blocked: number; completed: number; cancelled: number;
 }
 
+interface TaskQueryScope { query: string }
+
 interface TaskListPayload {
   timeZone?: string;
   tasks: TaskView[];
@@ -139,10 +141,10 @@ function OwnerTaskPanel({session,pending,onPending}:{session:SessionInfo|null;pe
   const [priorityFilter, setPriorityFilter] = useState<"" | TaskPriority>("");
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const [listRead,setListRead]=useState<{scope:object;value:TaskListPayload}|null>(null);
+  const [listRead,setListRead]=useState<{scope:TaskQueryScope;value:TaskListPayload}|null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [detailRead,setDetailRead]=useState<{scope:object;value:TaskDetail}|null>(null);
+  const [detailRead,setDetailRead]=useState<{scope:TaskQueryScope;value:TaskDetail}|null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const owner = session ? `${session.username}\u0000${session.role}` : "";
   const live=useRef(true),listEpoch=useRef(0),detailEpoch=useRef(0);
@@ -158,19 +160,22 @@ function OwnerTaskPanel({session,pending,onPending}:{session:SessionInfo|null;pe
     return params.toString();
   }, [scope, statusFilter, priorityFilter, overdueOnly, search]);
 
-  const queryScope=useMemo(()=>({query}),[query]);
-  const currentQuery=useRef<typeof queryScope|null>(null);
-  useLayoutEffect(()=>{
-    currentQuery.current=queryScope;
-    listEpoch.current++;detailEpoch.current++;
-    return ()=>{if(currentQuery.current===queryScope)currentQuery.current=null;listEpoch.current++;detailEpoch.current++;};
-  },[queryScope]);
-  const payload=listRead?.scope===queryScope?listRead.value:emptyTaskList();
-  const detail=detailRead?.scope===queryScope?detailRead.value:null;
+  // Each committed visit to a query owns a distinct lifetime, including A → B → A.
+  const queryScope = useMemo<TaskQueryScope>(() => ({ query }), [query]);
+  const committedScope = useRef<TaskQueryScope | null>(null);
+  useLayoutEffect(() => {
+    committedScope.current = queryScope;
+    return () => {
+      if (committedScope.current === queryScope) committedScope.current = null;
+      listEpoch.current++; detailEpoch.current++;
+    };
+  }, [queryScope]);
+  const payload = listRead?.scope === queryScope ? listRead.value : emptyTaskList();
+  const detail = detailRead?.scope === queryScope ? detailRead.value : null;
   const load = useCallback(async () => {
-    if(!live.current||currentQuery.current!==queryScope)return;
+    if(!live.current||committedScope.current!==queryScope)return;
     const epoch=++listEpoch.current;
-    const current=()=>live.current&&currentQuery.current===queryScope&&listEpoch.current===epoch;
+    const current=()=>live.current&&committedScope.current===queryScope&&listEpoch.current===epoch;
     setLoading(true);setListRead(null);
     try {
       const response=await fetch(`/api/tasks?${query}`,{cache:"no-store"});
@@ -185,9 +190,9 @@ function OwnerTaskPanel({session,pending,onPending}:{session:SessionInfo|null;pe
   useEffect(()=>{if(allowed)void load();},[allowed,load]);
 
   const openDetail=useCallback(async(taskId:number)=>{
-    if(!live.current||currentQuery.current!==queryScope)return;
+    if(!live.current||committedScope.current!==queryScope)return;
     const epoch=++detailEpoch.current;
-    const current=()=>live.current&&currentQuery.current===queryScope&&detailEpoch.current===epoch;
+    const current=()=>live.current&&committedScope.current===queryScope&&detailEpoch.current===epoch;
     setDetailRead(null);
     try{
       const response=await fetch(`/api/tasks/${taskId}`,{cache:"no-store"});const value=await response.json();
@@ -195,7 +200,7 @@ function OwnerTaskPanel({session,pending,onPending}:{session:SessionInfo|null;pe
       if(!response.ok){setError("تعذّر فتح المهمة — قد تكون خاصةً لغيرك.");return;}
       setDetailRead({scope:queryScope,value:value as TaskDetail});
     }catch{if(current())setError("تعذّر فتح المهمة.");}
-  },[query,queryScope]);
+  },[queryScope]);
 
   if (!allowed) {
     return <p className="rounded-xl bg-white p-4 text-sm text-navy-700 shadow-card">المهام خارج صلاحيات دورك.</p>;
@@ -390,7 +395,7 @@ function CreateTaskModal({ timeZone, session, oversight, pending, onPending, onC
   const mounted = useRef(true);
   const activeRequest = useRef(pending);
   const pendingChange=useRef(onPending);
-  useLayoutEffect(()=>{pendingChange.current=onPending;},[onPending]);
+  useLayoutEffect(() => { pendingChange.current = onPending; }, [onPending]);
   useEffect(() => { activeRequest.current = pending; }, [pending]);
   useLayoutEffect(() => { mounted.current = true; return () => {
     mounted.current = false;

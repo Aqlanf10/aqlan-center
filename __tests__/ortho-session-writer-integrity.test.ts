@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import { checkOrthoSessionDraft, resolveOrthoWire } from '../lib/ortho-baseline';
+import { PHASE_ORDER } from '../lib/ortho';
 
 // Execute the production transaction writer against a query witness, without
 // initializing the application's database or claiming a PostgreSQL integration run.
@@ -12,8 +13,14 @@ const javascript = ts.transpileModule(source.slice(start, end), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const audit = vi.fn();
-const write = new Function('checkOrthoSessionDraft', 'resolveOrthoWire', 'insertAuditRow',
-  `${javascript}; return writeOrthoSessionInTx;`)(checkOrthoSessionDraft, resolveOrthoWire, audit);
+const recordedSource = async (db: { query: (sql: string) => Promise<{ rows: { id: number }[] }> }) => {
+  const { rows } = await db.query('SELECT id FROM ortho_adjustments');
+  return { caseId: rows[0] ? 7 : null, adjustmentId: rows[0]?.id ?? null, signed: false };
+};
+const write = new Function(
+  'checkOrthoSessionDraft', 'resolveOrthoWire', 'insertAuditRow', 'PHASE_ORDER', 'ClinicalPlanConflict', 'recordedVisitOrthoSource',
+  `${javascript}; return writeOrthoSessionInTx;`,
+)(checkOrthoSessionDraft, resolveOrthoWire, audit, PHASE_ORDER, Error, recordedSource);
 const draft = { caseId: 7, visitId: 11, doneOn: '2026-10-25', phase: null,
   upperWire: null, lowerWire: null, elastics: 'none', elasticNote: null,
   done: 'Explicit synthetic review without change', nextWeeks: 4, note: null,
@@ -38,14 +45,14 @@ describe('new ortho transaction write integrity', () => {
     expect(await write(db, draft)).toMatchObject({ ok: true, created: true });
     const calls = db.query.mock.calls as unknown as [string, unknown[]][];
     expect(calls.find(([sql]) => sql.includes('INSERT INTO ortho_adjustments'))?.[1].slice(4, 6)).toEqual(['upper-before', 'lower-before']);
-    expect(calls.find(([sql]) => sql.includes('UPDATE ortho_cases'))?.[1]).toEqual([7, 'upper-before', 'lower-before', null]);
+    expect(calls.find(([sql]) => sql.includes('UPDATE ortho_cases'))?.[1]).toEqual([7, 'upper-before', 'lower-before', null, 42]);
   });
   it('persists and audits explicit removal while leaving the other arch unchanged', async () => {
     const db = client();
     await write(db, { ...draft, upperWireAction: 'remove' });
     const calls = db.query.mock.calls as unknown as [string, unknown[]][];
     expect(calls.find(([sql]) => sql.includes('INSERT INTO ortho_adjustments'))?.[1].slice(4, 6)).toEqual([null, 'lower-before']);
-    expect(calls.find(([sql]) => sql.includes('UPDATE ortho_cases'))?.[1]).toEqual([7, null, 'lower-before', null]);
+    expect(calls.find(([sql]) => sql.includes('UPDATE ortho_cases'))?.[1]).toEqual([7, null, 'lower-before', null, 42]);
     expect(audit).toHaveBeenLastCalledWith(db, expect.objectContaining({ details: expect.objectContaining({ إجراء_السلك_العلوي: 'إزالة' }) }));
   });
   it('keeps legacy retry idempotency without rewriting the old blank actual', async () => {

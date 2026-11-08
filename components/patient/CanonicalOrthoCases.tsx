@@ -141,15 +141,15 @@ export function CanonicalOrthoCases({ patientId, ownerKey, canEdit = false, canR
         : feed.cases.length === 0 ? <p className="text-sm text-slate-600">لا توجد حالات تقويم مسجلة لهذا المريض.</p>
           : <ul className="space-y-3">{feed.cases.map(row => <li key={row.id} className="min-w-0 rounded-xl border border-slate-200 p-3 text-sm [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-bold text-navy-900">{APPLIANCE_LABEL[row.appliance]} — {ARCHES_LABEL[row.arches]}</h3>
+              <h3 className="font-bold text-navy-900">{row.appliance ? APPLIANCE_LABEL[row.appliance] : "قيد التقييم"} — {row.arches ? ARCHES_LABEL[row.arches] : "لم يُحدَّد الفك بعد"}</h3>
               <span className="rounded-lg bg-slate-100 px-2 py-1 text-xs font-bold">{CASE_STATUS_LABEL[row.status]}</span>
             </div>
             <dl className="mt-2 grid gap-2 sm:grid-cols-2">
               <div><dt className="text-xs text-slate-500">الطبيب المسؤول</dt><dd>{row.responsibleDoctorName ?? "غير مسجل"}</dd></div>
               <div><dt className="text-xs text-slate-500">المرحلة المسجلة</dt><dd>{PHASE_LABEL[row.phase]}</dd></div>
-              <div><dt className="text-xs text-slate-500">بداية العلاج</dt><dd dir="ltr">{row.startDate}</dd></div>
-              <div><dt className="text-xs text-slate-500">المدة المخططة</dt><dd>{row.plannedMonths} شهرًا</dd></div>
-              {usesArchwires(row.appliance) ? <>
+              <div><dt className="text-xs text-slate-500">بداية العلاج</dt><dd dir="ltr">{row.startDate ?? "قبل بدء العلاج"}</dd></div>
+              <div><dt className="text-xs text-slate-500">المدة المخططة</dt><dd>{row.plannedMonths !== null ? `${row.plannedMonths} شهرًا` : "غير محددة بعد"}</dd></div>
+              {row.appliance && usesArchwires(row.appliance) ? <>
                 <div><dt className="text-xs text-slate-500">السلك العلوي المسجل</dt><dd dir="ltr">{row.upperWire ?? "—"}</dd></div>
                 <div><dt className="text-xs text-slate-500">السلك السفلي المسجل</dt><dd dir="ltr">{row.lowerWire ?? "—"}</dd></div>
               </> : null}

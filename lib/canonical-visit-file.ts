@@ -132,6 +132,9 @@ export async function commandCanonicalVisitDelete(session: VerifiedDurableSessio
       if (result.reason === "lab_linked") throw refuse("visit_lab_linked", 409, "هذه الزيارة مرتبطة بهوية مختبر دائمة؛ لا تُحذف دون معالجة سريرية صريحة للروابط.");
       if (result.reason === "signed") throw refuse("visit_signed", 409, "الزيارة موقّعة سريريًا — وثّقت عمل الطبيب ولا تُمحى.");
       if (result.reason === "invoiced") throw refuse("visit_invoiced", 409, "الزيارة مفوترة — دخلت الدفاتر ولا تُمحى. ألغِ الفاتورة أولًا إن كان ذلك الصحيح.");
+      if (result.reason === "has_prescription_history") throw refuse("visit_has_prescription_history", 409, "للزيارة سجل محاولة إصدار وصفة طبية ثابت؛ لا تُحذف الزيارة المرتبطة به.");
+      if (result.reason === "protected_reference") throw refuse("visit_protected_reference", 409, "للزيارة مرجع جلسة تقويم محفوظ؛ لا تُحذف الزيارة المرتبطة به.");
+      if (result.reason === "scope_changed") throw refuse("visit_scope_changed", 409, "تغيّر ارتباط مريض الزيارة؛ حدّث القائمة قبل الحذف.");
       throw refuse("visit_not_found", 404, VISIT_MISSING);
     }
     await insertAuditRow(client, result.audit);

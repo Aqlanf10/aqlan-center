@@ -68,7 +68,7 @@ export function CanonicalOrthoDetail({ patientId, caseId, ownerKey, canEdit = fa
           <div><dt className="text-xs text-slate-500">نظام الحاصرات</dt><dd>{feed.case.bracketSystem ?? "غير مسجل"}</dd></div>
           <div><dt className="text-xs text-slate-500">المثبت</dt><dd>{feed.case.retainer ? RETAINER_LABEL[feed.case.retainer] : "غير مسجل"}{feed.case.retainerOn ? ` — ${feed.case.retainerOn}` : ""}</dd></div>
           <div><dt className="text-xs text-slate-500">المطاطات المسجلة</dt><dd>{feed.case.elastics ?? "غير مسجلة"}</dd></div>
-          <div><dt className="text-xs text-slate-500">عدد الشدّات المسجلة</dt><dd>{feed.progress.adjustments}</dd></div>
+          <div><dt className="text-xs text-slate-500">عدد الشدّات المسجلة</dt><dd>{feed.progress ? feed.progress.adjustments : feed.adjustments.length}</dd></div>
           <div className="sm:col-span-2"><dt className="text-xs text-slate-500">الأهداف المتبقية</dt><dd className="whitespace-pre-wrap">{feed.case.remainingObjectives ?? "غير مسجلة"}</dd></div>
           <div className="sm:col-span-2"><dt className="text-xs text-slate-500">ملاحظة الحالة</dt><dd className="whitespace-pre-wrap">{feed.case.note ?? "لا توجد ملاحظة"}</dd></div>
           {feed.case.closedAt ? <div className="sm:col-span-2"><dt className="text-xs text-slate-500">إقفال الحالة</dt><dd>{formatClinicDate(feed.case.closedAt, feed.clinicTimeZone!)}</dd><dd className="whitespace-pre-wrap">{feed.case.closedNote}</dd></div> : null}

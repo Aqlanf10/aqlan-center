@@ -10,6 +10,7 @@ export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T 
   const [read, setRead] = useState<{ key: string; value: T | null; error: string | null; receivedAt: string | null }>({ key: "", value: null, error: null, receivedAt: null });
   const [stale, setStale] = useState(false);
   const sequence = useRef(0), decodeRef = useRef(decode);
+  // Pending reads must never consume a decoder from an abandoned render.
   useLayoutEffect(() => { decodeRef.current = decode; }, [decode]);
   const key = JSON.stringify([url, revision]);
   const current = read.key === key;

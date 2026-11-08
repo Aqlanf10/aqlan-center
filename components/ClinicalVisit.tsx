@@ -8,6 +8,8 @@ import { UNVERIFIED_VISIT_INVOICE_LABEL } from "@/lib/visit-financial-presentati
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clinicalSaveFailureMessage } from "@/lib/clinical-save-failure-message";
+import { adjustmentTextAdmissionError } from "@/lib/ortho-adjustment-text-input";
+import { parseAdjustmentInterval } from "@/lib/ortho-adjustment-interval";
 import { isClinicalSignResult } from "@/lib/clinical-sign-result";
 import { CLINIC_BASE_CURRENCY, formatAmount, formatMoney, isCurrency, parseAmount, type Currency } from "@/lib/money";
 import { isValidTooth, normalizeSurfaces, toothName } from "@/lib/dental";
@@ -16,6 +18,7 @@ import { ToothField } from "./ToothPicker";
 import { visitTotal, type ProcedureLine } from "@/lib/clinical";
 import { PrescriptionModal } from "./PrescriptionModal";
 import { PostOpModal } from "./PostOpModal";
+import { OrthoTreatmentStrategy } from "./OrthoTreatmentStrategy";
 import { PatientDiagnosis } from "./PatientDiagnosis";
 import {
   BILLING_RULE_LABEL, labWorkForCategory, priceForSession, sessionPriceNote,
@@ -273,13 +276,14 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
 
   // A retained component may receive another visit or principal. A fresh token
   // also distinguishes A→B→A, so identity equality cannot revive old requests.
-  const ownerKey = JSON.stringify([visitId, expectedPatientId ?? null, session?.username ?? null,
+  const ownerKey = JSON.stringify([visitId, expectedPatientId ?? null, session?.userId ?? null, session?.username ?? null,
     session?.role ?? null, session?.permissions ?? null]);
   const [owner, setOwner] = useState({ key: ownerKey, generation: 0 });
   if (owner.key !== ownerKey) setOwner({ key: ownerKey, generation: owner.generation + 1 });
   const liveOwner = useRef<typeof owner | null>(owner);
   const loadSequence = useRef(0);
   const lastAppliedOwner = useRef<typeof owner | null>(null);
+  // State owns the rendered receipt/draft status; refs gate in-flight commands.
   const [appliedOwner, setAppliedOwner] = useState<typeof owner | null>(null);
   const command = useRef<{ owner: typeof owner } | null>(null);
   const [loadedOwner, setLoadedOwner] = useState<typeof owner | null>(null);
@@ -332,6 +336,10 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
   const [orthoSession, setOrthoSession] = useState<{
     upperWire: string; lowerWire: string; upperWireAction?: "remove"; lowerWireAction?: "remove"; elastics: ElasticClass | ""; elasticNote: string; done: string; nextWeeks: string;
   } | null>(null);
+  const adjustmentTextError = orthoSession ? adjustmentTextAdmissionError(orthoSession) : null;
+  const adjustmentInterval = orthoSession ? parseAdjustmentInterval(orthoSession.nextWeeks) : null;
+  const adjustmentSnapshot = useRef({ owner, session: orthoSession });
+  useLayoutEffect(() => { adjustmentSnapshot.current = { owner, session: orthoSession }; }, [owner, orthoSession]);
   /* (VISIT-1) ما مُلئ تلقائيًا — يُوسَم «تلقائي» حتى يلمسه الطبيب. */
   const [autoFilled, setAutoFilled] = useState<Set<NoteKey | "doctor">>(new Set());
   /* آخر نصٍّ ولّدته الإجراءات في «ما نُفّذ» — ما دام الحقل عليه (أو فارغًا) يتبع الإجراءات. */
@@ -350,6 +358,8 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorOwner, setErrorOwner] = useState<typeof owner | null>(null);
+  const [rxOpen, setRxOpen] = useState(false);
+  const [postOpOpen, setPostOpOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const reviewPanel = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -393,7 +403,15 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
   const [referenceOpen, setReferenceOpen] = useState<{ owner: typeof referenceOwner; open: boolean } | null>(null);
   /* (P3) منتقي الدليل السريع لإضافة إجراءٍ حرّ — نفس مسار الإضافة من القائمة. */
   /* (P6) استحقاق الزيارة من الخادم بقرار التوقيع نفسه — يُقرأ عند فتح المراجعة (بعد الحفظ). */
-  const [billingPreview, setBillingPreview] = useState<BillingPreview | null>(null);
+  // Each committed opening gets a distinct preview lifetime, including reopen.
+  const [previewOwner, setPreviewOwner] = useState({ owner, open: reviewOpen, loaded: ownsVisit });
+  if (previewOwner.owner !== owner || previewOwner.open !== reviewOpen || previewOwner.loaded !== ownsVisit) {
+    setPreviewOwner({ owner, open: reviewOpen, loaded: ownsVisit });
+  }
+  const [previewSnapshot, setPreviewSnapshot] = useState<{ owner: typeof previewOwner; value: BillingPreview } | null>(null);
+  const billingPreview = reviewOpen && ownsVisit && previewOwner.owner === owner
+    && previewOwner.open === reviewOpen && previewOwner.loaded === ownsVisit
+    && previewSnapshot?.owner === previewOwner ? previewSnapshot.value : null;
   /* (CASE-MODEL-1b) سبب المتابعة رغم متطلبٍ لم يكتمل — يُرسَل مع التوقيع ويُدقَّق. */
   const [overrideReason, setOverrideReason] = useState("");
   /* (P1-C) قرار الشدّة خارج العقد عند التوقيع: «بلا رسوم» بسببٍ مكتوب — وإلا تبقى معلّقة للمتابعة. */
@@ -402,24 +420,22 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
   const [serverUnmet, setServerUnmet] = useState<string[]>([]);
   const autoReviewDone = useRef(false);
   useEffect(() => {
-    if (!reviewOpen || !ownsVisit) { setBillingPreview(null); return; }
+    if (!reviewOpen || !ownsVisit) return;
     let cancelled = false;
     void (async () => {
       try {
         const response = await fetch(`/api/visits/${visitId}/billing-preview`, { cache: "no-store" });
         if (!response.ok || cancelled || !currentOwner()) return;
         const preview = await response.json() as BillingPreview;
-        if (!cancelled && currentOwner()) setBillingPreview(preview);
+        if (!cancelled && currentOwner()) setPreviewSnapshot({ owner: previewOwner, value: preview });
       } catch {
         // بلا معاينة تبقى المراجعة كما كانت — والتوقيع يقرر في الخادم على أي حال.
       }
     })();
     return () => { cancelled = true; };
-  }, [reviewOpen, visitId, ownsVisit, currentOwner]);
+  }, [reviewOpen, visitId, ownsVisit, currentOwner, previewOwner]);
   /* الوصفة الطبية من مساحة العمل (من عمل الوكيل المساعد): التشخيص والطبيب
      يُعبّآن تلقائيًا مما كُتب في الزيارة — الطبيب يكتب التشخيص مرة واحدة. */
-  const [rxOpen, setRxOpen] = useState(false);
-  const [postOpOpen, setPostOpOpen] = useState(false);
   // Prescription context is a separate, read-only lifetime. Opening/reopening
   // refreshes it without reloading the visit or replacing any clinical/Rx draft.
   // Token identity retires patient/visit/principal/permissions A→B→A and even
@@ -578,7 +594,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
       const newOwner = lastAppliedOwner.current !== owner;
       if (newOwner) {
         setOrthoSession(null); setAddendum(""); setReviewOpen(false);
-        setBillingPreview(null); setOverrideReason(""); setNoChargeAdjustment(false); setNoChargeReason("");
+        setPreviewSnapshot(null); setOverrideReason(""); setNoChargeAdjustment(false); setNoChargeReason("");
         setServerUnmet([]); setRxOpen(false); setPostOpOpen(false); setPatientContext(null);
         setBusy(false); autoReviewDone.current = false; lastAutoTreatment.current = ""; setDisplayedAutoTreatment("");
         explicitTreatmentOwner.current = null;
@@ -610,7 +626,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
     } catch {
       if (stillCurrent()) {
         acceptedReadOwner.current = null;
-        setLoadedOwner(null); setReviewOpen(false); setBillingPreview(null);
+        setLoadedOwner(null); setReviewOpen(false); setPreviewSnapshot(null);
         setErrorOwner(owner); setError(failureMessage);
         // Keep the owner's local notes/drafts in memory, but hide the unverified
         // persisted view until a fresh authorized read succeeds.
@@ -702,6 +718,13 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
       || signReadSequence !== loadSequence.current || visit?.status === "signed"
       || !currentOwner() || command.current?.owner === owner) return;
     if (!canEditWork && visit?.labWorkIntentRequired) { setError("إنهاء زيارة تتضمن طلب مختبر محفوظ يتطلب الطبيب أو المدير؛ يمكن حفظ الملاحظات فقط."); return; }
+    if (adjustmentSnapshot.current.owner !== owner || adjustmentSnapshot.current.session !== orthoSession) return;
+    if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentTextError) {
+      setError(adjustmentTextError); return;
+    }
+    if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentInterval === null) {
+      setError("المدة حتى الشدّة القادمة بين أسبوع و52 أسبوعًا."); return;
+    }
     const blocked = visitSignatureBlock(visit);
     if (blocked) { setError(blocked); return; }
     if (orthoSession?.elastics === "" && visit?.ortho?.visitAdjustmentId === null) {
@@ -709,7 +732,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
       return;
     }
     if (orthoSession && visit?.ortho?.visitAdjustmentId === null) {
-      const checked = checkOrthoSessionDraft({ ...orthoSession, caseId: visit.ortho.caseId });
+      const checked = checkOrthoSessionDraft({ ...orthoSession, nextWeeks: adjustmentInterval!, caseId: visit.ortho.caseId });
       if (!checked.ok) { setError(checked.message); return; }
     }
     const attempt = { owner }; command.current = attempt;
@@ -719,7 +742,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
       if (!currentOwner() || command.current !== attempt) return;
       acceptedReadOwner.current = null;
       loadSequence.current += 1;
-      setLoadedOwner(null); setReviewOpen(false); setBillingPreview(null);
+      setLoadedOwner(null); setReviewOpen(false); setPreviewSnapshot(null);
       setErrorOwner(owner); setError("تعذّر تأكيد نتيجة التوقيع. قد تكون الزيارة وُقّعت؛ أعد تحميل السجل قبل أي محاولة أخرى.");
     };
     let signPosted=false;
@@ -740,7 +763,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
               ...(orthoSession.upperWireAction ? { upperWireAction: orthoSession.upperWireAction } : {}),
               ...(orthoSession.lowerWireAction ? { lowerWireAction: orthoSession.lowerWireAction } : {}),
               elastics: orthoSession.elastics, elasticNote: orthoSession.elasticNote,
-              done: orthoSession.done, nextWeeks: Number(orthoSession.nextWeeks),
+              done: orthoSession.done, nextWeeks: adjustmentInterval!,
             }
             : null,
         }),
@@ -792,7 +815,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
     } finally {
       if (currentOwner() && command.current === attempt) { command.current = null; setBusy(false); }
     }
-  }, [busy, ownsVisit, currentOwner, owner, visitId, expectedPatientId, load, onSigned, overrideReason, orthoSession, visit, noChargeAdjustment, noChargeReason, signReadSequence, labCommand, canEditWork]);
+  }, [busy, ownsVisit, currentOwner, owner, visitId, expectedPatientId, load, onSigned, overrideReason, orthoSession, visit, noChargeAdjustment, noChargeReason, signReadSequence, labCommand, canEditWork, adjustmentInterval, adjustmentTextError]);
 
   /** (VISIT-2) فتح ملف المريض الجديد من زيارته — يعيد رقم الملف أو null مع رسالة الخطأ. */
   const openPatientFile = useCallback(async (id: number): Promise<number | null> => {
@@ -1286,7 +1309,6 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
                 <Field label="تشخيص جديد أو محدّث (إن وجد)" value={notes.diagnosis} disabled={busy || !canWrite}
                   phrases={phrases.diagnosis} onPhrase={(phrase) => setNote("diagnosis", appendPhrase(notes.diagnosis, phrase))}
                   onChange={(value) => setNote("diagnosis", value)} />
-
               </div>
             </details>
           </>
@@ -1474,9 +1496,12 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
               </div>
             ) : null}
             {referenceOwner.key === referenceKey && referenceOpen?.owner === referenceOwner && referenceOpen.open && visit.patientId && visit.ortho ? (
-              <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3" aria-label="تشخيص حالة التقويم للمرجع">
+              <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3" aria-label="تشخيص وخطة حالة التقويم للمرجع">
                 <PatientDiagnosis key={`${referenceOwner.key}:${referenceOwner.generation}`} patientId={visit.patientId}
                   orthoCaseId={visit.ortho.caseId} readOnly referenceVisitId={visitId} />
+                <p className="my-2 text-xs text-slate-500">خطة الحالة المحفوظة للمرجع الحالي؛ ليست لقطة للخطة وقت هذه الزيارة ولا إثباتًا لتنفيذها.</p>
+                <OrthoTreatmentStrategy key={`${referenceOwner.key}:${referenceOwner.generation}:strategy`}
+                  patientId={visit.patientId} orthoCaseId={visit.ortho.caseId} referenceVisitId={visitId} />
               </section>
             ) : null}
             {visit.suggestions?.chiefComplaint ? <p className="mb-2 text-[11px] text-slate-600">سبب الموعد / الجلسة المخطّطة: {visit.suggestions.chiefComplaint}</p> : null}
@@ -1792,13 +1817,19 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
           </button>
           <button
             onClick={async () => {
-              if (!currentOwner()) return;
+              if (!currentOwner() || adjustmentSnapshot.current.owner !== owner || adjustmentSnapshot.current.session !== orthoSession) return;
+              if (orthoSession && visit.ortho?.visitAdjustmentId === null && adjustmentTextError) {
+                setError(adjustmentTextError); return;
+              }
+              if (orthoSession && visit.ortho?.visitAdjustmentId === null && adjustmentInterval === null) {
+                setError("المدة حتى الشدّة القادمة بين أسبوع و52 أسبوعًا."); return;
+              }
               if (orthoSession?.elastics === "" && visit.ortho?.visitAdjustmentId === null) {
                 setError("اختر صنف المطاطات لهذه الجلسة؛ وصف خط الأساس لا يحدّد الصنف تلقائيًا.");
                 return;
               }
               if (orthoSession && visit.ortho?.visitAdjustmentId === null) {
-                const checked = checkOrthoSessionDraft({ ...orthoSession, caseId: visit.ortho.caseId });
+                const checked = checkOrthoSessionDraft({ ...orthoSession, nextWeeks: adjustmentInterval!, caseId: visit.ortho.caseId });
                 if (!checked.ok) { setError(checked.message); return; }
               }
               // الحفظ ثم المراجعة: توقيعٌ يترك ما كُتب في الشاشة غير محفوظ يفقد العمل.
@@ -1867,10 +1898,11 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
                 <div className="rounded-xl border border-navy-200 bg-navy-50 p-3" data-testid="ortho-session-review">
                   <dt className="font-extrabold text-navy-900">شدّة التقويم اليوم</dt>
                   <dd className="mt-1 space-y-1 text-navy-800">
+                    {adjustmentTextError ? <p role="alert">{adjustmentTextError}</p> : null}
                     <p>{orthoSession.done.trim() || "لم يُكتب وصف لما نُفّذ في الشدّة"}</p>
                     <p>علوي <span dir="ltr">{orthoSession.upperWireAction === "remove" ? "إزالة السلك" : orthoSession.upperWire || "دون تغيير"}</span> · سفلي <span dir="ltr">{orthoSession.lowerWireAction === "remove" ? "إزالة السلك" : orthoSession.lowerWire || "دون تغيير"}</span></p>
                     <p>المطاطات: {orthoSession.elastics ? ELASTIC_LABEL[orthoSession.elastics] : "لم يُحدّد الصنف بعد"}{orthoSession.elasticNote ? ` · ${orthoSession.elasticNote}` : ""}</p>
-                    <p>الشدّة القادمة بعد {Number(orthoSession.nextWeeks)} أسابيع</p>
+                    <p>{adjustmentInterval === null ? "فترة المتابعة غير صالحة؛ أدخل عددًا صحيحًا من 1 إلى 52 أسبوعًا قبل التوقيع." : <>الشدّة القادمة بعد {adjustmentInterval} أسابيع</>}</p>
                   </dd>
                 </div>
               ) : visit.ortho?.visitAdjustmentId != null ? (
@@ -2044,6 +2076,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
         isOpen={rxOpen}
         onClose={() => { if (currentOwner()) setRxOpen(false); }}
         patientId={visit?.patientId ?? undefined}
+        visitId={visit?.id ?? undefined}
         patientName={visit?.patientName ?? ""}
         /* التنبيه الطبي والهاتف يمرّان ليُفحص أمان الدواء داخل الزيارة نفسها —
            فحص السلامة بلا بيانات المريض نصٌّ فارغ (P0.10). */
@@ -2051,6 +2084,7 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
         patientPhone={readyPatientContext?.phone ?? null}
         patientContextStatus={patientContextStatus}
         defaultDiagnosis={notes.diagnosis}
+        defaultDoctorPartyId={doctorId}
         defaultDoctorName={doctors.find((d) => d.id === doctorId)?.name ?? ""}
       />
 
@@ -2107,20 +2141,21 @@ function LinkPatient({ visitId, suggestion, canAct, onLinked, onOpenFile, runMut
   useEffect(() => {
     if (!open || !canAct()) return;
     const text = term.trim();
-    if (text.length < 2) { setMatches([]); return; }
+    if (text.length < 2) return;
+    let cancelled = false;
     const timer = setTimeout(() => {
       void (async () => {
         try {
           const response = await fetch(`/api/patients?q=${encodeURIComponent(text)}`, { cache: "no-store" });
-          if (!response.ok || !canAct()) return;
+          if (!response.ok || cancelled || !canAct()) return;
           const payload = await response.json();
-          if (canAct()) setMatches(Array.isArray(payload) ? payload.slice(0, 5) : []);
+          if (!cancelled && canAct()) setMatches(Array.isArray(payload) ? payload.slice(0, 5) : []);
         } catch {
           // البحث مساعدةٌ لا شرط — تعذّره لا يمنع التوقيع.
         }
       })();
     }, 300);
-    return () => clearTimeout(timer);
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [term, open, canAct]);
 
   const link = async (patientId: number) => {
@@ -2165,7 +2200,7 @@ function LinkPatient({ visitId, suggestion, canAct, onLinked, onOpenFile, runMut
 
       {open ? (
         <div className="mt-2">
-          <input value={term} onChange={(event) => setTerm(event.target.value)}
+          <input value={term} onChange={(event) => { setTerm(event.target.value); setMatches([]); }}
             aria-label="ابحث عن ملف المريض" autoFocus
             className="mb-1.5 w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs" />
           {matches.length === 0 ? (

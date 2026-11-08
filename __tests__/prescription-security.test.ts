@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ownerContextFromTrustedBinding, resolveStaffCapabilities } from "@/lib/staff-capabilities";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * اختبارات أمان الوصفات (P0.8/P0.9/P0.16): طباعة بلا وصفة محفوظة، تزوير اسم
@@ -10,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   findUserByUsername: vi.fn(),
   canAccessPatient: vi.fn(),
   getPatient: vi.fn(),
+  getParty: vi.fn(),
+  ownerAuthority: vi.fn(),
   getPrescription: vi.fn(),
   getClinicalVisit: vi.fn(),
   savePrescription: vi.fn(),
@@ -17,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getSettingsSafe: vi.fn(),
 }));
 
+vi.mock("@/lib/staff-owner-authority", () => ({ loadCanonicalOwnerAuthority: mocks.ownerAuthority }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: mocks.canAccessPatient }));
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -25,17 +29,34 @@ vi.mock("@/lib/db", async (importOriginal) => {
     ...actual,
     findUserByUsername: mocks.findUserByUsername,
     getPatient: mocks.getPatient,
+    getParty: mocks.getParty,
     getPrescription: mocks.getPrescription,
     getClinicalVisit: mocks.getClinicalVisit,
     savePrescription: mocks.savePrescription,
     voidPrescription: mocks.voidPrescription,
     getSettingsSafe: mocks.getSettingsSafe,
+    getPrescriptionPrintSettings: mocks.getSettingsSafe,
   };
 });
 
 import PrescriptionPrintPage from "../app/print/prescription/[id]/page";
-import { POST as createPrescription } from "../app/api/prescriptions/route";
+import { POST as createPrescriptionRoute } from "../app/api/prescriptions/route";
+// Existing clinical safety cases use the v1 client protocol; the keyless
+// no-write contract has its own regression below.
+async function createPrescription(request: Request) {
+  const body = await request.json();
+  return createPrescriptionRoute(new Request(request.url, { method: "POST", headers: request.headers,
+    body: JSON.stringify({ commandKey: "11111111-1111-4111-8111-111111111111", ...body }) }));
+}
+vi.mock("@/lib/prescription-issuance", () => ({ issuePrescriptionTransaction: async (input: { draft: import("../lib/prescription").PrescriptionDraft; session: { username: string } }, issue: (context: import("../lib/prescription-issuance").IssuanceContext) => Promise<unknown>) => {
+  let patient;
+  try { patient = await mocks.getPatient(input.draft.patientId); } catch { return new Response(JSON.stringify({ message: "Synthetic context unavailable" }), { status: 503 }); }
+  if (!patient) return new Response(JSON.stringify({ message: "Missing synthetic patient" }), { status: 404 });
+  return issue({ draft: input.draft, patient, persist: () => mocks.savePrescription(input.draft, input.session.username, 5) });
+} }));
 import { POST as voidPrescription } from "../app/api/prescriptions/[id]/void/route";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const DOCTOR_SESSION = { userId: 2, username: "dr.amjad", role: "doctor", partyId: 5 };
 
@@ -58,10 +79,12 @@ const STORED_RX = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.ownerAuthority.mockResolvedValue(null);
   mocks.requireSession.mockResolvedValue(DOCTOR_SESSION);
   mocks.findUserByUsername.mockResolvedValue({
     id: 2, username: "dr.amjad", isActive: true, partyId: 5, role: "doctor", permissions: {},
   });
+  mocks.getParty.mockResolvedValue({ id: 5, kind: "doctor", isActive: true, name: "Dr Verified" });
   mocks.canAccessPatient.mockResolvedValue(true);
   mocks.getPatient.mockResolvedValue({
     id: 42, fullName: "سالم عبدالله", patientNumber: "P-00042", phone: "770000001",
@@ -136,8 +159,15 @@ describe("إصدار الوصفة عبر المسار (P0.8)", () => {
     diagnosis: "خلع جراحي",
     notes: "",
     instructionsLang: "both",
-    items: [{ name: "Ibuprofen 400mg", dose: "400mg", form: "Tablets", frequency: "1 every 8h", duration: "3 days", instructions: "", instructionsEn: "" }],
+    items: [{ selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Ibuprofen 400mg", dose: "400mg", form: "Tablets", frequency: "1 every 8h", duration: "3 days", instructions: "", instructionsEn: "" }],
   };
+
+  it.each([0, -1, 1.5, "bad"])("معرف زيارة غير صالح %s لا يتحول إلى وصفة بلا زيارة", async visitId => {
+    const response = await createPrescription(new Request("http://localhost/api/prescriptions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...validDraft, visitId }),
+    }));
+    expect(response.status).toBe(400); expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
 
   it("زيارة مريض آخر لا تُربط بوصفة المريض", async () => {
     mocks.getClinicalVisit.mockResolvedValue({ id: 50, patientId: 77 });
@@ -174,7 +204,7 @@ describe("إصدار الوصفة عبر المسار (P0.8)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...validDraft,
-        items: [{ name: "Augmentin 1g", dose: "1g", form: "Tablets", frequency: "1 every 12h", duration: "5 days", instructions: "", instructionsEn: "" }],
+        items: [{ selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Augmentin 1g", dose: "1g", form: "Tablets", frequency: "1 every 12h", duration: "5 days", instructions: "", instructionsEn: "" }],
       }),
     }));
     expect(response.status).toBe(409);
@@ -395,7 +425,7 @@ describe("تحذيرات السلامة الخادمية: عرض ← إقرار 
     diagnosis: "خراج لبي",
     notes: "",
     instructionsLang: "both",
-    items: [{ name: "Metronidazole 500mg", dose: "500mg", form: "Tablets", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" }],
+    items: [{ selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Metronidazole 500mg", dose: "500mg", form: "Tablets", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" }],
   };
 
   /* تحذيرات غير حرجة يحسبها المحرك الحقيقي من ملفٍّ نصّه كما يلي —
@@ -408,6 +438,8 @@ describe("تحذيرات السلامة الخادمية: عرض ← إقرار 
 
   function draftOf(body: Record<string, unknown>): PrescriptionDraft {
     const check = checkPrescriptionDraft({
+      prescribingDoctorName: "Dr Verified",
+      prescribingDoctorPartyId: 5,
       patientId: Number(body.patientId),
       visitId: null,
       diagnosis: body.diagnosis,
@@ -515,8 +547,8 @@ describe("تحذيرات السلامة الخادمية: عرض ← إقرار 
     const penicillinDraft = {
       ...WARNING_DRAFT,
       items: [
-        { name: "Amoxicillin 500mg", dose: "500mg", form: "Capsules", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
-        { name: "Metronidazole 500mg", dose: "500mg", form: "Tablets", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
+        { selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Amoxicillin 500mg", dose: "500mg", form: "Capsules", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
+        { selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Metronidazole 500mg", dose: "500mg", form: "Tablets", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
       ],
     };
     /* الرمز أُصدر وقت معاينةٍ كان الملف فيه "حاملًا" فقط (تحذير
@@ -551,7 +583,7 @@ describe("تحذيرات السلامة الخادمية: عرض ← إقرار 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...WARNING_DRAFT,
-        items: [{ name: "Augmentin 1g", dose: "1g", form: "Tablets", frequency: "1 every 12h", duration: "5 days", instructions: "", instructionsEn: "" }],
+        items: [{ selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Augmentin 1g", dose: "1g", form: "Tablets", frequency: "1 every 12h", duration: "5 days", instructions: "", instructionsEn: "" }],
       }),
     }));
     expect(response.status).toBe(409);
@@ -579,7 +611,7 @@ const NSAID_DRAFT = {
   diagnosis: "خلع جراحي",
   notes: "",
   instructionsLang: "both",
-  items: [{ name: "Ibuprofen 400mg", dose: "400mg", form: "Tablets", frequency: "1 every 8h", duration: "3 days", instructions: "", instructionsEn: "" }],
+  items: [{ selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Ibuprofen 400mg", dose: "400mg", form: "Tablets", frequency: "1 every 8h", duration: "3 days", instructions: "", instructionsEn: "" }],
 };
 
 describe("الإقرار مربوط بالتحذيرات التي رآها الطبيب (مراجعة الجولة الثالثة)", () => {
@@ -597,6 +629,8 @@ describe("الإقرار مربوط بالتحذيرات التي رآها ال�
 
   function draftOf(body: Record<string, unknown>): PrescriptionDraft {
     const check = checkPrescriptionDraft({
+      prescribingDoctorName: "Dr Verified",
+      prescribingDoctorPartyId: 5,
       patientId: Number(body.patientId),
       visitId: null,
       diagnosis: body.diagnosis,
@@ -614,6 +648,29 @@ describe("الإقرار مربوط بالتحذيرات التي رآها ال�
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }));
+
+  it.each([
+    { failure: "missing", status: 404, acknowledged: false },
+    { failure: "rejected", status: 503, acknowledged: false },
+    { failure: "missing", status: 404, acknowledged: true },
+    { failure: "rejected", status: 503, acknowledged: true },
+  ])("fails closed when patient context is $failure (acknowledged=$acknowledged)", async ({ failure, status, acknowledged }) => {
+    let acknowledgedSafetyToken: string | undefined;
+    if (acknowledged) {
+      const preview = await post(NSAID_DRAFT);
+      expect(preview.status).toBe(200);
+      const payload = await preview.json();
+      expect(payload.requiresAcknowledgement).toBe(true);
+      expect(payload.acknowledgementToken).toEqual(expect.any(String));
+      acknowledgedSafetyToken = payload.acknowledgementToken;
+    }
+    if (failure === "missing") mocks.getPatient.mockResolvedValue(null);
+    else mocks.getPatient.mockRejectedValue(new Error("Synthetic context read failure"));
+    const response = await post({ ...NSAID_DRAFT, ...(acknowledgedSafetyToken ? { acknowledgedSafetyToken } : {}) });
+    expect(response.status).toBe(status);
+    expect(await response.json()).not.toHaveProperty("id");
+    expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
 
   it("تغيّرت التحذيرات بين المعاينة والإقرار (أُضيف تحذير): 200 إعادة عرض بتحذيرات جديدة ورمز جديد — ولا حفظ", async () => {
     /* ١) المعاينة: ملف فيه سيولة دم فقط ⇒ تحذير نزف واحد. */
@@ -756,7 +813,7 @@ describe("الإقرار مربوط بالتحذيرات التي رآها ال�
     const penicillinDraft = {
       ...NSAID_DRAFT,
       items: [
-        { name: "Amoxicillin 500mg", dose: "500mg", form: "Capsules", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
+        { selection: { id: "manual" as const, amount: "Synthetic amount", confirmed: true }, name: "Amoxicillin 500mg", dose: "500mg", form: "Capsules", frequency: "1 every 8h", duration: "5 days", instructions: "", instructionsEn: "" },
         ...NSAID_DRAFT.items,
       ],
     };
@@ -777,4 +834,70 @@ describe("الإقرار مربوط بالتحذيرات التي رآها ال�
     expect(payload.ackRejected).toBe(true);
     expect(mocks.savePrescription).not.toHaveBeenCalled();
   });
+});
+
+describe("prescriber snapshot authority", () => {
+  it.each(["د. طبيب صناعي", "Dr Synthetic Dentist"])("snapshots registry name %s while keeping actor and issuer", async name => {
+    mocks.requireSession.mockResolvedValue({ ...DOCTOR_SESSION, role: "admin", username: "admin-actor" });
+    mocks.findUserByUsername.mockResolvedValue({ id: 2, username: "admin-actor", role: "admin", isActive: true, partyId: 5 });
+    mocks.getParty.mockResolvedValue({ id: 5, kind: "doctor", isActive: true, name });
+    const response = await createPrescription(new Request("http://localhost/api/prescriptions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patientId: 42, prescribingDoctorPartyId: 5, prescribingDoctorName: "UNTRUSTED", items: [{ name: "SYNTHETIC", dose: "fixture strength", form: "fixture form", frequency: "fixture interval", duration: "fixture duration", selection: { id: "manual", amount: "fixture amount", confirmed: true } }] }),
+    }));
+    expect(response.status).toBe(201);
+    expect(mocks.savePrescription).toHaveBeenCalledWith(expect.objectContaining({ prescribingDoctorName: name }), "admin-actor", 5);
+  });
+  it("does not silently authorize admin issuance as another clinician", async () => {
+    mocks.requireSession.mockResolvedValue({ ...DOCTOR_SESSION, role: "admin", username: "admin-actor" });
+    mocks.findUserByUsername.mockResolvedValue({ id: 2, username: "admin-actor", role: "admin", isActive: true, partyId: 5 });
+    const response = await createPrescription(new Request("http://localhost/api/prescriptions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patientId: 42, prescribingDoctorPartyId: 99, items: [{ name: "SYNTHETIC", dose: "fixture strength", form: "fixture form", frequency: "fixture interval", duration: "fixture duration", selection: { id: "manual", amount: "fixture amount", confirmed: true } }] }),
+    }));
+    expect(response.status).toBe(403);
+    expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
+});
+
+describe("owner-only cross-clinician issuance", () => {
+  const request = (id: unknown = 99) => new Request("http://localhost/api/prescriptions", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ patientId: 42, prescribingDoctorPartyId: id, prescribingDoctorName: "FORGED", isOwner: true, role: "admin", items: [{ name: "SYNTHETIC", dose: "fixture strength", form: "fixture form", frequency: "fixture interval", duration: "fixture duration", selection: { id: "manual", amount: "fixture amount", confirmed: true } }] }),
+  });
+  function owner() {
+    const context = ownerContextFromTrustedBinding({ ownerUserId: 2, bindingVersion: "synthetic-v1" });
+    const access = resolveStaffCapabilities({ subject: { userId: 2, role: "admin", isActive: true, clinicianPartyId: 5 }, permissionDocument: { schemaVersion: 2, confirmation: "owner", revision: 1, patientScope: "all", appointmentScope: "all", grants: {} } }, context);
+    mocks.ownerAuthority.mockResolvedValue({ access, bindingVersion: "synthetic-v1" });
+    mocks.requireSession.mockResolvedValue({ userId: 2, username: "owner-synthetic", role: "admin" });
+    mocks.findUserByUsername.mockResolvedValue({ id: 2, username: "owner-synthetic", role: "admin", isActive: true, partyId: 5 });
+    mocks.getParty.mockImplementation(async (id: number) => ({ id, kind: "doctor", isActive: true, name: id === 5 ? "Owner Clinician" : "د. الطبيب المختار" }));
+  }
+  it("allows bound owner to select another active doctor with actor/issuer separate", async () => {
+    owner();
+    expect((await createPrescription(request())).status).toBe(201);
+    expect(mocks.savePrescription).toHaveBeenCalledWith(expect.objectContaining({ prescribingDoctorPartyId: 99, prescribingDoctorName: "د. الطبيب المختار" }), "owner-synthetic", 5);
+  });
+  it("rejects normal doctor selecting another doctor despite forged role/owner/name", async () => {
+    expect((await createPrescription(request())).status).toBe(403); expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
+  it.each([0, -1, 1.5, "not-an-id", null])("rejects invalid selected ID %s", async id => {
+    owner(); expect((await createPrescription(request(id))).status).toBe(400); expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
+  it.each(["inactive", "non-doctor", "missing"])("rejects %s target", async kind => {
+    owner();
+    mocks.getParty.mockImplementation(async (id: number) => id === 5 ? { id, kind: "doctor", isActive: true, name: "Owner" } : kind === "missing" ? null : { id, kind: kind === "non-doctor" ? "lab" : "doctor", isActive: kind !== "inactive", name: "Target" });
+    expect((await createPrescription(request())).status).toBe(400); expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
+  it("rejects stale role and lost owner clinical linkage", async () => {
+    owner(); mocks.findUserByUsername.mockResolvedValue({ id: 2, username: "owner-synthetic", role: "reception", isActive: true, partyId: 5 });
+    expect((await createPrescription(request())).status).toBe(403);
+    owner(); mocks.findUserByUsername.mockResolvedValue({ id: 2, username: "owner-synthetic", role: "admin", isActive: true, partyId: null });
+    expect((await createPrescription(request())).status).toBe(403); expect(mocks.savePrescription).not.toHaveBeenCalled();
+  });
+});
+
+it('refuses legacy keyless issuance without saving any prescription', async () => {
+ const response = await createPrescriptionRoute(new Request('http://localhost/api/prescriptions', { method: 'POST', body: JSON.stringify({ patientId: 42, items: [] }) }));
+ expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ code: 'issuance_protocol_required' }); expect(mocks.savePrescription).not.toHaveBeenCalled();
 });

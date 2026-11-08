@@ -1,12 +1,10 @@
 "use client";
 
-import { clinicDateString } from "@/lib/schedule";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { isDocumentAcquisitionDate } from "@/lib/document-acquisition-date";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   WEBCEPH_RECORD_SLOTS,
   PHOTO_STAGE_LABEL,
-  suggestPhotoStage,
   type PhotoStage,
   type PhotoView,
 } from "@/lib/ortho-photos";
@@ -17,9 +15,11 @@ import {
   ORTHO_RECORDS_READ_FAILURE, recordStudyId, type OrthoRecordDocument, type OrthoRecordStudy,
 } from "@/lib/ortho-records";
 
+type PendingFile = { token: object; file: File; slot: PhotoView; metadataVersion: number };
+type UploadMetadata = { fileName: string; owner: Owner; token: object; version: number; slot: PhotoView; stage: PhotoStage | "unknown" | ""; dateState: "known" | "unknown" | ""; date: string; note: string };
 type Owner = { scope: readonly unknown[] };
-type OwnerRuntime = { owner: Owner; active: boolean; ready: boolean; busy: boolean; sequence: number;
-  controller: AbortController | null; timer: ReturnType<typeof setTimeout> | null; picker: PhotoView | null };
+type OwnerRuntime = { owner: Owner | null; active: boolean; ready: boolean; busy: boolean; sequence: number;
+  controller: AbortController | null; timer: ReturnType<typeof setTimeout> | null; picker: PhotoView | null; pending: PendingFile | null };
 type Snapshot = { owner: Owner; status: "loading" | "ready" | "error";
   documents: OrthoRecordDocument[]; studies: OrthoRecordStudy[] };
 const READ_TIMEOUT_MS = 15_000;
@@ -35,7 +35,6 @@ export function WebCephRecordsGrid({
   patientId,
   orthoCaseId,
   currentPhase = "aligning",
-  startDate,
 }: WebCephRecordsGridProps) {
   const session = useSession();
   const hasSession = Boolean(session?.username?.trim());
@@ -43,13 +42,13 @@ export function WebCephRecordsGrid({
     || (session?.role === "doctor" && session.permissions?.canViewXrays === true));
   const canUpload = canRead && (session?.role !== "doctor" || session.permissions?.canUploadXrays === true);
   const permissionScope = JSON.stringify(session?.permissions ?? null);
-  const owner = useMemo<Owner>(() => ({ scope: [patientId, orthoCaseId, session?.username, session?.role, permissionScope] }),
-    [patientId, orthoCaseId, session?.username, session?.role, permissionScope]);
-  const current = useRef<OwnerRuntime | null>(null);
-  const currentRuntime = useCallback(() => {
-    const runtime = current.current;
-    return runtime?.owner === owner && runtime.active ? runtime : null;
-  }, [owner]);
+  const owner = useMemo<Owner>(() => ({ scope: [patientId, orthoCaseId, session?.userId, session?.username, session?.role, permissionScope] }),
+    [patientId, orthoCaseId, session?.userId, session?.username, session?.role, permissionScope]);
+  // Mutable transport/picker state is never read by render. The immutable owner
+  // scopes state snapshots; callbacks additionally require its committed runtime.
+  const runtime = useRef<OwnerRuntime>({ owner: null, active: false, ready: false, busy: false, sequence: 0, controller: null, timer: null, picker: null, pending: null });
+  const [metadata, setMetadata] = useState<UploadMetadata | null>(null);
+  const pendingMetadata = metadata?.owner === owner ? metadata : null;
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [operation, setOperation] = useState<{ owner: Owner; slot?: PhotoView; documentId?: number } | null>(null);
   const [failure, setFailure] = useState<{ owner: Owner; message: string } | null>(null);
@@ -64,41 +63,30 @@ export function WebCephRecordsGrid({
   const error = failure?.owner === owner ? failure.message : null;
   const activeStage = selection?.owner === owner ? selection.stage : "all";
   const setActiveStage = (stage: PhotoStage | "all") => {
-    if (currentRuntime()) setSelection({ owner, stage });
+    if ((runtime.current.owner === owner && runtime.current.active)) setSelection({ owner, stage });
   };
   const setError = (message: string | null) => {
-    if (currentRuntime()) setFailure(message ? { owner, message } : null);
+    if ((runtime.current.owner === owner && runtime.current.active)) setFailure(message ? { owner, message } : null);
   };
   useLayoutEffect(() => {
-    const runtime: OwnerRuntime = { owner, active: true, ready: false, busy: false, sequence: 0, controller: null, timer: null, picker: null };
-    current.current = runtime;
+    runtime.current = { owner, active: true, ready: false, busy: false, sequence: 0, controller: null, timer: null, picker: null, pending: null };
     return () => {
-      runtime.active = false; runtime.ready = false; runtime.picker = null; runtime.controller?.abort();
-      if (runtime.timer !== null) clearTimeout(runtime.timer);
-      if (current.current === runtime) current.current = null;
+      runtime.current.active = false; runtime.current.ready = false; runtime.current.picker = null; runtime.current.pending = null; runtime.current.controller?.abort();
+      if (runtime.current.timer !== null) clearTimeout(runtime.current.timer);
     };
   }, [owner]);
-
-  // المرحلة الزمنية المحددة للفلترة (افتراضياً: المقترحة تلقائياً أو "all")
-  const defaultStage = useMemo<PhotoStage>(() => {
-    return suggestPhotoStage({
-      date: clinicDateString(new Date(), CLINIC_ZONE_FALLBACK),
-      startDate: startDate || clinicDateString(new Date(), CLINIC_ZONE_FALLBACK),
-      phase: currentPhase,
-      isFirstSession: false,
-    });
-  }, [startDate, currentPhase]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadData = useCallback(async () => {
-    const runtime = currentRuntime();
-    if (!runtime || !canRead) return false;
-    runtime.ready = false; runtime.picker = null; runtime.controller?.abort();
-    if (runtime.timer !== null) clearTimeout(runtime.timer);
-    const sequence = ++runtime.sequence;
-    const controller = new AbortController(); runtime.controller = controller;
-    const current = () => runtime.active && runtime.sequence === sequence;
+    if (!(runtime.current.owner === owner && runtime.current.active) || !canRead) return false;
+    setMetadata(null);
+    runtime.current.ready = false; runtime.current.picker = null; runtime.current.pending = null; runtime.current.controller?.abort();
+    if (runtime.current.timer !== null) clearTimeout(runtime.current.timer);
+    const readRuntime = runtime.current;
+    const sequence = ++readRuntime.sequence;
+    const controller = new AbortController(); runtime.current.controller = controller;
+    const current = () => runtime.current === readRuntime && readRuntime.active && readRuntime.sequence === sequence;
     setSnapshot({ owner, status: "loading", documents: [], studies: [] });
     setFailure(null);
     try {
@@ -112,19 +100,19 @@ export function WebCephRecordsGrid({
         return { documents: decodeOrthoRecordDocuments(docs, patientId), studies: decodeOrthoRecordStudies(studies, patientId) };
       };
       const payload = await Promise.race([read(), new Promise<never>((_, reject) => {
-        runtime.timer = setTimeout(() => { controller.abort(); reject(new Error(ORTHO_RECORDS_READ_FAILURE)); }, READ_TIMEOUT_MS);
+        runtime.current.timer = setTimeout(() => { controller.abort(); reject(new Error(ORTHO_RECORDS_READ_FAILURE)); }, READ_TIMEOUT_MS);
       })]);
       if (!current() || controller.signal.aborted) return false;
-      runtime.ready = true;
+      runtime.current.ready = true;
       setSnapshot({ owner, status: "ready", ...payload });
       return true;
     } catch {
       if (current()) setSnapshot({ owner, status: "error", documents: [], studies: [] });
       return false;
     } finally {
-      if (current() && runtime.timer !== null) { clearTimeout(runtime.timer); runtime.timer = null; }
+      if (current() && runtime.current.timer !== null) { clearTimeout(runtime.current.timer); runtime.current.timer = null; }
     }
-  }, [patientId, owner, canRead, currentRuntime]);
+  }, [patientId, owner, canRead]);
 
   useEffect(() => {
     void loadData();
@@ -137,8 +125,7 @@ export function WebCephRecordsGrid({
 
   // فتح أو إنشاء دراسة السيفالومتري فوراً
   const handleLaunchCeph = async (docId: number) => {
-    const runtime = currentRuntime();
-    if (!runtime || !runtime.ready || runtime.busy || !canRead
+    if (!(runtime.current.owner === owner && runtime.current.active) || !runtime.current.ready || runtime.current.busy || runtime.current.pending || !canRead
       || !documents.some(doc => doc.id === docId && doc.orthoCaseId === orthoCaseId)) return;
     const existing = caseRecordStudy(cephStudies, patientId, orthoCaseId, docId);
     // A patient-wide study is an explicit reference, never this case's analysis.
@@ -147,7 +134,8 @@ export function WebCephRecordsGrid({
       return;
     }
     if (!existing && !canUpload) return;
-    runtime.busy = true;
+    const operationRuntime = runtime.current;
+    operationRuntime.busy = true;
     setOperation({ owner, documentId: docId });
     setError(null);
     try {
@@ -170,7 +158,7 @@ export function WebCephRecordsGrid({
         }),
       });
       const data = await res.json();
-      if (!runtime.active) return;
+      if (runtime.current !== operationRuntime || !operationRuntime.active) return;
       const analysisId = recordStudyId(data?.id);
       if (res.ok && analysisId !== null) {
         window.location.assign(`/ceph/${analysisId}`);
@@ -178,68 +166,78 @@ export function WebCephRecordsGrid({
         setError(data.message ?? "تعذّر فتح جلسة الرسم والتحليل السيفالومتري.");
       }
     } catch {
-      if (runtime.active) setError("تعذّر الاتصال بخادم السيفالومتري.");
+      if (runtime.current === operationRuntime && operationRuntime.active) setError("تعذّر الاتصال بخادم السيفالومتري.");
     } finally {
-      runtime.busy = false;
-      if (runtime.active) setOperation(null);
+      operationRuntime.busy = false;
+      if (runtime.current === operationRuntime && operationRuntime.active) setOperation(null);
     }
   };
 
   // تشغيل منتقي الملفات للسلوت المحدد
   const triggerUpload = (slotKey: PhotoView) => {
-    const runtime = currentRuntime();
-    if (!runtime || !runtime.ready || runtime.busy || !canUpload) return;
-    runtime.picker = slotKey;
+    if (!(runtime.current.owner === owner && runtime.current.active) || !runtime.current.ready || runtime.current.busy || runtime.current.pending || !canUpload) return;
+    runtime.current.picker = slotKey;
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
       fileInputRef.current.click();
     }
   };
 
-  // رفع الصورة المحددة إلى الخادم وربطها بالسلوت والحالة
-  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const runtime = currentRuntime();
-    const file = e.target.files?.[0];
-    const slotKey = runtime?.picker;
-    if (!runtime || !runtime.ready || runtime.busy || !canUpload || !file || !slotKey) return;
-    runtime.picker = null; runtime.busy = true;
-
-    setOperation({ owner, slot: slotKey });
+  // File selection never sends or invents acquisition metadata.
+  const onFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0], slot = runtime.current.picker;
+    e.target.value = "";
+    if (!(runtime.current.owner === owner && runtime.current.active) || !runtime.current.ready || runtime.current.busy || runtime.current.pending || !canUpload || !file || !slot) return;
+    runtime.current.picker = null;
+    const token = {};
+    runtime.current.pending = { token, file, slot, metadataVersion: 0 };
+    setMetadata({ fileName: file.name, owner, token, version: 0, slot, stage: "", dateState: "", date: "", note: "" });
     setError(null);
-
-    const stageToSave = activeStage === "all" ? defaultStage : activeStage;
-    const slotDef = WEBCEPH_RECORD_SLOTS.find((s) => s.key === slotKey);
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("kind", slotDef?.category === "xray" ? "xray" : "photo");
-    formData.append("title", slotDef ? `${slotDef.labelAr} (${slotDef.labelEn})` : file.name);
-    formData.append("photoView", slotKey);
-    formData.append("photoStage", stageToSave);
-    formData.append("orthoCaseId", String(orthoCaseId));
-    formData.append("takenOn", clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
-
-    try {
-      const res = await fetch(`/api/patients/${patientId}/documents`, {
-        method: "POST",
-        body: formData,
-      });
-      const doc = await res.json();
-      if (!runtime.active) return;
-      if (!res.ok) {
-        setError(doc.message ?? "تعذّر رفع الصورة.");
-        return;
-      }
-
-      // Revalidate the saved link before offering analysis. Read recovery must
-      // never upload again or create a study from an unverified/stale document.
-      void loadData();
-    } catch {
-      if (runtime.active) setError("تعذّر الاتصال أثناء الرفع.");
-    } finally {
-      runtime.busy = false;
-      if (runtime.active) setOperation(null);
+  };
+  const metadataCurrent = (value: UploadMetadata) => (runtime.current.owner === owner && runtime.current.active) && runtime.current.ready && !runtime.current.busy && canUpload
+    && value.owner === owner && runtime.current.pending?.token === value.token && runtime.current.pending.metadataVersion === value.version;
+  const patchMetadata = (value: UploadMetadata, patch: Partial<Pick<UploadMetadata, "stage" | "dateState" | "date" | "note">>) => {
+    if (metadataCurrent(value)) { runtime.current.pending!.metadataVersion++; setMetadata({ ...value, ...patch, version: runtime.current.pending!.metadataVersion }); }
+  };
+  const cancelUpload = (value: UploadMetadata) => {
+    if (!metadataCurrent(value)) return;
+    runtime.current.pending = null; setMetadata(null);
+  };
+  const confirmUpload = async (value: UploadMetadata) => {
+    if (!metadataCurrent(value)) return;
+    if (!(value.stage === "unknown" || Object.hasOwn(PHOTO_STAGE_LABEL, value.stage))
+      || !["known", "unknown"].includes(value.dateState)
+      || value.dateState === "known" && !isDocumentAcquisitionDate(value.date)
+      || !value.note.trim() || value.note.length > 300) {
+      setError("اختر المرحلة وحالة التاريخ صراحةً، وأدخل تاريخاً صالحاً عند معرفته وشرح المصدر من 1 إلى 300 حرف."); return;
     }
+    const operationRuntime = runtime.current;
+    const pending = operationRuntime.pending!;
+    // Consume before await: double clicks and ambiguous replies cannot replay this file.
+    runtime.current.pending = null; runtime.current.busy = true; setMetadata(null);
+    setOperation({ owner, slot: pending.slot }); setError(null);
+    const slotDef = WEBCEPH_RECORD_SLOTS.find(s => s.key === pending.slot);
+    const body = new FormData(); body.append("file", pending.file);
+    body.append("kind", slotDef?.category === "xray" ? "xray" : "photo");
+    body.append("title", slotDef ? `${slotDef.labelAr} (${slotDef.labelEn})` : pending.file.name);
+    body.append("photoView", pending.slot); body.append("orthoCaseId", String(orthoCaseId));
+    if (value.stage !== "unknown") body.append("photoStage", value.stage);
+    if (value.dateState === "known") body.append("takenOn", value.date);
+    body.append("note", value.note.trim());
+    const controller = new AbortController(); runtime.current.controller = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const uncertain = "نتيجة الرفع غير مؤكدة؛ قد تكون الصورة حُفظت. لم تُعد المحاولة. أعد قراءة السجلات وافحصها قبل اختيار الملف مرة أخرى.";
+    try {
+      const outcome = await Promise.race([
+        (async () => { const response = await fetch(`/api/patients/${patientId}/documents`, { method: "POST", body, credentials: "same-origin", signal: controller.signal }); return { response, doc: await response.json() }; })(),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(Error("timeout")); }, 30_000); }),
+      ]);
+      if (runtime.current !== operationRuntime || !operationRuntime.active) return;
+      if (outcome.response.redirected || !outcome.response.ok || !recordStudyId(outcome.doc?.id)) { setError(uncertain); return; }
+      setSelection({ owner, stage: "all" });
+      void loadData();
+    } catch { if (runtime.current === operationRuntime && operationRuntime.active) setError(uncertain); }
+    finally { if (timer) clearTimeout(timer); operationRuntime.busy = false; if (runtime.current === operationRuntime && operationRuntime.active) setOperation(null); }
   };
 
   const categories = [
@@ -311,18 +309,31 @@ export function WebCephRecordsGrid({
       ) : failed ? (
         <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           <p>{ORTHO_RECORDS_READ_FAILURE}</p>
-          <button type="button" onClick={() => { const runtime = currentRuntime(); if (runtime && !runtime.busy) void loadData(); }}
+          <button type="button" onClick={() => { if ((runtime.current.owner === owner && runtime.current.active) && !runtime.current.busy) void loadData(); }}
             className="mt-2 font-bold underline">إعادة تحميل سجلات الحالة</button>
         </div>
       ) : null}
 
-      {/* مدخل ملف مخفي للرفع المباشر */}
+      {pendingMetadata && <section aria-label="بيانات الصورة قبل الرفع" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+        <h4 className="font-bold">بيانات الصورة قبل الرفع</h4>
+        <p className="break-words text-sm">الملف: {pendingMetadata.fileName} · الموضع: {WEBCEPH_RECORD_SLOTS.find(slot => slot.key === pendingMetadata.slot)?.labelAr}</p>
+        <p className="text-sm">لم يُرفع الملف بعد. المرحلة وتاريخ الالتقاط من المصدر، لا من مرحلة العلاج أو تاريخ اليوم. شرح المصدر ملاحظة مسجلة، وليس شهادة تحقق.</p>
+        <label className="block">مرحلة الصورة<select aria-label="مرحلة الصورة الموثقة" value={pendingMetadata.stage} onChange={e => patchMetadata(pendingMetadata, {stage: e.target.value as UploadMetadata["stage"]})} className="min-h-11 w-full rounded border p-2"><option value="">اختر صراحةً…</option><option value="unknown">غير معلومة</option>{Object.entries(PHOTO_STAGE_LABEL).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label className="block">تاريخ الالتقاط<select aria-label="حالة تاريخ الالتقاط" value={pendingMetadata.dateState} onChange={e => patchMetadata(pendingMetadata, {dateState:e.target.value as UploadMetadata["dateState"],date:""})} className="min-h-11 w-full rounded border p-2"><option value="">اختر صراحةً…</option><option value="known">معلوم من المصدر</option><option value="unknown">غير معلوم</option></select></label>
+        {pendingMetadata.dateState === "known" && <label className="block">تاريخ الالتقاط الموثق<input aria-label="تاريخ الالتقاط الموثق" type="date" value={pendingMetadata.date} onChange={e => patchMetadata(pendingMetadata,{date:e.target.value})} className="min-h-11 w-full rounded border p-2"/></label>}
+        <label className="block">شرح مصدر البيانات<textarea aria-label="شرح مصدر بيانات الصورة" value={pendingMetadata.note} maxLength={300} onChange={e => patchMetadata(pendingMetadata,{note:e.target.value})} className="w-full rounded border p-2"/></label>
+        <button type="button" className="min-h-11 rounded border px-3" onClick={() => void confirmUpload(pendingMetadata)}>تأكيد بيانات الصورة ورفعها</button>
+        <button type="button" className="min-h-11 rounded border px-3" onClick={() => cancelUpload(pendingMetadata)}>إلغاء الملف دون رفع</button>
+      </section>}
+      {error?.startsWith("نتيجة الرفع غير مؤكدة") && <button type="button" className="min-h-11 underline" disabled={operation?.owner === owner} onClick={() => { if ((runtime.current.owner === owner && runtime.current.active) && !runtime.current.busy) void loadData(); }}>إعادة قراءة السجلات دون إعادة الرفع</button>}
+
+      {/* مدخل ملف مخفي لاختيار الملف قبل تأكيد بياناته */}
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
         className="hidden"
-        disabled={!ready || !canUpload || Boolean(operation?.owner === owner)}
+        disabled={!ready || !canUpload || Boolean(operation?.owner === owner || pendingMetadata)}
         onChange={(e) => void onFileSelected(e)}
       />
 
@@ -426,7 +437,7 @@ export function WebCephRecordsGrid({
                                 <button
                                   type="button"
                                   onClick={() => triggerUpload(slot.key)}
-                                  disabled={!canUpload || Boolean(operation?.owner === owner)}
+                                  disabled={!canUpload || Boolean(operation?.owner === owner || pendingMetadata)}
                                   className="w-full rounded-lg bg-slate-800/90 py-1 text-center text-[10px] font-medium text-white hover:bg-slate-700 transition-colors"
                                 >
                                   🔄 استبدال
@@ -437,7 +448,7 @@ export function WebCephRecordsGrid({
                             <button
                               type="button"
                               onClick={() => triggerUpload(slot.key)}
-                              disabled={!canUpload || Boolean(operation?.owner === owner)}
+                              disabled={!canUpload || Boolean(operation?.owner === owner || pendingMetadata)}
                               className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-slate-400 hover:text-slate-700 transition-colors"
                             >
                               <span className="text-xl">

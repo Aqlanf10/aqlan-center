@@ -2275,7 +2275,14 @@
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 66: record read read:lab.orders in one owning snapshot; the patient scope is applied in SQL before the list limit (own = the central DOCTOR_PATIENT_CONDITION; another patient answers like one without orders); summary=1 counts follow the scope; the clinical fields are an allowlist and the money group (cost, base amount, rate, payable, accounts, posting) is added only with finance.cost-prices.view. The shared list helper's daily window is now a WHERE condition (it was appended after the last LEFT JOIN and filtered nothing) and keeps remake orders — legacy and canonical alike. M2 slice 68: for actors holding clinical.lab.order the read also returns the creation form's directory (active lab parties and active doctors: id and name, lab phone; never money).",
-  "projection": {"legacy": "every admitted role read every clinic order; doctors without the cost permission lost only cost/currency (base amount and rate stayed visible).", "groups": {"clinical": "patient identity, work, teeth, shades, lab, doctor, dates, status, quality, remake, notes", "money": "cost, currency, base amount, rate, financial status, payable, expense/payable accounts, posting — only with finance.cost-prices.view"}, "rows": "patient scope all: every order in the daily window; own: the clinician's patients; none: refused"}
+  "projection": {
+   "legacy": "every admitted role read every clinic order; doctors without the cost permission lost only cost/currency (base amount and rate stayed visible).",
+   "groups": {
+    "clinical": "patient identity, work, teeth, shades, lab, doctor, dates, status, quality, remake, notes",
+    "money": "cost, currency, base amount, rate, financial status, payable, expense/payable accounts, posting — only with finance.cost-prices.view"
+   },
+   "rows": "patient scope all: every order in the daily window; own: the clinician's patients; none: refused"
+  }
  },
  {
   "route": "/api/lab",
@@ -2392,7 +2399,14 @@
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 66: record read read:lab.backlog in one owning snapshot; the whole clinic's open lab work, so the WHOLE patient scope is required (own refused); linked tasks only with tasks.use (others' private tasks never); same SQL as the legacy admin snapshot.",
-  "projection": {"legacy": "the admin role label read the whole clinic's open lab work with linked tasks.", "groups": {"identity": "patient name and number, work, teeth, lab, doctor, dates, latest action", "tasks": "linked open task titles and assignees, only with tasks.use"}, "rows": "patient scope all only"}
+  "projection": {
+   "legacy": "the admin role label read the whole clinic's open lab work with linked tasks.",
+   "groups": {
+    "identity": "patient name and number, work, teeth, lab, doctor, dates, latest action",
+    "tasks": "linked open task titles and assignees, only with tasks.use"
+   },
+   "rows": "patient scope all only"
+  }
  },
  {
   "route": "/api/lab/pricing",
@@ -2410,7 +2424,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70b. OWNER DECISION 2026-11-03 (#483 comment 6615071565): lab cost prices only with finance.cost-prices.view. One owning snapshot under clinical.lab.view; the list and resolve answers are refused (403) without finance.cost-prices.view — never a list with blanked prices; revocation refuses an earlier session.",
-  "projection": {"legacy": "every admitted role (doctor included) read every lab cost price.", "groups": {"prices": "rules with amounts and currency, resolved price — only with finance.cost-prices.view"}, "rows": "pricing rules (directory, not patient records)"}
+  "projection": {
+   "legacy": "every admitted role (doctor included) read every lab cost price.",
+   "groups": {
+    "prices": "rules with amounts and currency, resolved price — only with finance.cost-prices.view"
+   },
+   "rows": "pricing rules (directory, not patient records)"
+  }
  },
  {
   "route": "/api/lab/pricing",
@@ -2469,7 +2489,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.view; active services by default, all on request. The catalogue carries no prices.",
-  "projection": {"legacy": "every admitted role read the catalogue.", "groups": {"catalogue": "service name, code, category, tooth scope, shade requirement, default days, order counts — every clinical.lab.view holder"}, "rows": "the whole catalogue"}
+  "projection": {
+   "legacy": "every admitted role read the catalogue.",
+   "groups": {
+    "catalogue": "service name, code, category, tooth scope, shade requirement, default days, order counts — every clinical.lab.view holder"
+   },
+   "rows": "the whole catalogue"
+  }
  },
  {
   "route": "/api/lab/services",
@@ -2523,7 +2549,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: as GET /api/lab/services for one service.",
-  "projection": {"legacy": "every admitted role read the service.", "groups": {"catalogue": "every clinical.lab.view holder"}, "rows": "one service"}
+  "projection": {
+   "legacy": "every admitted role read the service.",
+   "groups": {
+    "catalogue": "every clinical.lab.view holder"
+   },
+   "rows": "one service"
+  }
  },
  {
   "route": "/api/lab/services/[id]",
@@ -2553,7 +2585,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.order (the legacy route allowed admin/doctor labels); answers whether the lab work-intent schema is installed.",
-  "projection": {"legacy": "admin/doctor role labels.", "groups": {"capability": "supported: boolean — clinical.lab.order holders"}, "rows": "none"}
+  "projection": {
+   "legacy": "admin/doctor role labels.",
+   "groups": {
+    "capability": "supported: boolean — clinical.lab.order holders"
+   },
+   "rows": "none"
+  }
  },
  {
   "route": "/api/laboratories",
@@ -2570,7 +2608,14 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.view; the accounting group (currency, expense/payable accounts, automatic posting, custom account name) only with finance.payables.record (the legacy route showed it to every role).",
-  "projection": {"legacy": "every admitted role read every lab with its accounting configuration.", "groups": {"directory": "name, contact, delivery days, note, active flag, order counts — every clinical.lab.view holder", "accounting": "currency, expense and payable accounts, automatic posting, custom account name — only with finance.payables.record"}, "rows": "every lab (a directory, not patient records)"}
+  "projection": {
+   "legacy": "every admitted role read every lab with its accounting configuration.",
+   "groups": {
+    "directory": "name, contact, delivery days, note, active flag, order counts — every clinical.lab.view holder",
+    "accounting": "currency, expense and payable accounts, automatic posting, custom account name — only with finance.payables.record"
+   },
+   "rows": "every lab (a directory, not patient records)"
+  }
  },
  {
   "route": "/api/laboratories",
@@ -2615,7 +2660,14 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: as GET /api/laboratories for one lab (404 laboratory_not_found).",
-  "projection": {"legacy": "every admitted role read the lab with its accounting configuration.", "groups": {"directory": "every clinical.lab.view holder", "accounting": "only with finance.payables.record"}, "rows": "one lab"}
+  "projection": {
+   "legacy": "every admitted role read the lab with its accounting configuration.",
+   "groups": {
+    "directory": "every clinical.lab.view holder",
+    "accounting": "only with finance.payables.record"
+   },
+   "rows": "one lab"
+  }
  },
  {
   "route": "/api/laboratories/[id]",
@@ -2856,7 +2908,13 @@
   "branches": {
    "values": {},
    "fields": [
-    { "field": "planId", "need": ["clinical.plans.view", "clinical.plans.edit"] }
+    {
+     "field": "planId",
+     "need": [
+      "clinical.plans.view",
+      "clinical.plans.edit"
+     ]
+    }
    ]
   },
   "note": "M2 slice64 completes the existing PATCH branches. Clinical phase/retainer/close preserve slice55. planId link/unlink additionally requires clinical.plans.view and clinical.plans.edit plus current patient scope, positive old/new same-patient plan parents, native non-cancelled target and active/retention case. Observed case version after locks, fresh authority after waits, awaited native audit and atomic rollback; minimal acknowledgment omits funding. No financial amount or signed history change; no durable receipt guarantee. Local checks recorded separately from hosted CI/review."
@@ -2919,6 +2977,325 @@
   "note": "M2 slice 56: clinical.ortho.edit (central prerequisite clinical.ortho.view) and current patient scope, no role-based fallback. One owned transaction locks the patient, sorted all-history/proposed source closure, then current positive membership and case/bridge NOWAIT. Fresh authority follows waits and audit. Reuses immutable schema2 append, existing calculator/copy validation and same-actor commandId/fingerprint receipt. Every history ancestor retains independent imaging/care grants and current ownership, including replay. Shared legacy/canonical post-insert aggregate budget rolls back overflow beyond 5000 revisions/8 MiB. Existing editor owner retains in-memory draft/exact retry bytes across parent refresh, with explicit same-request recovery and no automatic replay. No schema1 promotion, source-picker, bridge creation, finance or migration; reload does not preserve transient draft bytes."
  },
  {
+  "route": "/api/ortho/[id]/case-study",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/editor",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/editor",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/illustrated-pptx",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/longitudinal",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/media",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view",
+   "clinical.xrays.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/media",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit",
+   "clinical.xrays.upload"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/recovery",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/recovery",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/review",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/review-image",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view",
+   "clinical.xrays.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/sources",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/case-study/text-pptx",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-analysis",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-analysis",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-analysis/history",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-analysis/recovery",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-analysis/recovery",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/facial-image",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view",
+   "clinical.xrays.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
   "route": "/api/ortho/[id]/followup-coverage",
   "method": "GET",
   "legacyRoles": [
@@ -2969,6 +3346,225 @@
   "note": "M2 slice61: exact actor-bound durable command status only under finance.agreements.manage and fresh patient scope. Same native command fingerprint and advisory fence; current authority after waits, patient/case NOWAIT locks and bounded16KiB immutable receipt projection. Missing receipt stays unresolved; no new decision, rejection, audit, financial effect, source snapshot or legacy fallback. POST/editor remain a separate contract; CI/review acceptance is separate."
  },
  {
+  "route": "/api/ortho/[id]/plan-link",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view",
+   "clinical.plans.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/problem-sources",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/problem-sources",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/problem-sources/recovery",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/problem-sources/recovery",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/retention-ledger",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/retention-ledger",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/retention-ledger/documents",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/retention-ledger/recovery",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/retention-ledger/recovery",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/space-ledger",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/space-ledger",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/space-ledger/recovery",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
+  "route": "/api/ortho/[id]/space-ledger/recovery",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": ""
+ },
+ {
   "route": "/api/ortho/[id]/strategy",
   "method": "GET",
   "legacyRoles": [
@@ -2998,6 +3594,22 @@
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 57: immutable strategy POST under clinical.ortho.edit and current patient scope. Existing independent clinical.plans.view/edit are required for adding, retaining, removing or replaying removal of plan links. One owned transaction, patient serialization, NOWAIT plan/reference/case/bridge locks, fresh post-wait/final authority and native snapshot/fingerprint/audit. Exact same-actor receipt is distinct from new intent. Canonical history stays within the accepted 5000-revision/8 MiB and128-reference bounds; legacy resource policy is unchanged. No treatment, finance, bridge or migration side effect. Default GET/UI remains reference-only; explicit editor admission and shared draft lifetime are the next bounded contract, not claimed here."
+ },
+ {
+  "route": "/api/ortho/[id]/treatment-start",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": "",
+  "branchExempt": "`result.mode === \"started\"` reads the store result status mode (201 vs 200), not a request branch."
  },
  {
   "route": "/api/ortho/adjustments/[id]/billing-decision",
@@ -3096,6 +3708,22 @@
    },
    "rows": "Central patient predicate before first 300 open cases ordered by start_date,id, with hasMore. Separate appointment scope before booking/session expansion. Fenced RR READ ONLY; 2000 bookings/sessions and 2MiB selected-row transfer bounds."
   }
+ },
+ {
+  "route": "/api/ortho/intake",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": "",
+  "branchExempt": "`result.mode === \"created\"` reads the store result status mode (201 vs 200), not a request branch."
  },
  {
   "route": "/api/parties",
@@ -4138,6 +4766,26 @@
   "note": "M2 slice 78: one admitted patients.number.manage transaction (legacy admin label) inside the patient scope (404 like missing); numbering locks then the patient row FOR UPDATE, the operation re-asserted after the waits; changePatientNumberOn unchanged (stale/same refusals, the old number retired) with patient.number.change in the same transaction."
  },
  {
+  "route": "/api/patients/[id]/ortho-billing-decisions",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor",
+   "cashier",
+   "accountant"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.ortho.view",
+   "finance.invoices.view",
+   "finance.patient-ledger.view"
+  ],
+  "scope": "patient",
+  "status": "existing",
+  "note": "Patient-scoped ortho billing decision history across clinical and finance readers."
+ },
+ {
   "route": "/api/patients/[id]/photo",
   "method": "PUT",
   "legacyRoles": [
@@ -4191,6 +4839,24 @@
   "scope": "patient",
   "status": "existing",
   "note": "Read of prescriptions limited to prescribers (current behaviour: admin, doctor)."
+ },
+ {
+  "route": "/api/patients/[id]/prescriptions/saved",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.prescriptions.write",
+   "clinical.visits.document",
+   "patients.operational-summary.view"
+  ],
+  "scope": "patient",
+  "status": "existing",
+  "note": "Saved patient prescriptions list (prescribers and clinical/front-desk readers per route role projection)."
  },
  {
   "route": "/api/patients/[id]/problems",
@@ -5065,6 +5731,21 @@
   "scope": "patient",
   "status": "existing",
   "note": ""
+ },
+ {
+  "route": "/api/prescriptions/commands/[key]",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.prescriptions.write"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "existing",
+  "note": "Idempotent prescription command recovery lookup restricted to prescribers."
  },
  {
   "route": "/api/print-log",
@@ -6591,7 +7272,10 @@
    "assistant"
   ],
   "need": [],
-  "anyOf": ["clinical.visits.document", "finance.invoices.view"],
+  "anyOf": [
+   "clinical.visits.document",
+   "finance.invoices.view"
+  ],
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 89: read:visits.financial-context (clinical.visits.document or finance.invoices.view) inside the patient scope; source references only with finance.invoices.view (redactVisitFinancialContext with the grant in place of the role label).",

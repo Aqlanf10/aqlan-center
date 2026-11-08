@@ -172,7 +172,7 @@ it("bounds history honestly while progress uses all adjustments, including none 
   const inserted = (await fx.pool.query("INSERT INTO ortho_adjustments(case_id,done_on,recorded_by,note) SELECT $1,'2026-01-01','SYN','SYN-bulk-'||n FROM generate_series(1,105) n RETURNING id", [ids.closed])).rows.map(r => r.id);
   try {
     const detail = await read("own", ids.closed);
-    expect(detail.adjustments).toHaveLength(100); expect(detail.hasMore).toBe(true); expect(detail.progress.adjustments).toBe(105);
+    expect(detail.adjustments).toHaveLength(100); expect(detail.hasMore).toBe(true); expect(detail.progress?.adjustments).toBe(105);
     expect(detail.adjustments.map(a => a.id)).toEqual([...inserted].sort((a,b) => b-a).slice(0,100));
   } finally { await fx.pool.query("DELETE FROM ortho_adjustments WHERE id=ANY($1::int[])", [inserted]); }
 });

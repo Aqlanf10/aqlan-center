@@ -134,7 +134,8 @@ beforeAll(async () => {
   const candidateVersion = periodontalCandidateMigrationVersion(shipped);
   // The shared validator checks exact filenames and the reviewed branch gaps.
   shippedCount = shipped.length;
-  expect(candidateVersion).toBe(["0063","0064","0065","0066","0067","0068","0069","0074","0078", "0079", "0080", "0081", "0082", "0087", "0089"].includes(shipped.at(-1)!.version) ? "9000" : String(Number(shipped[shippedCount-1].version)+1).padStart(4,"0"));
+  // This reviewed composed chain reserves 9000 solely for the inactive test candidate.
+  expect(candidateVersion).toBe("9000");
   for (const file of shipped) await copyFile(path.join(defaultMigrationsDir(), file.filename), path.join(selection.directory, file.filename));
   const candidatePath = path.resolve("__tests__/postgres/fixtures/0041_periodontal_candidate.sql");
   expect(await readFile(candidatePath, "utf8")).toBe(PERIODONTAL_SQL);
@@ -302,11 +303,13 @@ describe("candidate periodontal archive compatibility on fresh owned PostgreSQL"
   it("refuses a nonempty target by default without changing records, audit or files", async () => {
     const before = await state();
     const documentBefore = await readFile(path.join(stagingDir, DOCUMENT_KEY));
+    expect(vi.mocked(loadMigrationFiles)).toHaveBeenCalledTimes(1);
     const result = await stagedRestore({ archivePath, targetUrl: fixture!.url, stagingDir });
     expect(result).toMatchObject({ ok: false, readyForCutover: false, validationErrors: [], migrationsApplied: [], documentsRestored: 0 });
     expect(result.errors.join(" ")).toContain("الهدف ليس فارغًا");
     expect(await state()).toEqual(before);
     expect(await readFile(path.join(stagingDir, DOCUMENT_KEY))).toEqual(documentBefore);
-    expect(vi.mocked(loadMigrationFiles)).toHaveBeenCalledTimes(1);
+    // Provenance is checked before connecting, even when the later target check refuses replay.
+    expect(vi.mocked(loadMigrationFiles)).toHaveBeenCalledTimes(2);
   });
 });
