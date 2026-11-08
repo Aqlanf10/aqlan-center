@@ -123,6 +123,15 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   /** One lab order's tracking events (PATCH /api/lab/[id] action=events), inside the
    * patient scope (M2 slice 67). */
   "read:lab.events": Object.freeze({ record: "patient", need: Object.freeze(["clinical.lab.view"] as const), anyOf: Object.freeze([]) }),
+  /** POST /api/patients/[id]/legacy-treatments/preview: read-only pre-system agreement preview
+   * inside the patient scope; finance.legacy.record (M2 slice 95, G4-2). */
+  "read:legacy-treatments.preview": Object.freeze({ record: "patient", need: Object.freeze(["finance.legacy.record"] as const), anyOf: Object.freeze([]) }),
+  /** GET /api/patients/[id]/legacy-treatments/[agreementId]/void: read-only void impact preview
+   * inside the patient scope; finance.legacy.void (M2 slice 95, G4-2). */
+  "read:legacy-treatments.void": Object.freeze({ record: "patient", need: Object.freeze(["finance.legacy.void"] as const), anyOf: Object.freeze([]) }),
+  /** POST /api/patients/[id]/historical-documents/preview: read-only multi-line historical
+   * document preview inside the patient scope; patients.history.record (M2 slice 95, G4-1/G4-2). */
+  "read:historical-documents.preview": Object.freeze({ record: "patient", need: Object.freeze(["patients.history.record"] as const), anyOf: Object.freeze([]) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;

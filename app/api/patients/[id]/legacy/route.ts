@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { readCanonicalPatientLegacyArchive } from "@/lib/canonical-historical-onboarding";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
 import { patientLegacyHistory } from "@/lib/db";
 import { canAccessPatient, canViewPatientMoney } from "@/lib/patient-access";
 import { requireSession } from "@/lib/session";
@@ -10,6 +12,12 @@ export const dynamic = "force-dynamic";
  * حارس الملف مع صلاحية قراءة ماله: الأرشيف يحتوي مبالغ حتى لو كان مسدّدًا بالكامل.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalPatientGet(
+    (await context.params).id,
+    readCanonicalPatientLegacyArchive,
+    "تعذّر تحميل سجل النظام القديم.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   const id = Number((await context.params).id);

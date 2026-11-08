@@ -1,4 +1,10 @@
 import {NextResponse} from "next/server";
+import {
+  canonicalHistoricalJsonRoute,
+  commandCanonicalHistoricalDocumentCreate,
+  readCanonicalPatientHistoricalDocuments,
+} from "@/lib/canonical-historical-onboarding";
+import {canonicalPatientGet} from "@/lib/canonical-patient-http";
 import {requireSession} from "@/lib/session";
 import {canAccessPatient} from "@/lib/patient-access";
 import {readJsonBody} from "@/lib/http-body";
@@ -9,6 +15,12 @@ import {historicalDocumentError} from "@/lib/historical-document-http";
 export const dynamic="force-dynamic";
 type Context={params:Promise<{id:string}>};
 export async function GET(_request:Request,context:Context){
+  const canonical=await canonicalPatientGet(
+    (await context.params).id,
+    readCanonicalPatientHistoricalDocuments,
+    "تعذّر تحميل الاتفاقات التاريخية.",
+  );
+  if(canonical)return canonical;
   const session=await requireSession();if(!session)return NextResponse.json({message:"سجّل الدخول من جديد."},{status:401});
   const patientId=Number((await context.params).id);
   if(!["admin","reception"].includes(session.role)&&!(session.role==="doctor"&&await canAccessPatient(session,patientId,"canViewPatientPayments")))return NextResponse.json({message:"غير مصرّح لك بعرض الاتفاقات."},{status:403});
@@ -17,6 +29,15 @@ export async function GET(_request:Request,context:Context){
   }catch(error){return historicalDocumentError(error);}
 }
 export async function POST(request:Request,context:Context){
+  const canonical=await canonicalHistoricalJsonRoute(
+    request,
+    async (handle,body)=>{
+      const out=await commandCanonicalHistoricalDocumentCreate(handle,(await context.params).id,body);
+      return {body:out,status:out.replayed?200:201};
+    },
+    "تعذّر تأكيد حفظ الاتفاق؛ احتفظ بالطلب وأعده بالمفتاح نفسه.",
+  );
+  if(canonical)return canonical;
   const session=await requireSession();if(!session)return NextResponse.json({message:"سجّل الدخول من جديد."},{status:401});
   if(!["admin","reception"].includes(session.role))return NextResponse.json({message:"تسجيل الاتفاق للمدير والاستقبال المخوّل."},{status:403});
   try{const patientId=Number((await context.params).id);if(!Number.isSafeInteger(patientId)||patientId<=0)throw new DebtRepaymentError("invalid","رقم المريض غير صالح.");

@@ -484,3 +484,50 @@ A plan outside the scope is treated exactly like a missing one:
 - `own` outside reads like missing for a single plan; in the bulk form only the plans inside the scope are stamped and counted.
 - A race in which the patient leaves the scope while the reminder waits for the plan row.
 - Revocation.
+
+## 15. Slice 95 — historical onboarding, pre-system agreements and historical documents (G4-1, G4-2, G4-6, G4-8)
+
+This section is written before the code. It covers the four historical read routes and the nine preview and write methods on pre-system balances, pre-system treatment agreements and multi-line historical documents.
+
+### 15.1 Reads (`GET /api/patients/[id]/legacy`, `legacy-onboarding`, `legacy-treatments`, `historical-documents`)
+
+Every read runs on one owning read-only snapshot under `read:patients.record` (`patients.view` inside the actor's patient scope; outside reads like a missing patient, 404). Every amount, balance, payment, discount, opening-balance effect and repayment term needs `finance.patient-ledger.view` (or the protected owner) on the same snapshot. `finance.invoices.view`, `finance.payments.view`, `clinical.plans.view`, `workflow.doctor_financial_view` (G4-6) and role labels decide nothing.
+
+| Route | Clinical projection (`read:patients.record` without `finance.patient-ledger.view`) | Financial group (`finance.patient-ledger.view` or protected owner) |
+|---|---|---|
+| `GET /api/patients/[id]/legacy` | `financialIncluded: false`; `treatments` carrying only `{ id, legacyNumber, sourceKind, historicalAsOf, treatedOn, doctorName, service }`. `orphanPayments` and all money fields (`currency`, `priceMinor`, `rate`, `paidMinor`, `remainingMinor`, `payments`) are omitted, never zeroed. | `financialIncluded: true`; full `treatments` and `orphanPayments`. |
+| `GET /api/patients/[id]/legacy-onboarding` | `onboarding` with `{ caseId, legacy, adjustmentClass, steps: [baseline], complete: false, warning, financialReference: { state: "restricted", sources: [], clinicalCaseIds: [], hasRecordedSchedule: false } }`. Narrower than legacy (`canViewPlans` no longer reveals financial sources or schedules). | Full `onboarding` and `financialReference` from the same snapshot. |
+| `GET /api/patients/[id]/legacy-treatments` | `financialIncluded: false`; `agreements` carrying only clinical and status fields (`id`, `documentId`, `patientId`, `planItemId`, `planId`, `caseId`, `caseTitle`, `serviceId`, `serviceName`, `specialty`, `specialtyLabel`, `toothCode`, `historicalAsOf`, `note`, `createdBy`, `createdAt`, `status`, `voidedBy`, `voidedAt`, `voidReason`, `coverageState`, `coverageSite`); display `access`. Omitted: `currency`, `agreedMinor`, `previouslyPaidMinor`, `remainingMinor`, `openingEffect`, `openingHistoryId`. | `financialIncluded: true`; full `agreements` and display `access`. |
+| `GET /api/patients/[id]/historical-documents` | `financialIncluded: false`; `canCorrect`; `documents` carrying `{ id, version, revisionId, patientId, createdBy, historicalAsOf, note, reason }`, clinical `lines` (`agreementId`, `planItemId`, `planId`, `caseId`, `serviceId`, `doctorId`, `description`, `toothCode`, `site`), and `history` (`version`, `reason`, `created_by`, `created_at`). Omitted: `currency`, `idempotencyKey`, `totalMinor`, `discountMinor`, `discountReason`, `agreedMinor`, `previouslyPaidMinor`, `remainingMinor`, line prices/discounts/nets, `repayment`, `sourceHash`, `openingPrincipalMinor`, `openingCollectedMinor`, `openingRemainingMinor`, `accountDueMinor`, `scheduleVersion`, `correctionAvailable`, `correctionMessage`, and revision money columns. | `financialIncluded: true`; `canCorrect`; full `documents`. |
+
+Display flags (`access: { add, edit, void }` and `canCorrect`) follow `finance.legacy.record`, `finance.opening-balances.manage`, `finance.legacy.void` and `patients.history.correct` respectively; every write proves its own grant again.
+
+**Original mixed attachment rule (G4-2).** Pre-system records, agreements and historical documents store structured rows only and attach no binary file; `patient_documents` carries clinical kinds (`xray`, `photo`, `report`, `consent`, `other`) whose structured consent payload contains no money. Any mixed or financial attachment introduced later must sit behind `finance.patient-ledger.view` across download, preview, print and export; clinical readers receive only the server-redacted clinical rendering above while the stored original stays untouched.
+
+### 15.2 Previews and writes
+
+| Route | Legacy | Canonical |
+|---|---|---|
+| `POST /api/patients/[id]/legacy-balance-arrangement` | admin or reception; audit written after commit | `finance.legacy.record` inside the patient scope; `createLegacyBalanceArrangementOn` writes the arrangement and `legacy_balance_arrangement.create` in the same transaction |
+| `PATCH /api/patients/[id]/legacy-balance-arrangement` | admin or reception; audit written after commit | `finance.legacy.record` inside the patient scope; `cancelLegacyBalanceArrangementOn` cancels the arrangement and writes `legacy_balance_arrangement.cancel` in the same transaction |
+| `POST /api/patients/[id]/legacy-treatments/preview` | admin or reception (`canEditOpening` = admin) | Registered read `read:legacy-treatments.preview` (`finance.legacy.record` inside the patient scope) on one read-only snapshot; `canEditOpening` = `finance.opening-balances.manage` (or protected owner) |
+| `POST /api/patients/[id]/legacy-treatments` | admin or reception (`finance.reception_adds_opening_balance` toggle for reception; `canEditOpening` = admin) | `finance.legacy.record` inside the patient scope. Adding to an existing opening balance needs `finance.opening-balances.manage`. The legacy reception toggle decides nothing. Optional `repaymentTerms` uses the slice-91 branded actor re-proving `finance.legacy.record` (and `finance.opening-balances.manage` when `canEditOpening` holds) on the operation client |
+| `GET /api/patients/[id]/legacy-treatments/[agreementId]/void` | administrator label | Registered read `read:legacy-treatments.void` (`finance.legacy.void` inside the patient scope) on one read-only snapshot |
+| `POST /api/patients/[id]/legacy-treatments/[agreementId]/void` | administrator label (`ordinary` and `manager_authorized` with `previewToken`) | `finance.legacy.void` inside the patient scope; same lock order (`patient -> plans -> item -> agreement -> opening`), modes, `previewToken` binding, `needs_financial_review` hold and audits in one transaction |
+| `POST /api/patients/[id]/historical-documents/preview` | admin or reception | Registered read `read:historical-documents.preview` (`patients.history.record` inside the patient scope) on one read-only snapshot; price controls by G4-1 grants (`finance.discounts.apply`, `finance.discounts.override`, `finance.price-increases.apply`); existing opening addition needs `finance.opening-balances.manage` |
+| `POST /api/patients/[id]/historical-documents` | admin or reception | `patients.history.record` inside the patient scope, with the same G4-1 price grants and `finance.opening-balances.manage` when increasing an existing opening; branded actor re-proving the live operation and grants at each `assertDebtSession` point |
+| `POST /api/patients/[id]/historical-documents/[documentId]/correct` | administrator label | `patients.history.correct` inside the patient scope; branded actor re-proving `patients.history.correct` on the operation client; legacy correction price rules unchanged (as slice 93c) |
+
+### 15.3 Scope and locks
+
+- Every read and preview resolves the patient inside its owning `REPEATABLE READ READ ONLY` snapshot; outside reads like a missing patient (404).
+- Every write takes an early unlocked look first, then proves authoritative patient scope right after the writer's `patients FOR NO KEY UPDATE` lock, **before** idempotency replay and every refusal:
+  - `all` admits every patient;
+  - `own` needs a positive ownership witness `FOR SHARE NOWAIT`, held until commit (`55P03` -> 409 `patient_scope_conflict`; outside -> 404).
+
+### 15.4 Tests required before the commit
+
+- The four reads: clinical projection (every money field absent from the JSON, never zeroed) versus `finance.patient-ledger.view` (full payload); `clinical.plans.view`, `finance.invoices.view`, `finance.payments.view`, `workflow.doctor_financial_view` and role labels never reveal money; `own` outside reads like missing; revocation.
+- Legacy balance arrangements: create and cancel with in-transaction audits; view grants and role labels refused; `own` outside reads like missing; race where the patient leaves scope during the patient lock wait.
+- Pre-system treatment agreements: preview, create (first opening, existing opening refused without `finance.opening-balances.manage` and accepted with it, optional `repaymentTerms`, replay), void preview and void (`ordinary` and `manager_authorized` with `previewToken`); adjacent grants and labels refused; `own` outside reads like missing; scope race; revocation.
+- Multi-line historical documents: preview, create (G4-1 discount ceiling / override / price increase, existing opening guard, replay) and correct (revision, opening adjustment, replay); `patients.history.record` alone refused on `correct`; `own` outside reads like missing; scope race; revocation.

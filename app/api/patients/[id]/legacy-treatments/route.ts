@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  canonicalHistoricalJsonRoute,
+  commandCanonicalLegacyTreatmentCreate,
+  readCanonicalPatientLegacyTreatments,
+} from "@/lib/canonical-historical-onboarding";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { CLINIC_TIME_ZONE, getSettings } from "@/lib/db";
@@ -25,6 +31,12 @@ function patientIdOf(raw: string): number | null {
  * مرضاه (كحساب المريض). الصندوق والمحاسبة لا يبلغون مسارات ملف المريض من الباب أصلًا.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalPatientGet(
+    (await context.params).id,
+    readCanonicalPatientLegacyTreatments,
+    "تعذّر تحميل العلاجات السابقة للنظام.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const patientId = patientIdOf((await context.params).id);
@@ -53,6 +65,15 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
  * الصلاحية صلاحية إضافة الرصيد السابق نفسها (المدير، والاستقبال إن فعّلها الإعداد) — قبل قراءة الطلب.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalHistoricalJsonRoute(
+    request,
+    async (handle, body) => {
+      const out = await commandCanonicalLegacyTreatmentCreate(handle, (await context.params).id, body);
+      return { body: out, status: out.replayed ? 200 : 201 };
+    },
+    "تعذّر تسجيل العلاج السابق للنظام. أعد المحاولة.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const settings = await getSettings().catch(() => null);
