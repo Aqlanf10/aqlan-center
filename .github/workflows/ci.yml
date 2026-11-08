@@ -117,6 +117,8 @@ jobs:
         run: npm run ci:scan:body
 
       - name: Production build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
 
       - name: Build and smoke-test read-only preflight artifact
@@ -344,6 +346,8 @@ jobs:
         id: http_evidence_owners
         run: node scripts/dependency-security/http-evidence-ownership.mjs --assign ${{ matrix.shard }}
       - name: Production build for built-app HTTP tests
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
       - name: Build read-only preflight artifact for HTTP runtime verification
         run: npm run build:preflight
