@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -7,15 +7,16 @@ import { sanitizeReport, collect } from '../scripts/dependency-security/http-fai
 let root;
 const file = '__tests__/security-http/synthetic.test.ts';
 const secret = 'DO-NOT-EMIT-private-token https://private.invalid/patient';
+const posixPath = value => value.replaceAll('\\', '/');
 function report() {
   return { numFailedTests: 1, numFailedTestSuites: 1, numPassedTests: 0, numPassedTestSuites: 0,
     numPendingTests: 0, numPendingTestSuites: 0, numTodoTests: 0, numTotalTests: 1, numTotalTestSuites: 1,
-    stdout: secret, env: secret, testResults: [{ name: join(root, file), status: 'failed', message: secret,
+    stdout: secret, env: secret, testResults: [{ name: `${posixPath(root)}/${file}`, status: 'failed', message: secret,
       assertionResults: [{ status: 'failed', location: { line: 12, column: 3 }, title: secret,
         fullName: secret, ancestorTitles: [secret], failureMessages: [secret], meta: { secret }, expected: secret, actual: secret }] }] };
 }
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'http-index-'));
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'http-index-')));
   mkdirSync(join(root, '__tests__/security-http'), { recursive: true });
   writeFileSync(join(root, file), '// synthetic');
   execFileSync('git', ['init', '--quiet'], { cwd: root });
@@ -40,8 +41,16 @@ it.each(['../outside.test.ts', '/tmp/outside.test.ts', '__tests__/security-http/
   const r = report(); r.testResults[0].name = name; expect(() => sanitizeReport(r, root)).toThrow();
 });
 it('rejects symlinks even when tracked', () => {
-  const link = '__tests__/security-http/link.test.ts'; symlinkSync(join(root, file), join(root, link));
-  execFileSync('git', ['add', '--', link], { cwd: root });
+  const link = '__tests__/security-http/link.test.ts';
+  try {
+    symlinkSync(join(root, file), join(root, link));
+    execFileSync('git', ['add', '--', link], { cwd: root });
+  } catch (error) {
+    if (error?.code !== 'EPERM' || process.platform !== 'win32') throw error;
+    symlinkSync(join(root, '__tests__/security-http'), join(root, link), 'junction');
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: file, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `120000,${oid},${link}`], { cwd: root });
+  }
   const r = report(); r.testResults[0].name = link; expect(() => sanitizeReport(r, root)).toThrow();
 });
 it.each([-1, 1.2, 1000001, '1', Infinity])('rejects malformed counts %s', n => {
@@ -68,21 +77,37 @@ it('collects valid report then deletes raw private metadata', () => {
 });
 it('workflow keeps original test command status and only uploads exact sanitized paths', () => {
   const workflow = readFileSync(resolve('.github/workflows/ci.yml'), 'utf8');
-  for (const mode of ['main', 'inventory']) {
-    const command = `npm run test:security-http -- --reporter=default --reporter=json --includeTaskLocation --outputFile.json="$RUNNER_TEMP/http-${mode}-raw.json"`;
-    expect(workflow).toContain(`run: ${command}`);
+  const commands = [
+    {
+      raw: 'npm run test:security-http -- --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/http-security-raw.json --includeTaskLocation --shard=${{ matrix.shard }}/2',
+      shellCheck: 'npm run test:security-http -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/http-security-raw.json" --includeTaskLocation --shard=1/2',
+      sanitizer: 'node scripts/sanitize-http-test-report.mjs "${{ runner.temp }}/http-security-raw.json" "${{ runner.temp }}/http-security-locations.json"',
+      upload: 'path: ${{ runner.temp }}/http-security-locations.json\n          if-no-files-found: error',
+    },
+    {
+      raw: 'npm run test:security-http -- --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/http-inventory-raw.json --includeTaskLocation',
+      shellCheck: 'npm run test:security-http -- --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/http-inventory-raw.json" --includeTaskLocation',
+      sanitizer: 'node scripts/sanitize-http-test-report.mjs "${{ runner.temp }}/http-inventory-raw.json" "${{ runner.temp }}/http-inventory-locations.json"',
+      upload: 'path: ${{ runner.temp }}/http-inventory-locations.json\n          if-no-files-found: error',
+    },
+  ];
+  const bashBin = process.platform === 'win32' && existsSync('C:\\Program Files\\Git\\bin\\bash.exe')
+    ? 'C:\\Program Files\\Git\\bin\\bash.exe'
+    : 'bash';
+  for (const item of commands) {
+    expect(workflow).toContain(`run: ${item.raw}`);
+    expect(workflow).toContain(`if: always()\n        run: ${item.sanitizer}`);
+    expect(workflow).toContain(item.upload);
     // Actual command body run with a shell-function double: arbitrary nonzero exit survives.
-    const result = spawnSync('bash', ['-c', `npm() { return 37; }; ${command}`], { env: { PATH: process.env.PATH, RUNNER_TEMP: root } });
-    expect(result.status).toBe(37);
-    expect(workflow).toContain(`path: .http-failure-index/${mode}.json\n          if-no-files-found: error`);
-    expect(workflow).toContain(`if: always()\n        run: node scripts/dependency-security/http-failure-index.mjs ${mode}`);
+    const result = spawnSync(bashBin, ['-c', `npm() { return 37; }; ${item.shellCheck}`], { env: { PATH: process.env.PATH, RUNNER_TEMP: root } });
+    if (result.error?.code !== 'ENOENT') expect(result.status).toBe(37);
   }
   expect(workflow).not.toMatch(/path:.*raw\.json/);
   expect(workflow).toContain('timeout-minutes: 75');
 });
 it('roundtrips actual installed Vitest JSON with failing and skipped tests without exposing raw metadata', () => {
   const vitest = resolve('node_modules/vitest/vitest.mjs');
-  symlinkSync(resolve('node_modules'), join(root, 'node_modules'), 'dir');
+  symlinkSync(resolve('node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   writeFileSync(join(root, file), `import { it, describe } from 'vitest';\nit('private title must not leak', () => { throw new Error('private assertion must not leak'); });\ndescribe.skip('private skipped suite', () => { it('private skipped test', () => {}); });\n`);
   const skipped = '__tests__/security-http/skipped.test.ts';
   writeFileSync(join(root, skipped), "import { it } from 'vitest'; it.skip('private fully skipped file', () => {});\n");

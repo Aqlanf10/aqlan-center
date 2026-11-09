@@ -36,26 +36,26 @@ it.each([{phase:"unrecognized_phase"},{elastics:"unrecognized_elastics"},{elasti
 });
 for(const field of ["phase","elastics"] as const)it(`${field} rejects explicit malformed values without effects`,async()=>{
  const f=await orthoFixture(),before=await snapshot();for(const value of ["", " ","toString","__proto__",false,{},[]]){
-  expect((await f.send({caseId:f.caseId,[field]:value})).status).toBe(400);expect(await snapshot()).toEqual(before);
+  expect((await f.send({caseId:f.caseId,done:"Synthetic session",[field]:value})).status).toBe(400);expect(await snapshot()).toEqual(before);
  }
 });
 it.each([undefined,null])("preserves absent/null enum defaults %j",async value=>{
- const f=await orthoFixture();expect((await f.send({caseId:f.caseId,phase:value,elastics:value})).status).toBe(200);
+ const f=await orthoFixture();expect((await f.send({caseId:f.caseId,done:"Synthetic session",phase:value,elastics:value})).status).toBe(200);
  expect(await q("SELECT phase,elastics FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{phase:null,elastics:"none"}]);
 });
 it.each(["aligning","working","finishing","retention"])("preserves known treatment phase %s",async phase=>{
- const f=await orthoFixture();expect((await f.send({caseId:f.caseId,phase,elastics:"none"})).status).toBe(200);
+ const f=await orthoFixture();expect((await f.send({caseId:f.caseId,done:"Synthetic session",phase,elastics:"none"})).status).toBe(200);
  expect(await q("SELECT phase FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{phase}]);
 });
 it.each(["none","class_ii","class_iii","vertical","triangle","cross"])("preserves exact valid elastics %s",async elastics=>{
- const f=await orthoFixture();expect((await f.send({caseId:f.caseId,elastics})).status).toBe(200);
+ const f=await orthoFixture();expect((await f.send({caseId:f.caseId,done:"Synthetic session",elastics})).status).toBe(200);
  expect(await q("SELECT elastics FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{elastics}]);
 });
 it("assessment phase remains subject to unchanged new-session writer refusal",async()=>{
- const f=await orthoFixture(),before=await snapshot();expect((await f.send({caseId:f.caseId,phase:"assessment"})).status).toBe(409);expect(await snapshot()).toEqual(before);
+ const f=await orthoFixture(),before=await snapshot();expect((await f.send({caseId:f.caseId,done:"Synthetic session",phase:"assessment"})).status).toBe(409);expect(await snapshot()).toEqual(before);
 });
 it("valid signed repeat stays409 and malformed signed repeat400 without writes",async()=>{
- const f=await orthoFixture(),body={caseId:f.caseId,phase:"working",elastics:"class_ii"};expect((await f.send(body)).status).toBe(200);const before=await snapshot();
+ const f=await orthoFixture(),body={caseId:f.caseId,done:"Synthetic session",phase:"working",elastics:"class_ii"};expect((await f.send(body)).status).toBe(200);const before=await snapshot();
  expect((await f.send(body)).status).toBe(409);expect(await snapshot()).toEqual(before);
  expect((await f.send({...body,elastics:"constructor"})).status).toBe(400);expect(await snapshot()).toEqual(before);
 });

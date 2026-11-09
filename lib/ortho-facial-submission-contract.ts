@@ -27,7 +27,7 @@ export async function verifyFacialSubmissionRecovery(raw:unknown,scope:JourneySc
  }
  const id=identity(r.identity);
  if(r.state==='cancelled'&&keys(r,['state','identity']))return {ok:true,actorId,scope,recovery:{state:'cancelled',identity:id}};
- if(!['pending','committed'].includes(String(r.state))||!keys(r,['state','identity','expected'])||!record(r.expected)||!keys(r.expected,['scope','actorId','previousVersion','command'])||!scopeMatches(r.expected.scope,scope)||r.expected.actorId!==actorId||!Number.isSafeInteger(r.expected.previousVersion)||(r.expected.previousVersion as number)<0)throw Error('invalid_facial_submission_recovery');
+ if((r.state !== 'pending' && r.state !== 'committed')||!keys(r,['state','identity','expected'])||!record(r.expected)||!keys(r.expected,['scope','actorId','previousVersion','command'])||!scopeMatches(r.expected.scope,scope)||r.expected.actorId!==actorId||!Number.isSafeInteger(r.expected.previousVersion)||(r.expected.previousVersion as number)<0)throw Error('invalid_facial_submission_recovery');
  const c=checkFacialCommand(r.expected.command);if(!c.ok||c.value.clientRequestId!==id.commandId||await facialSubmissionHash(c.value)!==id.requestFingerprint||(c.value.expectedHeadId===null)!==(r.expected.previousVersion===0))throw Error('facial_submission_fingerprint_changed');
  return {ok:true,actorId,scope,recovery:{state:r.state as 'pending'|'committed',identity:id,expected:{scope,actorId,previousVersion:r.expected.previousVersion as number,command:c.value}}};
 }

@@ -156,8 +156,8 @@ function protocol(line: Procedure, visitDoctor: number | null = 11,
   // M2 slice 85: the legacy save wraps its exact body (setVisitProceduresOn) in its own transaction.
   dependencies.setVisitProceduresOn = domain("setVisitProceduresOn", dependencies);
   // Exercise the public wrapper, its locked transaction helper, and its real private core after authority extraction.
-  dependencies.signClinicalVisitCore = domain("signClinicalVisitCore", dependencies);
   dependencies.signClinicalVisitLockedOn = domain("signClinicalVisitLockedOn", dependencies);
+  dependencies.signClinicalVisitCore = domain("signClinicalVisitCore", dependencies);
   return { state: () => structuredClone(state), query, writeEffects, dependencies,
     save: domain<(input: Record<string, unknown>) => Promise<boolean>>("setVisitProcedures", dependencies),
     sign: domain<(input: Record<string, unknown>) => Promise<{ reason: string | null; invoiceId: number | null }>>("signClinicalVisit", dependencies),

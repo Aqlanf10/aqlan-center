@@ -10,6 +10,8 @@ export type DraftAnalysisSelectionV2={state:"draft";id:string;measurementSetId:s
 export interface AssessmentDraftV2 {
   schemaVersion:2;observations:AssessmentObservationSetV2;measurementSets:AssessmentMeasurementSetV2[];analyses:DraftAnalysisSelectionV2[];
 }
+export type VersionedDraftAnalysisSelectionV2 = DraftAnalysisSelectionV2;
+export type VersionedAssessmentDraftV2 = AssessmentDraftV2;
 const fail=(code:string):Checked<never>=>({ok:false,code});
 export function checkAssessmentDraftV2(raw:unknown):Checked<AssessmentDraftV2>{
   if(!plain(raw)||!keys(raw,["schemaVersion","observations","measurementSets","analyses"])||raw.schemaVersion!==2
@@ -49,6 +51,7 @@ export function checkAssessmentDraftV2(raw:unknown):Checked<AssessmentDraftV2>{
   // Fresh arrays prevent mutation of the caller's raw command after normalization.
   return {ok:true,value:{schemaVersion:2,observations:observations.value,measurementSets:measurementSets.map(s=>({...s,toothWidthObservationIds:[...s.toothWidthObservationIds]})),analyses}};
 }
+export const checkVersionedAssessmentDraftV2 = checkAssessmentDraftV2;
 
 export { deriveDraftAnalysisV2 } from "./ortho-assessment-engine-v2";
 /** Explicit decimal mode; untouched and unfinished text never become zero. */

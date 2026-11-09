@@ -117,13 +117,12 @@ interface OrthoCase {
   } | null;
 }
 
-type OrthoPillar = "wires" | "diagnostics" | "prescription" | "space" | "retention" | "presentation";
+type OrthoPillar = "wires" | "diagnostics" | "prescription" | "retention" | "presentation";
 
 const PILLAR_TABS: { key: OrthoPillar; label: string; icon: string }[] = [
   { key: "wires", label: "مسار الأسلاك والشدّات", icon: "⚡" },
   { key: "diagnostics", label: "السجلات والسيفالومتري (WebCeph)", icon: "📐" },
   { key: "prescription", label: "خطة العلاج والميكانيكا", icon: "⚙️" },
-  { key: "space", label: "المسافات والبرد", icon: "📏" },
   { key: "retention", label: "التثبيت والاستبقاء", icon: "🛡️" },
   { key: "presentation", label: "دراسة الحالة المحفوظة", icon: "📋" },
 ];
@@ -1129,7 +1128,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                 {live ? <PatientResponsibilitySettings patientId={patientId} kind="ortho" sourceId={row.id} onSaved={refreshAfterConfirmedChange} /> : null}
                 {/* رأس الحالة التقويمية */}
                 <div className={`border-b border-slate-100 bg-slate-50/70 ${currentPillar === "prescription" ? "px-3 py-1 sm:p-4" : "p-4"}`}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
                     <div className="flex items-center gap-2">
                       <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-navy-800 text-xs font-bold text-white">
                         #{row.id}
@@ -1166,8 +1165,8 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                   </div>
 
                   {row.baselineKind === "legacy" ? <LegacyBaselineSummary row={row} /> : null}
-                  <FinancialContextContainer data-testid="ortho-financial-context" className={currentPillar === "prescription" ? "mt-2" : undefined}>
-                    {currentPillar === "prescription" ? <summary className="min-h-11 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-3 text-xs font-bold text-slate-700">
+                  <FinancialContextContainer data-testid="ortho-financial-context" className={currentPillar === "prescription" ? "mt-1 sm:mt-2" : undefined}>
+                    {currentPillar === "prescription" ? <summary className="flex min-h-11 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 sm:py-3 text-xs font-bold text-slate-700">
                       مرجع الحالة المالي وشمول الشدّة
                     </summary> : null}
                     {session && ["admin", "doctor", "reception"].includes(session.role) && Number.isSafeInteger(session.userId) && Number(session.userId) > 0 ?
@@ -1243,7 +1242,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                       style={{ width: `${Math.min(100, row.progress.percent)}%` }}
                     />
                   </div>
-                  </> : <p className="mt-3 rounded-lg border bg-white p-3 text-sm">ملف تقييم فقط؛ لم يُسجل بدء علاج أو جهاز أو مدة علاج.</p>}
+                  </> : <p className={currentPillar === "prescription" ? "mt-1.5 rounded-lg border bg-white px-2.5 py-1.5 text-xs sm:mt-3 sm:p-3 sm:text-sm" : "mt-3 rounded-lg border bg-white p-3 text-sm"}>ملف تقييم فقط؛ لم يُسجل بدء علاج أو جهاز أو مدة علاج.</p>}
                 </div>
 
                 {/* أشرطة الأركان الأربعة التخصصية (Pillar Navigation) */}
@@ -1255,7 +1254,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                         key={tab.key}
                         aria-label={tab.label}
                         onClick={() => { if (currentCase(row.id)) setPillarForCase(row.id, tab.key); }}
-                        className={`flex-1 py-2.5 px-1 text-xs font-black whitespace-nowrap transition-all border-b-2 flex items-center justify-center gap-1 sm:gap-1.5 ${
+                        className={`flex-1 py-2 sm:py-2.5 px-1 text-xs font-black whitespace-nowrap transition-all border-b-2 flex items-center justify-center gap-1 sm:gap-1.5 ${
                           isSelected
                             ? "border-navy-800 text-navy-900 bg-navy-50/40"
                             : "border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-50"
@@ -1486,7 +1485,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
 
                   {/* ────────────────── الركن الثالث: الخطة والميكانيكا الحيوية ────────────────── */}
                   {currentPillar === "prescription" && (
-                    <div className="space-y-2 sm:space-y-4">
+                    <div className="space-y-1.5 sm:space-y-4">
                       <OrthoStrategyPanel patientId={patientId} caseRow={row} />
                       <div className="rounded-2xl border border-slate-200 bg-white px-2 py-1 sm:p-4">
                         <h4 className="mb-1 text-xs sm:mb-3 font-black text-navy-900">
@@ -1528,11 +1527,18 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                           </div>
                         )}
                       </div>
+                      <details className="rounded-xl border border-slate-200 bg-white px-2 py-0 sm:p-3">
+                        <summary className="flex min-h-11 cursor-pointer items-center text-xs font-black text-navy-900">
+                          سجل المسافات وميزانية القوس (Space Ledger &amp; IPR)
+                        </summary>
+                        <div className="pt-2">
+                          <OrthoSpacePanel patientId={patientId} row={row} />
+                        </div>
+                      </details>
                     </div>
                   )}
 
-                  {/* ────────────────── الركن الرابع: المسافات والتثبيت ودراسة الحالة ────────────────── */}
-                  {currentPillar === "space" && <OrthoSpacePanel patientId={patientId} row={row} />}
+                  {/* ────────────────── الركن الرابع: التثبيت ودراسة الحالة ────────────────── */}
                   {currentPillar === "presentation" && <OrthoStudyPanel patientId={patientId} caseId={row.id} patientName={patient?.name ?? ""} />}
                   {currentPillar === "retention" && (
                     <div className="space-y-4">
@@ -2392,7 +2398,7 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
 
 function LegacyBaselineSummary({ row }: { row: OrthoCase }) {
   return (
-    <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-950">
+    <div className="mt-1.5 sm:mt-2 rounded-xl border border-amber-200 bg-amber-50/60 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] text-amber-950">
       <p className="font-extrabold">
         حالة سابقة سُجّلت
         {row.baselineRecordedAt ? ` في ${friendlyDateLong(row.baselineRecordedAt.slice(0, 10))}` : ""}

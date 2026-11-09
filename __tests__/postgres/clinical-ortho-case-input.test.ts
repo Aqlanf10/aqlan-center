@@ -42,20 +42,20 @@ it.each([undefined,null,"",0,-1,2147483648,Number.MAX_SAFE_INTEGER+1,"1e0","+1",
  const f=await fixture(),before=await snapshot();expect((await send(f.visitId,{caseId,nextWeeks:4})).status).toBe(400);expect(await snapshot()).toEqual(before);
 });
 it.each([false,true])("signs exact numeric/digit-string case once (string=%j)",async asString=>{
- const f=await fixture(),caseId=await createCase(f.patientId),body={caseId:asString?` 00${caseId} `:caseId,nextWeeks:4};
+ const f=await fixture(),caseId=await createCase(f.patientId),body={caseId:asString?` 00${caseId} `:caseId,nextWeeks:4,done:"Synthetic session"};
  expect((await send(f.visitId,body)).status).toBe(200);expect(await q("SELECT case_id,visit_id FROM ortho_adjustments WHERE visit_id=$1",[f.visitId])).toEqual([{case_id:caseId,visit_id:f.visitId}]);
  const before=await snapshot();expect((await send(f.visitId,body)).status).toBe(409);expect(await snapshot()).toEqual(before);
  expect((await send(f.visitId,{...body,caseId:[caseId]})).status).toBe(400);expect(await snapshot()).toEqual(before);
 });
 it("valid foreign case is refused by existing source ownership, without side effects",async()=>{
  const f=await fixture(),foreign=await fixture(),caseId=await createCase(foreign.patientId),before=await snapshot();
- expect((await send(f.visitId,{caseId,nextWeeks:4})).status).toBe(409);expect(await snapshot()).toEqual(before);
+ expect((await send(f.visitId,{caseId,nextWeeks:4,done:"Synthetic session"})).status).toBe(409);expect(await snapshot()).toEqual(before);
 });
 it("valid same-patient different case cannot replace a recorded visit adjustment",async()=>{
  const f=await fixture(),original=await createCase(f.patientId);
  const recorded=await db.recordAdjustment({caseId:original,visitId:f.visitId,doneOn:"2026-10-02",phase:null,upperWire:null,lowerWire:null,elastics:"none",elasticNote:null,done:"Stored source",nextWeeks:4,note:null,recordedBy:"synthetic-signer",actorRole:"admin"});expect(recorded.ok).toBe(true);
  await q("UPDATE ortho_cases SET status='completed' WHERE id=$1",[original]);const replacement=await createCase(f.patientId),before=await snapshot();
- expect((await send(f.visitId,{caseId:replacement,nextWeeks:4})).status).toBe(409);expect(await snapshot()).toEqual(before);
+ expect((await send(f.visitId,{caseId:replacement,nextWeeks:4,done:"Synthetic session"})).status).toBe(409);expect(await snapshot()).toEqual(before);
  // No submitted session still signs from the existing recorded source, without replacement.
  expect((await send(f.visitId,null)).status).toBe(200);expect(await q("SELECT case_id,visit_id FROM ortho_adjustments WHERE visit_id=$1",[f.visitId])).toEqual([{case_id:original,visit_id:f.visitId}]);
 });

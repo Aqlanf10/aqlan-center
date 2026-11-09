@@ -10,7 +10,7 @@ import { fullBackupBlocks } from "../../lib/fullBackup";
 import { stagedRestore } from "../../lib/restore/staging";
 import type { DbClient, DbPool } from "../../lib/db";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { ProtectedOrthoStudyHistoryError } from "../../lib/clinic-reset";
+import { ProtectedOrthoStudyHistoryError, ProtectedPatientNumberHistoryError } from "../../lib/clinic-reset";
 import { ORTHO_STUDY_SUBMISSION_SQL } from "../../lib/ortho-study-submission-schema";
 import { openPeriodontalFixture } from "./_periodontal-fixture";
 
@@ -80,15 +80,20 @@ it("registers exact migration provenance and allows an empty fenced reset", asyn
   expect((await f.pool.query("SELECT name,checksum,adopted FROM schema_migrations WHERE version='0112'")).rows).toEqual([{
     name: "ortho_study_submissions", checksum: createHash("sha256").update(ORTHO_STUDY_SUBMISSION_SQL).digest("hex"), adopted: false,
   }]);
-  await scope(); let backed = false;
+  let backed = false;
   const reset = await f.db.resetClinicData({ actor: "synthetic", actorRole: "admin" }, async () => {
     backed = true; return { ok: true, backupId: "synthetic-empty-history-reset" };
   });
-  expect(reset).toMatchObject({ ok: true, counts: { patients: 1 } }); expect(backed).toBe(true);
+  expect(reset).toMatchObject({ ok: true, counts: { patients: 0 } }); expect(backed).toBe(true);
+  await scope(); let backedWithPatient = false;
+  await expect(f.db.resetClinicData({ actor: "synthetic", actorRole: "admin" }, async () => {
+    backedWithPatient = true; return { ok: false, failure: "must not reach backup" };
+  })).rejects.toBeInstanceOf(ProtectedPatientNumberHistoryError);
+  expect(backedWithPatient).toBe(false);
 });
 it("serializes an empty-history reset behind an in-flight generic patient merge", async () => {
   const owner = await scope(), target = await patient(), blocker = await f.pool.connect();
-  let merge: Promise<unknown> | undefined, reset: Promise<unknown> | undefined;
+  let merge: Promise<unknown> | undefined, reset: Promise<unknown> | undefined, backed = false;
   try {
     await blocker.query("SELECT pg_advisory_lock(744112)");
     await f.pool.query(`CREATE FUNCTION synthetic_study_pause_merge() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -97,11 +102,12 @@ it("serializes an empty-history reset behind an in-flight generic patient merge"
       FOR EACH ROW WHEN (OLD.patient_id=${owner.patientId}) EXECUTE FUNCTION synthetic_study_pause_merge()`);
     merge = f.db.mergeDuplicatePatient(owner.patientId, target, { actor: "synthetic" }).catch(error => error);
     await expect.poll(async () => (await f.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE clinical_cases SET patient_id%') waiting")).rows[0].waiting, { timeout: 5000 }).toBe(true);
-    reset = f.db.resetClinicData({ actor: "synthetic", actorRole: "admin" }, async () => ({ ok: false, failure: "synthetic backup declined" })).catch(error => error);
+    reset = f.db.resetClinicData({ actor: "synthetic", actorRole: "admin" }, async () => { backed = true; return { ok: false, failure: "synthetic backup declined" }; }).catch(error => error);
     await expect.poll(async () => (await f.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT pg_advisory_xact_lock(hashtextextended%') waiting")).rows[0].waiting, { timeout: 5000 }).toBe(true);
     await blocker.query("SELECT pg_advisory_unlock(744112)");
     expect(await merge).toMatchObject({ ok: true });
-    expect(await reset).toEqual({ ok: false, failure: "synthetic backup declined" });
+    expect(await reset).toBeInstanceOf(ProtectedPatientNumberHistoryError);
+    expect(backed).toBe(false);
   } finally {
     await blocker.query("SELECT pg_advisory_unlock(744112)"); blocker.release();
     await Promise.all([merge, reset]);

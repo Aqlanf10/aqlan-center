@@ -1,5 +1,6 @@
 import { computeFacialResults, readFacialCommand, type FacialCommand, type FacialContent, type FacialResults } from "./ortho-facial-analysis";
 import { canonicalJourneyJSON } from "./ortho-case-journey-json";
+import { isDocumentAcquisitionDate } from "./document-acquisition-date";
 export interface FacialScope { patientId: number; orthoCaseId: number; clinicalCaseId: number }
 export interface FacialRevision extends FacialScope {
   id: number; documentId: number; version: number; recordedPatientId: number; actorId: number; createdBy: string; createdAt: string;
@@ -33,11 +34,11 @@ export async function readFacialRead(raw:unknown,scope:Pick<FacialScope,"patient
     ||raw.ok!==true||raw.patientId!==scope.patientId||raw.orthoCaseId!==scope.orthoCaseId||!id(raw.clinicalCaseId)||!id(raw.actorId)
     ||typeof raw.canWrite!=="boolean"||typeof raw.documentsTruncated!=="boolean"||typeof raw.historyTruncated!=="boolean"||raw.selectedDocumentId!==documentId
     ||!Array.isArray(raw.documents)||raw.documents.length>100||!Array.isArray(raw.history)||raw.history.length>30)return fail();
-  const ids=new Set<number>();for(const d of raw.documents){if(!plain(d)||Object.keys(d).sort().join(',')!=="id,sha256,takenOn,title"||!id(d.id)||ids.has(d.id)||!hash(d.sha256)||typeof d.title!=="string"||!(d.takenOn===null||typeof d.takenOn==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d.takenOn)))return fail();ids.add(d.id);}
+  const ids=new Set<number>();for(const d of raw.documents){if(!plain(d)||Object.keys(d).sort().join(',')!=="id,sha256,takenOn,title"||!id(d.id)||ids.has(d.id)||!hash(d.sha256)||typeof d.title!=="string"||!(d.takenOn===null||isDocumentAcquisitionDate(d.takenOn)))return fail();ids.add(d.id);}
   if(documentId===null ? raw.image!==null||raw.history.length!==0 : !ids.has(documentId)||!plain(raw.image))return fail();
   if(documentId!==null){const i=raw.image as Record<string,unknown>,d=raw.documents.find(d=>d.id===documentId);
-    if(Object.keys(i).sort().join(',')!=="exifOrientation,height,sha256,width"||i.sha256!==d.sha256||!id(i.width)||!id(i.height)||!id(i.exifOrientation)||i.exifOrientation>8)return fail();}
-  let previous:FacialRevision|null=null;for(const item of raw.history){const r=await verifyFacialRevision(item,scope);if(r.documentId!==documentId||r.clinicalCaseId!==raw.clinicalCaseId||canonicalJourneyJSON(r.command.content.image)!==canonicalJourneyJSON(raw.image)||previous&&(r.version!==previous.version-1||previous.command.expectedHeadId!==r.id))return fail();previous=r;}
+    if(Object.keys(i).sort().join(',')!=="exifOrientation,height,sha256,width"||i.sha256!==d.sha256||!id(i.width)||!id(i.height)||i.width>50000||i.height>50000||!id(i.exifOrientation)||i.exifOrientation>8)return fail();}
+  let previous:FacialRevision|null=null;const historyIds=new Set<number>();for(const item of raw.history){const r=await verifyFacialRevision(item,scope);if(historyIds.has(r.id)||r.documentId!==documentId||r.clinicalCaseId!==raw.clinicalCaseId||canonicalJourneyJSON(r.command.content.image)!==canonicalJourneyJSON(raw.image)||previous&&(r.version!==previous.version-1||previous.command.expectedHeadId!==r.id))return fail();historyIds.add(r.id);previous=r;}
   if (raw.historyTruncated ? raw.history.length !== 30 || previous === null || previous.version <= 1 : previous !== null && previous.version !== 1) return fail();
   return raw as unknown as FacialRead;
 }

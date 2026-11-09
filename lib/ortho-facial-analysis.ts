@@ -54,7 +54,7 @@ export function readFacialCommand(raw: unknown): FacialCommand {
   if (c.protocol !== FACIAL_PROTOCOL || typeof i.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(i.sha256)
     || !id(i.width) || !id(i.height) || i.width > 50000 || i.height > 50000 || !id(i.exifOrientation) || i.exifOrientation > 8
     || [q.frontalRest, q.headPosition, q.visibleLandmarks, q.perspectiveReviewed].some(v => typeof v !== "boolean")
-    || !["draft", "reviewed"].includes(String(review.state)) || !c.landmarks || typeof c.landmarks !== "object" || Array.isArray(c.landmarks)) return fail();
+    || (review.state !== "draft" && review.state !== "reviewed") || !c.landmarks || typeof c.landmarks !== "object" || Array.isArray(c.landmarks)) return fail();
   const landmarks: FacialContent["landmarks"] = {};
   for (const [key, value] of Object.entries(c.landmarks)) {
     if (!FACIAL_LANDMARKS.some(row => row[0] === key) || !value || typeof value !== "object" || Array.isArray(value)) return fail();

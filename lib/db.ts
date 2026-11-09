@@ -17694,11 +17694,13 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   // الترتيب من مفاتيح القاعدة نفسها لا من قائمة مكتوبة بيد: قائمةٌ يدوية تنسى جدولًا
   // يُضاف غدًا، فتفشل الاستعادة بخطأ مفتاح أجنبي في أسوأ لحظة.
   const { rows: fkRows } = (await pool.query(
-    `SELECT tc.table_name AS child, ccu.table_name AS parent
-       FROM information_schema.table_constraints tc
-       JOIN information_schema.constraint_column_usage ccu
-         ON ccu.constraint_name = tc.constraint_name
-      WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'`,
+    `SELECT DISTINCT child.relname AS child, parent.relname AS parent
+       FROM pg_constraint c
+       JOIN pg_class child ON child.oid = c.conrelid
+       JOIN pg_namespace cns ON cns.oid = child.relnamespace
+       JOIN pg_class parent ON parent.oid = c.confrelid
+       JOIN pg_namespace pns ON pns.oid = parent.relnamespace
+      WHERE c.contype = 'f' AND cns.nspname = 'public' AND pns.nspname = 'public'`,
   )) as { rows: { child: string; parent: string }[] };
   const dependsOn = new Map(tables.map((table) => [table, new Set<string>()]));
   for (const row of fkRows) {
@@ -22721,8 +22723,10 @@ export async function removePlanItemOn(
   const allowed = canEditItems({ status: plan.status, consentAt: plan.consentAt?.toISOString() ?? null });
   if (!allowed.ok) { return allowed; }
 
-  const { rows: [financial] } = await client.query(`SELECT 1 FROM plan_items i WHERE i.id = $1
-    AND ${PLAN_ITEM_FINANCIAL_LINEAGE_SQL}`, [itemId]);
+  // Scope the lineage check to the already-authorized plan before reading financial history.
+  // Otherwise an out-of-plan item ID can reveal whether that other patient's item was billed.
+  const { rows: [financial] } = await client.query(`SELECT 1 FROM plan_items i WHERE i.id = $1 AND i.plan_id = $2
+    AND ${PLAN_ITEM_FINANCIAL_LINEAGE_SQL}`, [itemId, planId]);
   if (financial) { return { ok: false, message: "البند له سجل مالي أو اتفاق تاريخي محفوظ؛ لا يُحذف." }; }
   const { rows: [removed] } = await client.query<PlanItemAuditRow>(
     `DELETE FROM plan_items WHERE id = $1 AND plan_id = $2 RETURNING ${PLAN_ITEM_AUDIT_COLUMNS}`, [itemId, planId],

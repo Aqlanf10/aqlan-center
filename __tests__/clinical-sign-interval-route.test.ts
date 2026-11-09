@@ -15,14 +15,14 @@ beforeEach(() => {
   mock.signAuthorizedClinicalVisit.mockResolvedValue({ reason: null, visit: { ...visit, status: 'signed', invoiceId: null }, invoiceId: null, invoiceCurrency: null, duesMinor: 0, sessionsCompleted: 0, nextPlannedVisit: null, labOrdersCreated: 0, materialsDeducted: 0 });
 });
 describe('clinical sign interval HTTP admission and client receipt', () => {
-  it.each([1.5, -1, 0, 53, true, false, [], [4], {}, '', 'bad', 'Infinity', '1.0', '1e0', '+1', '1.0000000000000001', '52.000000000000001'])('refuses explicit invalid interval %j before signer or clinical writes', async nextWeeks => {
+  it.each([null, 1.5, -1, 0, 53, true, false, [], [4], {}, '', 'bad', 'Infinity', '1.0', '1e0', '+1', '1.0000000000000001', '52.000000000000001'])('refuses explicit invalid interval %j before signer or clinical writes', async nextWeeks => {
     const response = await post({ ...draft, nextWeeks }); expect(response.status).toBe(400);
     expect(isClinicalSignResult(await response.json(), 201, 101)).toBe(false);
     expect(mock.signAuthorizedClinicalVisit).not.toHaveBeenCalled(); expect(mock.recordAudit).not.toHaveBeenCalled();
     expect(mock.saveClinicalNotes).not.toHaveBeenCalled(); expect(mock.setVisitProcedures).not.toHaveBeenCalled();
   });
-  it.each([undefined, null])('preserves omitted/null interval %j default four', async nextWeeks => {
-    const response = await post({ ...draft, nextWeeks }); expect(response.status).toBe(200);
+  it('preserves omitted interval default four', async () => {
+    const response = await post({ ...draft, nextWeeks: undefined }); expect(response.status).toBe(200);
     expect(mock.signAuthorizedClinicalVisit.mock.calls[0][0].orthoSession.nextWeeks).toBe(4);
     expect(isClinicalSignResult(await response.json(), 201, 101)).toBe(true);
   });

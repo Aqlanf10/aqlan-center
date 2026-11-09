@@ -50,10 +50,15 @@ it("persists all exact trimmed boundaries, then valid retry409 and malformed ret
  const before=await snapshot();expect((await f.send(body)).status).toBe(409);expect(await snapshot()).toEqual(before);
  expect((await f.send({...body,done:"x".repeat(401)})).status).toBe(400);expect(await snapshot()).toEqual(before);
 });
-it.each(["omitted","null","blank"])("preserves %s optional text semantics",async mode=>{
- const f=await orthoFixture(),fields=mode==="omitted"?{}:Object.fromEntries(Object.keys(limits).map(k=>[k,mode==="null"?null:" \t "]));
- expect((await f.send({caseId:f.caseId,nextWeeks:4,...fields})).status).toBe(200);
- expect(await q("SELECT upper_wire,lower_wire,elastic_note,done,note FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{upper_wire:null,lower_wire:null,elastic_note:null,done:null,note:null}]);
+it.each(["omitted","null","blank"])("preserves %s optional text semantics while requiring documented done work",async mode=>{
+ const f=await orthoFixture(),before=await snapshot();
+ const missingDone=mode==="omitted"?{}:{done:mode==="null"?null:" \t "};
+ expect((await f.send({caseId:f.caseId,nextWeeks:4,...missingDone})).status).toBe(400);
+ expect(await snapshot()).toEqual(before);
+ const optionalKeys=["upperWire","lowerWire","elasticNote","note"] as const;
+ const fields=mode==="omitted"?{}:Object.fromEntries(optionalKeys.map(k=>[k,mode==="null"?null:" \t "]));
+ expect((await f.send({caseId:f.caseId,nextWeeks:4,done:"Synthetic documented work",...fields})).status).toBe(200);
+ expect(await q("SELECT upper_wire,lower_wire,elastic_note,done,note FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{upper_wire:null,lower_wire:null,elastic_note:null,done:"Synthetic documented work",note:null}]);
 });
 it.each([undefined,null])("preserves previously stored source text when no new staged session is supplied (%j)",async absence=>{
  const f=await orthoFixture();const seeded=await db.recordAdjustment({caseId:f.caseId,visitId:f.visitId,doneOn:"2026-10-02",phase:null,upperWire:null,lowerWire:null,elastics:"none",elasticNote:null,done:"Previously stored clinical text",nextWeeks:4,note:null,recordedBy:"synthetic-signer",actorRole:"admin"});expect(seeded.ok).toBe(true);

@@ -27,12 +27,12 @@ export async function verifyProblemSubmissionRecovery(raw:unknown,scope:JourneyS
  }
  const id=identity(r.identity);
  if(r.state==='cancelled'&&keys(r,['state','identity']))return {ok:true,actorId,scope,recovery:{state:'cancelled',identity:id}};
- if(!['pending','committed'].includes(String(r.state))||!keys(r,['state','identity','expected'])||!record(r.expected)||!keys(r.expected,['scope','actorId','command'])||!scopeMatches(r.expected.scope,scope)||r.expected.actorId!==actorId)throw Error('invalid_problem_submission_recovery');
+ if(typeof r.state!=='string'||!['pending','committed'].includes(r.state)||!keys(r,['state','identity','expected'])||!record(r.expected)||!keys(r.expected,['scope','actorId','command'])||!scopeMatches(r.expected.scope,scope)||r.expected.actorId!==actorId)throw Error('invalid_problem_submission_recovery');
  const c=checkProblemSourceCommand(r.expected.command);if(!c.ok||!c.value||c.value.commandId!==id.commandId||await problemSubmissionHash(c.value)!==id.requestFingerprint)throw Error('problem_submission_fingerprint_changed');
  return {ok:true,actorId,scope,recovery:{state:r.state as 'pending'|'committed',identity:id,expected:{scope,actorId,command:c.value}}};
 }
 export async function verifyProblemSubmissionAcknowledgment(raw:unknown,scope:JourneyScope,actorId:number,command:ProblemSourceCommand):Promise<boolean>{
- if(!record(raw)||!keys(raw,['ok','scope','actorId','identity','state','acknowledged'])||raw.ok!==true||raw.acknowledged!==true||raw.actorId!==actorId||!scopeMatches(raw.scope,scope)||raw.state!=='committed')return false;
+ if(!record(raw)||!keys(raw,['ok','scope','actorId','identity','state','acknowledged'])||raw.ok!==true||raw.acknowledged!==true||raw.actorId!==actorId||!journeyId(actorId)||!scopeMatches(raw.scope,scope)||raw.state!=='committed')return false;
  const id=identity(raw.identity);return id.commandId===command.commandId&&id.requestFingerprint===await problemSubmissionHash(command);
 }
 export const readProblemSubmissionIdentity=identity;

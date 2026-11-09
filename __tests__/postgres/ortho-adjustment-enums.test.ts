@@ -2,6 +2,7 @@
 // Only the framework marker is stubbed; transactional authority and storage stay real.
 vi.mock("server-only", () => ({}));
 
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assertRealPostgresUrl, createIsolatedDatabase, stubPostgresEnv } from "./_setup";
 import { createAdjustmentCommand } from "../../lib/ortho-adjustment-command";
@@ -78,9 +79,25 @@ it("retains assessment's existing new-session writer refusal",async()=>{
  const f=await fixture(),before=await f.footprint();expect((await f.sendRaw({...JSON.parse(f.command.body),phase:"assessment"})).status).toBe(409);expect(await f.footprint()).toEqual(before);
 });
 async function seedLegacy(f:Awaited<ReturnType<typeof fixture>>,elastics="none"){
- const input={caseId:f.scope.caseId,visitId:null,doneOn:"2026-10-02",phase:null,upperWire:"016 NiTi",lowerWire:null,elastics:elastics as "none",elasticNote:null,done:"Synthetic HTTP adjustment",nextWeeks:4,note:null,
- recordedBy:"synthetic-http-replay",actorRole:"admin",request:{key:f.command.key,patientId:f.scope.patientId,session:auth.readSessionToken(context.token)!}};
- return db.recordAdjustment(input);
+ const session=auth.readSessionToken(context.token)!;
+ const input={caseId:f.scope.caseId,visitId:null,doneOn:"2026-10-02",phase:null,upperWire:"016 NiTi",lowerWire:null,elastics:"none" as const,elasticNote:null,done:"Synthetic HTTP adjustment",nextWeeks:4,note:null,
+ recordedBy:"synthetic-http-replay",actorRole:"admin",request:{key:f.command.key,patientId:f.scope.patientId,session}};
+ if(elastics==="none") return db.recordAdjustment(input);
+ // Simulate a pre-fix historical row and append-only normalized journal hash without weakening current write admission.
+ const legacyHash=createHash("sha256").update(JSON.stringify({version:1,actorId:session.userId,patientId:f.scope.patientId,
+  caseId:f.scope.caseId,visitId:null,doneOn:input.doneOn,phase:input.phase,upperWire:input.upperWire,
+  lowerWire:input.lowerWire,elastics,elasticNote:input.elasticNote,done:input.done,nextWeeks:input.nextWeeks,note:input.note})).digest("hex");
+ const {rows:[adj]}=await db.getPool().query<{id:number}>(`INSERT INTO ortho_adjustments
+  (case_id, visit_id, done_on, phase, upper_wire, lower_wire, elastics, elastic_note, done, next_weeks, note, recorded_by)
+  VALUES ($1, NULL, $2::date, NULL, $3, NULL, $4, NULL, $5, $6, NULL, $7) RETURNING id`,
+  [f.scope.caseId,input.doneOn,input.upperWire,elastics,input.done,input.nextWeeks,input.recordedBy]);
+ await db.getPool().query(`INSERT INTO ortho_adjustment_requests
+  (actor_user_id, request_key, request_hash, patient_id, case_id, adjustment_id, visit_id, attached_to_today)
+  VALUES ($1, $2, $3, $4, $5, $6, NULL, false)`,
+  [session.userId,f.command.key,legacyHash,f.scope.patientId,f.scope.caseId,adj.id]);
+ await db.getPool().query(`INSERT INTO audit_log (action, entity, entity_id, summary, details, actor, actor_role)
+  VALUES ('ortho.adjustment', 'patient', $1, 'تسجيل شدّة تقويم', '{}', $2, 'admin')`,[String(f.scope.patientId),input.recordedBy]);
+ return {ok:true as const,id:adj.id,visitId:null,attachedToToday:false};
 }
 it.each([{phase:"unknown_phase"},{phase:"constructor"},{elastics:"unknown_elastics"},{elastics:"constructor"}])("replays old normalized enum receipt %j without a new write",async fields=>{
  const f=await fixture();expect((await seedLegacy(f,fields.elastics==="constructor"?"constructor":"none")).ok).toBe(true);

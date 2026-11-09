@@ -36,14 +36,14 @@ async function orthoFixture(){
  const send=(orthoSession:unknown)=>POST(new Request(`https://synthetic.invalid/api/visits/${f.visitId}/clinical`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"sign",orthoSession})}),{params:Promise.resolve({id:String(f.visitId)})});
  return {...f,caseId:created.id,send};
 }
-it.each([undefined,null,1,52," 04 "])("signs supported clinical interval %j once, then returns existing signed refusal",async nextWeeks=>{
+it.each([undefined,1,52," 04 "])("signs supported clinical interval %j once, then returns existing signed refusal",async nextWeeks=>{
  const f=await orthoFixture(),body={caseId:f.caseId,nextWeeks,done:"Synthetic session"};const response=await f.send(body);
  expect(response.status,JSON.stringify(await response.json())).toBe(200);
  expect(await q("SELECT next_weeks FROM ortho_adjustments WHERE case_id=$1",[f.caseId])).toEqual([{next_weeks:nextWeeks==null?4:Number(nextWeeks)}]);
  const before=await snapshot();expect((await f.send(body)).status).toBe(409);expect(await snapshot()).toEqual(before);
 });
-it.each(["",false,{},"1.00000000000000001","1.0","1e0"])("rejects malformed HTTP interval %j before signing effects",async nextWeeks=>{
- const f=await orthoFixture(),before=await snapshot();expect((await f.send({caseId:f.caseId,nextWeeks})).status).toBe(400);expect(await snapshot()).toEqual(before);
+it.each([null,"",false,{},"1.00000000000000001","1.0","1e0"])("rejects malformed HTTP interval %j before signing effects",async nextWeeks=>{
+ const f=await orthoFixture(),before=await snapshot();expect((await f.send({caseId:f.caseId,nextWeeks,done:"Synthetic session"})).status).toBe(400);expect(await snapshot()).toEqual(before);
 });
 it.each([undefined,null])("signs previously recorded integer session without resubmission (%j)",async absence=>{
  const f=await orthoFixture();
@@ -55,7 +55,7 @@ it.each([undefined,null])("signs previously recorded integer session without res
  const before=await snapshot();expect((await f.send(absence)).status).toBe(409);expect(await snapshot()).toEqual(before);
 });
 it("malformed retry of a signed visit is400 rather than409, with unchanged stored result",async()=>{
- const f=await orthoFixture();expect((await f.send({caseId:f.caseId,nextWeeks:2})).status).toBe(200);const before=await snapshot();
- expect((await f.send({caseId:f.caseId,nextWeeks:1.5})).status).toBe(400);expect(await snapshot()).toEqual(before);
- expect((await f.send({caseId:f.caseId,nextWeeks:2})).status).toBe(409);expect(await snapshot()).toEqual(before);
+ const f=await orthoFixture();expect((await f.send({caseId:f.caseId,nextWeeks:2,done:"Synthetic session"})).status).toBe(200);const before=await snapshot();
+ expect((await f.send({caseId:f.caseId,nextWeeks:1.5,done:"Synthetic session"})).status).toBe(400);expect(await snapshot()).toEqual(before);
+ expect((await f.send({caseId:f.caseId,nextWeeks:2,done:"Synthetic session"})).status).toBe(409);expect(await snapshot()).toEqual(before);
 });
