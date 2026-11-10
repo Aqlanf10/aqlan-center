@@ -4121,22 +4121,57 @@ export async function commitLegacyImport(input: {
   });
 }
 
-export interface LegacyTreatmentView {
+export interface LegacyTreatmentClinicalView {
   id: number; legacyNumber: number | null; sourceKind: "legacy_import" | "manual_history"; historicalAsOf: string | null;
   treatedOn: string | null; doctorName: string | null; service: string | null;
+}
+
+export interface LegacyTreatmentView extends LegacyTreatmentClinicalView {
   currency: Currency; priceMinor: number; rate: number | null; paidMinor: number; remainingMinor: number;
   payments: { legacyNumber: number; paidOn: string | null; currency: Currency; amountMinor: number; rate: number | null;
     method: string | null; cashBox: string | null }[];
 }
 
-/** (P1-5ج) سجل النظام القديم لمريض — للقراءة في ملفه. */
-export async function patientLegacyHistory(patientId: number): Promise<{
+function legacyArchiveSourceKind(row: { id: number; legacy_number: number | null; has_provenance: boolean; source_kind: string | null; historical_as_of: string | null }): "legacy_import" | "manual_history" {
+  const sourceKind = row.has_provenance ? row.source_kind : "legacy_import";
+  if ((sourceKind !== "legacy_import" && sourceKind !== "manual_history")
+    || (sourceKind === "legacy_import" && (row.legacy_number === null || row.historical_as_of !== null))
+    || (sourceKind === "manual_history" && (row.legacy_number !== null
+      || !row.historical_as_of || !/^\d{4}-\d{2}-\d{2}$/.test(row.historical_as_of)))) {
+    throw new Error(`Invalid legacy archive provenance for record ${row.id}`);
+  }
+  return sourceKind;
+}
+
+/** Clinical-only legacy archive read over a caller-owned snapshot (M2 slice 95, G4-2: no money columns read). */
+export async function patientLegacyClinicalHistoryWith(q: Pick<DbClient, "query">, patientId: number): Promise<{
+  treatments: LegacyTreatmentClinicalView[];
+}> {
+  const { rows } = await q.query<{
+    id: number; legacy_number: number | null; treated_on: string | null; doctor_name: string | null; service: string | null;
+    has_provenance: boolean; source_kind: string | null; historical_as_of: string | null;
+  }>(
+    `SELECT id, legacy_number, treated_on::text, doctor_name, service,
+            to_jsonb(t) ? 'source_kind' AS has_provenance,
+            to_jsonb(t)->>'source_kind' AS source_kind,
+            to_jsonb(t)->>'historical_as_of' AS historical_as_of
+       FROM legacy_treatments t WHERE patient_id = $1
+      ORDER BY treated_on NULLS LAST, legacy_number NULLS LAST, id`, [patientId]);
+  return {
+    treatments: rows.map((row) => ({
+      id: row.id, legacyNumber: row.legacy_number, sourceKind: legacyArchiveSourceKind(row),
+      historicalAsOf: row.historical_as_of, treatedOn: row.treated_on, doctorName: row.doctor_name, service: row.service,
+    })),
+  };
+}
+
+/** Full legacy archive read over a caller-owned snapshot (no ensureSchema). */
+export async function patientLegacyHistoryWith(q: Pick<DbClient, "query">, patientId: number): Promise<{
   treatments: LegacyTreatmentView[];
   orphanPayments: LegacyTreatmentView["payments"];
 }> {
-  await ensureSchema();
   const [treatments, payments] = await Promise.all([
-    getPool().query<{
+    q.query<{
       id: number; legacy_number: number | null; treated_on: string | null; doctor_name: string | null; service: string | null;
       currency: string; price_minor: string; rate: string | null; paid_minor: string; remaining_minor: string;
       has_provenance: boolean; source_kind: string | null; historical_as_of: string | null;
@@ -4148,7 +4183,7 @@ export async function patientLegacyHistory(patientId: number): Promise<{
               to_jsonb(t)->>'historical_as_of' AS historical_as_of
          FROM legacy_treatments t WHERE patient_id = $1
         ORDER BY treated_on NULLS LAST, legacy_number NULLS LAST, id`, [patientId]),
-    getPool().query<{
+    q.query<{
       legacy_treatment_id: number | null; legacy_number: number; paid_on: string | null; currency: string;
       amount_minor: string; rate: string | null; method: string | null; cash_box: string | null;
     }>(
@@ -4165,13 +4200,7 @@ export async function patientLegacyHistory(patientId: number): Promise<{
     // The current schema has no provenance columns. Only an actual old-system
     // number identifies that historical import; a later nullable row must carry
     // explicit valid provenance. Never manufacture a number or guess its origin.
-    const sourceKind = row.has_provenance ? row.source_kind : "legacy_import";
-    if ((sourceKind !== "legacy_import" && sourceKind !== "manual_history")
-      || (sourceKind === "legacy_import" && (row.legacy_number === null || row.historical_as_of !== null))
-      || (sourceKind === "manual_history" && (row.legacy_number !== null
-        || !row.historical_as_of || !/^\d{4}-\d{2}-\d{2}$/.test(row.historical_as_of)))) {
-      throw new Error(`Invalid legacy archive provenance for record ${row.id}`);
-    }
+    const sourceKind = legacyArchiveSourceKind(row);
     const view: LegacyTreatmentView = {
       id: row.id, legacyNumber: row.legacy_number, sourceKind, historicalAsOf: row.historical_as_of,
       treatedOn: row.treated_on, doctorName: row.doctor_name, service: row.service,
@@ -4192,6 +4221,15 @@ export async function patientLegacyHistory(patientId: number): Promise<{
     if (parent) parent.payments.push(paymentOf(row)); else orphanPayments.push(paymentOf(row));
   }
   return { treatments: views.map((entry) => entry.view), orphanPayments };
+}
+
+/** (P1-5ج) سجل النظام القديم لمريض — للقراءة في ملفه. */
+export async function patientLegacyHistory(patientId: number): Promise<{
+  treatments: LegacyTreatmentView[];
+  orphanPayments: LegacyTreatmentView["payments"];
+}> {
+  await ensureSchema();
+  return patientLegacyHistoryWith(getPool(), patientId);
 }
 
 /** (P1-5) مرضى القاعدة كلها بصيغة مرشّحي التكرار — لمعاينة الاستيراد. */

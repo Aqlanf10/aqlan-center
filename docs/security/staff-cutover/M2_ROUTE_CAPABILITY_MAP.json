@@ -3760,8 +3760,17 @@
   "need": [],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:patients.record inside the patient scope, one RR READ ONLY snapshot. Clinical allowlist (document/revision identities, dates, notes, reasons, clinical line sites/services/plan/case links, canCorrect from patients.history.correct) when finance.patient-ledger.view is absent; full financial payload (currency, totals, discounts, previouslyPaidMinor, remainingMinor, line prices, repayment receipt) only with finance.patient-ledger.view or the protected owner. Role labels and workflow.doctor_financial_view never decide.",
+  "projection": {
+   "legacy": "admin and reception read all; doctor requires canViewPatientPayments on own patients; full financial document payload.",
+   "groups": {
+    "clinical": "document/revision identities, historicalAsOf, note, reason, history metadata and clinical line sites/services/plan/case links — every actor admitted to read:patients.record inside the patient scope",
+    "financial": "currency, totalMinor, discountMinor, discountReason, agreedMinor, previouslyPaidMinor, remainingMinor, line prices/allocations and repayment receipt — finance.patient-ledger.view or the protected owner; omitted (never zeroed) otherwise",
+    "controls": "canCorrect = patients.history.correct or the protected owner"
+   },
+   "rows": "patient outside the scope reads like a missing one (patient_not_found, 404)"
+  }
  },
  {
   "route": "/api/patients/[id]/historical-documents",
@@ -3775,8 +3784,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted patients.history.record transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness before idempotency replay); G4-1 price deviations require finance.discounts.apply / finance.discounts.override / finance.price-increases.apply; adding to an existing opening balance requires finance.opening-balances.manage; repayment terms use canonicalDebtActor; legacy_document.create audited in the same transaction."
  },
  {
   "route": "/api/patients/[id]/historical-documents/[documentId]/correct",
@@ -3789,8 +3798,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted patients.history.correct transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness before idempotency replay); appends immutable revision, updates opening balance and repayment terms via canonicalDebtActor, and writes legacy_document.correct in the same transaction."
  },
  {
   "route": "/api/patients/[id]/historical-documents/preview",
@@ -3804,8 +3813,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:historical-documents.preview (patients.history.record) inside the patient scope on one RR READ ONLY snapshot; G4-1 price grants and finance.opening-balances.manage checked on the same snapshot; no writes or sequence allocation."
  },
  {
   "route": "/api/patients/[id]/intake-history",
@@ -3885,8 +3894,16 @@
   "need": [],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:patients.record inside the patient scope, one RR READ ONLY snapshot. Clinical allowlist (financialIncluded: false, treatment identities, dates, doctorName, clinical description/notes/status; orphanPayments omitted) without finance.patient-ledger.view; full legacy archive (financialIncluded: true, treatment amounts/currencies and orphanPayments) with finance.patient-ledger.view or the protected owner.",
+  "projection": {
+   "legacy": "canAccessPatient plus canViewPatientMoney (admin/reception/cashier/accountant or doctor with workflow.doctor_financial_view + canViewPatientPayments); full archive or 403.",
+   "groups": {
+    "clinical": "legacy treatment identities, dates, doctorName, clinical description, notes and status — every actor admitted to read:patients.record inside the patient scope",
+    "financial": "totalMinor, discountMinor, paidMinor, currency and orphanPayments — finance.patient-ledger.view or the protected owner; omitted (never zeroed) otherwise"
+   },
+   "rows": "patient outside the scope reads like a missing one (patient_not_found, 404)"
+  }
  },
  {
   "route": "/api/patients/[id]/legacy-balance-arrangement",
@@ -3904,7 +3921,7 @@
   "anyOf": [],
   "scope": "patient",
   "status": "canonical-done",
-  "note": "M2 slice 88: read:patients.ledger inside the patient scope; canManage with finance.legacy.record. Writes stay legacy until slice 95."
+  "note": "M2 slice 88: read:patients.ledger inside the patient scope; canManage with finance.legacy.record. POST and PATCH migrated in M2 slice 95."
  },
  {
   "route": "/api/patients/[id]/legacy-balance-arrangement",
@@ -3918,8 +3935,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted finance.legacy.record transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness); cancelLegacyBalanceArrangementOn with legacy_balance_arrangement.cancel audited in the same transaction."
  },
  {
   "route": "/api/patients/[id]/legacy-balance-arrangement",
@@ -3933,8 +3950,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted finance.legacy.record transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness); createLegacyBalanceArrangementOn with legacy_balance_arrangement.create audited in the same transaction."
  },
  {
   "route": "/api/patients/[id]/legacy-onboarding",
@@ -3947,8 +3964,16 @@
   "need": [],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:patients.record inside the patient scope, one RR READ ONLY snapshot. Clinical baseline step and adjustment signing classification for every admitted actor; financialReference sources and financial checklist steps only with finance.patient-ledger.view or the protected owner (otherwise restricted without querying financial sources).",
+  "projection": {
+   "legacy": "canAccessPatient; financialReference sources shown to admin/reception and owning doctor with canViewPlans, restricted otherwise.",
+   "groups": {
+    "clinical": "caseId, legacy flag, adjustmentClass and baseline step — every actor admitted to read:patients.record inside the patient scope",
+    "financial": "financialReference sources/schedule state, financial steps and completion status — finance.patient-ledger.view or the protected owner; restricted state without source queries otherwise"
+   },
+   "rows": "patient outside the scope reads like a missing one (patient_not_found, 404)"
+  }
  },
  {
   "route": "/api/patients/[id]/legacy-treatments",
@@ -3961,8 +3986,17 @@
   "need": [],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:patients.record inside the patient scope, one RR READ ONLY snapshot. Clinical agreement allowlist (identities, planItemId, caseId, historicalAsOf, status, clinical description/tooth/site/specialty, void metadata; financialIncluded: false) without finance.patient-ledger.view; full agreement money fields with finance.patient-ledger.view or the protected owner; access flags follow finance.legacy.record / finance.opening-balances.manage / finance.legacy.void.",
+  "projection": {
+   "legacy": "admin and reception read all; doctor requires canViewPatientPayments on own patients; openingBalanceAccess(role, setting) and role === admin set access flags.",
+   "groups": {
+    "clinical": "standalone agreement identities, planItemId, caseId, historicalAsOf, status, clinical description/tooth/site/specialty and void metadata — every actor admitted to read:patients.record inside the patient scope",
+    "financial": "currency, agreedMinor, previouslyPaidMinor, remainingMinor, openingEffect and openingHistoryId — finance.patient-ledger.view or the protected owner; omitted (never zeroed) otherwise",
+    "controls": "access.add = finance.legacy.record, access.edit = finance.opening-balances.manage, access.void = finance.legacy.void (or the protected owner)"
+   },
+   "rows": "patient outside the scope reads like a missing one (patient_not_found, 404)"
+  }
  },
  {
   "route": "/api/patients/[id]/legacy-treatments",
@@ -3976,8 +4010,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted finance.legacy.record transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness before idempotency replay); creates first pre-system opening without finance.reception_adds_opening_balance toggle; adding to an existing opening requires finance.opening-balances.manage; optional repaymentTerms use canonicalDebtActor; legacy_treatment.create audited in the same transaction."
  },
  {
   "route": "/api/patients/[id]/legacy-treatments/[agreementId]/void",
@@ -3990,8 +4024,15 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:legacy-treatments.void (finance.legacy.void) inside the patient scope on one RR READ ONLY snapshot; computes ordinary or manager_authorized void impact preview and actor-bound previewToken without role-label gating.",
+  "projection": {
+   "legacy": "isAdmin(role) only; full void financial/clinical impact preview.",
+   "groups": {
+    "voidPreview": "ordinary or manager_authorized void impact preview and actor-bound previewToken — finance.legacy.void inside the patient scope"
+   },
+   "rows": "patient outside the scope reads like a missing agreement (not_found, 404)"
+  }
  },
  {
   "route": "/api/patients/[id]/legacy-treatments/[agreementId]/void",
@@ -4004,8 +4045,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: one admitted finance.legacy.void transaction inside the patient scope (locked patient + FOR SHARE NOWAIT own-scope witness before agreement/plan locks); ordinary and manager_authorized void with previewToken verification, needs_financial_review hold and atomic audit."
  },
  {
   "route": "/api/patients/[id]/legacy-treatments/preview",
@@ -4019,8 +4060,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 95: read:legacy-treatments.preview (finance.legacy.record) inside the patient scope on one RR READ ONLY snapshot; canEditOpening from finance.opening-balances.manage; no writes or sequence allocation."
  },
  {
   "route": "/api/patients/[id]/materials",

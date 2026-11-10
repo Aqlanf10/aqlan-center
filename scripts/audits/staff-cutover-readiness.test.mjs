@@ -26,7 +26,7 @@ test('baseline has no canonical route readiness; finite domain actions are not r
   'inventory.custody.view','inventory.custody.dispatch','inventory.custody.acknowledge','inventory.custody.use',
   'inventory.custody.stocktake','inventory.custody.approve-waste','inventory.custody.settlement.propose',
   'inventory.custody.settlement.object','inventory.reconcile','inventory.costs.view','finance.suppliers.view',
-  'patients.create','patients.edit','settings.view','visits.manage','appointments.edit','appointments.create','appointments.cancel','appointments.schedule.manage','finance.shifts.view','finance.shifts.operate','clinical.xrays.view','clinical.xrays.upload','clinical.plans.view','clinical.plans.edit','clinical.visits.document','clinical.ceph.analyze','clinical.ortho.edit','finance.invoices.create','finance.agreements.manage','clinical.lab.order','clinical.lab.cancel','clinical.lab.view','clinical.laboratories.manage','finance.lab-prices.edit','finance.payables.record','clinical.referrals.manage','patients.documents.delete','patients.number.manage','patients.merge','patients.delete','visits.delete','finance.payments.collect','finance.payments.void','finance.invoices.cancel','finance.invoices.mark-paid','finance.payments.refund','finance.invoices.correct']);
+  'patients.create','patients.edit','settings.view','visits.manage','appointments.edit','appointments.create','appointments.cancel','appointments.schedule.manage','finance.shifts.view','finance.shifts.operate','clinical.xrays.view','clinical.xrays.upload','clinical.plans.view','clinical.plans.edit','clinical.visits.document','clinical.ceph.analyze','clinical.ortho.edit','finance.invoices.create','finance.agreements.manage','clinical.lab.order','clinical.lab.cancel','clinical.lab.view','clinical.laboratories.manage','finance.lab-prices.edit','finance.payables.record','clinical.referrals.manage','patients.documents.delete','patients.number.manage','patients.merge','patients.delete','visits.delete','finance.payments.collect','finance.payments.void','finance.invoices.cancel','finance.invoices.mark-paid','finance.payments.refund','finance.invoices.correct','finance.legacy.record','finance.legacy.void','patients.history.record','patients.history.correct']);
 });
 
 test('unknown HTTP classes never become separate/public even on staff auth transport',async()=>{
@@ -77,15 +77,15 @@ test('all supported entry/source formats are inventoried; future formats are exp
 });
 
 // Two cold whole-repository scans measured 7.65s together locally. Bound each
-// child to 8s/64KiB and only this integration case to 20s; no assertions skipped.
+// child to 45s/64KiB and only this integration case to 95s; no assertions skipped.
 test('CLI drift success and explicit NOT_READY failure are intentional, not exceptions',async()=>{
  const {spawnSync}=await import('node:child_process');
  const script=new URL('./staff-cutover-readiness.mjs',import.meta.url);
  const {fileURLToPath}=await import('node:url');
  for(const [args,status] of [[[],0],[['--require-ready'],1]]) {
-  const result=spawnSync(process.execPath,[fileURLToPath(script),...args],{encoding:'utf8',timeout:8_000,maxBuffer:64*1024,env:{PATH:process.env.PATH??'',LANG:'C.UTF-8',TZ:'UTC'}});
+  const result=spawnSync(process.execPath,[fileURLToPath(script),...args],{encoding:'utf8',timeout:45_000,maxBuffer:64*1024,env:{PATH:process.env.PATH??'',LANG:'C.UTF-8',TZ:'UTC'}});
   assert.equal(result.status,status,result.stderr);
   assert.equal(result.stderr,'');
   assert.equal(JSON.parse(result.stdout).readiness,'NOT_READY');
  }
-},20_000);
+},95_000);

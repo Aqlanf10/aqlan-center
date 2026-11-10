@@ -4,7 +4,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "0d4d992f7370483976a94887b019353e8cce1d6f27be3bca6dc5927ed5e24b41",
+  "sourceDigest": "0c1e376506e559556e65a3ddf843c50b25a50cb0866bb1b94621e6b28785ac58",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -69,7 +69,11 @@
     "finance.invoices.cancel",
     "finance.invoices.mark-paid",
     "finance.payments.refund",
-    "finance.invoices.correct"
+    "finance.invoices.correct",
+    "finance.legacy.record",
+    "finance.legacy.void",
+    "patients.history.record",
+    "patients.history.correct"
   ],
   "summary": {
     "routeMethods": 420,
@@ -2402,11 +2406,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 23
         }
       ]
     },
@@ -2415,11 +2419,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 20
         }
       ]
     },
@@ -2428,15 +2432,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 41
         }
       ]
     },
@@ -2475,19 +2479,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 68
+          "line": 82
         },
         {
           "symbol": "requireSession",
-          "line": 153
+          "line": 175
         }
       ]
     },
@@ -2496,19 +2500,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 20
         },
         {
           "symbol": "findUserByUsername",
-          "line": 5
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 31
+          "line": 40
         }
       ]
     },
@@ -2517,15 +2521,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 75
         }
       ]
     },
@@ -2534,11 +2538,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 13
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 33
         }
       ]
     },
@@ -2547,15 +2551,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 16
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 77
         }
       ]
     },
@@ -2564,11 +2568,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 21
         }
       ]
     },
@@ -10515,15 +10519,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 41
         }
       ]
     },
@@ -10542,15 +10546,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 41
         }
       ]
     },
@@ -10568,11 +10572,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 23
         }
       ]
     },
@@ -10591,11 +10595,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 20
         }
       ]
     },
@@ -10689,11 +10693,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 21
         }
       ]
     },
@@ -10719,19 +10723,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 68
+          "line": 82
         },
         {
           "symbol": "requireSession",
-          "line": 153
+          "line": 175
         }
       ]
     },
@@ -10754,19 +10758,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 68
+          "line": 82
         },
         {
           "symbol": "requireSession",
-          "line": 153
+          "line": 175
         }
       ]
     },
@@ -10789,19 +10793,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 68
+          "line": 82
         },
         {
           "symbol": "requireSession",
-          "line": 153
+          "line": 175
         }
       ]
     },
@@ -10821,19 +10825,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 20
         },
         {
           "symbol": "findUserByUsername",
-          "line": 5
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 31
+          "line": 40
         }
       ]
     },
@@ -10853,15 +10857,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 16
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 77
         }
       ]
     },
@@ -10880,15 +10884,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 16
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 77
         }
       ]
     },
@@ -10906,15 +10910,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 75
         }
       ]
     },
@@ -10932,15 +10936,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 75
         }
       ]
     },
@@ -10959,11 +10963,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 13
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 33
         }
       ]
     },
