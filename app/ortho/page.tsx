@@ -253,7 +253,7 @@ function LegacyOrthoFollowupPage() {
                             {item.doctorName ? ` · ${item.doctorName}` : " · الطبيب غير محدد"}
                             {item.status === "arrived" ? " · وصل" : item.status === "booked" ? " · محجوز" : " · حالة الموعد بحاجة مراجعة"}
                           </p>
-                          <a href={`/appointments?date=${encodeURIComponent(item.date)}`} className="inline-flex min-h-11 items-center px-2 font-bold text-navy-800 underline">
+                          <a href={`/appointments?date=${encodeURIComponent(item.date)}`} className="inline-flex min-h-11 scroll-my-24 items-center px-2 font-bold text-navy-800 underline">
                             فتح يوم المواعيد
                           </a>
                         </div>
@@ -269,19 +269,19 @@ function LegacyOrthoFollowupPage() {
                 <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
                   {reviewDay ? (
                     <a href={`/appointments?date=${encodeURIComponent(reviewDay.date)}`}
-                      className="inline-flex min-h-11 items-center rounded-xl bg-navy-800 px-3 py-2 text-xs font-extrabold text-white">
+                      className="inline-flex min-h-11 scroll-my-24 items-center rounded-xl bg-navy-800 px-3 py-2 text-xs font-extrabold text-white">
                       راجع يوم المواعيد أولًا
                     </a>
                   ) : !contextKnown ? (
-                    <a href={`/patients/${row.patientId}`} className="inline-flex min-h-11 items-center rounded-xl border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">
+                    <a href={`/patients/${row.patientId}`} className="inline-flex min-h-11 scroll-my-24 items-center rounded-xl border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">
                       افتح ملف المريض للمراجعة
                     </a>
                   ) : null}
                   {contextKnown ? (
                     <button onClick={() => setRebook({ id: row.patientId, name: row.patientName })}
                       className={reviewDay
-                        ? "inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600"
-                        : "inline-flex min-h-11 items-center rounded-xl bg-navy-800 px-3 py-2 text-xs font-extrabold text-white"}>
+                        ? "inline-flex min-h-11 scroll-my-24 items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600"
+                        : "inline-flex min-h-11 scroll-my-24 items-center rounded-xl bg-navy-800 px-3 py-2 text-xs font-extrabold text-white"}>
                       {reviewDay ? "📅 احجز بعد المراجعة" : "📅 احجز"}
                     </button>
                   ) : null}
@@ -289,12 +289,12 @@ function LegacyOrthoFollowupPage() {
                     <a
                       href={reminderLink(row) ?? "#"}
                       target="_blank" rel="noopener"
-                      className="inline-flex min-h-11 items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-700">
+                      className="inline-flex min-h-11 scroll-my-24 items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-700">
                       {appointment ? "واتساب تذكير" : "واتساب لترتيب متابعة"}
                     </a>
                   ) : null}
                   <a href={`/patients/${row.patientId}?tab=treatment`}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600">
+                    className="scroll-my-24 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600">
                     ملف التقويم
                   </a>
                 </div>

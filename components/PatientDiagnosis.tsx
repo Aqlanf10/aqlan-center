@@ -192,7 +192,7 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
   );
 
   return (
-    <div data-testid={readOnly ? "ortho-diagnosis-reference" : undefined}>
+    <div data-testid={readOnly ? "ortho-diagnosis-reference" : "patient-diagnosis-panel"}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
         <h4 className="text-xs font-black text-navy-900 flex items-center gap-1.5">
           <span>📝</span> {readOnly ? "آخر قيد تشخيص مسجّل لهذه الحالة" : "التشخيص السريري لهذه الحالة"} {current ? `(نسخة ${current.version})` : ""}
@@ -228,7 +228,7 @@ export function PatientDiagnosis({ patientId, orthoCaseId, onError, readOnly = f
           </>
         ) : versions.map(entry)}
 
-        {ready && versions.length > 1 && <section aria-label="مقارنة قيدين محفوظين للتشخيص" className="space-y-3 rounded-xl border border-slate-200 p-3">
+        {ready && !readOnly && versions.length > 1 && <section aria-label="مقارنة قيدين محفوظين للتشخيص" className="space-y-3 rounded-xl border border-slate-200 p-3">
           <h5 className="text-sm font-bold">مقارنة قيدين محفوظين للتشخيص</h5>
           <p className="text-xs text-slate-600">اختر القيدين صراحةً؛ ترتيب العرض لا يعني قبل العلاج وبعده. قد يكون كل قيد تحديثًا جزئيًا. لا تُدمج الحقول ولا يُستنتج تحسّن أو تشخيص حالي من الاختلاف.</p>
           <div className="grid gap-3 sm:grid-cols-2">{(["leftId", "rightId"] as const).map((side, index) => <label key={side} className="text-xs font-bold">

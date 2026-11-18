@@ -245,9 +245,10 @@ describe("standalone orthodontic wire defaults in the real RTL form", () => {
       expect(f.writes[0]).toMatchObject({ upperWire: fixture.upperWire ?? "", lowerWire: fixture.lowerWire ?? "", done: "توثيق تجريبي دون تغيير السلك" });
       f.assertSafe(); await f.context.close(); f = await open(390, kind);
       await f.lower.selectOption(kind === "unset" ? "012 NiTi" : "");
+      await f.note.fill("توثيق تجريبي بعد إعادة الفتح");
       await f.submit();
       expect(f.writes).toHaveLength(1);
-      expect(f.writes[0]).toMatchObject({ upperWire: fixture.upperWire ?? "", lowerWire: kind === "unset" ? "012 NiTi" : "" });
+      expect(f.writes[0]).toMatchObject({ upperWire: fixture.upperWire ?? "", lowerWire: kind === "unset" ? "012 NiTi" : "", done: "توثيق تجريبي بعد إعادة الفتح" });
       f.assertSafe(); expect(await storedState(fixture.patientId)).toEqual(before);
     } finally { await f.context.close(); }
   });
@@ -306,8 +307,10 @@ describe("standalone orthodontic regimen continuity in the real RTL form", () =>
       await f.submit(); expect(f.writes[1]).toEqual(f.writes[0]);
       f.assertSafe(); await f.context.close(); f = await open(width, "ongoing");
       await f.form.getByLabel("صنف المطاطات", { exact: true }).selectOption("none");
-      await f.form.getByLabel("أسابيع حتى الشدّة القادمة", { exact: true }).fill("2"); await f.submit();
-      expect(f.writes[0]).toMatchObject({ elastics: "none", elasticNote: "", nextWeeks: 2 });
+      await f.form.getByLabel("أسابيع حتى الشدّة القادمة", { exact: true }).fill("2");
+      await f.note.fill("مراجعة اليوم بعد إعادة الفتح");
+      await f.submit();
+      expect(f.writes[0]).toMatchObject({ elastics: "none", elasticNote: "", nextWeeks: 2, done: "مراجعة اليوم بعد إعادة الفتح" });
       f.assertSafe(); expect(await storedState(target.patientId)).toEqual(before);
     } finally { await f.context.close(); }
   });

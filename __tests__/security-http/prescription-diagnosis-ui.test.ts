@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Locator, type Page, type Route } from "playwright";
 import { mkdir, writeFile } from "node:fs/promises";
-import { toWhatsAppNumber } from "../../lib/reminders";
 import { PROCEDURE_TEMPLATES } from "../../lib/prescription-procedure-templates";
 import { baseUrl, harness } from "./_server";
 
@@ -103,16 +102,21 @@ async function fixture(initialDiagnosis = "", patientRead: { id?: number; real?:
       else if (holdPatient) pendingPatients.push(route);
       else await json(route, patientPayload, patientStatus);
     }
-    else if (path === `/api/patients/${contextPatientId}/prescriptions`) await json(route, { prescriptions: [], suggestions: [] });
+    else if (path === `/api/patients/${contextPatientId}/prescriptions`) await json(route, {
+      prescriptions: [],
+      suggestions: [],
+      prescriberOptions: { issuerId: 98104, canChooseAnyDoctor: true, doctors: [{ id: 98104, name: "طبيب تجريبي" }] },
+    });
     // This unrelated clinical fixture models capability availability, not lab commands.
     // Keep the exact read local; every unlisted request still fails the fixture.
     else if (method === "GET" && path === "/api/lab/work-intents/capability" && !url.search) await json(route, { supported: true });
+    else if (path === "/api/settings") await json(route, {});
     else if (path === "/api/services") await json(route, []);
     else if (path === "/api/parties") await json(route, [{ id: 98104, name: "طبيب تجريبي" }]);
     else if (path === "/api/booking-requests") await json(route, []);
     else if (path === "/api/lab") await json(route, { late: 0 });
     else if (path === "/api/messages") await json(route, { unread: 0, urgent: 0 });
-    else if (path === "/api/auth/me") await json(route, { username: "secadmin", role: "admin" });
+    else if (path === "/api/auth/me") await json(route, { userId: 1, username: "secadmin", role: "admin" });
     else if (path.startsWith("/api/") || path.startsWith("/print/")) {
       unexpected.push(`${method} ${path}`);
       await json(route, { message: "Unexpected data read blocked by Rx fixture" }, 404);
@@ -171,22 +175,25 @@ async function fixture(initialDiagnosis = "", patientRead: { id?: number; real?:
 }
 
 async function fillMedicine(page: Page) {
-  await page.getByRole("button", { name: "إضافة دواء جديد", exact: true }).click();
   for (const [placeholder, value] of [
-    ["Drug name (e.g. Augmentin / Brufen)", medicine.name],
-    ["Dose (1g / 500mg)", medicine.dose],
-    ["Form (Tablets / Syrup)", medicine.form],
+    ["Drug name", medicine.name],
+    ["Strength / concentration + unit", medicine.dose],
+    ["Form / route (tablet, oral rinse…)", medicine.form],
     ["Frequency (every 8 hours)", medicine.frequency],
     ["Duration (5 days)", medicine.duration],
     ["التعليمات بالعربية (بعد الأكل…)", medicine.instructions],
     ["Instructions in English (after meals…)", medicine.instructionsEn],
   ]) await page.getByPlaceholder(placeholder, { exact: true }).fill(value);
+  const amount = page.getByLabel("مقدار الجرعة للسطر 1");
+  if (await amount.count()) await amount.fill("1 tablet");
+  const confirmCheck = page.getByRole("checkbox", { name: /راجعت الاستطباب/ });
+  if (await confirmCheck.count()) await confirmCheck.check();
 }
 
 async function assertMedicine(page: Page) {
-  expect(await page.getByPlaceholder("Drug name (e.g. Augmentin / Brufen)", { exact: true }).count()).toBe(1);
-  expect(await page.getByPlaceholder("Drug name (e.g. Augmentin / Brufen)", { exact: true }).inputValue()).toBe(medicine.name);
-  expect(await page.getByPlaceholder("Dose (1g / 500mg)", { exact: true }).inputValue()).toBe(medicine.dose);
+  expect(await page.getByPlaceholder("Drug name", { exact: true }).count()).toBe(1);
+  expect(await page.getByPlaceholder("Drug name", { exact: true }).inputValue()).toBe(medicine.name);
+  expect(await page.getByPlaceholder("Strength / concentration + unit", { exact: true }).inputValue()).toBe(medicine.dose);
   expect(await page.getByPlaceholder("Frequency (every 8 hours)", { exact: true }).inputValue()).toBe(medicine.frequency);
   expect(await page.getByPlaceholder("Duration (5 days)", { exact: true }).inputValue()).toBe(medicine.duration);
 }
@@ -217,13 +224,19 @@ describe("prescription diagnosis draft in the built visit page", () => {
       expect(await prints(f.page)).toEqual([]);
 
       const expected = {
-        patientId, diagnosis: "Updated diagnosis before prescription print", notes: draftNotes,
-        instructionsLang: "en", items: [medicine],
+        commandKey: expect.any(String),
+        patientId, visitId, prescribingDoctorPartyId: 98104,
+        diagnosis: "Updated diagnosis before prescription print", notes: draftNotes,
+        instructionsLang: "en", items: [expect.objectContaining(medicine)],
       };
+      const submitPrint = f.page.getByRole("button", { name: "حفظ وطباعة الوصفة", exact: true });
+      await expect.poll(() => submitPrint.isEnabled()).toBe(true);
       f.holdPrescriptionPreview();
-      await f.page.getByRole("button", { name: "طباعة الروشتة (A5)", exact: true }).click();
+      await submitPrint.click();
       await expect.poll(() => f.requests.length).toBe(1);
-      expect(f.requests).toEqual([expected]);
+      expect(f.requests).toEqual([expect.objectContaining(expected)]);
+      const firstKey = f.requests[0].commandKey;
+      expect(await f.page.getByRole("button", { name: "جارٍ حفظ الوصفة…", exact: true }).isDisabled()).toBe(true);
       expect(await prints(f.page)).toEqual([]);
       // The same ownership applies while the initial POST is still in flight,
       // before any safety response has returned.
@@ -233,12 +246,17 @@ describe("prescription diagnosis draft in the built visit page", () => {
       expect(await f.diagnosis.inputValue()).toBe(expected.diagnosis);
       expect(await f.notes.inputValue()).toBe(draftNotes);
       await assertMedicine(f.page);
-      expect(await f.page.getByRole("button", { name: "جارٍ حفظ الوصفة…", exact: true }).isDisabled()).toBe(true);
-      expect(f.requests).toEqual([expected]);
+      expect(f.requests).toHaveLength(1);
       expect(await prints(f.page)).toEqual([]);
       await f.releasePrescriptionPreview();
+      // Closing retired the first open fence; re-submitting reuses the exact
+      // stored commandKey and pinned diagnosis to display the server preview.
+      await expect.poll(() => submitPrint.isEnabled()).toBe(true);
+      await submitPrint.click();
       const acknowledge = f.page.getByRole("button", { name: "أقرّ قراءة التحذيرات — حفظ الوصفة وطباعتها رسميًا", exact: true });
       await acknowledge.waitFor();
+      expect(f.requests).toHaveLength(2);
+      expect(f.requests[1]).toEqual({ ...expected, commandKey: firstKey });
       // Printing now owns the reviewed Rx draft: a later visit edit must not
       // silently change the diagnosis carried by the acknowledgement retry.
       await f.close();
@@ -248,12 +266,17 @@ describe("prescription diagnosis draft in the built visit page", () => {
       expect(await f.notes.inputValue()).toBe(draftNotes);
       await assertMedicine(f.page);
       await acknowledge.waitFor();
+      await expect.poll(() => acknowledge.isEnabled()).toBe(true);
       await f.diagnosis.scrollIntoViewIfNeeded();
       await mkdir(".settings-ui-artifacts", { recursive: true });
       await f.page.screenshot({ path: ".settings-ui-artifacts/prescription-diagnosis-pinned.png" });
       await acknowledge.click();
       await expect.poll(() => prints(f.page)).toEqual([`/print/prescription/${patientId}?rx=${prescriptionId}`]);
-      expect(f.requests).toEqual([expected, { ...expected, acknowledgedSafetyToken: acknowledgementToken }]);
+      expect(f.requests).toEqual([
+        { ...expected, commandKey: firstKey },
+        { ...expected, commandKey: firstKey },
+        { ...expected, commandKey: firstKey, acknowledgedSafetyToken: acknowledgementToken },
+      ]);
       // Pinning a submitted draft must not disable a deliberate later edit.
       await f.diagnosis.fill("Deliberately revised prescription diagnosis");
       expect(await f.diagnosis.inputValue()).toBe("Deliberately revised prescription diagnosis");
@@ -275,6 +298,7 @@ describe("prescription diagnosis draft in the built visit page", () => {
         let expectedNotes = draftNotes;
         if (kind === "template") {
           const template = PROCEDURE_TEMPLATES[0];
+          await f.page.getByText("قوالب التشخيص والعناية (اختياري)", { exact: true }).click();
           await f.page.getByRole("button", { name: template.title, exact: true }).click();
           expectedDiagnosis = template.diagnosis;
           expectedNotes = template.notes;
@@ -322,8 +346,8 @@ async function capturePatientContext(page: Page, width: number, contextState: "w
   const targets: Array<{ label: string; locator: Locator }> = [
     { label: `${contextState} patient-context notice`, locator: warning },
     { label: "cancel", locator: panel.getByRole("button", { name: "إلغاء", exact: true }) },
-    { label: "print", locator: panel.getByRole("button", { name: "طباعة الروشتة (A5)", exact: true }) },
-    ...(contextState === "warning" ? [{ label: "synthetic phone action", locator: panel.getByRole("button", { name: /إرسال واتساب/ }) }] : []),
+    { label: "print", locator: panel.getByRole("button", { name: "حفظ وطباعة الوصفة", exact: true }) },
+    ...(contextState === "warning" ? [{ label: "synthetic phone action", locator: panel.getByRole("button", { name: /واتساب غير متاح حاليًا/ }) }] : []),
   ];
   const bounds = [];
   for (const { label, locator } of targets) {
@@ -373,23 +397,24 @@ describe("patient-file context in the built prescription consumer", () => {
     try {
       await f.open();
       await f.page.getByText("Penicillin allergy", { exact: true }).waitFor();
-      await f.page.getByRole("button", { name: /إرسال واتساب/ }).waitFor();
+      const whatsapp = f.page.getByRole("button", { name: /واتساب غير متاح حاليًا/ });
+      await whatsapp.waitFor();
+      expect(await whatsapp.isDisabled()).toBe(true);
       await f.diagnosis.fill("Independent Rx draft");
       await f.notes.fill(draftNotes);
       await fillMedicine(f.page);
-      const drugName = f.page.getByPlaceholder("Drug name (e.g. Augmentin / Brufen)", { exact: true });
+      const drugName = f.page.getByPlaceholder("Drug name", { exact: true });
       await drugName.fill("Amoxicillin");
       await f.page.getByText("خطر تحسسي حرج (Penicillin Allergy)", { exact: true }).waitFor();
       await capturePatientContext(f.page, width, "warning");
-      await f.page.getByRole("button", { name: /إرسال واتساب/ }).click();
-      expect(await prints(f.page)).toEqual([expect.stringContaining("https://wa.me/967777100099?")]);
+      expect(await prints(f.page)).toEqual([]);
       await f.close();
       await f.visitDiagnosis.fill("Unsubmitted visit draft");
       f.holdPatientRead(); await f.open();
       await expect.poll(f.pendingPatientReads).toBe(1);
       await f.page.getByText(/جارٍ تحميل التنبيهات الطبية وبيانات التواصل/).waitFor();
       expect(await f.page.getByText("Penicillin allergy", { exact: true }).count()).toBe(0);
-      expect(await f.page.getByRole("button", { name: /إرسال واتساب/ }).count()).toBe(0);
+      expect(await f.page.getByRole("button", { name: /واتساب غير متاح حاليًا/ }).count()).toBe(0);
       expect(await f.diagnosis.inputValue()).toBe("Independent Rx draft");
       expect(await f.notes.inputValue()).toBe(draftNotes);
       expect(await drugName.inputValue()).toBe("Amoxicillin");
@@ -397,6 +422,7 @@ describe("patient-file context in the built prescription consumer", () => {
       await f.releasePatientRead();
       await f.page.getByText(/جارٍ تحميل التنبيهات الطبية وبيانات التواصل/).waitFor({ state: "detached" });
       expect(await f.page.getByText("خطر تحسسي حرج (Penicillin Allergy)", { exact: true }).count()).toBe(0);
+      expect(await f.page.getByRole("button", { name: /واتساب غير متاح حاليًا/ }).count()).toBe(0);
       await f.close();
       f.setPatientResponse({ message: "Synthetic unavailable read" }, 503); await f.open();
       await f.page.getByText(/حالة الحساسية والمخاطر غير معروفة هنا/).waitFor();
@@ -422,13 +448,12 @@ describe("patient-file context in the built prescription consumer", () => {
     const f = await fixture("Synthetic real-GET contract", { id, real: true });
     try {
       await f.open();
-      await f.page.getByRole("button", { name: /إرسال واتساب/ }).waitFor();
+      const whatsapp = f.page.getByRole("button", { name: /واتساب غير متاح حاليًا/ });
+      await whatsapp.waitFor();
+      expect(await whatsapp.isDisabled()).toBe(true);
       expect(await f.page.getByText(/تعذّر التحقق من التنبيهات الطبية/).count()).toBe(0);
       if (payload.patient.medicalAlert) await f.page.getByText(payload.patient.medicalAlert, { exact: true }).waitFor();
-      await f.page.getByRole("button", { name: /إرسال واتساب/ }).click();
-      const opened = await prints(f.page);
-      expect(opened).toHaveLength(1);
-      expect(opened[0]).toContain(`https://wa.me/${toWhatsAppNumber(payload.patient.phone!)}?`);
+      expect(await prints(f.page)).toEqual([]);
       expect(f.requests).toEqual([]); expect(f.unexpected).toEqual([]); expect(f.errors).toEqual([]);
     } finally { await f.context.close(); }
   });

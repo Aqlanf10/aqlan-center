@@ -47,6 +47,7 @@ import { OrthoCaseStudyMount } from "./OrthoCaseStudyMount";
 import { makeStudyMountOwner, type StudyMountOwner } from "@/lib/ortho-case-study-mount-owner";
 import { makeStudyRecoveryLedger } from "@/lib/ortho-case-study-recovery";
 import { WebCephRecordsGrid } from "./WebCephRecordsGrid";
+import { OrthoModelAnalysisCard } from "./OrthoModelAnalysisCard";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import {
   LEGACY_FINANCIAL_HINT, LEGACY_FINANCIAL_LABEL, LEGACY_FINANCIAL_MODES, monthsBefore, checkOrthoSessionDraft,
@@ -1184,7 +1185,8 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                     && (row.baselineKind !== "legacy" || row.legacyFinancialMode === "installments") ? (
                       <details className="mt-2 text-xs"><summary className="cursor-pointer text-slate-500">ربط خطة علاج أو اتفاق قائم</summary>
                         <OrthoPackageLink caseId={row.id} patientId={patientId} planId={row.planId}
-                          canLink={(session?.role === "admin" || session?.role === "reception"
+                          canLink={(row.baselineKind !== "legacy" || row.planId !== null)
+                            && (session?.role === "admin" || session?.role === "reception"
                             || (session?.role === "doctor" && session.permissions?.canViewPlans === true && session.permissions?.canEditPlans === true))}
                           onChanged={() => { if (currentView()) refreshAfterConfirmedChange(); }} />
                       </details>
@@ -1535,6 +1537,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                           <OrthoSpacePanel patientId={patientId} row={row} />
                         </div>
                       </details>
+                      <OrthoModelAnalysisCard />
                     </div>
                   )}
 

@@ -3,7 +3,8 @@ import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { Client } from "pg";
 import { mkdir, writeFile } from "node:fs/promises";
 import { baseUrl, harness, TEST_USERS } from "./_server";
-import { computeAll, REQUIRED_LANDMARKS, type LandmarkMap } from "../../lib/ceph";
+import { computeAll, REQUIRED_LANDMARKS, type LandmarkCode, type LandmarkMap } from "../../lib/ceph";
+import { buildCephCompletionWitness, cephProvenanceHash } from "../../lib/ceph-completion-provenance";
 
 // Built-app acceptance in the existing isolated CI harness. Source links and
 // case records are real synthetic DB rows; image bytes alone are intercepted.
@@ -37,7 +38,8 @@ const snapshot = async () => ({
 
 beforeAll(async () => {
   h = await harness(); db = new Client({ connectionString: h.seeded.dbUrl, ssl: false }); await db.connect();
-  const doctor = (await db.query<{ party_id: number }>("SELECT party_id FROM users WHERE username=$1", [TEST_USERS.doctorA.username])).rows[0].party_id;
+  const doctorRow = (await db.query<{ id: number; party_id: number }>("SELECT id, party_id FROM users WHERE username=$1", [TEST_USERS.doctorA.username])).rows[0];
+  const doctor = doctorRow.party_id;
   patient = (await db.query<{ id: number }>(`INSERT INTO patients (patient_number,full_name,primary_doctor_id)
     VALUES ($1,'مريض سجلات تقويم تجريبي — ليس حقيقياً',$2) RETURNING id`, [`RECUI-${stamp}`, doctor])).rows[0].id;
   const cases = await db.query<{ id: number }>(`INSERT INTO ortho_cases (patient_id,status,bracket_system,created_by)
@@ -63,22 +65,56 @@ beforeAll(async () => {
   expect(measurements.map(row => row.code)).toEqual(expect.arrayContaining(["ANB", "FMA", "WITS"]));
   await db.query("BEGIN");
   try {
+    const sealedAt = "2026-10-04T12:00:00.000Z";
+    const confirmedAt = "2026-10-04T12:00:00.000000Z";
+    const finalDx = "استنتاج تجريبي محفوظ — ليس تشخيص مريض";
     pretreatmentStudy = (await db.query<{ id: number }>(`INSERT INTO ceph_analyses
-      (patient_id,document_id,ortho_case_id,status,phase,created_by,completed_by,completed_at,
+      (patient_id,document_id,ortho_case_id,status,phase,ref_set,created_by,completed_by,completed_at,
        cal_x1,cal_y1,cal_x2,cal_y2,cal_mm,mm_per_pixel)
-      VALUES ($1,$2,NULL,'completed','pretreatment',$3,$3,NOW(),0,0,100,0,100,1) RETURNING id`,
-    [patient, unassignedPhoto, TEST_USERS.doctorA.username])).rows[0].id;
+      VALUES ($1,$2,NULL,'completed','pretreatment','builtin_default',$3,$3,$4,0,0,100,0,100,1) RETURNING id`,
+    [patient, unassignedPhoto, TEST_USERS.doctorA.username, sealedAt])).rows[0].id;
     for (const [code, point] of Object.entries(signedLandmarks)) {
       if (!point) throw new Error(`Missing synthetic landmark ${code}`);
-      await db.query(`INSERT INTO ceph_landmarks (analysis_id,code,x,y,source,confirmed_by)
-        VALUES ($1,$2,$3,$4,'manual',$5)`, [pretreatmentStudy, code, point.x, point.y, TEST_USERS.doctorA.username]);
+      await db.query(`INSERT INTO ceph_landmarks (analysis_id,code,x,y,source,confirmed_by,confirmed_at)
+        VALUES ($1,$2,$3,$4,'manual',$5,$6)`, [pretreatmentStudy, code, point.x, point.y, TEST_USERS.doctorA.username, confirmedAt]);
     }
     for (const row of measurements) {
       await db.query("INSERT INTO ceph_measurements (analysis_id,code,value) VALUES ($1,$2,$3)",
         [pretreatmentStudy, row.code, row.value]);
     }
     await db.query(`INSERT INTO ceph_diagnoses (analysis_id,final_dx,created_by)
-      VALUES ($1,'استنتاج تجريبي محفوظ — ليس تشخيص مريض',$2)`, [pretreatmentStudy, TEST_USERS.doctorA.username]);
+      VALUES ($1,$2,$3)`, [pretreatmentStudy, finalDx, TEST_USERS.doctorA.username]);
+    const witness = buildCephCompletionWitness({
+      analysisId: Number(pretreatmentStudy),
+      actor: { userId: doctorRow.id, username: TEST_USERS.doctorA.username },
+      sealedAt,
+      snapshot: {
+        patientId: patient,
+        documentId: unassignedPhoto,
+        refSet: "builtin_default",
+        calibration: { x1: 0, y1: 0, x2: 100, y2: 0, mm: 100 },
+        mmPerPixel: 1,
+        landmarks: Object.entries(signedLandmarks).map(([code, point]) => ({
+          code: code as LandmarkCode, x: point!.x, y: point!.y, source: "manual" as const,
+        })),
+        diagnosis: { skeletal: null, dental: null, softTissue: null, note: null, finalDx },
+      },
+      image: { documentId: unassignedPhoto, sha256: "0".repeat(64), width: null, height: null },
+      landmarkReviews: Object.keys(signedLandmarks).map(code => ({
+        code, confirmedBy: TEST_USERS.doctorA.username, confirmedAt,
+      })),
+      referenceSet: {
+        key: "builtin_default", name: "Synthetic references", population: null,
+        ageMin: null, ageMax: null, sex: null, version: "v1", active: true, values: [],
+      },
+      measurements: measurements.map(row => ({ code: row.code, value: row.value! })),
+    });
+    await db.query(
+      `INSERT INTO ceph_completion_provenance
+        (analysis_id,schema_version,witness,witness_sha256,actor_user_id,sealed_by,sealed_at)
+       VALUES ($1,1,$2::jsonb,$3,$4,$5,$6)`,
+      [pretreatmentStudy, JSON.stringify(witness), cephProvenanceHash(witness), doctorRow.id, TEST_USERS.doctorA.username, sealedAt],
+    );
     await db.query("COMMIT");
   } catch (error) {
     await db.query("ROLLBACK");

@@ -12,6 +12,8 @@ import Link from "next/link";
 import { CephViewport, type CephImageSize } from "./CephViewport";
 import { CephDraftReferenceEvidence } from "./CephDraftReferenceEvidence";
 import { CephScientificContext } from "./CephScientificContext";
+import { CephExtendedAnalysisPanel } from "./CephExtendedAnalysisPanel";
+import { buildAnatomicalContours } from "@/lib/ceph-anatomical-contours";
 import { cephDraftReferenceContext, describeCephMeasurements, CEPH_UNAVAILABLE_NOTICE, CEPH_INTEGRITY_NOTICE, cephCompletionNotice, enrichPresentedCephMeasurements, isQuarantinedCephMeasurement, presentCephMeasurements } from "@/lib/cephPresentation";
 import { fillEmptyCephDiagnosisFields } from "@/lib/ceph-diagnosis-fields";
 import { CephEditQueue, type CephDraftEdit, type CephEditResult } from "@/lib/ceph-edit-queue";
@@ -989,6 +991,20 @@ export function CephTracer({
                           <line x1={points.B.x} y1={points.B.y} x2={fb.x} y2={fb.y} stroke="#ec4899" strokeWidth={Math.max(1, 1.5 / displayScale)} strokeDasharray={`${3 / displayScale} ${2 / displayScale}`} />
                         );
                       })()}
+
+                      {/* قوالب المحيطات التشريحية البيزير والتاجية والجانبية (OrisCeph / Dolphin Anatomical Contours) */}
+                      {buildAnatomicalContours(points).map((contour) => (
+                        <path
+                          key={`anatomical-contour-${contour.id}`}
+                          d={contour.d}
+                          stroke={contour.stroke}
+                          fill={contour.fill ?? "none"}
+                          strokeWidth={Math.max(1.2, (contour.strokeWidthFactor ?? 1.6) / displayScale)}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="pointer-events-none"
+                        />
+                      ))}
                     </g>
                   )}
 
@@ -1846,6 +1862,11 @@ export function CephTracer({
                 })
               ) : renderMeasurementTable(enriched.filter(row => row.schools.includes(selectedSchool)))}
             </div>
+            {!completed && (
+              <div className="border-t border-slate-200 p-2">
+                <CephExtendedAnalysisPanel points={points} scale={scale} measurements={enriched} />
+              </div>
+            )}
             {/* التشخيص المنظم: اقتراحُ النظام يُحرَّر ويوقَّع — المعتمد يُقرأ لا يُكتب. */}
             <div className="border-t border-slate-200 px-4 py-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

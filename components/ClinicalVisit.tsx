@@ -18,7 +18,6 @@ import { ToothField } from "./ToothPicker";
 import { visitTotal, type ProcedureLine } from "@/lib/clinical";
 import { PrescriptionModal } from "./PrescriptionModal";
 import { PostOpModal } from "./PostOpModal";
-import { OrthoTreatmentStrategy } from "./OrthoTreatmentStrategy";
 import { PatientDiagnosis } from "./PatientDiagnosis";
 import {
   BILLING_RULE_LABEL, labWorkForCategory, priceForSession, sessionPriceNote,
@@ -1496,12 +1495,9 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
               </div>
             ) : null}
             {referenceOwner.key === referenceKey && referenceOpen?.owner === referenceOwner && referenceOpen.open && visit.patientId && visit.ortho ? (
-              <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3" aria-label="تشخيص وخطة حالة التقويم للمرجع">
+              <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3" aria-label="تشخيص حالة التقويم للمرجع">
                 <PatientDiagnosis key={`${referenceOwner.key}:${referenceOwner.generation}`} patientId={visit.patientId}
                   orthoCaseId={visit.ortho.caseId} readOnly referenceVisitId={visitId} />
-                <p className="my-2 text-xs text-slate-500">خطة الحالة المحفوظة للمرجع الحالي؛ ليست لقطة للخطة وقت هذه الزيارة ولا إثباتًا لتنفيذها.</p>
-                <OrthoTreatmentStrategy key={`${referenceOwner.key}:${referenceOwner.generation}:strategy`}
-                  patientId={visit.patientId} orthoCaseId={visit.ortho.caseId} referenceVisitId={visitId} />
               </section>
             ) : null}
             {visit.suggestions?.chiefComplaint ? <p className="mb-2 text-[11px] text-slate-600">سبب الموعد / الجلسة المخطّطة: {visit.suggestions.chiefComplaint}</p> : null}

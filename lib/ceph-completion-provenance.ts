@@ -119,7 +119,7 @@ export function decodeCephCompletionWitnessV1(raw: unknown, expectedHash: unknow
         || !s.landmarks.some(q=>q.code===p.code) || !str(p.confirmedBy) || !time(p.confirmedAt)) return null;
       reviews.add(p.code);
     }
-    if (!Array.isArray(raw.measurements) || raw.measurements.length === 0 || raw.measurements.length > 256) return null;
+    if (!Array.isArray(raw.measurements) || raw.measurements.length > 256) return null;
     const codes = new Set<string>();
     for (const m of raw.measurements) {
       if (!obj(m) || !fields(m,["code","value","unit","algorithm","reference"]) || !str(m.code) || codes.has(m.code) || !num(m.value)
