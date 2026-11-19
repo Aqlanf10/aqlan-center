@@ -92,8 +92,8 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
   const isAdmin = session?.role === "admin";
   const canBill = session?.role === "admin" || session?.role === "reception";
 
-  const [suppliersError, setSuppliersError] = useState(false);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string; isActive: boolean }[]>([]);
+  const [suppliersError, setSuppliersError] = useState(false);
   useEffect(() => {
     if (!canBill) return;
     let alive = true;

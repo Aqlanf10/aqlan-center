@@ -53,26 +53,34 @@ export function verifyProductionToolingGraph(graph) {
   return { packageOccurrences: packages, graphSha256: sha256(JSON.stringify(graph)) };
 }
 
-async function inspectAncestorDirectory(directory, root, checkedDirectories) {
-  if (directory === root) return;
-  let pending = checkedDirectories.get(directory);
-  if (!pending) {
-    pending = (async () => {
-      assert(directory.startsWith(`${root}${path.sep}`), "trace source escapes project");
-      const manifest = path.join(directory, "package.json");
-      let stat;
-      try { stat = await lstat(manifest); } catch (error) { if (error.code !== "ENOENT") throw error; }
-      if (stat) {
-        assert(stat.isFile() && !stat.isSymbolicLink(), "non-file trace package manifest");
-        const pkg = JSON.parse(await readFile(manifest, "utf8"));
-        assert(record(pkg) && (pkg.name === undefined || typeof pkg.name === "string"), "malformed trace package manifest");
-        assert(!denied(pkg.name), `renamed tooling trace package: ${pkg.name}`);
-      }
-      await inspectAncestorDirectory(path.dirname(directory), root, checkedDirectories);
-    })();
-    checkedDirectories.set(directory, pending);
+// Cache only physical ancestor manifests, never input paths or realpath results.
+// This map belongs to one verification. Every entry (including absence) is
+// reread before success, so sharing a checked chain cannot hide a lasting edit.
+async function traceManifestBytes(manifest) {
+  let stat;
+  try { stat = await lstat(manifest); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (!stat) return null;
+  assert(stat.isFile() && !stat.isSymbolicLink(), "non-file trace package manifest");
+  return readFile(manifest);
+}
+async function inspectAncestorManifests(file, root, checked) {
+  const pending = [];
+  let directory = path.dirname(file);
+  while (directory !== root) {
+    assert(directory.startsWith(`${root}${path.sep}`), "trace source escapes project");
+    const manifest = path.join(directory, "package.json");
+    // An earlier successful walk checked this directory and every ancestor.
+    if (checked.has(manifest)) break;
+    const bytes = await traceManifestBytes(manifest);
+    if (bytes !== null) {
+      const pkg = JSON.parse(bytes.toString("utf8"));
+      assert(record(pkg) && (pkg.name === undefined || typeof pkg.name === "string"), "malformed trace package manifest");
+      assert(!denied(pkg.name), `renamed tooling trace package: ${pkg.name}`);
+    }
+    pending.push([manifest, bytes]);
+    directory = path.dirname(directory);
   }
-  await pending;
+  for (const [manifest, bytes] of pending) checked.set(manifest, bytes);
 }
 function inspectMap(map) {
   // The unchanged braces verifier has already validated shape, indexed maps,
@@ -90,8 +98,7 @@ export async function verifyLintToolingRuntime(projectRoot) {
   // allowance or weaker traversal replaces the reviewed braces guard.
   const provenance = await verifyRuntimeArtifacts(root);
   assert(Object.keys(provenance.files).length > 0 && provenance.traceCount > 1, "empty artifact provenance");
-  const resolvedPhysicalPaths = new Map();
-  const checkedDirectories = new Map();
+  const checkedTraceManifests = new Map();
   let manifests = 0, maps = 0, traces = 0;
   for (const [relative, digest] of Object.entries(provenance.files)) {
     assert(!toolingSourcePath(relative), `tooling artifact path: ${relative}`);
@@ -109,28 +116,19 @@ export async function verifyLintToolingRuntime(projectRoot) {
     if (relative.endsWith(".nft.json")) {
       const trace = JSON.parse(bytes.toString("utf8"));
       assert(record(trace) && trace.version === 1 && Array.isArray(trace.files) && trace.files.length > 0 && trace.files.every(input => typeof input === "string"), `malformed NFT metadata: ${relative}`);
-      // Every occurrence retains its own raw/physical input assertions; within a
-      // single read-only verification pass, resolved physical paths and ancestor
-      // package manifests are memoized without weakening any provenance boundary.
-      for (let offset = 0; offset < trace.files.length; offset += 8) {
-        const checks = await Promise.allSettled(trace.files.slice(offset, offset + 8).map(async input => {
-          assert(!toolingSourcePath(input), `tooling NFT input: ${input}`);
-          const resolvedInput = path.resolve(path.dirname(file), input);
-          let physicalPromise = resolvedPhysicalPaths.get(resolvedInput);
-          if (!physicalPromise) {
-            physicalPromise = realpath(resolvedInput);
-            resolvedPhysicalPaths.set(resolvedInput, physicalPromise);
-          }
-          const physical = await physicalPromise;
-          assert(!toolingSourcePath(physical), `tooling physical NFT input: ${input}`);
-          await inspectAncestorDirectory(path.dirname(physical), root, checkedDirectories);
-        }));
-        // Drain the whole bounded group before surfacing its first rejection;
-        // there are no unobserved promises left behind on a refused artifact.
-        for (const check of checks) if (check.status === "rejected") throw check.reason;
+      for (const input of trace.files) {
+        assert(!toolingSourcePath(input), `tooling NFT input: ${input}`);
+        const physical = await realpath(path.resolve(path.dirname(file), input));
+        assert(!toolingSourcePath(physical), `tooling physical NFT input: ${input}`);
+        await inspectAncestorManifests(physical, root, checkedTraceManifests);
       }
       traces++;
     }
+  }
+  for (const [manifest, previous] of checkedTraceManifests) {
+    const current = await traceManifestBytes(manifest);
+    assert(previous === null ? current === null : current !== null && previous.equals(current),
+      `trace package manifest changed during verification: ${path.relative(root, manifest)}`);
   }
   assert(manifests > 0 && traces >= provenance.traceCount, "missing manifest or NFT inspection");
   for (const pkg of provenance.preflightBundledPackages) assert(!denied(pkg.name), `tooling preflight input: ${pkg.name}`);

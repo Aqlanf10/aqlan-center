@@ -39,6 +39,7 @@ import { PatientReferrals } from "@/components/PatientReferrals";
 import { PatientCases } from "@/components/PatientCases";
 import { PatientMaterials } from "@/components/PatientMaterials";
 import { QuickAppointmentModal } from "@/components/QuickAppointmentModal";
+import { SavedPrescriptions } from "@/components/SavedPrescriptions";
 import { PrescriptionModal } from "@/components/PrescriptionModal";
 import { ConsentModal } from "@/components/ConsentModal";
 import { PostOpModal } from "@/components/PostOpModal";
@@ -158,7 +159,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   const { ref: moreMenuRef, onKeyDown: onMoreMenuKeyDown, onSummaryClick: onMoreSummaryClick, onActionClick: onMoreActionClick } = useDismissibleDetails(moreOpen, setMoreOpen);
   const [patientDetailsOpen, setPatientDetailsOpen] = useState(false);
   const alertScope = patientAlertScope(Number(id), session);
-  const alertOwner = useMemo(() => ({ scope: alertScope }), [alertScope]);
+  const alertOwner = useMemo(() => ({ scope: alertScope, userId: session?.userId ?? null }), [alertScope, session?.userId]);
   // Render identity is immutable; synchronous command/lifetime facts belong to refs.
   const liveAlertOwner = useRef<typeof alertOwner | null>(null);
   const confirmedAlertSnapshot = useRef<{ owner: typeof alertOwner; alert: ConfirmedPatientAlert } | null>(null);
@@ -218,7 +219,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
 
   const [location, setLocation] = useState<PatientLocation>(() =>
     readPatientLocation(typeof window === "undefined" ? "" : window.location.search));
-  const contextAuthority = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
+  const contextAuthority = JSON.stringify([session?.userId ?? null, session?.username, session?.role, session?.permissions ?? null]);
   const clinicalContext = useClinicalNavigationContext(Number(id), location.context, !!location.contextError, contextAuthority, clinicalNavigationVerificationMode(session, location.tab));
   const [contextNavigationError, setContextNavigationError] = useState<string | null>(null);
   const contextRequest = useRef(0);
@@ -558,45 +559,31 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
     .map((w) => w[0])
     .join("");
 
-  // Presentation is pure data; navigation/ref authority is consulted only by the click handler.
-  const primaryAction = (() => {
-    if (tab === "today" && checkoutVisitRequest !== null) {
-      return typeof checkoutVisitRequest === "number" ? {
-        label: `عرض تحصيل الزيارة #${checkoutVisitRequest}`, kind: "checkout" as const,
-      } : null;
-    }
-    if (!step) return null;
-    switch (step.kind) {
-      case "continue_visit":
-        return { label: "استكمال زيارة اليوم", kind: step.kind };
-      case "start_today_visit":
-        return { label: "بدء زيارة اليوم", kind: step.kind };
-      case "collect_payment":
-        return summary?.canSeeFinancial ? { label: "تحصيل دفعة", kind: step.kind } : null;
-      case "clinical_assessment": {
-        const pending = summary?.assessmentCases?.find((one) => one.id === step.targetId);
-        const specialty = pending?.specialty ?? "";
-        const label = specialty in SPECIALTY_LABEL ? SPECIALTY_LABEL[specialty as keyof typeof SPECIALTY_LABEL] : "";
-        return { label: `بدء التقييم السريري${label ? ` — ${label}` : ""}`, kind: step.kind, specialty };
-      }
-      case "schedule_next_visit":
-        return { label: "حجز الجلسة القادمة", kind: step.kind };
-      default:
-        return null;
-    }
-  })();
+  // Derive only display data during render; command authority is checked on click.
+  const assessmentSpecialty = step?.kind === "clinical_assessment"
+    ? summary?.assessmentCases?.find((one) => one.id === step.targetId)?.specialty ?? "" : "";
+  const assessmentLabel = assessmentSpecialty in SPECIALTY_LABEL
+    ? SPECIALTY_LABEL[assessmentSpecialty as keyof typeof SPECIALTY_LABEL] : "";
+  const primaryActionLabel = tab === "today" && checkoutVisitRequest !== null
+    ? typeof checkoutVisitRequest === "number" ? `عرض تحصيل الزيارة #${checkoutVisitRequest}` : null
+    : step?.kind === "continue_visit" ? "استكمال زيارة اليوم"
+    : step?.kind === "start_today_visit" ? "بدء زيارة اليوم"
+    : step?.kind === "collect_payment" && summary?.canSeeFinancial ? "تحصيل دفعة"
+    : step?.kind === "clinical_assessment" ? `بدء التقييم السريري${assessmentLabel ? ` — ${assessmentLabel}` : ""}`
+    : step?.kind === "schedule_next_visit" ? "حجز الجلسة القادمة" : null;
   const runPrimaryAction = () => {
-    if (!primaryAction || !workflowIsCurrent()) return;
-    switch (primaryAction.kind) {
-      case "checkout":
-        document.getElementById("requested-visit-checkout")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        break;
+    if (!workflowIsCurrent()) return;
+    if (tab === "today" && checkoutVisitRequest !== null) {
+      if (typeof checkoutVisitRequest === "number") document.getElementById("requested-visit-checkout")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    switch (step?.kind) {
       case "continue_visit": setTab("today"); break;
       case "start_today_visit": void startTodayVisit(); break;
-      case "collect_payment": setShowCollect(true); break;
+      case "collect_payment": if (summary?.canSeeFinancial) setShowCollect(true); break;
       case "clinical_assessment":
         setTab("treatment");
-        setTreatmentSubTab(primaryAction.specialty === "orthodontics" ? "ortho" : primaryAction.specialty === "endodontics" ? "endo" : "cases");
+        setTreatmentSubTab(assessmentSpecialty === "orthodontics" ? "ortho" : assessmentSpecialty === "endodontics" ? "endo" : "cases");
         break;
       case "schedule_next_visit": setTab("summary"); break;
     }
@@ -667,10 +654,10 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
             </div>
           </div>
         ) : undefined}
-        primaryAction={compactWorkspace && primaryAction ? (
+        primaryAction={compactWorkspace && primaryActionLabel ? (
           <button type="button" onClick={runPrimaryAction} disabled={busyAction}
             className="rounded-lg bg-brand-orange px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50" data-testid="patient-primary-action">
-            {primaryAction.label}
+            {primaryActionLabel}
           </button>
         ) : undefined}
         secondaryActions={compactWorkspace ? (
@@ -809,14 +796,14 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
 
           {/* شريط الإجراءات السريرية السريعة */}
           <div className="flex flex-wrap items-center gap-2">
-            {!compactWorkspace && primaryAction ? (
+            {!compactWorkspace && primaryActionLabel ? (
               <button
                 type="button"
                 onClick={runPrimaryAction}
                 disabled={busyAction}
                 className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                🪑 {primaryAction.label}
+                🪑 {primaryActionLabel}
               </button>
             ) : null}
 
@@ -1062,6 +1049,8 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
           onError={setError}
         />
       ) : null}
+
+      <SavedPrescriptions key={`${patient.id}:${checkoutVisitRequest}`} patientId={patient.id} visitId={typeof checkoutVisitRequest === "number" ? checkoutVisitRequest : undefined} />
 
       <PrescriptionModal
         isOpen={showRxModal}

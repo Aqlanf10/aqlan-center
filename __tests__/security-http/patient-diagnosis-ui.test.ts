@@ -35,8 +35,8 @@ afterAll(async () => { await browser?.close(); await db?.end(); });
 function caseCard(page: Page, key: "A" | "B") {
   return page.locator("li").filter({ has: page.getByText(new RegExp(`^DIAG-CASE-${key}\\s*·`)) });
 }
-function diagnosisPanel(card: Locator, page: Page) {
-  return card.locator("section").filter({ has: page.getByRole("heading", { name: /التشخيص السريري لهذه الحالة/ }) });
+function diagnosisPanel(card: Locator) {
+  return card.getByTestId("patient-diagnosis-panel");
 }
 const draftLabels = ["الصنف الهيكلي", "الصنف السني", "الازدحام", "البعد الأفقي", "الإطباق", "ملاحظات التشخيص", "سبب التحديث"];
 async function expectBlankDraft(panel: Locator) {
@@ -74,7 +74,7 @@ async function fixture(width: number, session: Pick<Session, "cookie"> = h.sessi
       await expect.poll(() => page.getByTestId("patient-treatment-section").inputValue()).toBe("ortho");
     } else await page.getByTestId("patient-subtab-ortho").waitFor();
     const card = caseCard(page, "A"); await card.getByRole("button", { name: /السجلات/ }).click();
-    const panel = diagnosisPanel(card, page); await panel.getByRole("heading", { name: /التشخيص السريري لهذه الحالة/ }).waitFor();
+    const panel = diagnosisPanel(card); await panel.getByRole("heading", { name: /التشخيص السريري لهذه الحالة/ }).waitFor();
     return panel;
   };
   return { context, page, open, unexpected, pageErrors, writes, diagnosisReads };
@@ -107,7 +107,7 @@ describe("case-scoped diagnosis on the built RTL patient page", () => {
       expect(f.writes).toEqual([]);
       await skeletalChoices.list.getByRole("option", { name: "Class II", exact: true }).click();
       expect(await skeletal.inputValue()).toBe("Class II");
-      expect(await panel.getByRole("combobox").count()).toBe(0);
+      expect(await panel.getByRole("combobox", { name: /^بحث في الاختيارات — / }).count()).toBe(0);
       expect(await skeletal.evaluate(element => element === document.activeElement)).toBe(true);
       const skeletalValue = `Class II؛ تفصيل سريري تجريبي ${width}`;
       await skeletal.fill(skeletalValue); // A chosen description stays editable.
@@ -154,7 +154,7 @@ describe("case-scoped diagnosis on the built RTL patient page", () => {
       expect(activeId).toBeTruthy();
       expect(await dentalChoices.list.getByRole("option", { name: "Class II Div 2", exact: true }).getAttribute("id")).toBe(activeId);
       await dentalChoices.search.press("Escape");
-      expect(await panel.getByRole("combobox").count()).toBe(0);
+      expect(await panel.getByRole("combobox", { name: /^بحث في الاختيارات — / }).count()).toBe(0);
       expect(await panel.getByLabel("الصنف السني", { exact: true }).inputValue()).toBe("");
 
       const crowding = panel.getByLabel("الازدحام", { exact: true });

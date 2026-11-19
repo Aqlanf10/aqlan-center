@@ -2,7 +2,7 @@ import { BUCKET_ORDER, type FollowupBucket, type NextAppointmentInfo } from "./o
 
 export interface CanonicalOrthoFollowupRow {
   caseId: number; patientId: number; patientName: string; status: "active" | "retention"; phase: string;
-  startDate: string; lastAdjustmentDate: string | null; nextWeeks: number; dueDate: string; daysSinceLast: number;
+  startDate: string; lastAdjustmentDate: string | null; nextWeeks: number; dueDate: string | null; daysSinceLast: number | null;
   buckets: FollowupBucket[];
   schedule: null | {
     nextAppointment: NextAppointmentInfo | null; pastUnresolvedAppointment: NextAppointmentInfo | null;
@@ -29,8 +29,8 @@ export function isCanonicalOrthoFollowups(v: unknown): v is CanonicalOrthoFollow
     || typeof b.hasMore !== "boolean" || !Array.isArray(b.rows) || b.rows.length > 300) return false;
   return b.rows.every(r => {
     if (!r || !id(r.caseId) || seen.has(r.caseId) || !id(r.patientId) || typeof r.patientName !== "string"
-      || !["active", "retention"].includes(r.status) || typeof r.phase !== "string" || !date(r.startDate) || !date(r.dueDate)
-      || r.lastAdjustmentDate !== null && !date(r.lastAdjustmentDate) || !id(r.nextWeeks) || !Number.isSafeInteger(r.daysSinceLast)
+      || !["active", "retention"].includes(r.status) || typeof r.phase !== "string" || !date(r.startDate) || (r.dueDate !== null && !date(r.dueDate))
+      || r.lastAdjustmentDate !== null && !date(r.lastAdjustmentDate) || !id(r.nextWeeks) || (r.daysSinceLast !== null && !Number.isSafeInteger(r.daysSinceLast))
       || !Array.isArray(r.buckets) || new Set(r.buckets).size !== r.buckets.length || r.buckets.some(x => !BUCKET_ORDER.includes(x))) return false;
     seen.add(r.caseId);
     if (b.appointmentCoverage === "none") return r.schedule === null && r.buckets.every(x => CLINICAL_FOLLOWUP_BUCKETS.includes(x));

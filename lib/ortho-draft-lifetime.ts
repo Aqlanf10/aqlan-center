@@ -2,7 +2,7 @@
 export type Draft = { values: Map<string, unknown>; edits: Map<string, unknown>; urls: Set<string>; active: boolean; busy: boolean; uncertain: boolean; dirty: boolean;
   strategyView: { readonly readVersion: number; subscribe(listener: () => void): () => void; notify(refresh?: boolean): void; clear(): void };
   settleField(name: string, value: unknown): void;
-  activate: () => void; markUncertain: () => void; trackEdit: (name: string, previous: unknown, next: unknown) => void;
+  activate: () => void; markUncertain: () => void; markConfirmed: () => void; trackEdit: (name: string, previous: unknown, next: unknown) => void;
 };
 export type Mutation = { draft: Draft; sequence: number; denial: number; active: boolean };
 export interface MutationOwner { active: boolean; denied: boolean; clinical: boolean; mutationSequence: number; denialSequence: number; mutations: Set<Mutation> }
@@ -28,6 +28,7 @@ export function makeDraft(): Draft {
     },
     activate: () => { draft.active = true; },
     markUncertain: () => { draft.uncertain = true; },
+    markConfirmed: () => { draft.uncertain = false; },
     trackEdit: (name, previous, next) => {
       // Opening/closing the booking form changes presentation, not its data.
       if (name === "booking") return;

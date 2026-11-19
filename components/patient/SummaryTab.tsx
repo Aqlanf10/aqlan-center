@@ -3,7 +3,7 @@
 import { useReturnBookingContext } from "@/components/useReturnBookingContext";
 import { useNearbyBooking } from "@/components/useNearbyBooking";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hasPatientFinancialActivity, type PatientWorkflowFinancialBucket } from "@/lib/patient-agreement-summary";
 import type { ClinicalProgressView } from "@/lib/historical-clinical-projection";
 import { HistoricalClinicalNote } from "../HistoricalClinicalNote";
@@ -111,12 +111,15 @@ export function SummaryTab({
   const dateField = useRef<HTMLInputElement>(null);
   const timeField = useRef<HTMLInputElement>(null);
   const reasonField = useRef<HTMLTextAreaElement>(null);
-  const lifetime = useRef({ patientId, active: false });
+  // Allocate a candidate without retiring the committed patient's callbacks.
+  // Only a committed layout may publish and activate the new lifetime.
+  const renderOwner = useMemo(() => ({ patientId }), [patientId]);
+  const lifetime = useRef({ renderOwner, active: false });
   useLayoutEffect(() => {
-    const owner = { patientId, active: true };
+    const owner = { renderOwner, active: true };
     lifetime.current = owner;
     return () => { owner.active = false; };
-  }, [patientId]);
+  }, [renderOwner]);
   const [collectOpen, setCollectOpen] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -130,7 +133,7 @@ export function SummaryTab({
     visit.appointmentStatus === "no_show" || visit.appointmentStatus === "cancelled"
       ? visit.canRebook ? "تحتاج إعادة حجز" : "تحتاج مراجعة قبل إعادة الحجز"
       : PLANNED_VISIT_STATUS_LABEL[visit.status];
-  const currentWorkflow = () => lifetime.current.active && lifetime.current.patientId === patientId
+  const currentWorkflow = () => lifetime.current.active && lifetime.current.renderOwner === renderOwner
     && workflowIsCurrent?.() !== false;
 
   const openSchedule = (plannedVisitId: number) => {

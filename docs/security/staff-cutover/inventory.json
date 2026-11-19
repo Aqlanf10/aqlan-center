@@ -4,7 +4,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "0c1e376506e559556e65a3ddf843c50b25a50cb0866bb1b94621e6b28785ac58",
+  "sourceDigest": "a74aff4a91157d55b12c3d8974df81447702409a0760d55d9812ca68b95fa068",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -76,21 +76,21 @@
     "patients.history.correct"
   ],
   "summary": {
-    "routeMethods": 420,
+    "routeMethods": 459,
     "routeClassifications": {
       "public-separate-portal": 25,
-      "staff-legacy-held": 386,
+      "staff-legacy-held": 425,
       "canonical-ready": 0,
       "unknown": 9
     },
-    "pages": 97,
+    "pages": 103,
     "pageClassifications": {
       "public-separate-portal": 4,
-      "staff-legacy-held": 68,
+      "staff-legacy-held": 70,
       "canonical-ready": 0,
-      "unknown": 25
+      "unknown": 29
     },
-    "legacyReferenceFiles": 249,
+    "legacyReferenceFiles": 259,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -204,13 +204,37 @@
     "app/api/opening-balances/access/route.ts",
     "app/api/opening-balances/route.ts",
     "app/api/ortho/[id]/assessment/route.ts",
+    "app/api/ortho/[id]/case-study/editor/route.ts",
+    "app/api/ortho/[id]/case-study/illustrated-pptx/route.ts",
+    "app/api/ortho/[id]/case-study/longitudinal/route.ts",
+    "app/api/ortho/[id]/case-study/media/route.ts",
+    "app/api/ortho/[id]/case-study/recovery/route.ts",
+    "app/api/ortho/[id]/case-study/review-image/route.ts",
+    "app/api/ortho/[id]/case-study/review/route.ts",
+    "app/api/ortho/[id]/case-study/route.ts",
+    "app/api/ortho/[id]/case-study/sources/route.ts",
+    "app/api/ortho/[id]/case-study/text-pptx/route.ts",
+    "app/api/ortho/[id]/facial-analysis/history/route.ts",
+    "app/api/ortho/[id]/facial-analysis/recovery/route.ts",
+    "app/api/ortho/[id]/facial-analysis/route.ts",
+    "app/api/ortho/[id]/facial-image/route.ts",
     "app/api/ortho/[id]/followup-coverage/route.ts",
+    "app/api/ortho/[id]/plan-link/route.ts",
+    "app/api/ortho/[id]/problem-sources/recovery/route.ts",
+    "app/api/ortho/[id]/problem-sources/route.ts",
+    "app/api/ortho/[id]/retention-ledger/documents/route.ts",
+    "app/api/ortho/[id]/retention-ledger/recovery/route.ts",
+    "app/api/ortho/[id]/retention-ledger/route.ts",
     "app/api/ortho/[id]/route.ts",
+    "app/api/ortho/[id]/space-ledger/recovery/route.ts",
+    "app/api/ortho/[id]/space-ledger/route.ts",
     "app/api/ortho/[id]/strategy/route.ts",
+    "app/api/ortho/[id]/treatment-start/route.ts",
     "app/api/ortho/adjustments/[id]/billing-decision/route.ts",
     "app/api/ortho/baseline/route.ts",
     "app/api/ortho/billing-decisions/route.ts",
     "app/api/ortho/followups/route.ts",
+    "app/api/ortho/intake/route.ts",
     "app/api/ortho/route.ts",
     "app/api/parties/[id]/route.ts",
     "app/api/parties/route.ts",
@@ -246,9 +270,11 @@
     "app/api/patients/[id]/medical-history/route.ts",
     "app/api/patients/[id]/merge/route.ts",
     "app/api/patients/[id]/number/route.ts",
+    "app/api/patients/[id]/ortho-billing-decisions/route.ts",
     "app/api/patients/[id]/photo/route.ts",
     "app/api/patients/[id]/plans/route.ts",
     "app/api/patients/[id]/prescriptions/route.ts",
+    "app/api/patients/[id]/prescriptions/saved/route.ts",
     "app/api/patients/[id]/problems/route.ts",
     "app/api/patients/[id]/referrals/route.ts",
     "app/api/patients/[id]/responsibility/route.ts",
@@ -290,6 +316,7 @@
     "app/api/portal/messages/route.ts",
     "app/api/portal/statement/route.ts",
     "app/api/prescriptions/[id]/void/route.ts",
+    "app/api/prescriptions/commands/[key]/route.ts",
     "app/api/prescriptions/route.ts",
     "app/api/print-log/route.ts",
     "app/api/problems/[id]/route.ts",
@@ -402,6 +429,7 @@
     "app/manifest.webmanifest/route.ts",
     "app/messages/page.tsx",
     "app/my-work/page.tsx",
+    "app/ortho/[id]/facial/page.tsx",
     "app/ortho/page.tsx",
     "app/page.tsx",
     "app/patients/[id]/page.tsx",
@@ -422,6 +450,10 @@
     "app/print/invoice/[id]/page.tsx",
     "app/print/lab/[id]/page.tsx",
     "app/print/layout.tsx",
+    "app/print/ortho-followups/page.tsx",
+    "app/print/ortho-sessions/[id]/page.tsx",
+    "app/print/ortho-space/[id]/page.tsx",
+    "app/print/ortho-study/[id]/page.tsx",
     "app/print/party/[id]/page.tsx",
     "app/print/patient-card/[id]/page.tsx",
     "app/print/plan/[id]/page.tsx",
@@ -455,6 +487,7 @@
     "app/settings/laboratories/page.tsx",
     "app/settings/laboratories/services/page.tsx",
     "app/settings/material-rates/page.tsx",
+    "app/settings/medications/page.tsx",
     "app/settings/messaging/page.tsx",
     "app/settings/page.tsx",
     "app/settings/patient-numbering/page.tsx",
@@ -788,11 +821,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 31
         }
       ]
     },
@@ -801,11 +834,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 43
         }
       ]
     },
@@ -814,11 +847,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 4
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 40
         }
       ]
     },
@@ -827,19 +860,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         },
         {
           "symbol": "requireSession",
-          "line": 174
+          "line": 222
         }
       ]
     },
@@ -852,7 +885,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 27
         }
       ]
     },
@@ -865,7 +898,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 28
         }
       ]
     },
@@ -891,15 +924,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 48
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 103
+          "line": 118
         }
       ]
     },
@@ -2091,31 +2124,36 @@
       ]
     },
     {
+      "file": "app/api/ortho/[id]/plan-link/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 7
+        }
+      ]
+    },
+    {
       "file": "app/api/ortho/[id]/route.ts",
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 192
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 7
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 126
+          "line": 240
         }
       ]
     },
@@ -2129,6 +2167,19 @@
         {
           "symbol": "requireSession",
           "line": 28
+        }
+      ]
+    },
+    {
+      "file": "app/api/ortho/[id]/treatment-start/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 1
+        },
+        {
+          "symbol": "requireSession",
+          "line": 10
         }
       ]
     },
@@ -2150,11 +2201,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 20
         }
       ]
     },
@@ -2176,19 +2227,24 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 42
+        }
+      ]
+    },
+    {
+      "file": "app/api/ortho/intake/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 1
         },
         {
-          "symbol": "findUserByUsername",
-          "line": 3
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 47
+          "symbol": "requireSession",
+          "line": 10
         }
       ]
     },
@@ -2197,15 +2253,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -2278,15 +2334,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 97
+          "line": 98
         }
       ]
     },
@@ -2376,15 +2432,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 93
         }
       ]
     },
@@ -2637,6 +2693,19 @@
       ]
     },
     {
+      "file": "app/api/patients/[id]/ortho-billing-decisions/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 7
+        }
+      ]
+    },
+    {
       "file": "app/api/patients/[id]/photo/route.ts",
       "evidence": [
         {
@@ -2667,11 +2736,32 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 17
+        }
+      ]
+    },
+    {
+      "file": "app/api/patients/[id]/prescriptions/saved/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 11
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 7
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 30
         }
       ]
     },
@@ -3189,23 +3279,36 @@
       ]
     },
     {
+      "file": "app/api/prescriptions/commands/[key]/route.ts",
+      "evidence": [
+        {
+          "symbol": "readSessionPayload",
+          "line": 2
+        },
+        {
+          "symbol": "readSessionPayload",
+          "line": 7
+        }
+      ]
+    },
+    {
       "file": "app/api/prescriptions/route.ts",
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 50
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 53
+          "line": 56
         }
       ]
     },
@@ -3214,11 +3317,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 21
         }
       ]
     },
@@ -3744,19 +3847,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 29
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 46
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 65
+          "line": 83
         }
       ]
     },
@@ -3765,19 +3868,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 115
+          "line": 116
         },
         {
           "symbol": "requireSession",
-          "line": 202
+          "line": 209
         }
       ]
     },
@@ -3947,15 +4050,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 96
+          "line": 100
         }
       ]
     },
@@ -4147,11 +4250,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 20
         }
       ]
     },
@@ -4215,7 +4318,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 26
         }
       ]
     },
@@ -4224,11 +4327,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 16
         },
         {
           "symbol": "requireSession",
-          "line": 77
+          "line": 45
         }
       ]
     },
@@ -4367,15 +4470,67 @@
       ]
     },
     {
+      "file": "app/print/ortho-followups/page.tsx",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 21
+        }
+      ]
+    },
+    {
+      "file": "app/print/ortho-sessions/[id]/page.tsx",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 13
+        }
+      ]
+    },
+    {
+      "file": "app/print/ortho-space/[id]/page.tsx",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 18
+        }
+      ]
+    },
+    {
+      "file": "app/print/ortho-study/[id]/page.tsx",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 6
+        },
+        {
+          "symbol": "requireSession",
+          "line": 13
+        }
+      ]
+    },
+    {
       "file": "app/print/party/[id]/page.tsx",
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 25
         }
       ]
     },
@@ -4423,11 +4578,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 58
+          "line": 49
         }
       ]
     },
@@ -5262,19 +5417,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         },
         {
           "symbol": "requireSession",
-          "line": 174
+          "line": 222
         }
       ]
     },
@@ -5294,19 +5449,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         },
         {
           "symbol": "requireSession",
-          "line": 174
+          "line": 222
         }
       ]
     },
@@ -5316,7 +5471,6 @@
       "file": "app/api/ceph/[id]/route.ts",
       "httpAccess": [
         "admin",
-        "reception",
         "doctor"
       ],
       "classification": "staff-legacy-held",
@@ -5326,19 +5480,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         },
         {
           "symbol": "requireSession",
-          "line": 174
+          "line": 222
         }
       ]
     },
@@ -5358,11 +5512,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 31
         }
       ]
     },
@@ -5372,7 +5526,6 @@
       "file": "app/api/ceph/[id]/complete/route.ts",
       "httpAccess": [
         "admin",
-        "reception",
         "doctor"
       ],
       "classification": "staff-legacy-held",
@@ -5382,11 +5535,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 43
         }
       ]
     },
@@ -5406,11 +5559,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 4
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 40
         }
       ]
     },
@@ -5433,7 +5586,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 33
+          "line": 27
         }
       ]
     },
@@ -5456,7 +5609,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 28
         }
       ]
     },
@@ -5563,15 +5716,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 48
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 103
+          "line": 118
         }
       ]
     },
@@ -5591,15 +5744,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 48
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 103
+          "line": 118
         }
       ]
     },
@@ -9154,15 +9307,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -9182,15 +9335,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -9210,27 +9363,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 192
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 7
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 126
+          "line": 240
         }
       ]
     },
@@ -9250,27 +9395,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 192
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 7
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 126
+          "line": 240
         }
       ]
     },
@@ -9290,27 +9427,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 192
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 7
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 126
+          "line": 240
         }
       ]
     },
@@ -9360,6 +9489,301 @@
           "line": 18
         }
       ]
+    },
+    {
+      "route": "/api/ortho/[id]/case-study",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/case-study/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/editor",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/editor/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/editor",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/case-study/editor/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/illustrated-pptx",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/illustrated-pptx/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/longitudinal",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/longitudinal/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/media",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/media/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/media",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/case-study/media/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/recovery",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/recovery",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/case-study/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/review",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/review/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/review-image",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/review-image/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/sources",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/sources/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/case-study/text-pptx",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/case-study/text-pptx/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-analysis",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/facial-analysis/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-analysis",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/facial-analysis/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-analysis/history",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/facial-analysis/history/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-analysis/recovery",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/facial-analysis/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-analysis/recovery",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/facial-analysis/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/facial-image",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/facial-image/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
     },
     {
       "route": "/api/ortho/[id]/followup-coverage",
@@ -9428,6 +9852,219 @@
       ]
     },
     {
+      "route": "/api/ortho/[id]/plan-link",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/plan-link/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 7
+        }
+      ]
+    },
+    {
+      "route": "/api/ortho/[id]/problem-sources",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/problem-sources/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/problem-sources",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/problem-sources/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/problem-sources/recovery",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/problem-sources/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/problem-sources/recovery",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/problem-sources/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/retention-ledger",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/retention-ledger/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/retention-ledger",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/retention-ledger/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/retention-ledger/documents",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/retention-ledger/documents/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/retention-ledger/recovery",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/retention-ledger/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/retention-ledger/recovery",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/retention-ledger/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/space-ledger",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/space-ledger/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/space-ledger",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/space-ledger/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/space-ledger/recovery",
+      "method": "GET",
+      "file": "app/api/ortho/[id]/space-ledger/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/ortho/[id]/space-ledger/recovery",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/space-ledger/recovery/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
       "route": "/api/ortho/[id]/strategy",
       "method": "GET",
       "file": "app/api/ortho/[id]/strategy/route.ts",
@@ -9475,6 +10112,29 @@
       ]
     },
     {
+      "route": "/api/ortho/[id]/treatment-start",
+      "method": "POST",
+      "file": "app/api/ortho/[id]/treatment-start/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 1
+        },
+        {
+          "symbol": "requireSession",
+          "line": 10
+        }
+      ]
+    },
+    {
       "route": "/api/ortho/adjustments/[id]/billing-decision",
       "method": "POST",
       "file": "app/api/ortho/adjustments/[id]/billing-decision/route.ts",
@@ -9513,11 +10173,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 20
         }
       ]
     },
@@ -9561,19 +10221,34 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 42
+        }
+      ]
+    },
+    {
+      "route": "/api/ortho/intake",
+      "method": "POST",
+      "file": "app/api/ortho/intake/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 1
         },
         {
-          "symbol": "findUserByUsername",
-          "line": 3
-        },
-        {
-          "symbol": "findUserByUsername",
-          "line": 47
+          "symbol": "requireSession",
+          "line": 10
         }
       ]
     },
@@ -10040,15 +10715,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 97
+          "line": 98
         }
       ]
     },
@@ -10068,15 +10743,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 97
+          "line": 98
         }
       ]
     },
@@ -10354,15 +11029,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 93
         }
       ]
     },
@@ -10382,15 +11057,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 93
         }
       ]
     },
@@ -11126,6 +11801,32 @@
       ]
     },
     {
+      "route": "/api/patients/[id]/ortho-billing-decisions",
+      "method": "GET",
+      "file": "app/api/patients/[id]/ortho-billing-decisions/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor",
+        "cashier",
+        "accountant"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "finance-reports",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 7
+        }
+      ]
+    },
+    {
       "route": "/api/patients/[id]/photo",
       "method": "PUT",
       "file": "app/api/patients/[id]/photo/route.ts",
@@ -11188,11 +11889,43 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 17
+        }
+      ]
+    },
+    {
+      "route": "/api/patients/[id]/prescriptions/saved",
+      "method": "GET",
+      "file": "app/api/patients/[id]/prescriptions/saved/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 11
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 7
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 30
         }
       ]
     },
@@ -12547,19 +13280,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 50
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 53
+          "line": 56
         }
       ]
     },
@@ -12595,6 +13328,29 @@
       ]
     },
     {
+      "route": "/api/prescriptions/commands/[key]",
+      "method": "GET",
+      "file": "app/api/prescriptions/commands/[key]/route.ts",
+      "httpAccess": [
+        "admin",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "other-review-required",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "readSessionPayload",
+          "line": 2
+        },
+        {
+          "symbol": "readSessionPayload",
+          "line": 7
+        }
+      ]
+    },
+    {
       "route": "/api/print-log",
       "method": "POST",
       "file": "app/api/print-log/route.ts",
@@ -12612,11 +13368,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 21
         }
       ]
     },
@@ -13314,19 +14070,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 115
+          "line": 116
         },
         {
           "symbol": "requireSession",
-          "line": 202
+          "line": 209
         }
       ]
     },
@@ -13346,19 +14102,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 115
+          "line": 116
         },
         {
           "symbol": "requireSession",
-          "line": 202
+          "line": 209
         }
       ]
     },
@@ -13378,19 +14134,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 115
+          "line": 116
         },
         {
           "symbol": "requireSession",
-          "line": 202
+          "line": 209
         }
       ]
     },
@@ -14239,19 +14995,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 29
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 46
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 65
+          "line": 83
         }
       ]
     },
@@ -14269,19 +15025,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 29
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 46
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 65
+          "line": 83
         }
       ]
     },
@@ -14928,15 +15684,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 96
+          "line": 100
         }
       ]
     },
@@ -14956,15 +15712,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 53
         },
         {
           "symbol": "requireSession",
-          "line": 96
+          "line": 100
         }
       ]
     },
@@ -15381,11 +16137,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 20
         }
       ]
     },
@@ -15647,6 +16403,14 @@
       "directHelperEvidence": []
     },
     {
+      "route": "/ortho/[id]/facial",
+      "file": "app/ortho/[id]/facial/page.tsx",
+      "classification": "staff-legacy-held",
+      "workflow": "patient-clinical",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": []
+    },
+    {
       "route": "/ortho",
       "file": "app/ortho/page.tsx",
       "classification": "staff-legacy-held",
@@ -15716,7 +16480,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 26
         }
       ]
     },
@@ -15729,11 +16493,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 16
         },
         {
           "symbol": "requireSession",
-          "line": 77
+          "line": 45
         }
       ]
     },
@@ -15912,6 +16676,74 @@
       ]
     },
     {
+      "route": "/print/ortho-followups",
+      "file": "app/print/ortho-followups/page.tsx",
+      "classification": "unknown",
+      "workflow": "other-review-required",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 21
+        }
+      ]
+    },
+    {
+      "route": "/print/ortho-sessions/[id]",
+      "file": "app/print/ortho-sessions/[id]/page.tsx",
+      "classification": "unknown",
+      "workflow": "other-review-required",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 13
+        }
+      ]
+    },
+    {
+      "route": "/print/ortho-space/[id]",
+      "file": "app/print/ortho-space/[id]/page.tsx",
+      "classification": "unknown",
+      "workflow": "other-review-required",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 18
+        }
+      ]
+    },
+    {
+      "route": "/print/ortho-study/[id]",
+      "file": "app/print/ortho-study/[id]/page.tsx",
+      "classification": "unknown",
+      "workflow": "other-review-required",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 6
+        },
+        {
+          "symbol": "requireSession",
+          "line": 13
+        }
+      ]
+    },
+    {
       "route": "/print/party/[id]",
       "file": "app/print/party/[id]/page.tsx",
       "classification": "unknown",
@@ -15920,11 +16752,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 25
         }
       ]
     },
@@ -15988,11 +16820,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 58
+          "line": 49
         }
       ]
     },
@@ -16263,6 +17095,14 @@
     {
       "route": "/settings/material-rates",
       "file": "app/settings/material-rates/page.tsx",
+      "classification": "staff-legacy-held",
+      "workflow": "other-review-required",
+      "reason": "Staff or print surface; proxy/root layout and data authorization require migration",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/settings/medications",
+      "file": "app/settings/medications/page.tsx",
       "classification": "staff-legacy-held",
       "workflow": "other-review-required",
       "reason": "Staff or print surface; proxy/root layout and data authorization require migration",

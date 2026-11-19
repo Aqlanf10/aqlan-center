@@ -39,6 +39,7 @@ function readResponse(command: PurchaseCommand, stillCurrent: () => boolean) {
  * button is useful but is not the synchronous reservation or server receipt. */
 export function useDurablePurchaseAttempt(itemId: number | null) {
   const session = useSession(), actor = session?.username ?? "";
+  const role = session?.role;
   const enabled = !!actor && itemId !== null && (session?.role === "admin" || session?.role === "reception");
   const token = useMemo(() => ({ actor, itemId, session }), [actor, itemId, session]);
   const [state, setState] = useState<State>(empty);
@@ -76,7 +77,6 @@ export function useDurablePurchaseAttempt(itemId: number | null) {
     publish({ token, ready: true, revision: saved.revision, error: null,
       attempt: saved.command ? { command: saved.command, phase: "uncertain" } : null });
   }, [publish, token]);
-  const role = session?.role;
   const refresh = useCallback(async () => {
     if (!enabled || itemId === null || lifetime.current !== token) return;
     const version = ++readVersion.current;

@@ -1,10 +1,13 @@
 import { CanonicalCephCompleteRefusal, commandCanonicalCephComplete } from "@/lib/canonical-ceph-complete-command";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { parseCephSourceIdentity } from "@/lib/ceph-source-review";
+import { parseCephCompletionSnapshot } from "@/lib/ceph-completion-snapshot";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { NextResponse } from "next/server";
 import { completeCephAnalysis, getCephStudy } from "@/lib/db";
+import { canWriteCephClinical } from "@/lib/ceph-access";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 
@@ -22,13 +25,13 @@ export const dynamic = "force-dynamic";
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
-export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   if (selected.kind === "canonical") {
     try {
-      const body: unknown = await readJsonBody(_request, JSON_BODY_LIMIT_BYTES);
-      if ([...new URL(_request.url).searchParams.keys()].length) throw new CanonicalCephCompleteRefusal("invalid_ceph_complete", 400, "اعتماد الدراسة لا يقبل مرشحات إضافية.");
+      const body: unknown = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+      if ([...new URL(request.url).searchParams.keys()].length) throw new CanonicalCephCompleteRefusal("invalid_ceph_complete", 400, "اعتماد الدراسة لا يقبل مرشحات إضافية.");
       return NextResponse.json(await commandCanonicalCephComplete(selected.handle, (await context.params).id, body), { headers: NO_STORE });
     } catch (error) {
       const bounded = bodyErrorResponse(error);
@@ -39,9 +42,10 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   }
   const session = await requireSession();
   if (!session) return denied();
+  if (!canWriteCephClinical(session.role)) return NextResponse.json({ message: "اعتماد التحليل متاح للطبيب والمدير فقط." }, { status: 403 });
   const { id: raw } = await context.params;
   const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
     return NextResponse.json({ message: "رقم التحليل غير صالح." }, { status: 400 });
   }
 
@@ -49,12 +53,25 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   if (!study) {
     return NextResponse.json({ message: "التحليل غير موجود." }, { status: 404 });
   }
-  if (!(await canAccessPatient(session, study.analysis.patientId, "canUploadXrays"))) {
+  if (!(await canAccessPatient(session, study.analysis.patientId, "canUploadXrays").catch(() => false))) {
     return NextResponse.json({ message: "غير مصرّح لك باعتماد هذا التحليل." }, { status: 403 });
   }
 
+  let body: unknown;
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); }
+  catch (error) {
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+  }
+  const expectedSnapshot = parseCephCompletionSnapshot(body && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>).expectedSnapshot : undefined);
+  if (!expectedSnapshot) return NextResponse.json({ message: "الاعتماد يحتاج نسخة صالحة من البيانات التي راجعتها." }, { status: 400 });
+
+  const hasSources = !!body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, "expectedSources");
+  const expectedSources = hasSources ? parseCephSourceIdentity((body as Record<string, unknown>).expectedSources) : null;
+  if (hasSources && !expectedSources) return NextResponse.json({ message: "هوية مصادر المراجعة غير صالحة؛ أعد فتح الدراسة." }, { status: 400 });
+
   try {
-    const done = await completeCephAnalysis(id, session.username);
+    const done = await completeCephAnalysis(id, session.username, expectedSnapshot, session, expectedSources);
     if (!done.ok) {
       // الشروط ناقصة أمرٌ متوقّع لا عطل — رسالته تُعرض كما هي.
       return NextResponse.json({ message: done.message ?? "لا يمكن الاعتماد." }, { status: 409 });

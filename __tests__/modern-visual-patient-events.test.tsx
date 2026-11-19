@@ -13,20 +13,22 @@ vi.mock("react", async original => {
     if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) hooks.slots[index] = { value: fn(), deps };
     return hooks.slots[index].value;
   };
-  return { ...react, useMemo: memo, useCallback: (fn: unknown, deps: DependencyList) => memo(() => fn, deps),
+    const effect = (fn: EffectCallback, deps: DependencyList) => { const index = hooks.cursor++; const previous = hooks.slots[index];
+      if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) { hooks.slots[index] = deps; hooks.pending.push(() => { hooks.cleanups.get(index)?.(); const cleanup = fn(); if (cleanup) hooks.cleanups.set(index, cleanup); else hooks.cleanups.delete(index); }); }
+    };
+    return { ...react, useMemo: memo, useCallback: (fn: unknown, deps: DependencyList) => memo(() => fn, deps),
     useState: (initial: unknown) => { const index = hooks.cursor++; if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === "function" ? initial() : initial;
       return [hooks.slots[index], (value: unknown) => { hooks.slots[index] = typeof value === "function" ? value(hooks.slots[index]) : value; }]; },
     useRef: (initial: unknown) => { const index = hooks.cursor++; if (!(index in hooks.slots)) hooks.slots[index] = { current: initial }; return hooks.slots[index]; },
-    useEffect: (fn: EffectCallback, deps: DependencyList) => { const index = hooks.cursor++; const previous = hooks.slots[index];
-      if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) { hooks.slots[index] = deps; hooks.pending.push(() => { hooks.cleanups.get(index)?.(); const cleanup = fn(); if (cleanup) hooks.cleanups.set(index, cleanup); else hooks.cleanups.delete(index); }); }
-    },
+    useEffect: effect,
+    useLayoutEffect: effect,
   };
 });
 type Element = ReactElement<Record<string, any>>;
 const nodes = (node: ReactNode): Element[] => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" && "props" in node ? [node as Element, ...nodes((node as Element).props.children)] : [];
 function render<T>(component: () => T): T { hooks.cursor = 0; const tree = component(); hooks.pending.splice(0).forEach(effect => effect()); return tree; }
 const cleanup = () => { hooks.cleanups.forEach(fn => fn()); hooks.cleanups.clear(); };
-beforeEach(() => { hooks.slots = []; hooks.cursor = 0; hooks.pending = []; hooks.cleanups.clear(); vi.useFakeTimers(); vi.stubGlobal("window", Object.assign(new EventTarget(), { open: vi.fn() })); });
+beforeEach(() => { hooks.slots = []; hooks.cursor = 0; hooks.pending = []; hooks.cleanups.clear(); vi.useFakeTimers(); vi.stubGlobal("window", Object.assign(new EventTarget(), { open: vi.fn(), location: { href: "/ceph/71" } })); vi.stubGlobal("document", new EventTarget()); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const analysis: Parameters<typeof CephTracer>[0]["analysis"] = {
   id: 71, patientId: 11, documentId: 21, status: "draft", orthoCaseId: null, phase: "pretreatment", xrayDate: null,
@@ -34,26 +36,41 @@ const analysis: Parameters<typeof CephTracer>[0]["analysis"] = {
 };
 
 describe("modern visual patient event ownership", () => {
-  it("renders drag state without moving a landmark, resets on release, and saves the original coordinates", async () => {
-    const fetch = vi.fn(async (_url: string, _request: RequestInit) => ({ ok: true, json: async () => ({}) })); vi.stubGlobal("fetch", fetch);
+  it("renders drag state without moving a landmark on stationary release, and saves moved coordinates via CephEditQueue", async () => {
+    const fetch = vi.fn(async (_url: string, _request: RequestInit) => ({ ok: true, status: 200, json: async () => ({ ok: true }) })); vi.stubGlobal("fetch", fetch);
     const component = () => CephTracer({ patientName: "Synthetic", patientBirthYear: null, analysis, initialLandmarks: [{ code: "S", x: 10, y: 20, source: "manual" }], stamped: null, refValues: null, refSetName: null, diagnosis: null });
-    let tree = render(component);
-    nodes(tree).find(node => node.type === "img")!.props.onLoad({ currentTarget: { naturalWidth: 400, naturalHeight: 400 } });
-    tree = render(component);
-    const circle = () => nodes(tree).find(node => node.type === "circle" && node.props.onPointerDown)!;
+    const settle = () => { let tree = render(component); tree = render(component); return tree; };
+    let tree = settle();
+    const viewport = () => nodes(tree).find(node => typeof node.props.renderOverlay === "function")!;
+    viewport().props.onNaturalSize({ w: 400, h: 400 });
+    tree = settle();
+    const circle = () => nodes(viewport().props.renderOverlay(1, true)).find(node => node.type === "circle" && node.props.onPointerDown)!;
     expect(circle().props.fill).toBe("#1e3a5f");
-    const capture = vi.fn(); circle().props.onPointerDown({ pointerId: 3, currentTarget: { setPointerCapture: capture }, clientX: 10, clientY: 20 });
-    tree = render(component); expect(circle().props.fill).toBe("#dc2626"); expect(capture).toHaveBeenCalledWith(3); expect(fetch).not.toHaveBeenCalled();
-    nodes(tree).find(node => node.props.onPointerUp)!.props.onPointerUp();
-    tree = render(component); expect(circle().props.fill).toBe("#1e3a5f");
-    expect(fetch).toHaveBeenCalledTimes(1); expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toMatchObject({ landmarks: [{ code: "S", x: 10, y: 20 }] });
+    const capture = vi.fn();
+    const surfaceRect = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }) };
+    circle().props.onPointerDown({ button: 0, pointerId: 3, pointerType: "mouse", clientX: 10, clientY: 20, preventDefault: vi.fn(), stopPropagation: vi.fn(), currentTarget: { setPointerCapture: capture } });
+    tree = settle(); expect(circle().props.fill).toBe("#dc2626"); expect(capture).toHaveBeenCalledWith(3); expect(fetch).not.toHaveBeenCalled();
+    // Stationary click-and-release selects without writing a false manual review.
+    viewport().props.onPointerUp({ button: 0, pointerId: 3, pointerType: "mouse", clientX: 10, clientY: 20, preventDefault: vi.fn(), currentTarget: surfaceRect });
+    tree = settle(); expect(circle().props.fill).toBe("#1e3a5f"); expect(circle().props.cx).toBe(10); expect(circle().props.cy).toBe(20);
+    expect(fetch).not.toHaveBeenCalled();
+    // Moving to a new coordinate persists the updated position through CephEditQueue.
+    circle().props.onPointerDown({ button: 0, pointerId: 4, pointerType: "mouse", clientX: 10, clientY: 20, preventDefault: vi.fn(), stopPropagation: vi.fn(), currentTarget: { setPointerCapture: capture } });
+    tree = settle(); expect(circle().props.fill).toBe("#dc2626");
+    viewport().props.onPointerUp({ button: 0, pointerId: 4, pointerType: "mouse", clientX: 30, clientY: 40, preventDefault: vi.fn(), currentTarget: surfaceRect });
+    await Promise.resolve(); tree = settle();
+    expect(circle().props.fill).toBe("#1e3a5f"); expect(circle().props.cx).toBe(30); expect(circle().props.cy).toBe(40);
+    expect(fetch).toHaveBeenCalledTimes(1); expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toMatchObject({ landmarks: [{ code: "S", x: 30, y: 40, source: "manual" }] });
   });
   it("does not allow pointer dragging or saving approved landmarks", () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     const component = () => CephTracer({ patientName: "Synthetic", patientBirthYear: null, analysis: { ...analysis, status: "completed" }, initialLandmarks: [{ code: "S", x: 10, y: 20, source: "manual" }], stamped: [], refValues: null, refSetName: null, diagnosis: null });
-    let tree = render(component); nodes(tree).find(node => node.type === "img")!.props.onLoad({ currentTarget: { naturalWidth: 400, naturalHeight: 400 } }); tree = render(component);
-    const circle = nodes(tree).find(node => node.type === "circle" && node.props.onPointerDown)!;
-    const capture = vi.fn(); circle.props.onPointerDown({ currentTarget: { setPointerCapture: capture } });
+    const settle = () => { let tree = render(component); tree = render(component); return tree; };
+    let tree = settle();
+    const viewport = () => nodes(tree).find(node => typeof node.props.renderOverlay === "function")!;
+    viewport().props.onNaturalSize({ w: 400, h: 400 }); tree = settle();
+    const circle = nodes(viewport().props.renderOverlay(1, true)).find(node => node.type === "circle" && node.props.onPointerDown)!;
+    const capture = vi.fn(); circle.props.onPointerDown({ button: 0, pointerId: 3, pointerType: "mouse", clientX: 10, clientY: 20, preventDefault: vi.fn(), stopPropagation: vi.fn(), currentTarget: { setPointerCapture: capture } });
     expect(capture).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
   });
   it("cancels a pending consent-canvas reset when closed and resets only the new opening", async () => {

@@ -91,7 +91,12 @@ describe("strict additive lint tooling runtime evidence", () => {
     expect(proof.files[".next/static/chunk.js"]).toBe(sha256("console.log('client');\n"));
   });
   it("retains the unchanged alias guard's rejection of unreviewed links", async () => {
-    await symlink("../../package.json", path.join(root, ".next/standalone/unknown-link"));
+    const linkPath = path.join(root, ".next/standalone/unknown-link");
+    try { await symlink("../../package.json", linkPath); }
+    catch (err) {
+      if (process.platform === "win32" && err && err.code === "EPERM") await symlink(path.join(root, "node_modules"), linkPath, "junction");
+      else throw err;
+    }
     await expect(verifyLintToolingRuntime(root)).rejects.toThrow(/alias/);
   });
   it("rejects trace traversal outside the project", async () => {

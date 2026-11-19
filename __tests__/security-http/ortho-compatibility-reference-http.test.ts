@@ -66,7 +66,10 @@ describe("legacy compatibility link versus canonical financial source over HTTP"
 
   it("unlinking changes classification independently of the retained plan and creates no debt", async () => {
     const before = await state();
-    const response = await authedMutation(`/api/ortho/${caseId}`, h.sessions.admin, "PATCH", JSON.stringify({ planId: null }));
+    const linkObs = await authedGet(`/api/ortho/${caseId}/plan-link`, h.sessions.admin);
+    expect(linkObs.status).toBe(200);
+    const { observedVersion } = (await linkObs.json()) as { observedVersion: string };
+    const response = await authedMutation(`/api/ortho/${caseId}`, h.sessions.admin, "PATCH", JSON.stringify({ planId: null, expectedVersion: observedVersion }));
     expect(response.status).toBe(200);
     const read = await authedGet(path(), h.sessions.admin);
     expect(read.status).toBe(200);

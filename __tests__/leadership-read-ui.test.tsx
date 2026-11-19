@@ -60,3 +60,25 @@ it("refreshes server-today after midnight, retains manually selected/paged cohor
  await click("اليوم");expect(latestDayUrl()).not.toContain("&day=");expect(walk(render()).find(e=>e.type==="input"&&e.props.type==="date")!.props.value).toBe("2026-10-27");
  frame.slots.forEach(slot=>slot.cleanup?.());
 });
+
+it.each([false,true])("publishes a new decoder only when its render commits (commit=%s)",async(commit)=>{
+ let resolve!:(value:unknown)=>void;
+ vi.stubGlobal("fetch",vi.fn(()=>new Promise(done=>{resolve=done;})));
+ const frame:Frame={slots:[],cursor:0,effects:[],layouts:[]};
+ const committed=(value:unknown)=>typeof value==="string"?`committed:${value}`:null;
+ const replacement=vi.fn(()=>"replacement");
+ const DecoderHarness=(decode:(value:unknown)=>string|null,commit:boolean)=>{
+  const current:Frame=commit?frame:{slots:frame.slots.map(slot=>({...slot})),cursor:0,effects:[],layouts:[]};
+  runtime.frame=current;
+  current.cursor=0;
+  const result=useLeadershipRead("/synthetic/decoder",decode);
+  if(commit){frame.layouts.splice(0).forEach(f=>f());frame.effects.splice(0).forEach(effect=>effect());}
+  return result;
+ };
+ DecoderHarness(committed,true);
+ DecoderHarness(replacement,commit);
+ resolve(response("verified"));await turns();
+ expect(DecoderHarness(commit?replacement:committed,true).data).toBe(commit?"replacement":"committed:verified");
+ expect(replacement).toHaveBeenCalledTimes(commit?1:0);
+ frame.slots.forEach(slot=>slot.cleanup?.());
+});

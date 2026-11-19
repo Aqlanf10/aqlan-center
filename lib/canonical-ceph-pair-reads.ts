@@ -40,6 +40,12 @@ export async function compareCephPairWith(q: CanonicalSnapshotQuery, scope: Cano
   const pair = await pairWith(q, scope, first, second);
   // The schema stores code/value, not a historical norm snapshot. Never call
   // computeAll or substitute today's norm/diagnosis for a saved measurement.
+  const afterByCode = new Map(pair.after.measurements.filter(m => m.code !== "EXT_INDEX").map(m => [m.code, m.value]));
+  for (const m of pair.before.measurements) {
+    if (m.code === "EXT_INDEX") continue;
+    const afterValue = afterByCode.get(m.code);
+    if (afterValue !== undefined && (!Number.isFinite(m.value) || !Number.isFinite(afterValue) || !Number.isFinite(afterValue - m.value))) invalid();
+  }
   const comparable = (study: CanonicalCephStudy) => study.measurements.map(m => ({ ...m, name: m.code, unit: "", mean: null }));
   const comparison = compareAnalyses(comparable(pair.before), comparable(pair.after));
   const result: CanonicalCephComparison = { projection: "ceph-saved-comparison", patientId: pair.patientId, before: summary(pair.before), after: summary(pair.after), normSource: "historical-norm-not-stored",
@@ -55,6 +61,13 @@ export async function superimposeCephPairWith(q: CanonicalSnapshotQuery, scope: 
   const beforePoints = points(pair.before), afterPoints = points(pair.after);
   for (const p of [beforePoints, afterPoints]) if (p.S && p.N && p.S.x === p.N.x && p.S.y === p.N.y) {
     throw new CanonicalCephPairRefusal("ceph_pair_geometry_unavailable", "المعلمان S وN متطابقان؛ لا يمكن تحديد اتجاه التراكب من هذه البيانات.");
+  }
+  for (const [pts, scale] of [[beforePoints, pair.before.analysis.mmPerPixel], [afterPoints, pair.after.analysis.mmPerPixel]] as const) {
+    if (scale != null && Number.isFinite(scale) && scale > 0) {
+      for (const pt of Object.values(pts)) {
+        if (pt && (!Number.isFinite(pt.x * scale) || !Number.isFinite(pt.y * scale))) invalid();
+      }
+    }
   }
   const placed = superimposeOnSN({ points: beforePoints, mmPerPixel: pair.before.analysis.mmPerPixel }, { points: afterPoints, mmPerPixel: pair.after.analysis.mmPerPixel });
   if (!placed.ok) throw new CanonicalCephPairRefusal("ceph_pair_geometry_unavailable", placed.message);

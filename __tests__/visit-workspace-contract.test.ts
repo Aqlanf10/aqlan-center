@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-// Reviewed against 9860093a and the actual-handler regression suites on 2026-10-26.
-// Later roster/return-context, explicit ortho entry and lab-command changes are
-// intentional; the entire handlers are no longer identical to the older revision.
-// Keep current complete boundaries pinned AND retain the unchanged original load
-// admission, linked-price calculation and sign acceptance core separately below.
+// Reviewed against 9860093a and the actual-handler regression suites on 2026-10-26,
+// composed with #530's owner-bound staged adjustment snapshot, interval, and text
+// admission in sign plus setPreviewSnapshot. Later roster/return-context, explicit
+// ortho entry and lab-command changes are intentional; keep current complete
+// boundaries pinned AND retain the unchanged original load admission, linked-price
+// calculation and sign acceptance core separately below.
 // Review map and runtime evidence: docs/review/visit-workspace-contract-2026-10-26.md.
 const baseline = [
   {
@@ -44,12 +45,36 @@ const baseline = [
 // arbitrary setter removal. Every approved insertion must occur exactly once.
 const reviewedMirrorChanges = {
   load: [
+    ['setReviewOpen(false);\n        setPreviewSnapshot(null);', 'setReviewOpen(false);\n        setBillingPreview(null);'],
+    ['setLoadedOwner(null); setReviewOpen(false); setPreviewSnapshot(null);', 'setLoadedOwner(null); setReviewOpen(false); setBillingPreview(null);'],
     ['lastAutoTreatment.current = ""; setDisplayedAutoTreatment("");', 'lastAutoTreatment.current = "";'],
     ["lastAppliedOwner.current = owner; setAppliedOwner(owner);", "lastAppliedOwner.current = owner;"],
     ['if (loaded.status === "signed") { confirmedSignOwner.current = owner; setDisplayedSignOwner(owner); }', 'if (loaded.status === "signed") confirmedSignOwner.current = owner;'],
     ["[visitId, expectedPatientId, currentOwner, owner, setRxOpen, setPostOpOpen]", "[visitId, expectedPatientId, currentOwner, owner]"],
   ],
-  sign: [["confirmedSignOwner.current = owner; setDisplayedSignOwner(owner);", "confirmedSignOwner.current = owner;"]],
+  sign: [
+    [
+      '    if (adjustmentSnapshot.current.owner !== owner || adjustmentSnapshot.current.session !== orthoSession) return;\n    if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentTextError) {\n      setError(adjustmentTextError); return;\n    }\n    if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentInterval === null) {\n      setError("المدة حتى الشدّة القادمة بين أسبوع و52 أسبوعًا."); return;\n    }\n',
+      "",
+    ],
+    [
+      "const checked = checkOrthoSessionDraft({ ...orthoSession, nextWeeks: adjustmentInterval!, caseId: visit.ortho.caseId });",
+      "const checked = checkOrthoSessionDraft({ ...orthoSession, caseId: visit.ortho.caseId });",
+    ],
+    [
+      "setLoadedOwner(null); setReviewOpen(false); setPreviewSnapshot(null);",
+      "setLoadedOwner(null); setReviewOpen(false); setBillingPreview(null);",
+    ],
+    [
+      "done: orthoSession.done, nextWeeks: adjustmentInterval!,",
+      "done: orthoSession.done, nextWeeks: Number(orthoSession.nextWeeks),",
+    ],
+    ["confirmedSignOwner.current = owner; setDisplayedSignOwner(owner);", "confirmedSignOwner.current = owner;"],
+    [
+      ", signReadSequence, labCommand, canEditWork, adjustmentInterval, adjustmentTextError]);",
+      ", signReadSequence, labCommand, canEditWork]);",
+    ],
+  ],
 } as const;
 function restoreReviewedHistoricalSlice(slice: string, boundary: keyof typeof reviewedMirrorChanges) {
   for (const [current, previous] of reviewedMirrorChanges[boundary]) {
@@ -118,6 +143,9 @@ describe("actual visit workspace retains its authoritative contracts", () => {
       'signReadSequence !== loadSequence.current || visit?.status === "signed"',
       "|| !currentOwner() || command.current?.owner === owner) return;",
       "if (!canEditWork && visit?.labWorkIntentRequired)",
+      "if (adjustmentSnapshot.current.owner !== owner || adjustmentSnapshot.current.session !== orthoSession) return;",
+      "if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentTextError)",
+      "if (orthoSession && visit?.ortho?.visitAdjustmentId === null && adjustmentInterval === null)",
       "const blocked = visitSignatureBlock(visit);",
       "if (blocked) { setError(blocked); return; }",
       "const checked = checkOrthoSessionDraft(",

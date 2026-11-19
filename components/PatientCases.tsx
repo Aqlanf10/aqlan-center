@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   CASE_STATUS_LABEL, CASE_TERMINAL, DEPENDENCY_REQUIREMENT_LABEL, PROBLEM_STATUS_LABEL, SPECIALTY_LABEL,
-  type CaseStatus, type DependencyRequirement,
+  type CaseStatus, type DependencyRequirement, type ProblemStatus,
 } from "@/lib/cases";
 import type { ClinicalNavigationContext } from "@/lib/patient-navigation";
 import PatientResponsibilitySettings from "./PatientResponsibilitySettings";
@@ -64,17 +64,25 @@ function linkedOrthoRow(row: SpecialtyCase, patientId: number) {
     && ["active", "completed", "closed"].includes(row.status)
     && (row.kind === "ortho" ? row.id === null : row.kind === "specialty" && positiveId(row.id));
 }
-function useCaseDraft<T>(ownerRef: RefObject<CasesOwner>, key: string, readSequence: number, publishUncertainDrafts: (value: ReadonlySet<string>) => void): [T | null, (next: T | null) => void, () => void] {
+function ProblemStatusControls({ status, disabled, onSelect }: {
+  status: ProblemStatus; disabled: boolean; onSelect: (status: ProblemStatus) => void;
+}) {
+  return (["active", "resolved", "inactive"] as ProblemStatus[]).filter(next => next !== status).map(next => (
+    <button key={next} type="button" disabled={disabled} onClick={() => onSelect(next)}
+      className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+      {next === "resolved" ? "حُلّت" : next === "inactive" ? "غير نشطة" : "إعادة تنشيط"}
+    </button>
+  ));
+}
+
+function useCaseDraft<T>(ownerRef: RefObject<CasesOwner>, key: string, readSequence: number, clearUncertainDraft: (key: string) => void): [T | null, (next: T | null) => void, () => void] {
   const [value, publish] = useState<T | null>(null);
   return [value, (next) => {
     const owner = ownerRef.current;
     if (!owner.active || owner.writes > 0 || owner.uncertain || owner.readSequence !== readSequence
       || (next !== null && owner.uncertainDrafts.has(key))
       || (value === null ? owner.drafts.has(key) : owner.drafts.get(key) !== value)) return;
-    if (next === null) {
-      owner.drafts.delete(key); owner.uncertainDrafts.delete(key);
-      publishUncertainDrafts(new Set(owner.uncertainDrafts));
-    } else owner.drafts.set(key, next);
+    if (next === null) { owner.drafts.delete(key); owner.uncertainDrafts.delete(key); clearUncertainDraft(key); } else owner.drafts.set(key, next);
     publish(next);
   }, () => {
     const owner = ownerRef.current;
@@ -88,7 +96,7 @@ function useCaseDraft<T>(ownerRef: RefObject<CasesOwner>, key: string, readSeque
 
 export function PatientCases(props: PatientCasesProps) {
   const session = useSession();
-  const scope = JSON.stringify([props.patientId, session?.username, session?.role, session?.permissions ?? null, props.canWrite]);
+  const scope = JSON.stringify([props.patientId, session?.userId, session?.username, session?.role, session?.permissions ?? null, props.canWrite]);
   const canRead = !!session?.username?.trim() && ["admin", "doctor", "reception", "assistant"].includes(session.role);
   return <PatientCasesWorkspace key={scope} {...props} canRead={canRead} />;
 }
@@ -103,38 +111,38 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
   const [ready, setReady] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
-  // Publish render snapshots separately from the synchronous event/read latches.
+  const owner = useRef<CasesOwner>({ active: false, ready: false, writes: 0, readSequence: 0,
+    controller: null, drafts: new Map(), priorities: new Map(), uncertain: false, hadUncertain: false, uncertainDrafts: new Set() });
   const [renderRead, setRenderRead] = useState(0);
   const [uncertainDrafts, setUncertainDrafts] = useState<ReadonlySet<string>>(() => new Set());
-  const ownerRef = useRef<CasesOwner>({ active: false, ready: false, writes: 0, readSequence: 0,
-    controller: null, drafts: new Map(), priorities: new Map(), uncertain: false, hadUncertain: false, uncertainDrafts: new Set() });
-  const [caseForm, setCaseForm, clearCaseFormAfterSave] = useCaseDraft<{ specialty: ServiceSpecialty; title: string; site: string; problem: string; responsiblePartyId: string }>(ownerRef, "case", renderRead, setUncertainDrafts);
-  const [problemForm, setProblemForm, clearProblemFormAfterSave] = useCaseDraft<{ label: string; site: string; specialty: string; caseId: string }>(ownerRef, "problem", renderRead, setUncertainDrafts);
-  const [closing, setClosing, clearClosingAfterSave] = useCaseDraft<{ id: number; status: CaseStatus; outcome: string }>(ownerRef, "closing", renderRead, setUncertainDrafts);
-  const [depForm, setDepForm, clearDepFormAfterSave] = useCaseDraft<{ itemId: number; requiresItemId: string; requirement: DependencyRequirement }>(ownerRef, "dependency", renderRead, setUncertainDrafts);
+  const clearUncertainDraft = (key: string) => setUncertainDrafts(previous => {
+    const next = new Set(previous); next.delete(key); return next;
+  });
+  const [caseForm, setCaseForm, clearCaseFormAfterSave] = useCaseDraft<{ specialty: ServiceSpecialty; title: string; site: string; problem: string; responsiblePartyId: string }>(owner, "case", renderRead, clearUncertainDraft);
+  const [problemForm, setProblemForm, clearProblemFormAfterSave] = useCaseDraft<{ label: string; site: string; specialty: string; caseId: string }>(owner, "problem", renderRead, clearUncertainDraft);
+  const [closing, setClosing, clearClosingAfterSave] = useCaseDraft<{ id: number; status: CaseStatus; outcome: string }>(owner, "closing", renderRead, clearUncertainDraft);
+  const [depForm, setDepForm, clearDepFormAfterSave] = useCaseDraft<{ itemId: number; requiresItemId: string; requirement: DependencyRequirement }>(owner, "dependency", renderRead, clearUncertainDraft);
   useLayoutEffect(() => {
-    const owner = ownerRef.current;
-    owner.active = true;
-    return () => { owner.active = false; owner.ready = false; owner.readSequence++; owner.controller?.abort(); };
-  }, []);
+    const lifetime = owner.current;
+    lifetime.active = true;
+    return () => { lifetime.active = false; lifetime.ready = false; lifetime.readSequence++; lifetime.controller?.abort(); };
+  }, [owner]);
   const canLeave = useCallback(() => {
-    const owner = ownerRef.current;
-    if (!owner.active || owner.writes > 0) return false;
-    if (owner.hadUncertain) return window.confirm("نتيجة الحفظ غير مؤكدة؛ قد يكون الطلب نُفّذ. المغادرة لا تلغي الطلب ولا تعيد إرساله، وستُترك أي مسودة غير محفوظة. هل تريد مغادرة القسم؟");
-    return (owner.drafts.size === 0 && owner.priorities.size === 0)
+    if (!owner.current.active || owner.current.writes > 0) return false;
+    if (owner.current.hadUncertain) return window.confirm("نتيجة الحفظ غير مؤكدة؛ قد يكون الطلب نُفّذ. المغادرة لا تلغي الطلب ولا تعيد إرساله، وستُترك أي مسودة غير محفوظة. هل تريد مغادرة القسم؟");
+    return (owner.current.drafts.size === 0 && owner.current.priorities.size === 0)
       || window.confirm("هناك عمل غير محفوظ في الحالات والمشاكل. هل تريد تجاهله؟");
   }, []);
   useLayoutEffect(() => onNavigationGuardChange?.(canLeave), [canLeave, onNavigationGuardChange]);
 
   const load = useCallback(async (manualReview = false) => {
-    const owner = ownerRef.current;
-    if (!owner.active || (manualReview && owner.writes > 0)) return;
-    const sequence = ++owner.readSequence;
+    if (!owner.current.active || (manualReview && owner.current.writes > 0)) return;
+    const sequence = ++owner.current.readSequence;
     setRenderRead(sequence);
-    owner.controller?.abort();
-    const controller = new AbortController(); owner.controller = controller;
-    owner.ready = false; setReady(false);
-    const current = () => owner.active && owner.readSequence === sequence && !controller.signal.aborted;
+    owner.current.controller?.abort();
+    const controller = new AbortController(); owner.current.controller = controller;
+    owner.current.ready = false; setReady(false);
+    const current = () => owner.current.active && owner.current.readSequence === sequence && !controller.signal.aborted;
     try {
       if (!canRead) throw new Error("غير مصرّح لك بعرض حالات هذا المريض.");
       const response = await fetch(`/api/patients/${patientId}/cases`, { cache: "no-store", signal: controller.signal });
@@ -152,11 +160,11 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
         throw new Error(payload?.message ?? "تعذّر التحقق من حالات هذا المريض. أعد التحميل.");
       }
       setData(payload);
-      if (manualReview && owner.uncertain) {
-        owner.uncertain = false; setUncertain(false);
+      if (manualReview && owner.current.uncertain) {
+        owner.current.uncertain = false; setUncertain(false);
         setReviewNotice("أُعيد تحميل السجل للمراجعة فقط؛ لا يعني ذلك تأكيد نتيجة الطلب السابق. المسودة غير المؤكدة لا تُرسل مجددًا؛ ألغها بعد المراجعة وأعد فتحها لبدء طلب جديد. لم يُعد إرسال أي طلب.");
       }
-      owner.ready = !owner.uncertain; setReady(owner.ready); setError(null);
+      owner.current.ready = !owner.current.uncertain; setReady(owner.current.ready); setError(null);
     } catch (failure) {
       if (current()) setError(failure instanceof Error ? failure.message : "تعذّر الاتصال بالخادم.");
     }
@@ -164,27 +172,29 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const owner = ownerRef.current;
+    const lifetime = owner.current;
     if (!canWrite) return;
     let active = true;
     void Promise.all([
       fetch("/api/parties?kind=doctor", { cache: "no-store" }).then(response => response.ok ? response.json() : []),
       session?.role === "admin" ? Promise.resolve(null) : fetch("/api/auth/me", { cache: "no-store" }).then(response => response.ok ? response.json() : null),
     ]).then(([rows, me]: [unknown, { username?: string; doctorPartyId?: number } | null]) => {
-      if (active && owner.active) setDoctors(Array.isArray(rows) ? (rows as Doctor[]).filter(doctor => doctor.isActive === true
+      if (active && lifetime.active) setDoctors(Array.isArray(rows) ? (rows as Doctor[]).filter(doctor => doctor.isActive === true
         && (session?.role === "admin" || (me?.username === session?.username && doctor.id === me?.doctorPartyId))) : []);
     })
-      .catch(() => { if (active && owner.active) setDoctors([]); });
+      .catch(() => { if (active && lifetime.active) setDoctors([]); });
     return () => { active = false; };
   }, [canWrite, session?.role, session?.username]);
 
   const markUncertain = (draftKey?: string) => {
-    const owner = ownerRef.current;
-    if (!owner.active) return;
-    owner.uncertain = true; owner.hadUncertain = true; owner.ready = false;
-    owner.readSequence++; setRenderRead(owner.readSequence); owner.controller?.abort();
-    if (draftKey) owner.uncertainDrafts.add(draftKey);
-    setUncertainDrafts(new Set(owner.uncertainDrafts));
+    if (!owner.current.active) return;
+    owner.current.uncertain = true; owner.current.hadUncertain = true; owner.current.ready = false;
+    owner.current.readSequence++; owner.current.controller?.abort();
+    if (draftKey) {
+      owner.current.uncertainDrafts.add(draftKey);
+      setUncertainDrafts(new Set(owner.current.uncertainDrafts));
+    }
+    setRenderRead(owner.current.readSequence);
     setUncertain(true); setReady(false); setError(null);
     setReviewNotice("تعذّر تأكيد نتيجة الحفظ. قد يكون الطلب نُفّذ. الكتابة متوقفة حتى إعادة تحميل السجل ومراجعته. المسودة غير المؤكدة لا تُرسل مجددًا؛ ألغها بعد المراجعة قبل بدء طلب جديد. لن يُعاد إرسال الطلب تلقائيًا.");
   };
@@ -210,41 +220,39 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
   };
   /** The synchronous latch also covers an existing priority onBlur write before a navigation click. */
   const send = async (url: string, method: string, body?: unknown, draftKey?: string, draftIdentity?: unknown): Promise<boolean> => {
-    const owner = ownerRef.current;
-    if (!owner.active || !owner.ready || owner.uncertain || !canWrite || owner.writes > 0 || owner.readSequence !== renderRead
-      || (draftKey !== undefined && (!owner.drafts.has(draftKey) || owner.uncertainDrafts.has(draftKey)
-        || owner.drafts.get(draftKey) !== draftIdentity))) return false;
-    owner.writes++; setBusy(true);
+    if (!owner.current.active || !owner.current.ready || owner.current.uncertain || !canWrite || owner.current.writes > 0 || owner.current.readSequence !== renderRead
+      || (draftKey !== undefined && (!owner.current.drafts.has(draftKey) || owner.current.uncertainDrafts.has(draftKey)
+        || owner.current.drafts.get(draftKey) !== draftIdentity))) return false;
+    owner.current.writes++; setBusy(true);
     try {
       const response = await fetch(url, {
         method, headers: { "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      if (!owner.active) return false;
+      if (!owner.current.active) return false;
       if (response.redirected || response.status >= 500
         || (!response.ok && ![400, 401, 403, 404, 409].includes(response.status))) {
         markUncertain(draftKey); return false;
       }
-      if ([401, 403, 404].includes(response.status)) { owner.ready = false; setReady(false); setData(null); }
+      if ([401, 403, 404].includes(response.status)) { owner.current.ready = false; setReady(false); setData(null); }
       const payload = await response.json().catch(() => null) as { message?: string } | null;
-      if (!owner.active) return false;
+      if (!owner.current.active) return false;
       if (!response.ok) { setError(payload?.message ?? "تعذّر الحفظ."); return false; }
       if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json" || !confirmsMutation(url, method, payload)) {
         markUncertain(draftKey); return false;
       }
       setError(null); await load();
-      return owner.active;
+      return owner.current.active;
     } catch {
-      if (owner.active) markUncertain(draftKey);
+      if (owner.current.active) markUncertain(draftKey);
       return false;
     } finally {
-      owner.writes--; if (owner.active) setBusy(false);
+      owner.current.writes--; if (owner.current.active) setBusy(false);
     }
   };
   const writeBlocked = busy || uncertain || !ready;
   const openOrtho = (row: SpecialtyCase) => {
-    const owner = ownerRef.current;
-    if (!owner.active || !owner.ready || owner.writes > 0 || owner.readSequence !== renderRead
+    if (!owner.current.active || !owner.current.ready || owner.current.writes > 0 || owner.current.readSequence !== renderRead
       || !data?.cases.includes(row) || !linkedOrthoRow(row, patientId)) return;
     // Navigation belongs to the page; it invokes the registered Cases guard.
     onOpenOrtho?.({ patientId, orthoCaseId: row.orthoCaseId!, ...(row.id !== null ? { clinicalCaseId: row.id } : {}), pillar: "wires" });
@@ -274,7 +282,7 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
 
       <p className="text-xs text-slate-600">تسجيل التقييم والحالة السريرية لا ينشئ اتفاقًا ماليًا أو دَينًا.
         {onOpenTreatmentEntry ? <button type="button" disabled={writeBlocked}
-          onClick={() => { const owner = ownerRef.current; if (!owner.active || writeBlocked) return; if (!onNavigationGuardChange && !canLeave()) return; onOpenTreatmentEntry(); }}
+          onClick={() => { if (!owner.current.active || writeBlocked) return; if (!onNavigationGuardChange && !canLeave()) return; onOpenTreatmentEntry(); }}
           className="mr-2 min-h-11 rounded-lg border px-3 font-bold">فاتورة / اتفاق علاج</button> : null}
       </p>
       {/* ── الحالات التخصصية ── */}
@@ -354,7 +362,7 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
                   </p>
                 ) : null}
                 {onOpenClinicalContext && item.id !== null ? <button type="button" className="min-h-11 rounded-lg border px-3 text-xs" disabled={busy || !ready}
-                  onClick={() => { const owner = ownerRef.current; if (owner.active && owner.ready && owner.writes === 0 && owner.readSequence === renderRead && data.cases.includes(item)) onOpenClinicalContext({ patientId, clinicalCaseId: item.id! }, "plans"); }}>
+                  onClick={() => { if (owner.current.active && owner.current.ready && owner.current.writes === 0 && owner.current.readSequence === renderRead && data.cases.includes(item)) onOpenClinicalContext({ patientId, clinicalCaseId: item.id! }, "plans"); }}>
                   بنود خطة هذه الحالة
                 </button> : null}
                 {(item.id !== null || item.orthoCaseId !== null) && !CASE_TERMINAL.includes(item.status) ? <PatientResponsibilitySettings
@@ -468,21 +476,8 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="text-[11px] text-slate-500">{PROBLEM_STATUS_LABEL[problem.status]}</span>
-                  {canWrite && problem.status !== "active" ? (
-                    <button type="button" disabled={writeBlocked}
-                      onClick={() => { void send(`/api/problems/${problem.id}`, "PATCH", { status: "active" }); }}
-                      className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">إعادة تنشيط</button>
-                  ) : null}
-                  {canWrite && problem.status !== "resolved" ? (
-                    <button type="button" disabled={writeBlocked}
-                      onClick={() => { void send(`/api/problems/${problem.id}`, "PATCH", { status: "resolved" }); }}
-                      className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">حُلّت</button>
-                  ) : null}
-                  {canWrite && problem.status !== "inactive" ? (
-                    <button type="button" disabled={writeBlocked}
-                      onClick={() => { void send(`/api/problems/${problem.id}`, "PATCH", { status: "inactive" }); }}
-                      className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">غير نشطة</button>
-                  ) : null}
+                  {canWrite ? <ProblemStatusControls status={problem.status} disabled={writeBlocked}
+                    onSelect={(status) => { void send(`/api/problems/${problem.id}`, "PATCH", { status }); }} /> : null}
                 </span>
               </li>
             ))}
@@ -520,24 +515,22 @@ function PatientCasesWorkspace({ patientId, canWrite, canRead, context, onOpenOr
                         </select>
                         <input type="number" min={1} max={999} disabled={writeBlocked} defaultValue={item.priority ?? ""} aria-label={`أولوية ${item.serviceName}`}
                           onChange={(event) => {
-                            const owner = ownerRef.current;
-                            if (!owner.active || !owner.ready || owner.uncertain || owner.writes > 0 || owner.readSequence !== renderRead) return;
+                            if (!owner.current.active || !owner.current.ready || owner.current.uncertain || owner.current.writes > 0 || owner.current.readSequence !== renderRead) return;
                             const value = event.target.value.trim();
-                            if (value === String(item.priority ?? "")) owner.priorities.delete(item.id);
-                            else owner.priorities.set(item.id, { value, readSequence: renderRead });
+                            if (value === String(item.priority ?? "")) owner.current.priorities.delete(item.id);
+                            else owner.current.priorities.set(item.id, { value, readSequence: renderRead });
                           }}
                           onBlur={(event) => {
-                            const owner = ownerRef.current;
-                            if (!owner.active || !owner.ready || owner.uncertain || owner.writes > 0 || owner.readSequence !== renderRead) return;
+                            if (!owner.current.active || !owner.current.ready || owner.current.uncertain || owner.current.writes > 0 || owner.current.readSequence !== renderRead) return;
                             const value = event.target.value.trim();
-                            if (value === String(item.priority ?? "")) { owner.priorities.delete(item.id); return; }
+                            if (value === String(item.priority ?? "")) { owner.current.priorities.delete(item.id); return; }
                             // defaultValue does not reset a dirty DOM input after a
                             // reread. Require a new actual edit in this read generation;
                             // focusing/blurring retained pre-review text is not new intent.
-                            const edited = owner.priorities.get(item.id);
+                            const edited = owner.current.priorities.get(item.id);
                             if (!edited || edited.readSequence !== renderRead || edited.value !== value) return;
                             void send(`/api/plan-items/${item.id}/case`, "PUT", { caseId: item.caseId, priority: value || null })
-                              .then(saved => { if (saved && owner.active && owner.priorities.get(item.id) === edited) owner.priorities.delete(item.id); });
+                              .then(saved => { if (saved && owner.current.active && owner.current.priorities.get(item.id) === edited) owner.current.priorities.delete(item.id); });
                           }}
                           className="w-16 rounded-lg border border-slate-200 px-1.5 py-1 text-xs" placeholder="الأولوية" />
                         <button type="button" disabled={writeBlocked} onClick={() => setDepForm({ itemId: item.id, requiresItemId: "", requirement: "completed" })}

@@ -5,6 +5,7 @@ import { equal, invariant } from "../../lib/scoped-braces-exception.mjs";
 // No braces override, version range, additional consumer or arbitrary override
 // is admitted. Changing this object requires independent security review.
 export const REVIEWED_OVERRIDES = Object.freeze({
+  "pptxgenjs@4.0.1": Object.freeze({ "image-size": "2.0.4" }),
   "tailwindcss@3.4.19": Object.freeze({ "postcss-selector-parser": "7.1.6" }),
   "postcss-nested@6.2.0": Object.freeze({ "postcss-selector-parser": "7.1.6" }),
   "eslint@10.14.0": Object.freeze({ minimatch: "11.0.3" }),

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ProtectedCollectionAttemptHistoryError, ProtectedInvoiceActionHistoryError, ProtectedPurchaseHistoryError, RESET_CONFIRM_PHRASE } from "../lib/clinic-reset";
+import { ProtectedOrthoIntakeHistoryError, ProtectedOrthoAdjustmentHistoryError, ProtectedCollectionAttemptHistoryError, ProtectedInvoiceActionHistoryError, ProtectedPurchaseHistoryError, RESET_CONFIRM_PHRASE } from "../lib/clinic-reset";
 
 const state = vi.hoisted(() => ({
   session: { username: "synthetic-owner", role: "admin" } as { username: string; role: string } | null,
@@ -48,6 +48,22 @@ describe("purchase history reset refusal preserves existing reset admission", ()
     if (!response) throw new Error("Reset POST did not return a response");
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ message: error.message, code: "protected-invoice-action-history" });
+    expect(state.backup).not.toHaveBeenCalled(); expect(state.remove).not.toHaveBeenCalled();
+  });
+  it("keeps immutable orthodontic command history with a typed 409 before backup or file removal", async () => {
+    state.reset.mockRejectedValue(new ProtectedOrthoAdjustmentHistoryError());
+    const response = await POST(request());
+    if (!response) throw new Error("Reset POST did not return a response");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "protected-ortho-adjustment-history" });
+    expect(state.backup).not.toHaveBeenCalled(); expect(state.remove).not.toHaveBeenCalled();
+  });
+  it("keeps intake command identity proofs with a typed 409 before backup or file removal", async () => {
+    state.reset.mockRejectedValue(new ProtectedOrthoIntakeHistoryError());
+    const response = await POST(request());
+    if (!response) throw new Error("Reset POST did not return a response");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "protected-ortho-intake-history" });
     expect(state.backup).not.toHaveBeenCalled(); expect(state.remove).not.toHaveBeenCalled();
   });
   it("keeps the existing preview response and confirmation phrase unchanged", async () => {

@@ -55,6 +55,14 @@ jobs:
       - name: Verify environment contract
         run: npm run verify:environment
 
+      # The complete application/test graph exceeds Node's default ~2 GiB heap.
+      # Scope the larger limit to this gate; verify actual runner/cgroup headroom
+      # first rather than skipping files or making compiler diagnostics optional.
+      - name: Verify full typecheck memory capacity
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: node scripts/typecheck-memory.mjs
+
       - name: Typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=4096
@@ -115,6 +123,13 @@ jobs:
       # خام في app/api يفشل البناء؛ كل القراءة عبر readJsonBody المحدود (S8).
       - name: Raw body parser scanner
         run: npm run ci:scan:body
+
+      # Next runs a separate full-project TypeScript CLI during production build.
+      # Earlier step-local NODE_OPTIONS do not carry into this mandatory check.
+      - name: Verify production build typecheck memory capacity
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: node scripts/typecheck-memory.mjs
 
       - name: Production build
         env:
@@ -345,6 +360,13 @@ jobs:
       - name: Assign test and evidence ownership for this HTTP shard
         id: http_evidence_owners
         run: node scripts/dependency-security/http-evidence-ownership.mjs --assign ${{ matrix.shard }}
+      # This isolated runner repeats Next's full-project TypeScript check.
+      # Recheck runner/cgroup headroom and scope the heap just as in quality.
+      - name: Verify built-app HTTP build typecheck memory capacity
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: node scripts/typecheck-memory.mjs
+
       - name: Production build for built-app HTTP tests
         env:
           NODE_OPTIONS: --max-old-space-size=4096

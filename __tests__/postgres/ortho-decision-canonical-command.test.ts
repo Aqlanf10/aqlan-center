@@ -84,7 +84,14 @@ it("a patient-unlinked or foreign visit never becomes a valid command witness", 
 });
 it("changed case/adjustment observations and the retained legacy writer prevent replay", async () => {
   const s = await scenario(), old = await draft(s); await fx.pool.query("UPDATE ortho_cases SET note='SYN new care note' WHERE id=$1", [s.caseId]); await expect(command("own", s, old)).rejects.toMatchObject({ code: "ortho_decision_conflict" });
-  const fresh = await draft(s); await db.decideOrthoAdjustmentBilling({ adjustmentId: s.adjustmentId, decision: "no_charge", reason: "SYN legacy decision", invoiceNumber: null, actor: "SYN-LEGACY", actorRole: "doctor" }); await expect(command("own", s, fresh)).rejects.toMatchObject({ code: "ortho_decision_conflict" }); expect(await audit(s)).toHaveLength(1);
+  const fresh = await draft(s);
+  const legacyClient = await fx.pool.connect();
+  try {
+    await legacyClient.query("BEGIN");
+    expect(await db.decideOrthoAdjustmentBillingInTransaction(legacyClient, { adjustmentId: s.adjustmentId, decision: "no_charge", reason: "SYN legacy decision", invoiceNumber: null, actor: ACCOUNTS.own.username, actorRole: "doctor" })).toEqual({ ok: true, decision: "no_charge" });
+    await legacyClient.query("COMMIT");
+  } finally { legacyClient.release(); }
+  await expect(command("own", s, fresh)).rejects.toMatchObject({ code: "ortho_decision_conflict" }); expect(await audit(s)).toHaveLength(1);
 });
 it("two requests actually waiting on the patient produce exactly one decision and one audit", async () => {
   const s = await scenario(), body = await draft(s), sessions = [await fx.session("own"), await fx.session("owner")], gate = await side.connect(); let pending: Promise<unknown>[] = [];

@@ -144,7 +144,7 @@ export async function readOrthoFollowupsWith(q: CanonicalSnapshotQuery, scope: C
       nextAppointment: schedule?.nextAppointment ?? null, bookingContext: schedule?.bookingContext, lastWasNoShow: schedule !== null && row.last_no_show };
     const classified = classifyFollowups({ cases: [base], today })[0];
     return { caseId: base.caseId, patientId: base.patientId, patientName: base.patientName, status: base.status, phase: base.phase,
-      startDate, lastAdjustmentDate: base.lastAdjustmentDate, nextWeeks: base.nextWeeks, dueDate: classified.dueDate, daysSinceLast: classified.daysSinceLast!,
+      startDate, lastAdjustmentDate: base.lastAdjustmentDate, nextWeeks: base.nextWeeks, dueDate: classified.dueDate, daysSinceLast: classified.daysSinceLast,
       buckets: classified.buckets.filter(bucket => coverage === "none" ? CLINICAL_FOLLOWUP_BUCKETS.includes(bucket) : coverage === "all" || bucket !== "no_appointment"),
       schedule: schedule === null ? null : { nextAppointment: schedule.nextAppointment,
         pastUnresolvedAppointment: schedule.bookingContext.pastUnresolvedAppointment,
