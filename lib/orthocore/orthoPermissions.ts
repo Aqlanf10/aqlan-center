@@ -880,6 +880,7 @@ export function filterPatientCaseForPermissions(
   // Filter sessions & strip session photo references if media viewing is denied
   if (!fieldMatrix.sessions.canRead) {
     out.sessions = [];
+    delete out.currentWires;
   } else if (!permissions['ortho.media.view']) {
     out.sessions = (out.sessions || []).map((s) => ({
       ...s,

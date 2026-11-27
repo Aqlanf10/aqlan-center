@@ -1,4 +1,6 @@
 "use client";
+import { clinicDateString } from "@/lib/schedule";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 import React, { useState } from 'react';
 import {
@@ -38,7 +40,7 @@ export const MediaTab: React.FC<MediaTabProps> = ({ patient, settings, lang, rol
   const [uploadStage, setUploadStage] = useState<RecordStage>('T0');
   const [uploadView, setUploadView] = useState<string>('intraoral_right');
   const [uploadKind, setUploadKind] = useState<MediaKind>('photo');
-  const [captureDate, setCaptureDate] = useState(new Date().toISOString().slice(0, 10));
+  const [captureDate, setCaptureDate] = useState(clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
   const [sourceNote, setSourceNote] = useState('كاميرا العيادة');
   const [uploading, setUploading] = useState(false);
 
@@ -108,25 +110,34 @@ export const MediaTab: React.FC<MediaTabProps> = ({ patient, settings, lang, rol
       const added: MediaRecord[] = [];
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const uploaded = await api.uploadFile(f);
         const lower = f.name.toLowerCase();
         const detectedKind: MediaKind = lower.endsWith('.dcm')
           ? 'dicom'
-          : lower.endsWith('.stl') || lower.endsWith('.obj')
+          : lower.endsWith('.stl') || lower.endsWith('.obj') || lower.endsWith('.ply')
           ? 'model3d'
           : lower.endsWith('.pdf')
           ? 'document'
           : uploadKind;
 
         const labelObj = VIEW_TYPE_LABELS[uploadView];
+        const title = `${labelObj ? (lang === 'ar' ? labelObj.ar : labelObj.en) : f.name} (${uploadStage})`;
+        const uploaded = await api.uploadFile(f, {
+          patientId: patient.id,
+          kind: detectedKind === 'radiograph' ? 'xray' : undefined,
+          title,
+          takenOn: captureDate,
+          photoStage: uploadStage,
+          photoView: uploadView,
+          note: sourceNote,
+        });
         added.push({
-          id: `med-${Date.now()}-${i}`,
-          title: `${labelObj ? (lang === 'ar' ? labelObj.ar : labelObj.en) : f.name} (${uploadStage})`,
+          id: `doc-${uploaded.documentId}`,
+          title,
           mediaKind: detectedKind,
           stage: uploadStage,
           viewType: uploadView,
           captureDate,
-          uploadDate: new Date().toISOString().slice(0, 10),
+          uploadDate: clinicDateString(new Date(), CLINIC_ZONE_FALLBACK),
           source: sourceNote,
           notes: '',
           originalUrl: uploaded.url,

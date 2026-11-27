@@ -161,6 +161,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     return bodyErrorResponse(error) ?? NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400 });
   }
 
+  if (body.workspace && body.workspace.id !== existing.workspace.id) {
+    return NextResponse.json({ message: "ملف التقويم المرسل لا يطابق الحالة المفتوحة." }, { status: 409 });
+  }
   if (body.command && !ALLOWED_COMMANDS.has(body.command)) {
     return NextResponse.json({ message: "أمر الحفظ غير صالح." }, { status: 400 });
   }

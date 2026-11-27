@@ -115,6 +115,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ message: "لا تملك صلاحية رفع ملفات النماذج ثلاثية الأبعاد أو CBCT." }, { status: 403 });
   }
 
+  const takenOn = String(form.get("takenOn") || today);
+  const date = new Date(takenOn + "T00:00:00Z");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(takenOn) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== takenOn) {
+    return NextResponse.json({ message: "تاريخ التقاط الصورة غير صالح." }, { status: 400 });
+  }
   const stored = await putFile(bytes, ext);
   const title = String(form.get("title") || file.name || `ortho-${Date.now()}`).slice(0, 140);
   const photoStage = String(form.get("photoStage") || "progress").slice(0, 40);
@@ -129,6 +134,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           ? "pdf"
           : "photo";
   const kind = (
+    kindRaw === "xray" ||
     kindRaw === "opg" ||
     kindRaw === "ceph" ||
     kindRaw === "photo" ||
@@ -167,8 +173,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     sizeBytes: stored.sizeBytes,
     sha256: stored.sha256,
     storageKey: stored.key,
-    note: `مرفوع من مساحة التقويم المتقدمة — حالة #${caseId}`,
-    takenOn: today,
+    note: String(form.get("note") || `مرفوع من مساحة التقويم المتقدمة — حالة #${caseId}`).trim().slice(0, 300),
+    takenOn,
     uploadedBy: session.username,
     orthoCaseId: caseId,
     photoStage,

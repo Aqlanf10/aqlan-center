@@ -153,8 +153,9 @@ function mapDocToViewType(kind: string, photoView: string | null): string {
 }
 
 function mapPhotoStageToRecordStage(photoStage: string | null): RecordStage {
-  if (photoStage === "pre" || photoStage === "initial") return "T0";
-  if (photoStage === "debond" || photoStage === "post") return "T2";
+  if (photoStage === "T0" || photoStage === "T1" || photoStage === "T2" || photoStage === "T3") return photoStage;
+  if (photoStage === "start" || photoStage === "pre" || photoStage === "initial") return "T0";
+  if (photoStage === "final" || photoStage === "debond" || photoStage === "post") return "T2";
   if (photoStage === "retention") return "T3";
   return "T1";
 }
@@ -667,6 +668,7 @@ function buildBaselinePatientCase(
 
   return {
     id: `ortho-case-${orthoCase.id}`,
+    currentWires: { upper: orthoCase.upperWire, lower: orthoCase.lowerWire },
     workspaceVersion: version,
     caseNumber: patient.patientNumber ? `ORT-${patient.patientNumber}-${orthoCase.id}` : `ORT-${orthoCase.id}`,
     fullName: patient.fullName,
@@ -874,8 +876,8 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
       performingDoctor: native.performingDoctor || s.performingDoctor || native.clinician,
       visitId: native.visitId ?? s.visitId ?? null,
       isDraft: native.isDraft,
-      archwireUpper: native.archwireUpper || s.archwireUpper,
-      archwireLower: native.archwireLower || s.archwireLower,
+      archwireUpper: native.archwireUpper,
+      archwireLower: native.archwireLower,
       orthoPhase: native.orthoPhase || s.orthoPhase,
       elasticClass: native.elasticClass || s.elasticClass,
       photoIds: combinedPhotos,
@@ -952,6 +954,7 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
   const merged: PatientCase = {
     ...baseline,
     ...cleanSaved,
+    currentWires: baseline.currentWires,
     id: baseline.id,
     workspaceVersion: currentVersion,
     caseNumber: baseline.caseNumber,
@@ -1675,12 +1678,12 @@ export async function saveOrthoWorkspace(input: {
   const syncedBracketSystem = nextPlan?.mechanotherapy?.bracketPrescription?.trim()
     ? nextPlan.mechanotherapy.bracketPrescription.trim().slice(0, 80)
     : orthoCase.bracketSystem;
-  const syncedUpperWire = latestSession?.archwireUpper?.trim()
-    ? latestSession.archwireUpper.trim().slice(0, 40)
-    : orthoCase.upperWire;
-  const syncedLowerWire = latestSession?.archwireLower?.trim()
-    ? latestSession.archwireLower.trim().slice(0, 40)
-    : orthoCase.lowerWire;
+  // Only an actual wire change in the latest session can change the case summary.
+  const priorSession = latestSession && prevSessionsById.get(latestSession.id);
+  const syncedUpperWire = latestSession && latestSession.archwireUpper !== priorSession?.archwireUpper
+    ? latestSession.archwireUpper?.trim().slice(0, 40) || null : null;
+  const syncedLowerWire = latestSession && latestSession.archwireLower !== priorSession?.archwireLower
+    ? latestSession.archwireLower?.trim().slice(0, 40) || null : null;
   const mappedRetainer =
     mapRetainerStringToNative(incoming.retention?.upperRetainerType) ??
     mapRetainerStringToNative(incoming.retention?.lowerRetainerType) ??
@@ -1697,20 +1700,20 @@ export async function saveOrthoWorkspace(input: {
 
   const effectiveStatus = syncedStatus === "completed" && !mappedRetainer ? "retention" : syncedStatus;
 
-  await pool.query(
+  const updatedCase = await pool.query<{ upper_wire: string | null; lower_wire: string | null }>(
     `UPDATE ortho_cases
      SET phase = $2,
          status = $3,
          planned_months = $4,
          bracket_system = $5,
-         upper_wire = $6,
-         lower_wire = $7,
+         upper_wire = COALESCE($6, upper_wire),
+         lower_wire = COALESCE($7, lower_wire),
          retainer = $8,
          retainer_on = $9::date,
          note = $10,
          closed_at = CASE WHEN $3 = 'completed' AND closed_at IS NULL THEN NOW() ELSE closed_at END,
          closed_by = CASE WHEN $3 = 'completed' AND closed_by IS NULL THEN $11 ELSE closed_by END
-     WHERE id = $1`,
+     WHERE id = $1 RETURNING upper_wire, lower_wire`,
     [
       input.caseId,
       syncedPhase,
@@ -1731,6 +1734,7 @@ export async function saveOrthoWorkspace(input: {
   const nextWorkspace: PatientCase = {
     ...incoming,
     id: prevWorkspace.id,
+    currentWires: { upper: updatedCase.rows[0].upper_wire, lower: updatedCase.rows[0].lower_wire },
     workspaceVersion: nextVersionTarget,
     caseNumber: prevWorkspace.caseNumber,
     fullName: prevWorkspace.fullName,

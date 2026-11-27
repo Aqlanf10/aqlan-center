@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -119,7 +119,10 @@ export function PatientOrtho({
 
   const [cases, setCases] = useState<OrthoCaseSummary[]>([]);
   const [activeCaseId, setActiveCaseId] = useState<number | null>(context?.orthoCaseId ?? null);
-  const [workspaceData, setWorkspaceData] = useState<WorkspacePayload | null>(null);
+  const [loadedWorkspace, setWorkspaceData] = useState<WorkspacePayload | null>(null);
+  const workspaceRead = useRef<AbortController | null>(null);
+  const workspaceData = loadedWorkspace?.patientId === patientId && loadedWorkspace.caseId === activeCaseId
+    ? loadedWorkspace : null;
   const [labOrders, setLabOrders] = useState<LabOrderSummary[]>([]);
   const [loadingCases, setLoadingCases] = useState(true);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
@@ -187,21 +190,25 @@ export function PatientOrtho({
   }, [loadCases, loadLabOrders]);
 
   const loadWorkspace = useCallback(async (caseId: number) => {
+    workspaceRead.current?.abort();
+    const controller = new AbortController();
+    workspaceRead.current = controller;
     setLoadingWorkspace(true);
     setError(null);
     setActiveOrthoCaseId(caseId);
     try {
-      const res = await fetch(`/api/ortho/${caseId}/workspace`, { cache: "no-store" });
+      const res = await fetch(`/api/ortho/${caseId}/workspace`, { cache: "no-store", signal: controller.signal });
       const data = (await res.json().catch(() => ({}))) as WorkspacePayload & { message?: string };
       if (!res.ok) {
         throw new Error(data.message || "تعذّر تحميل مساحة التقويم المتقدمة.");
       }
-      setWorkspaceData(data);
+      if (!controller.signal.aborted) setWorkspaceData(data);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setWorkspaceData(null);
       setError(err instanceof Error ? err.message : "تعذّر تحميل مساحة التقويم المتقدمة.");
     } finally {
-      setLoadingWorkspace(false);
+      if (!controller.signal.aborted) setLoadingWorkspace(false);
     }
   }, []);
 
@@ -211,8 +218,10 @@ export function PatientOrtho({
     } else {
       setActiveOrthoCaseId(null);
       setWorkspaceData(null);
+      setLoadingWorkspace(false);
     }
     return () => {
+      workspaceRead.current?.abort();
       setActiveOrthoCaseId(null);
     };
   }, [activeCaseId, loadWorkspace]);
@@ -263,7 +272,9 @@ export function PatientOrtho({
   );
 
   const handleSavePatient = async (next: PatientCase) => {
-    if (!activeCaseId) return;
+    if (!workspaceData || next.id !== workspaceData.workspace.id) {
+      throw new Error("تغيّرت حالة التقويم المعروضة. أعد فتح الحالة قبل الحفظ.");
+    }
     setError(null);
     const expectedVersion = next.workspaceVersion ?? workspaceData?.version ?? workspaceData?.workspace.workspaceVersion;
     const res = await fetch(`/api/ortho/${activeCaseId}/workspace`, {
@@ -287,13 +298,13 @@ export function PatientOrtho({
       const msg = data.message || "تعذّر حفظ بيانات التقويم.";
       setError(msg);
       if (res.status === 409 && data.code === "VERSION_CONFLICT") {
-        await loadWorkspace(activeCaseId);
+        await loadWorkspace(workspaceData.caseId);
       }
       throw new Error(msg);
     }
     if (data.blindEntrySaved) {
       setWorkspaceData((prev) =>
-        prev
+        prev?.caseId === workspaceData.caseId
           ? {
               ...prev,
               version: data.version ?? prev.version,
@@ -312,7 +323,7 @@ export function PatientOrtho({
         workspaceVersion: data.version ?? data.workspace.workspaceVersion,
       };
       setWorkspaceData((prev) =>
-        prev ? { ...prev, version: syncedWs.workspaceVersion, workspace: syncedWs } : prev,
+        prev?.caseId === workspaceData.caseId ? { ...prev, version: syncedWs.workspaceVersion, workspace: syncedWs } : prev,
       );
     }
     await loadCases();

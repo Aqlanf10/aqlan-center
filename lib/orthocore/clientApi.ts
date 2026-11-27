@@ -102,10 +102,11 @@ export interface AiPatientAudioResult {
 }
 
 export function resolveNumericCaseId(patientOrCaseId?: string): number {
-  if (activeOrthoCaseId && activeOrthoCaseId > 0) return activeOrthoCaseId;
   if (patientOrCaseId) {
-    const m = /ortho-case-(\d+)/.exec(patientOrCaseId);
-    if (m) return Number(m[1]);
+    const match = /^ortho-case-([1-9]\d*)$/.exec(patientOrCaseId);
+    if (match && Number.isSafeInteger(Number(match[1]))) return Number(match[1]);
+  } else if (activeOrthoCaseId && activeOrthoCaseId > 0) {
+    return activeOrthoCaseId;
   }
   throw new Error("لا توجد حالة تقويم نشطة لرفع الملف.");
 }
@@ -120,6 +121,8 @@ export const api = {
       photoStage?: string;
       photoView?: string;
       title?: string;
+      takenOn?: string;
+      note?: string;
     },
   ) => {
     const caseId = resolveNumericCaseId(opts?.patientId);
@@ -130,6 +133,8 @@ export const api = {
     if (opts?.photoStage) fd.append("photoStage", opts.photoStage);
     if (opts?.photoView) fd.append("photoView", opts.photoView);
     if (opts?.title) fd.append("title", opts.title);
+    if (opts?.takenOn) fd.append("takenOn", opts.takenOn);
+    if (opts?.note) fd.append("note", opts.note);
     const extraHeaders: Record<string, string> = {};
     if (opts?.clientUploadKey) extraHeaders["x-client-upload-key"] = opts.clientUploadKey;
     return clinicFetch<{

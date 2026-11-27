@@ -613,11 +613,10 @@ export function calledVisits(visits: ClinicVisit[]): ClinicVisit[] {
 }
 
 export function getPatientCurrentWires(patient: PatientCase): { upper: string; lower: string; lastDate: string | null } {
-  const latestWithWire = patient.sessions.find((s) => s.archwireUpper || s.archwireLower);
   const latestSession = patient.sessions[0];
   return {
-    upper: latestWithWire?.archwireUpper || patient.treatmentPlan.mechanotherapy.wireSequenceUpper?.[0] || patient.treatmentPlan.mechanotherapy.wireSequence[0] || '',
-    lower: latestWithWire?.archwireLower || patient.treatmentPlan.mechanotherapy.wireSequenceLower?.[0] || patient.treatmentPlan.mechanotherapy.wireSequence[0] || '',
+    upper: (patient.currentWires ? patient.currentWires.upper : latestSession?.archwireUpper) ?? '',
+    lower: (patient.currentWires ? patient.currentWires.lower : latestSession?.archwireLower) ?? '',
     lastDate: latestSession?.date || null,
   };
 }

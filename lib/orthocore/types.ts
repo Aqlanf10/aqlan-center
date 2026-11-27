@@ -489,6 +489,7 @@ export interface PatientConsents {
 }
 
 export interface PatientCase {
+  currentWires?: { upper: string | null; lower: string | null };
   id: string;
   caseNumber: string;
   fullName: string;
