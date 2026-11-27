@@ -137,6 +137,7 @@ const nextConfig: NextConfig = {
     cpus: 1,
     memoryBasedWorkersCount: true,
     webpackMemoryOptimizations: true,
+    serverSourceMaps: true,
   },
 
   async headers() {
