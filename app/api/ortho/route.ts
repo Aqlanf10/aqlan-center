@@ -7,9 +7,7 @@ import {
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
-import { canonicalOrthoPatientFilter, readCanonicalOrthoCases } from "@/lib/canonical-ortho-reads";
+import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +15,7 @@ export const dynamic = "force-dynamic";
  * حالات التقويم.
  *
  * الطبيب يقرأ الحالات ضمن نطاق مرضاه، والاستقبال تتابع المواعيد. صور الشدّات
- * تتبع صلاحية مستندات المريض نفسها، ولا تمنع قراءة بقية السجل السريري.
+ * تتبع صلاحية مستندات المريض ومصفوفة خصوصية التقويم معًا.
  */
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,14 +29,6 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      const patientId = canonicalOrthoPatientFilter(new URL(request.url).searchParams);
-      return NextResponse.json(await readCanonicalOrthoCases(selected.handle, patientId), { headers: NO_STORE });
-    } catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل حالات التقويم."); }
-  }
   const session = await requireSession();
   if (!session) return denied();
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
@@ -50,6 +40,20 @@ export async function GET(request: Request) {
   }
 
   try {
+    const orthoPerms = await resolveSessionOrthoPermissions(session, {
+      patientId: patientId !== null ? String(patientId) : undefined,
+    });
+    if (!orthoPerms.isOwner && !orthoPerms.permissions["ortho.module.access"]) {
+      return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403 });
+    }
+    if (
+      !orthoPerms.isOwner &&
+      !orthoPerms.permissions["ortho.data.read"] &&
+      !orthoPerms.permissions["ortho.data.blind_create"]
+    ) {
+      return NextResponse.json({ message: "لا تملك صلاحية قراءة سجلات تقويم الأسنان." }, { status: 403 });
+    }
+
     const patientAccess = new Map<number, boolean>();
     const photoAccess = new Map<number, boolean>();
     if (patientId !== null) {
@@ -61,22 +65,30 @@ export async function GET(request: Request) {
     const cases = patientId !== null
       ? await listPatientOrthoCases(patientId, today)
       : await listOrthoCases(today);
-    // Cache per patient within this request only; bound concurrent permission reads.
     const patientIds = [...new Set(cases.map((row) => row.patientId))];
     for (let offset = 0; offset < patientIds.length; offset += ACCESS_BATCH_SIZE) {
       await Promise.all(patientIds.slice(offset, offset + ACCESS_BATCH_SIZE).map(async (id) => {
         const allowed = patientAccess.get(id) ?? await canAccessPatient(session, id);
         patientAccess.set(id, allowed);
-        if (allowed) photoAccess.set(id, await canAccessPatient(session, id, "canViewXrays"));
+        if (allowed) {
+          const xrayOk = await canAccessPatient(session, id, "canViewXrays");
+          const orthoMediaOk = orthoPerms.isOwner || orthoPerms.permissions["ortho.media.view"];
+          photoAccess.set(id, xrayOk && orthoMediaOk && !orthoPerms.blindEntryMode);
+        }
       }));
     }
     const visibleCases = cases.filter((row) => patientAccess.get(row.patientId) === true).map((row) => ({
       ...row,
+      upperWire: orthoPerms.blindEntryMode ? null : row.upperWire,
+      lowerWire: orthoPerms.blindEntryMode ? null : row.lowerWire,
+      note: orthoPerms.blindEntryMode ? null : row.note,
       photosVisible: photoAccess.get(row.patientId) === true,
-      adjustments: row.adjustments.map((entry) => ({
-        ...entry,
-        photos: photoAccess.get(row.patientId) === true ? entry.photos : [],
-      })),
+      adjustments: orthoPerms.blindEntryMode
+        ? []
+        : row.adjustments.map((entry) => ({
+            ...entry,
+            photos: photoAccess.get(row.patientId) === true ? entry.photos : [],
+          })),
     }));
     return NextResponse.json({ cases: visibleCases, today });
   } catch {
@@ -100,6 +112,10 @@ export async function POST(request: Request) {
   }
   if (!(await canAccessPatient(session, patientId))) {
     return NextResponse.json({ message: "غير مصرّح لك بفتح حالة تقويم لهذا المريض." }, { status: 403 });
+  }
+  const orthoPerms = await resolveSessionOrthoPermissions(session, { patientId: String(patientId) });
+  if (!orthoPerms.isOwner && (!orthoPerms.permissions["ortho.module.access"] || !orthoPerms.permissions["ortho.data.create"])) {
+    return NextResponse.json({ message: "لا تملك صلاحية إنشاء حالة تقويم جديدة." }, { status: 403 });
   }
 
   const appliance = typeof source.appliance === "string" && APPLIANCES.includes(source.appliance)

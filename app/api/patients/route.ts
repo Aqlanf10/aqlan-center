@@ -1,21 +1,15 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { CLINIC_TIME_ZONE, browsePatients, createPatient, duplicateCandidates, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
+import { CLINIC_TIME_ZONE, browsePatients, createPatientWithDuplicateReview, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
 import { parseListFilter, parseListSort } from "@/lib/patient-browse";
 import { openingBalanceAccess, parseOpeningInput, type OpeningInput } from "@/lib/opening-access";
 import { PATIENT_AUDIT_FIELDS, auditSnapshot } from "@/lib/audit-diff";
 import { validatePatient } from "@/lib/patient";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
-import { duplicateWarning, findDuplicates } from "@/lib/duplicates";
+import { duplicateWarning } from "@/lib/duplicates";
 import { isRestrictedRole } from "@/lib/role-routes";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
-import { readCanonicalPatientBrowse, readCanonicalPatientSearch } from "@/lib/canonical-patient-reads";
-import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
-import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
-import { commandCanonicalPatientCreate } from "@/lib/canonical-patient-writes";
 
 export const dynamic = "force-dynamic";
 
@@ -24,36 +18,7 @@ const denied = () =>
 
 const PAGE_SIZE = 25;
 
-/**
- * Canonical identity (M2 slice 1). A canonical cookie never falls back to the legacy
- * session or role: the list is one owning RR snapshot admitted by the registered
- * record read `read:patients.directory` (patient scope + grant projection, see
- * lib/canonical-patient-reads.ts). Same query parameters and response shapes as the
- * legacy path, plus `projection` so the screen knows which column groups it holds.
- */
-async function canonicalGet(request: Request, handle: VerifiedDurableSession) {
-  const params = new URL(request.url).searchParams;
-  const term = params.get("q") ?? "";
-  try {
-    if (term.trim()) {
-      const { rows } = await readCanonicalPatientSearch(handle, { kind: "search", term });
-      return NextResponse.json(rows, { headers: NO_STORE });
-    }
-    const page = Math.max(0, Math.floor(Number(params.get("page") ?? 0)) || 0);
-    const body = await readCanonicalPatientBrowse(handle, {
-      kind: "browse", page, filter: parseListFilter(params.get("filter")), sort: parseListSort(params.get("sort")),
-      flag: (params.get("flag") ?? "").trim().slice(0, 30) || null, today: clinicDateString(new Date(), CLINIC_TIME_ZONE),
-    });
-    return NextResponse.json(body, { headers: NO_STORE });
-  } catch (error) {
-    return canonicalPatientReadFailure(error, "تعذّر البحث. أعد المحاولة.");
-  }
-}
-
 export async function GET(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "canonical") return canonicalGet(request, selected.handle);
-  if (selected.kind === "denied") return denied();
   const session = await requireSession();
   if (!session) return denied();
   const params = new URL(request.url).searchParams;
@@ -110,45 +75,7 @@ export async function GET(request: Request) {
   }
 }
 
-/**
- * Canonical creation (M2 slice 1b): one admitted `patients.create` operation, with the
- * same validation and duplicate warning as the legacy path (lib/canonical-patient-writes.ts).
- * The previous-balance step is refused, not dropped: it is not canonical yet.
- */
-async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
-  let body: unknown;
-  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
-    const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
-  }
-  const source = (body ?? {}) as Record<string, unknown>;
-  const validation = validatePatient(source, clinicDateString(new Date(), CLINIC_TIME_ZONE));
-  if (!validation.ok) {
-    return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400, headers: NO_STORE });
-  }
-  const rawOpening = source.openingBalance;
-  if (rawOpening && typeof rawOpening === "object" && String((rawOpening as Record<string, unknown>).amount ?? "").trim()) {
-    return NextResponse.json({ code: "opening_balance_not_canonical", field: "openingBalance",
-      message: "تسجيل الرصيد السابق لم يُنقل بعد إلى الهوية الموحّدة. أنشئ الملف دون الرصيد، ويُسجَّل الرصيد حين تُنقل شاشة الحساب." },
-      { status: 409, headers: NO_STORE });
-  }
-  try {
-    const result = await commandCanonicalPatientCreate(handle, validation.value, source.confirmDuplicate === true);
-    if (result.kind === "duplicates") {
-      return NextResponse.json({ message: result.message, duplicates: result.duplicates, disclosed: result.disclosed }, { status: 409, headers: NO_STORE });
-    }
-    return NextResponse.json(result.patient, { status: 201, headers: NO_STORE });
-  } catch (error) {
-    const refusal = staffAdmissionRefusal(error);
-    if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
-    return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500, headers: NO_STORE });
-  }
-}
-
 export async function POST(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "canonical") return canonicalPost(request, selected.handle);
-  if (selected.kind === "denied") return denied();
   const session = await requireSession();
   if (!session) return denied();
   /* صلاحيات الوكيل المساعد: الطبيب الذي أغلق المدير عليه «إضافة مريض» لا ينشئ
@@ -206,17 +133,14 @@ export async function POST(request: Request) {
      * ولذلك يُرسل `confirmDuplicate` من الواجهة بعد أن يراها الموظف بعينه.
      */
     const confirmed = (body as Record<string, unknown>)?.confirmDuplicate === true;
-    if (!confirmed) {
-      const candidates = await duplicateCandidates(validation.value);
-      const matches = findDuplicates(validation.value, candidates);
-      if (matches.length > 0) {
-        return NextResponse.json(
-          { message: duplicateWarning(matches), duplicates: matches },
-          { status: 409 },
-        );
-      }
+    const registration = await createPatientWithDuplicateReview(validation.value, confirmed);
+    if (!registration.ok) {
+      return NextResponse.json(
+        { message: duplicateWarning(registration.duplicates), duplicates: registration.duplicates },
+        { status: 409 },
+      );
     }
-    const created = await createPatient(validation.value);
+    const created = registration.patient;
     // (P1-4) الإنشاء يُدقَّق بلقطته — ومع علامة إن أُكِّد رغم تحذير التكرار.
     await recordAudit({
       action: "patient.create",

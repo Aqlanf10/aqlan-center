@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, isCurrency, type Currency } from "@/lib/money";
-import { useClinicName, useSetting } from "@/components/SettingsProvider";
+import { useClinicName, useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { useSession } from "@/components/SessionProvider";
 import { canHandleMoney, canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { expectedInBox, type ExpenseCategory } from "@/lib/expenses";
@@ -145,7 +145,7 @@ export default function FinancePage() {
   const clinicPhone = useSetting("clinic.phone");
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
 
   // التبويب النشط
   const [activeTab, setActiveTab] = useState<FinanceTab>("cash");

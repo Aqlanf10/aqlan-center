@@ -44,14 +44,11 @@ vi.mock("react", async (original) => {
     ...react,
     useState: (initial: unknown) => {
       const scope = active(); const index = slot(scope, typeof initial === "function" ? initial() : initial);
-      // React guarantees a stable state setter across renders.
-      const setter = scope.memos.get(index)?.value ?? ((value: unknown) => {
+      return [scope.values[index], (value: unknown) => {
         const next = typeof value === "function" ? value(scope.values[index]) : value;
         if (!Object.is(next, scope.values[index])) { scope.changed = true; scope.changes += 1; }
         scope.values[index] = next;
-      });
-      scope.memos.set(index, { value: setter });
-      return [scope.values[index], setter];
+      }];
     },
     useRef: (initial: unknown) => { const scope = active(); return scope.values[slot(scope, { current: initial })]; },
     useCallback: (callback: unknown, deps?: readonly unknown[]) => {
@@ -63,15 +60,6 @@ vi.mock("react", async (original) => {
     useLayoutEffect: effect(true), useEffect: effect(false),
   };
 });
-// This suite owns prescription/visit lifetimes, not browser IndexedDB/Web Locks.
-// Keep the real clinical command hook; supply only its independent platform boundaries.
-vi.mock("../lib/clinical-lab-operation-reference", async original => ({
-  ...await original<typeof import("../lib/clinical-lab-operation-reference")>(),
-  readClinicalLabReference: async () => ({ revision: 0, pending: null }),
-}));
-vi.mock("../lib/clinical-visit-browser-lock", () => ({
-  withClinicalVisitBrowserLock: async (_scope: unknown, run: () => Promise<unknown>) => run(),
-}));
 vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ username: state.username, role: state.role, permissions: state.permissions }) }));
 vi.mock("../components/SettingsProvider", () => ({ useSetting: () => "", useClinicName: () => "Synthetic clinic" }));
 vi.mock("../components/ToothPicker", () => ({ ToothField: () => null }));
@@ -142,7 +130,16 @@ let readPatient: (id: number) => Promise<ReadResponse>;
 const fetchMock = vi.fn(); const openMock = vi.fn();
 const renderVisit = () => renderScope(visitScope, () => ClinicalVisit({ visitId }));
 const modalProps = () => find(renderVisit(), (node) => node.type === PrescriptionModal).props as unknown as ModalProps;
-const renderModal = (props = modalProps()) => renderScope(modalScope, () => PrescriptionModal(props));
+let formKey: string | null;
+const renderModal = (props = modalProps()) => {
+  const child = PrescriptionModal(props);
+  if (formKey !== child.key) {
+    unmount(modalScope);
+    modalScope = scope();
+    formKey = child.key;
+  }
+  return renderScope(modalScope, () => (child.type as (value: ModalProps) => ReactElement | null)(child.props));
+};
 const readCalls = () => fetchMock.mock.calls.filter(([url]) => /^\/api\/patients\/\d+$/.test(url));
 async function tick() { for (let count = 0; count < 20; count += 1) await Promise.resolve(); }
 async function flush() { for (let count = 0; count < 5; count += 1) { await tick(); renderVisit(); } }
@@ -151,7 +148,7 @@ async function open() { click(find(renderVisit(), (node) => node.type === "butto
 const close = () => { modalProps().onClose(); renderVisit(); renderModal(); };
 function unmount(store: Scope) { store.effects.forEach((effect) => effect.cleanup?.()); store.effects.clear(); }
 beforeEach(() => {
-  visitScope = scope(); modalScope = scope(); vi.clearAllMocks();
+  visitScope = scope(); modalScope = scope(); formKey = null; vi.clearAllMocks();
   state.username = "synthetic-clinician"; state.role = "doctor"; state.permissions = null;
   visitId = 91001; visits = new Map([[91001, visit(91001)], [91002, visit(91002)]]);
   readPatient = async (id) => response(200, patientFile(id));

@@ -16,13 +16,13 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     ignores: [
-      "node_modules/**", ".next/**", "next-env.d.ts",
+      "node_modules/**", ".next/**", ".data/**", ".preflight/**", "next-env.d.ts",
       "**/*.mjs", "**/*.d.mts", "public/**", "schema/**",
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
-  reactHooks.configs.flat["recommended-latest"],
+  reactHooks.configs["recommended-latest"],
   {
     /* إضافةُ Next مسجَّلةٌ لسببٍ واحد: ملفاتٌ في المستودع تحمل تعطيلًا سطريًّا
        لقاعدةٍ منها، وقاعدةٌ غير معرَّفة تُعدّ خطأً في ESLint 9. تسجيلها يجعل

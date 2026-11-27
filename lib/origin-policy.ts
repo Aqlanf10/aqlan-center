@@ -55,6 +55,7 @@ export function trustedOriginsFromEnv(
 ): string[] {
   const raws: string[] = [];
   if (env.APP_ORIGIN && env.APP_ORIGIN.trim()) raws.push(env.APP_ORIGIN.trim());
+  if (env.NODE_ENV !== "production" && env.APP_URL && env.APP_URL.trim()) raws.push(env.APP_URL.trim());
   if (env.TRUSTED_ORIGINS && env.TRUSTED_ORIGINS.trim()) {
     raws.push(...env.TRUSTED_ORIGINS.split(",").map((entry) => entry.trim()));
   }
@@ -123,9 +124,21 @@ export function exactOriginVerdict(input: ExactOriginVerdictInput): OriginVerdic
       }
       return "rejected"; // فشل مغلق: أصلٌ كانوني غير مثبت
     }
-    // 3) التطوير/الاختبار: مطابقة دقيقة لأصل الخادم من الطلب نفسه.
+    // 3) التطوير/الاختبار: مطابقة دقيقة لأصل الخادم أو أصل الوسيط الموثوق عند TRUST_PROXY=true.
     const own = normalizeOrigin(input.ownOrigin);
-    return own !== null && own === originNorm ? "allowed" : "rejected";
+    if (own !== null && own === originNorm) return "allowed";
+    if (input.trustProxy && input.forwardedHost) {
+      const proto = input.forwardedProto === "http" ? "http" : "https";
+      const canonical = normalizeOrigin(`${proto}://${input.forwardedHost}`);
+      const httpsCanonical = normalizeOrigin(`https://${input.forwardedHost}`);
+      if (
+        (canonical !== null && canonical === originNorm) ||
+        (httpsCanonical !== null && httpsCanonical === originNorm)
+      ) {
+        return "allowed";
+      }
+    }
+    return "rejected";
   }
 
   /* طلبات بلا كوكي — نظافة أصل لا حدّ CSRF: أصلٌ من قائمة المشغّل بحرفه

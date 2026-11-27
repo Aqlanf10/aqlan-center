@@ -6,7 +6,15 @@
  * لذلك لا نعيد استخدام canHandleMoney هنا.
  */
 
+export const DISBURSEMENT_REPORT_IDS = ["daily-outflow", "expense-payees"] as const;
+export type DisbursementReportId = typeof DISBURSEMENT_REPORT_IDS[number];
+
+export function isDisbursementReport(report: string | null): report is DisbursementReportId {
+  return report === "daily-outflow" || report === "expense-payees";
+}
+
 export const UNIFIED_REPORT_IDS = [
+  ...DISBURSEMENT_REPORT_IDS,
   "daily",
   "monthly",
   "annual",
@@ -109,13 +117,12 @@ export function canAccessUnifiedReport(
   role: string | null | undefined,
   report: string,
   /** صلاحيات المحاسب الدقيقة من الجلسة (`financeAccess`) — بلا قيمة: الافتراضي الكامل للدور. */
-  access?: { viewReports?: boolean; viewCommissions?: boolean } | null,
+  access?: { viewCommissions?: boolean } | null,
 ): boolean {
   if (!isKnownUnifiedReport(report)) return false;
   if (role === "admin") return true;
   if (role === "reception") return RECEPTION_REPORTS.has(report);
   if (role === "accountant") {
-    if (access?.viewReports === false) return false;
     if (COMMISSION_REPORTS.has(report) && access?.viewCommissions === false) return false;
     return ACCOUNTANT_REPORTS.has(report);
   }
@@ -130,7 +137,7 @@ export function reportIsAdminOnly(report: string): boolean {
 export function reportVisibleToRole(
   role: string | null | undefined,
   report: string,
-  access?: { viewReports?: boolean; viewCommissions?: boolean } | null,
+  access?: { viewCommissions?: boolean } | null,
 ): boolean {
   return canAccessUnifiedReport(role, report, access);
 }

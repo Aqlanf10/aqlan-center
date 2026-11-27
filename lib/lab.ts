@@ -1100,7 +1100,7 @@ export function toLabDispatchExternal(order: LabOrderClinicalDTO, settings: Read
     stumpShade,
     priority,
     impressionType,
-    sentDate: order.status === "needed" ? "لم يُرسل بعد" : date(order.sentDate),
+    sentDate: date(order.sentDate),
     dueDate: date(order.dueDate),
     reviewWarnings,
   };

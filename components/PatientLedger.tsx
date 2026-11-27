@@ -1,9 +1,5 @@
 "use client";
 
-import { LabWorkOrderLink, LabWorkDraftFields, appendLabRetirement, newLabWorkDraft, useLabWorkCapability } from "./LabWorkDraftFields";
-import type { LabWorkDraft, LabWorkRetirement } from "@/lib/lab-work-intent-contract";
-import { hasExactLabOriginReceipt } from "@/lib/lab-origin-receipt";
-import { labWorkForCategory } from "@/lib/workflow";
 import { invoiceOfferedPrice, INVOICE_ZERO_CONVERSION_MESSAGE } from "@/lib/invoice-price-quote";
 
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -11,7 +7,6 @@ import {Calculator, FileText, Link2, Plus, Save, Trash2} from "lucide-react";
 import { CURRENCIES, CURRENCY_LABEL, CLINIC_BASE_CURRENCY, balanceText, formatAmount, formatMoney, invoiceNet, isCurrency, parseAmount, type Balance, type Currency } from "@/lib/money";
 import { useSession } from "./SessionProvider";
 import { OpeningCorrectionPreview } from "./OpeningCorrectionPreview";
-import { PatientStatementDialog } from "./PatientStatementDialog";
 import { canHandleMoney, isAdmin } from "@/lib/roles";
 import { formatClinicDate } from "@/lib/clinic-clock";
 import { friendlyDateLong } from "@/lib/reminders";
@@ -19,9 +14,6 @@ import { PLAN_STATUS_LABEL } from "@/lib/plans";
 import { ServiceSelect } from "./ServiceSelect";
 import { CollectPaymentModal } from "./CollectPaymentModal";
 import { InvoiceCorrection } from "./InvoiceCorrection";
-import { InvoiceArchive, InvoiceArchiveList } from "./InvoiceArchive";
-import { InvoiceAddService } from "./InvoiceAddService";
-import { restoreInvoiceMaintenance, type InvoiceMaintenanceCommand } from "@/lib/invoice-maintenance-view";
 import { restoreInvoiceRevision, type InvoiceRevisionCommand } from "@/lib/invoice-revision-view";
 import { ReceiptCorrection, ReceiptCorrectionTrigger } from "./ReceiptCorrection";
 import { ReceiptProvenance } from "./ReceiptProvenance";
@@ -40,8 +32,6 @@ import { readInvoiceTemplatePreview, type InvoiceTemplatePreviewRow } from "./de
 import { TreatmentEntryChoice } from "./TreatmentEntryChoice";
 import { HistoricalDocuments } from "./HistoricalDocuments";
 import {MoneyCommandRecovery} from "./MoneyCommandRecovery";
-import { OrthoFollowupCoveragePanel } from "./OrthoFollowupCoveragePanel";
-import { restoreFollowupCoverage, type FollowupCoverageAttempt } from "@/lib/ortho-followup-coverage-recovery";
 import { AgreementReconciliationPanel } from "./AgreementReconciliationPanel";
 import { restoreReconciliationCommand, type ReconciliationDraft } from "@/lib/agreement-reconciliation-view";
 import {MONEY_JOURNAL_EVENT} from "./useDurableMoneyAttempt";
@@ -371,11 +361,9 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
   const principal = JSON.stringify([session?.username, session?.role]);
   const [recoveries, setRecoveries] = useState<ReadonlyMap<string, RetainedInvoiceRecovery>>(() => new Map());
   const [debtRecoveries,setDebtRecoveries]=useState<ReadonlyMap<string,DebtRepaymentCommand>>(()=>new Map());
-  const [maintenanceRecoveries,setMaintenanceRecoveries]=useState<ReadonlyMap<string,InvoiceMaintenanceCommand>>(()=>new Map());
   const [revisionRecoveries,setRevisionRecoveries]=useState<ReadonlyMap<string,InvoiceRevisionCommand>>(()=>new Map());
   const [historicalRecoveries,setHistoricalRecoveries]=useState<ReadonlyMap<string,HistoricalCorrectionCommand>>(()=>new Map());
   const [moneyRecoveries,setMoneyRecoveries]=useState<ReadonlyMap<string,DurableMoneyCommand>>(()=>new Map());
-  const [orthoRecoveries, setOrthoRecoveries] = useState<ReadonlyMap<string, FollowupCoverageAttempt>>(() => new Map());
   const [reconciliationRecoveries, setReconciliationRecoveries] = useState<ReadonlyMap<string, ReconciliationDraft>>(() => new Map());
   const recoveryKey = JSON.stringify([patientId, principal]);
   const recoveryOwner = useMemo(() => ({ scope }), [scope]);
@@ -394,19 +382,15 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
     const historical=command?.kind==="historical-correction"?restoreHistoricalCorrection(command,patientId,session?.username??""):null;
     const money=command&&(command.kind==="collection"||command.kind==="receipt-correction")?restoreMoneyCommand(command,patientId,session?.username??""):null;
     const reconciliation = command?.kind === "agreement-reconciliation" ? restoreReconciliationCommand(command, patientId, session?.username ?? "") : null;
-    const maintenance=command?.kind==="invoice-maintenance"?restoreInvoiceMaintenance(command,patientId,session?.username??""):null;
-    const ortho = command?.kind === "ortho-followup-coverage" ? restoreFollowupCoverage(command, session?.username ?? "", patientId) : null;
-    if (command && !invoice && !debt && !revision && !historical && !money && !reconciliation && !maintenance && !ortho) throw new FinancialRecoveryError("invalid");
+    if (command && !invoice && !debt && !revision && !historical && !money && !reconciliation) throw new FinancialRecoveryError("invalid");
     setRecoveries(current => { const next = new Map(current); if (invoice) next.set(recoveryKey, { patientId, principal, command: invoice }); else next.delete(recoveryKey); return next; });
     setDebtRecoveries(current => { const next = new Map(current); if (debt) next.set(recoveryKey, debt); else next.delete(recoveryKey); return next; });
     setRevisionRecoveries(current=>{const next=new Map(current);if(revision)next.set(recoveryKey,revision);else next.delete(recoveryKey);return next;});
     setHistoricalRecoveries(current=>{const next=new Map(current);if(historical)next.set(recoveryKey,historical);else next.delete(recoveryKey);return next;});
     setMoneyRecoveries(current=>{const next=new Map(current);if(money)next.set(recoveryKey,money);else next.delete(recoveryKey);return next;});
     setReconciliationRecoveries(current => { const next = new Map(current); if (reconciliation) next.set(recoveryKey, reconciliation); else next.delete(recoveryKey); return next; });
-    setMaintenanceRecoveries(current=>{const next=new Map(current);if(maintenance)next.set(recoveryKey,maintenance);else next.delete(recoveryKey);return next;});
-    setOrthoRecoveries(current => { const next = new Map(current); if (ortho) next.set(recoveryKey, ortho); else next.delete(recoveryKey); return next; });
     setRestoredCommandKey(invoice ? command!.key : "");
-  }, [patientId, principal, recoveryKey, recoveryOwner, session?.username, setRecoveries, setDebtRecoveries,setRevisionRecoveries,setHistoricalRecoveries,setMoneyRecoveries,setReconciliationRecoveries,setMaintenanceRecoveries,setOrthoRecoveries]);
+  }, [patientId, principal, recoveryKey, recoveryOwner, session?.username, setRecoveries, setDebtRecoveries,setRevisionRecoveries,setHistoricalRecoveries,setMoneyRecoveries]);
   useEffect(() => {
     if (!session?.username) return;
     let active = true,generation=0;
@@ -418,7 +402,7 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
     return () => { active = false;window.removeEventListener(MONEY_JOURNAL_EVENT,read); };
   }, [scope, patientId, session?.username, adoptDurable]);
   const financialRecovery: FinancialRecoveryControl = {
-    ready: journal?.scope === scope && !journal.error && !reconciliationRecoveries.has(recoveryKey) && !orthoRecoveries.has(recoveryKey),
+    ready: journal?.scope === scope && !journal.error && !reconciliationRecoveries.has(recoveryKey),
     revision: journal?.scope === scope ? journal.revision : 0,
     error: journal?.scope === scope ? journal.error : null,
     reserve: async (command, revision) => {
@@ -444,7 +428,7 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
   const recovery = recoveries.get(recoveryKey) ?? null;
   const reconciliationRecovery = reconciliationRecoveries.get(recoveryKey) ?? null;
   if (!session) return <p role="status" className="p-4 text-sm text-slate-500">غير مصرّح لك بعرض حساب المريض.</p>;
-  return <PatientLedgerContent key={scope} orthoRecovery={orthoRecoveries.get(recoveryKey) ?? null} reconciliationRecovery={reconciliationRecovery} patientId={patientId} visitId={visitId} selectionContextKey={selectionContextKey} onClinicalChange={onClinicalChange} entryRequestKey={entryRequestKey} onEntryRequestConsumed={onEntryRequestConsumed} onNavigationGuardChange={onNavigationGuardChange}
+  return <PatientLedgerContent key={scope} reconciliationRecovery={reconciliationRecovery} patientId={patientId} visitId={visitId} selectionContextKey={selectionContextKey} onClinicalChange={onClinicalChange} entryRequestKey={entryRequestKey} onEntryRequestConsumed={onEntryRequestConsumed} onNavigationGuardChange={onNavigationGuardChange}
     accountDetails={accountDetails} financialRecovery={financialRecovery} restoredCommandKey={restoredCommandKey}
     debtRecovery={debtRecoveries.get(recoveryKey)??null}
     moneyRecovery={moneyRecoveries.get(recoveryKey)??null} onMoneyRecoveryChange={command=>{
@@ -455,11 +439,6 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
     onHistoricalRecoveryChange={command=>{
       if(recoveryLifetime.current.owner!==recoveryOwner||!recoveryLifetime.current.active)return;
       setHistoricalRecoveries(current=>{const next=new Map(current);if(command)next.set(recoveryKey,command);else next.delete(recoveryKey);return next;});
-    }}
-    maintenanceRecovery={maintenanceRecoveries.get(recoveryKey)??null}
-    onMaintenanceRecoveryChange={command=>{
-      if(recoveryLifetime.current.owner!==recoveryOwner||!recoveryLifetime.current.active)return;
-      setMaintenanceRecoveries(current=>{const next=new Map(current);if(command)next.set(recoveryKey,command);else next.delete(recoveryKey);return next;});
     }}
     revisionRecovery={revisionRecoveries.get(recoveryKey)??null}
     onRevisionRecoveryChange={command=>{
@@ -477,7 +456,7 @@ export function PatientLedger({ patientId, visitId, selectionContextKey = "", on
     }} />;
 }
 
-function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId, visitId, selectionContextKey = "", onClinicalChange, entryRequestKey = 0, onEntryRequestConsumed, onNavigationGuardChange, recovery, onRecoveryChange, debtRecovery,onDebtRecoveryChange,maintenanceRecovery,onMaintenanceRecoveryChange,revisionRecovery,onRevisionRecoveryChange,historicalRecovery,onHistoricalRecoveryChange,moneyRecovery,onMoneyRecoveryChange,accountDetails,financialRecovery,restoredCommandKey }: PatientLedgerProps & { orthoRecovery: FollowupCoverageAttempt | null; reconciliationRecovery: ReconciliationDraft | null; recovery: InvoiceCommandState | null; onRecoveryChange: (command: InvoiceCommandState | null) => void;debtRecovery:DebtRepaymentCommand|null;onDebtRecoveryChange:(command:DebtRepaymentCommand|null)=>void;financialRecovery:FinancialRecoveryControl;restoredCommandKey:string;moneyRecovery:DurableMoneyCommand|null;onMoneyRecoveryChange:(command:DurableMoneyCommand|null)=>void;historicalRecovery:HistoricalCorrectionCommand|null;onHistoricalRecoveryChange:(command:HistoricalCorrectionCommand|null)=>void;maintenanceRecovery:InvoiceMaintenanceCommand|null;onMaintenanceRecoveryChange:(command:InvoiceMaintenanceCommand|null)=>void;revisionRecovery:InvoiceRevisionCommand|null;onRevisionRecoveryChange:(command:InvoiceRevisionCommand|null)=>void }) {
+function PatientLedgerContent({ reconciliationRecovery, patientId, visitId, selectionContextKey = "", onClinicalChange, entryRequestKey = 0, onEntryRequestConsumed, onNavigationGuardChange, recovery, onRecoveryChange, debtRecovery,onDebtRecoveryChange,revisionRecovery,onRevisionRecoveryChange,historicalRecovery,onHistoricalRecoveryChange,moneyRecovery,onMoneyRecoveryChange,accountDetails,financialRecovery,restoredCommandKey }: PatientLedgerProps & { reconciliationRecovery: ReconciliationDraft | null; recovery: InvoiceCommandState | null; onRecoveryChange: (command: InvoiceCommandState | null) => void;debtRecovery:DebtRepaymentCommand|null;onDebtRecoveryChange:(command:DebtRepaymentCommand|null)=>void;financialRecovery:FinancialRecoveryControl;restoredCommandKey:string;moneyRecovery:DurableMoneyCommand|null;onMoneyRecoveryChange:(command:DurableMoneyCommand|null)=>void;historicalRecovery:HistoricalCorrectionCommand|null;onHistoricalRecoveryChange:(command:HistoricalCorrectionCommand|null)=>void;revisionRecovery:InvoiceRevisionCommand|null;onRevisionRecoveryChange:(command:InvoiceRevisionCommand|null)=>void }) {
   // (TD-05) الأساس دستوري من الكود.
   const fallbackBase: Currency = CLINIC_BASE_CURRENCY;
 
@@ -499,8 +478,6 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
   /* (FIN-2) الفاتورة المفتوحة للتصحيح الآن، ورسالة نجاح التصحيح. */
   const [historicalCorrecting,setHistoricalCorrecting]=useState<HistoricalDocumentView|null>(null);
   const [correcting, setCorrecting] = useState<number | null>(null);
-  const [maintenanceOpen,setMaintenanceOpen]=useState<{operation:"archive"|"add-service";invoiceId:number}|null>(null);
-  const maintenanceActive=!!maintenanceRecovery||!!maintenanceOpen;
   const [notice, setNotice] = useState<string | null>(null);
   /* (RC-1) سند القبض المفتوح للتصحيح الآن. */
   const [correctingReceipt, setCorrectingReceipt] = useState<number | null>(null);
@@ -510,7 +487,7 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
   const canAddOpening = ledger?.openingAccess?.add ?? admin;
   const canEditOpening = ledger?.openingAccess?.edit ?? admin;
   const canAddLegacy = !loading && !error && ledger?.openingAccess?.add === true;
-  const canStartTreatment = !orthoRecovery && !reconciliationRecovery && !maintenanceActive && financialRecovery.ready && !moneyRecovery && !historicalRecovery && !historicalCorrecting && !revisionRecovery && correcting===null && !loading && !error && !!session && canHandleMoney(session.role);
+  const canStartTreatment = financialRecovery.ready && !moneyRecovery && !historicalRecovery && !historicalCorrecting && !revisionRecovery && correcting===null && !loading && !error && !!session && canHandleMoney(session.role);
   const readRef = useRef({ active: false, authorized: false, generation: 0, controller: null as AbortController | null });
   const writePending = useRef(false);
   const invoiceUnresolved = useRef(false);
@@ -518,7 +495,7 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
   const holdDebt=useCallback((held:boolean)=>{debtHeld.current=held;},[]);
   const consumedEntryRequest = useRef(0);
   const hasEntryDraft = mode === "invoice" || mode === "legacy" || mode === "opening";
-  const financialBlocked = !!orthoRecovery || !!reconciliationRecovery || maintenanceActive || !financialRecovery.ready || !!recovery || !!debtRecovery || !!revisionRecovery || correcting!==null || !!historicalRecovery || !!historicalCorrecting || !!moneyRecovery;
+  const financialBlocked = !financialRecovery.ready || !!recovery || !!debtRecovery || !!revisionRecovery || correcting!==null || !!historicalRecovery || !!historicalCorrecting || !!moneyRecovery;
   const shownRestoredKey=useRef("");
   useEffect(() => {
     if (recovery && restoredCommandKey && shownRestoredKey.current !== restoredCommandKey) {
@@ -526,27 +503,27 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
     }
   }, [recovery, restoredCommandKey]);
   const canLeave = useCallback(() => {
-    return canLeaveTreatmentEntry({ active: readRef.current.active, pending: !!orthoRecovery || !!reconciliationRecovery || !!maintenanceRecovery || !!moneyRecovery || !!historicalRecovery || !!revisionRecovery || debtHeld.current || !!debtRecovery&&debtRecovery.outcome!=="refused" || writePending.current || invoiceUnresolved.current || !!recovery && !recovery.editing || busy, hasDraft: maintenanceOpen!==null || hasEntryDraft || correcting!==null || !!historicalCorrecting },
+    return canLeaveTreatmentEntry({ active: readRef.current.active, pending: !!moneyRecovery || !!historicalRecovery || !!revisionRecovery || debtHeld.current || !!debtRecovery&&debtRecovery.outcome!=="refused" || writePending.current || invoiceUnresolved.current || !!recovery && !recovery.editing || busy, hasDraft: hasEntryDraft || correcting!==null || !!historicalCorrecting },
       () => window.confirm("هناك مسودة فاتورة أو اتفاق غير محفوظة. مغادرة الشاشة لا تلغي طلبًا سبق إرساله. هل تريد المغادرة؟"));
-  }, [busy, hasEntryDraft, recovery,debtRecovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery,maintenanceRecovery,maintenanceOpen,reconciliationRecovery,orthoRecovery]);
+  }, [busy, hasEntryDraft, recovery,debtRecovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery]);
   useLayoutEffect(() => onNavigationGuardChange?.(canLeave), [canLeave, onNavigationGuardChange]);
   useEffect(() => {
-    if (orthoRecovery || reconciliationRecovery || maintenanceActive || entryRequestKey <= consumedEntryRequest.current || revisionRecovery || correcting!==null || historicalRecovery || historicalCorrecting || moneyRecovery) return;
+    if (entryRequestKey <= consumedEntryRequest.current || revisionRecovery || correcting!==null || historicalRecovery || historicalCorrecting || moneyRecovery) return;
     consumedEntryRequest.current = entryRequestKey;
     setLinkNotice(null); setNotice(null);
     setMode(recovery ? isHistoricalRecovery(recovery) ? "legacy" : "invoice" : "entry");
     onEntryRequestConsumed?.(entryRequestKey);
-  }, [entryRequestKey, onEntryRequestConsumed, recovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery,maintenanceActive,reconciliationRecovery,orthoRecovery]);
+  }, [entryRequestKey, onEntryRequestConsumed, recovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery]);
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!orthoRecovery&&!reconciliationRecovery&&!maintenanceActive&&!moneyRecovery&&!historicalRecovery&&!historicalCorrecting&&!revisionRecovery&&correcting===null&&!debtHeld.current&&!debtRecovery&&!writePending.current && !invoiceUnresolved.current && !recovery && !hasEntryDraft) return;
+      if (!moneyRecovery&&!historicalRecovery&&!historicalCorrecting&&!revisionRecovery&&correcting===null&&!debtHeld.current&&!debtRecovery&&!writePending.current && !invoiceUnresolved.current && !recovery && !hasEntryDraft) return;
       event.preventDefault(); event.returnValue = "";
     };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [hasEntryDraft, recovery,debtRecovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery,maintenanceActive,reconciliationRecovery,orthoRecovery]);
+  }, [hasEntryDraft, recovery,debtRecovery,revisionRecovery,correcting,historicalRecovery,historicalCorrecting,moneyRecovery]);
   const changeMode = (next: typeof mode) => {
-    if (orthoRecovery || reconciliationRecovery || maintenanceActive || !readRef.current.active || moneyRecovery || historicalRecovery || historicalCorrecting || revisionRecovery || correcting!==null || debtHeld.current || writePending.current || invoiceUnresolved.current || busy || (next !== "none" && (loading || error))) return;
+    if (!readRef.current.active || moneyRecovery || historicalRecovery || historicalCorrecting || revisionRecovery || correcting!==null || debtHeld.current || writePending.current || invoiceUnresolved.current || busy || (next !== "none" && (loading || error))) return;
     if (next === mode) return;
     if (hasEntryDraft && !canLeave()) return;
     // A newly admitted draft may stop at preview refusal without ever sending a write.
@@ -590,18 +567,6 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
       if (current()) setLoading(false);
     }
   }, [patientId]);
-
-  const maintenanceSelection = maintenanceRecovery ?? maintenanceOpen;
-  const handleMaintenanceChanged = () => {
-    if (!maintenanceSelection) return;
-    setMaintenanceOpen({ operation: maintenanceSelection.operation, invoiceId: maintenanceSelection.invoiceId });
-    void load(); onClinicalChange?.();
-  };
-  const maintenanceProps = {
-    patientId, invoiceId: maintenanceSelection?.invoiceId ?? 0, recovery: maintenanceRecovery,
-    onRecoveryChange: onMaintenanceRecoveryChange, financialRecovery,
-    onCancel: () => setMaintenanceOpen(null), onChanged: handleMaintenanceChanged,
-  };
 
   const notifyFinancialChange = useCallback(() => {
     if (readRef.current.active) onClinicalChange?.();
@@ -709,7 +674,10 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
           className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-bold text-white">
           قبض دفعة
         </button>
-        <PatientStatementDialog patientId={patientId} disabled={loading || !!error} />
+        <a href={`/print/statement/${patientId}`} target="_blank" rel="noopener"
+          className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-navy-800">
+          كشف حساب
+        </a>
         {canAddOpening ? <AccountSecondaryActions>
           <p className="my-2 max-w-sm text-slate-500">الرصيد السابق دون علاج محدد فقط؛ العلاج السابق للنظام يُسجّل من الفاتورة / الاتفاق.</p>
 
@@ -722,13 +690,6 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
         </AccountSecondaryActions> : null}
       </div>
 
-      {orthoRecovery ? <div className="my-3" data-testid="ortho-coverage-account-recovery">
-        <p role="status" className="text-sm text-amber-900">يوجد طلب محفوظ لنطاق متابعات حالة التقويم #{orthoRecovery.orthoCaseId}. تحقّق من نتيجته هنا قبل بدء عملية مالية أخرى؛ لا تمسح بيانات المتصفح.</p>
-        {!admin ? <p className="text-sm text-amber-900">عُد بحساب الإدارة المصرّح له للتحقق من الطلب الأصلي.</p> : null}
-        <OrthoFollowupCoveragePanel patientId={orthoRecovery.patientId} orthoCaseId={orthoRecovery.orthoCaseId} onSaved={() => {
-          void load(); notifyFinancialChange();
-        }} />
-      </div> : null}
       {reconciliationRecovery ? <div className="my-3">
         <p role="status" className="text-sm text-amber-900">يوجد طلب تسوية اتفاق محفوظ. تحقّق من نتيجته قبل بدء عملية مالية أخرى.</p>
         <AgreementReconciliationPanel patientId={patientId} planId={reconciliationRecovery.planId} initiallyOpen onChanged={async () => {
@@ -797,7 +758,7 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
       {mode==="none"&&session&&canHandleMoney(session.role)?<DebtRepaymentPanel patientId={patientId} refreshKey={ledger}
         financialRecovery={financialRecovery}
         recovery={debtRecovery} onRecoveryChange={onDebtRecoveryChange} onHold={holdDebt}
-        enabled={!maintenanceActive&&financialRecovery.ready&&!moneyRecovery&&!historicalRecovery&&!historicalCorrecting&&!recovery&&!revisionRecovery&&correcting===null&&!!ledger&&!loading&&!error&&!busy&&mode==="none"} onChanged={()=>{void load();onClinicalChange?.();}}/>:null}
+        enabled={financialRecovery.ready&&!moneyRecovery&&!historicalRecovery&&!historicalCorrecting&&!recovery&&!revisionRecovery&&correcting===null&&!!ledger&&!loading&&!error&&!busy&&mode==="none"} onChanged={()=>{void load();onClinicalChange?.();}}/>:null}
 
       {mode==="none"&&ledger&&!loading&&!error?<HistoricalDocuments patientId={patientId} refreshKey={ledger} enabled={!financialBlocked&&!busy&&!collectOpen&&correctingReceipt===null} onCorrect={document=>{if(!financialBlocked){setHistoricalCorrecting(document);setNotice(null);}}} />:null}
       {moneyRecovery?<MoneyCommandRecovery command={moneyRecovery} onDone={(message,paymentId)=>{onMoneyRecoveryChange(null);setNotice(message);if(paymentId!==null)setLastReceiptId(paymentId);void load();notifyFinancialChange();}}/>:null}
@@ -1033,28 +994,20 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
                       </span>
                     ) : null}
                   </span>
-                  <span className="flex flex-wrap gap-2">
+                  <span className="flex gap-2">
                     {admin && invoice.status !== "cancelled" && correcting !== invoice.id ? (
                       <button type="button" disabled={financialBlocked||mode!=="none"||busy||loading||!!error||collectOpen||correctingReceipt!==null} onClick={() => { if (!financialBlocked) { setCorrecting(invoice.id); setNotice(null); } }}
                         className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">
                         تصحيح الفاتورة
                       </button>
                     ) : null}
-                    {admin?<>
-                      {invoice.status!=="cancelled"?<button type="button" disabled={financialBlocked||mode!=="none"||busy||loading||!!error||collectOpen||correctingReceipt!==null}
-                        onClick={()=>{if(!financialBlocked){setMaintenanceOpen({operation:"add-service",invoiceId:invoice.id});setNotice(null);}}}
-                        className="min-h-11 rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-900">إضافة خدمة</button>:null}
-                      <button type="button" disabled={financialBlocked||mode!=="none"||busy||loading||!!error||collectOpen||correctingReceipt!==null}
-                        onClick={()=>{if(!financialBlocked){setMaintenanceOpen({operation:"archive",invoiceId:invoice.id});setNotice(null);}}}
-                        className="min-h-11 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold">الأرشفة والاسترجاع</button>
-                    </>:null}
                     <a href={`/print/invoice/${invoice.id}`} target="_blank" rel="noopener"
                       className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
                       طباعة
                     </a>
                   </span>
                 </div>
-                {invoice.note && (invoice.note.startsWith("تصحيح للفاتورة") || invoice.note.startsWith("خدمة إضافية مرتبطة بالفاتورة")) ? (
+                {invoice.note && invoice.note.startsWith("تصحيح للفاتورة") ? (
                   <p className="mt-1 text-[11px] font-bold text-amber-800">{invoice.note}</p>
                 ) : null}
               </li>
@@ -1062,14 +1015,6 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
           </ul>
         )}
       </section>
-
-      <InvoiceArchiveList patientId={patientId} refreshKey={ledger} canManage={admin&&!financialBlocked&&mode==="none"&&!busy&&!loading&&!error&&!collectOpen&&correctingReceipt===null}
-        onOpen={invoiceId=>{if(!financialBlocked)setMaintenanceOpen({operation:"archive",invoiceId});}}/>
-      {admin && maintenanceActive && maintenanceSelection ? (
-        maintenanceSelection.operation === "archive"
-          ? <InvoiceArchive key={`archive:${maintenanceSelection.invoiceId}`} {...maintenanceProps}/>
-          : <InvoiceAddService key={`add-service:${maintenanceSelection.invoiceId}`} {...maintenanceProps}/>
-      ) : null}
 
       {admin&&(revisionRecovery||correcting!==null)?<InvoiceCorrection key={revisionRecovery?.invoiceId??correcting!}
         patientId={patientId} invoiceId={revisionRecovery?.invoiceId??correcting!} recovery={revisionRecovery}
@@ -1139,7 +1084,7 @@ function PatientLedgerContent({ orthoRecovery, reconciliationRecovery, patientId
   );
 }
 
-type InvoiceRow = ToothRowLike & { labWork?: LabWorkDraft; displayGroupId?: string | null; doctorId: string; serviceId: string; description: string; price: string; quantity: string; priceReason: string; manual?: boolean };
+type InvoiceRow = ToothRowLike & { displayGroupId?: string | null; doctorId: string; serviceId: string; description: string; price: string; quantity: string; priceReason: string; manual?: boolean };
 const blankInvoiceRow = (key: string): InvoiceRow => ({
   key, doctorId: "", serviceId: "", description: "", price: "", quantity: "1", priceReason: "", caseId: "", ...emptyToothFields("none"),
 });
@@ -1164,8 +1109,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
   const formSession = useSession();
   const canSubmit = canHandleMoney(formSession?.role);
   const authorityKey = JSON.stringify([formSession,visitId??null]);
-  const labWorkSupported = useLabWorkCapability(authorityKey, !historical && (formSession?.role === "admin" || formSession?.role === "doctor"));
-  const [labRetirements, setLabRetirements] = useState<LabWorkRetirement[]>([]);
   const authority = useMemo(() => ({ authorityKey, canSubmit }), [authorityKey, canSubmit]);
   // Preserve the revision this draft started from; another tab's completed save
   // must invalidate this draft rather than silently minting another operation.
@@ -1219,7 +1162,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
       // Recheck the current owner after asynchronous storage, before POST.
       if (!canChangeDraft() || submission.lease.owner !== authority) return;
       outcome = await onSubmit(exact, payload => commandRef.current === pending
-        && hasExactLabOriginReceipt(exact,payload)
         && ("kind" in submission.expected ? readHistoricalReceipt(payload, submission.expected, authority) : readInvoiceCommandReceipt(payload, submission.expected, authority)) !== null);
       if (outcome === "saved") await financialRecovery.acknowledge(durable);
     }
@@ -1314,17 +1256,16 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
   // Keep text/price/tooth drafts; only explicit identity selections expire on changed work/context.
   const selectionScope = JSON.stringify({ patientId, currency, base, selectionContextKey, templateDraft,
     catalog: services.map((service) => [service.id, service.name, service.category, invoiceOfferedPrice(service, currency), service.isActive, service.invoiceQuotes?.[currency]]),
-    rows: rows.map(({ displayGroupId, labWork, ...row }) => { void displayGroupId; void labWork; return row; }) });
+    rows: rows.map(({ displayGroupId, ...row }) => { void displayGroupId; return row; }) });
   const selectionOwner = useMemo(() => ({ selectionScope, authority }), [selectionScope, authority]);
   const selected = selectionForOwner(selection, selectionOwner);
   // Changing any row identity or linkage input invalidates evidence during render, before the debounce/effect.
   const previewKey = JSON.stringify({ patientId, visitId, currency, discount, discountReason, historicalPaid, historicalDate, historicalNote, idempotencyKey, base, retry: previewRetry,
-    authorityKey, selectionContextKey, labRetirements, existingPlanId: selected.existingPlanId, templateDraft,
+    authorityKey, selectionContextKey, existingPlanId: selected.existingPlanId, templateDraft,
     catalog: services.map((service) => [service.id, service.name, service.category, invoiceOfferedPrice(service, currency), service.isActive, service.invoiceQuotes?.[currency]]),
     rows: rows.map((row, index) => ({ row, index })).filter(({ row }) => row.serviceId || row.description.trim())
       .map(({ row, index }) => ({ key: row.key, clinical: isClinical(row.serviceId), inputProblem: inputProblems[index],
         serviceId: row.serviceId ? Number(row.serviceId) : undefined, description: row.description,
-        ...(row.labWork ? {labWork:row.labWork} : {}),
         catalogPriceMinor: serviceOf(row.serviceId) ? invoiceCatalogPrice(serviceOf(row.serviceId)!, currency) : undefined,
         priceQuote: serviceOf(row.serviceId)?.invoiceQuotes?.[currency],
         price: row.price, priceReason: row.priceReason, quantity: Number(row.quantity) || 1,
@@ -1345,7 +1286,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
     const request = JSON.parse(previewKey) as {
       patientId: number; visitId?:number; currency: Currency; discount: string; discountReason: string; idempotencyKey: string;
       existingPlanId: number | null;
-      labRetirements: LabWorkRetirement[];
       templateDraft: InvoiceTemplateDraft | null;
       rows: { key: string; clinical: boolean; planItemId?: number | null; [field: string]: unknown }[];
     };
@@ -1361,7 +1301,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
         body: JSON.stringify({ patientId: request.patientId, ...(request.visitId!==undefined?{visitId:request.visitId}:{}), currency: request.currency,
           existingPlanId: request.existingPlanId,
-          ...(request.labRetirements.length ? {labRetirements:request.labRetirements} : {}),
           ...(request.templateDraft ? { templateSelection: request.templateDraft.selection } : {}),
           discount: request.discount, discountReason: request.discountReason, idempotencyKey: request.idempotencyKey,
           items: request.rows.map((row) => {
@@ -1497,28 +1436,14 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
   };
   const displayGroups = buildInvoiceDisplayGroups(historical ? rows.map(row => ({ ...row, displayGroupId: null })) : rows, displayContext);
   const groupForRow = (key: string) => displayGroups.find(group => group.keys.includes(key));
-  const changeLabWork = (key:string,next:LabWorkDraft) => {
-    if (!canEditRows.current()) return;
-    setRows(current => current.map(row => row.key===key ? {...row,labWork:next}
-      : row.labWork?.intentId===next.intentId ? {...row,labWork:{...row.labWork,prescription:next.prescription}} : row));
-  };
-  const retireLabMember = (row:InvoiceRow) => {
-    if (!canEditRows.current() || !row.labWork || !window.confirm("إلغاء عضوية هذا العمل في مسوّدة المختبر؟ لا يُحذف أي عمل أُرسل فعليًا.")) return;
-    const work=row.labWork;
-    setLabRetirements(current => appendLabRetirement(current,work));
-    setRows(current => current.map(one => one.key===row.key ? {...one,labWork:undefined} : one));
-  };
   const editGroup = (keys: readonly string[], patch: Partial<InvoiceRow>) => {
-    const financialOnly = Object.keys(patch).every(key => key === "price" || key === "priceReason");
-    if (!canEditRows.current() || !financialOnly && rows.some(row => keys.includes(row.key) && row.labWork)) return;
-    setRows(current => !canEditRows.current() || !financialOnly && current.some(row => keys.includes(row.key) && row.labWork)
-      ? current : patchDisplayGroupRows(current, keys, patch, displayContext));
+    if (canEditRows.current()) setRows(current => canEditRows.current() ? patchDisplayGroupRows(current, keys, patch, displayContext) : current);
   };
   const dialogIndex = toothDialogFor === null ? -1 : rows.findIndex((row) => row.key === toothDialogFor);
   const dialogRow = dialogIndex >= 0 ? rows[dialogIndex] : null;
   const dialogGroup = dialogRow ? groupForRow(dialogRow.key) : undefined;
-  // Reject callbacks retained by a dismissed or superseded dialog before changing
-  // either canonical rows or their informational notice.
+
+  // Reject dismissed or superseded dialog callbacks before changing canonical rows.
   const toothDialogSnapshot = useMemo(() => ({ rows, currency, toothDialogFor }), [rows, currency, toothDialogFor]);
   const currentToothDialog = useRef(toothDialogSnapshot);
   useLayoutEffect(() => { currentToothDialog.current = toothDialogSnapshot; }, [toothDialogSnapshot]);
@@ -1530,7 +1455,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
     if (index < 0 || rows[index].serviceId !== serviceId || modeOf(rows[index]) !== expectedMode) { setToothDialogFor(null); return; }
     const mode = modeOf(rows[index]);
     const members = groupForRow(key)?.keys ?? [key];
-    if (rows.some(row => members.includes(row.key) && row.labWork)) return;
     if (!historical && (mode === "per_tooth_episode" || mode === "multi_tooth_episode" || mode === "tooth_surfaces")) {
       const occupied = rows.find(other => !members.includes(other.key) && other.serviceId === serviceId
         && other.toothCode !== null && selection.teeth.includes(other.toothCode));
@@ -1565,12 +1489,11 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
     const mode = modeOf(row);
     if (mode === "none") return null;
     const groupedTeeth = !historical && (mode === "per_tooth_episode" || mode === "multi_tooth_episode" || mode === "tooth_surfaces");
-    const label = groupedTeeth && group.teeth.length ? `الأسنان: ${group.teeth.map(tooth =>
-      mode === "tooth_surfaces" && group.surfacesByTooth[tooth] ? `${tooth} (${group.surfacesByTooth[tooth]})` : tooth).join("، ")}` : selectionLabel(mode, row);
+    const label = groupedTeeth && group.teeth.length ? `الأسنان: ${group.teeth.map(tooth => mode === "tooth_surfaces" && group.surfacesByTooth[tooth] ? `${tooth} (${group.surfacesByTooth[tooth]})` : tooth).join("، ")}` : selectionLabel(mode, row);
     const chosenTooth = row.toothCode !== null;
     const problem = toothProblems[index];
     const openButton = (text: string) => (
-      <button type="button" onClick={() => { if (canEditRows.current() && !group.keys.some(key => rows.find(one => one.key===key)?.labWork)) setToothDialogFor(row.key); }} disabled={group.keys.some(key => !!rows.find(one => one.key===key)?.labWork)} data-testid={`invoice-tooth-button-${index}`}
+      <button type="button" onClick={() => { if (canEditRows.current()) setToothDialogFor(row.key); }} data-testid={`invoice-tooth-button-${index}`}
         aria-haspopup="dialog" aria-invalid={problem ? true : undefined}
         className={`min-h-[44px] whitespace-nowrap rounded-xl border px-3 text-xs font-extrabold transition-colors ${
           problem ? "border-amber-400 bg-amber-50 text-amber-900 hover:bg-amber-100"
@@ -1731,7 +1654,7 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
                 services={selectorServices}
                 value={row.serviceId ? Number(row.serviceId) : null}
                 onChange={(id, srv) => {
-                  if (!canEditRows.current() || group.keys.some(key => rows.find(one => one.key === key)?.labWork)) return;
+                  if (!canEditRows.current()) return;
                   setSplitNotice(null);
                   setRows((current) => {
                     const currentRow = current.find(item => item.key === row.key);
@@ -1749,7 +1672,7 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
                 allowManual={true}
                 manualSelected={row.manual === true}
                 onManualSelect={() => {
-                  if (!canEditRows.current() || group.keys.some(key => rows.find(one => one.key === key)?.labWork)) return;
+                  if (!canEditRows.current()) return;
                   setSplitNotice(null);
                   setRows(current => {
                     const at = current.findIndex(item => item.key === row.key);
@@ -1828,11 +1751,10 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
                 onClick={() => {
                   if (!canEditRows.current()) return;
                   setSplitNotice(null);
-                  setRows(current => { if (current.some(one => group.keys.includes(one.key) && one.labWork)) return current; const next = removeDisplayGroupRows(current, group.keys, displayContext); return next.length ? next : [blankInvoiceRow(nextRowKey())]; });
+                  setRows(current => { const next = removeDisplayGroupRows(current, group.keys, displayContext); return next.length ? next : [blankInvoiceRow(nextRowKey())]; });
                 }}
                 className={workspace.removeLine}
-                disabled={group.keys.some(key => !!rows.find(one => one.key === key)?.labWork)}
-                title={group.keys.some(key => !!rows.find(one => one.key === key)?.labWork) ? "ألغِ عضوية المختبر صراحةً قبل حذف العمل" : "حذف البند"}
+                title="حذف البند"
                 aria-label={`حذف البند ${index+1}`}
               >
                 <Trash2 size={16} aria-hidden="true"/>
@@ -1867,21 +1789,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
               {toothProblems[index]}
             </p>
           ) : null}
-          {!historical && (formSession?.role === "admin" || formSession?.role === "doctor") && group.keys.map(key => {
-            const member=rows.find(one => one.key===key); if(!member)return null;
-            const category=serviceOf(member.serviceId)?.category;
-            const exactProof=currentPreview?.byRow.get(member.key);
-            if(exactProof?.labWorkOrderId)return <LabWorkOrderLink key={`${member.key}:${exactProof.labWorkOrderId}`} orderId={exactProof.labWorkOrderId} patientId={patientId} disabled={busy||commandLocked} onChanged={()=>setPreviewRetry(value=>value+1)}/>;
-            if(exactProof?.labWork&&!member.labWork)return <p key={member.key} role="status" className="text-xs">هذا العمل مرتبط بمسوّدة مختبر محفوظة؛ تُحفظ هويتها الأصلية مع الفاتورة.</p>;
-            if(!member.labWork && (!labWorkSupported || !labWorkForCategory(category??null)))return null;
-            return member.labWork ? <LabWorkDraftFields key={member.key} value={member.labWork} workLabel={serviceOf(member.serviceId)?.name??"عمل المختبر"} sourceTooth={member.toothCode}
-              disabled={busy || commandLocked || !labWorkSupported} onChange={next => changeLabWork(member.key,next)} onRetire={()=>retireLabMember(member)}
-              bridgeChoices={rows.filter(other=>other.key!==member.key&&other.labWork?.groupKind==="bridge"&&other.labWork.expectedRevision===0&&other.labWork.intentId!==member.labWork?.intentId)
-                .filter((other,i,all)=>all.findIndex(one=>one.labWork?.intentId===other.labWork?.intentId)===i)
-                .map(other=>({label:`جسر محدد — سن ${other.toothCode}`,value:other.labWork!}))}/>
-              : <button key={member.key} type="button" disabled={busy || commandLocked || member.toothCode===null} className="min-h-11 rounded-lg border border-sky-300 px-3 text-xs text-sky-900"
-                onClick={()=>changeLabWork(member.key,newLabWorkDraft(category==="bridge"?"bridge":"single"))}>مواصفات المختبر — سن {member.toothCode??"غير محدد"}</button>;
-          })}
           {isClinical(row.serviceId) && (() => {
             const itemId = selected.itemIds.get(row.key) ?? null;
             const choices = (selectionEvidence?.itemChoices.get(row.key) ?? []).filter((choice) =>
@@ -1891,9 +1798,8 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
             return <label className="block min-w-0 rounded-lg border border-sky-200 bg-white p-2">
               <span className="mb-1 block text-xs font-bold text-slate-700">بند الخطة المقصود لهذا العمل</span>
               <select aria-label="بند الخطة المقصود" data-testid={`invoice-plan-item-${index}`}
-                value={itemId ?? ""} disabled={busy || commandLocked || !!row.labWork || !selectionEvidence}
+                value={itemId ?? ""} disabled={busy || !selectionEvidence}
                 onChange={(event) => {
-                  if(!canEditRows.current()||row.labWork)return;
                   const next = event.target.value ? Number(event.target.value) : null;
                   setSelection((current) => selectInvoiceItem(current, selectionOwner, row.key, next, choices) ?? current);
                 }}
@@ -2032,7 +1938,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
             currency,...(visitId!==undefined?{visitId}:{}),
             repaymentTerms:repayment.value,
             existingPlanId: selected.existingPlanId,
-            ...(labRetirements.length ? {labRetirements} : {}),
             ...(templateDraft && currentTemplate ? { templateSelection: { ...templateDraft.selection, version: currentTemplate.version } } : {}),
             discount,
             discountReason,
@@ -2040,7 +1945,6 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
               .filter((row) => row.serviceId || row.description.trim())
               .map((row) => ({
                 serviceId: row.serviceId ? Number(row.serviceId) : undefined,
-                ...((row.labWork ?? currentPreview?.byRow.get(row.key)?.labWork) ? {labWork:row.labWork ?? currentPreview?.byRow.get(row.key)?.labWork} : {}),
                 catalogPriceMinor: serviceOf(row.serviceId) ? invoiceCatalogPrice(serviceOf(row.serviceId)!, currency) : undefined,
         priceQuote: serviceOf(row.serviceId)?.invoiceQuotes?.[currency],
                 doctorId: row.doctorId ? Number(row.doctorId) : undefined,

@@ -5,13 +5,13 @@ import { MANUAL_CASH_ENTRY_GUIDANCE } from "@/lib/manual-cash-entry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatMoney, parseAmount, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
-import { addDays, clinicDateString } from "@/lib/schedule";
+import { addDays } from "@/lib/schedule";
 import type { Account, AccountBalance, BalanceSheet, IncomeStatement } from "@/lib/accounting";
 import type { AccountLedgerRow, AccountPeriodSummary } from "@/lib/accounting-reports";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
 import { useSession } from "@/components/SessionProvider";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { useClinicToday } from "@/components/SettingsProvider";
 
 /**
  * الدفاتر المحاسبية.
@@ -61,7 +61,7 @@ export default function AccountingPage() {
   const readOnly = useSession()?.role === "accountant";
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   const [from, setFrom] = useState(monthStart);

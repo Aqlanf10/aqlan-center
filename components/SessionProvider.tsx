@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
 import type { Role } from "@/lib/roles";
 import type { DoctorPermissions } from "@/lib/doctor-permissions";
 
@@ -22,17 +22,6 @@ export interface SessionInfo {
   role: Role | string;
   displayName?: string;
   permissions?: DoctorPermissions | null;
-  /** جلسة الهوية الموحّدة: القائمة إسقاطٌ لقدراتها الحالية، والخادم يقرّر كل عملية. */
-  canonical?: boolean;
-  isOwner?: boolean;
-  capabilities?: string[];
-  /** نطاق السجلات الحالي (عرضٌ للقائمة فقط؛ الخادم يفرضه في كل قراءة). */
-  patientScope?: "none" | "own" | "all";
-  appointmentScope?: "none" | "own" | "all";
-}
-
-function recordScope(value: unknown): "none" | "own" | "all" {
-  return value === "own" || value === "all" ? value : "none";
 }
 
 export const PRESET_USERS: Record<string, SessionInfo> = {
@@ -76,11 +65,14 @@ export function SessionProvider({ value, children }: {
 }) {
   const [session, setSessionState] = useState<SessionInfo | null>(() => value ?? null);
   const [ready, setReady] = useState(Boolean(value));
+  const sessionVersionRef = useRef(0);
 
   const setSession = useCallback((newSession: SessionInfo | null) => {
     /* الحالة في الذاكرة فقط — لا كتابة توكن ولا جلسة في localStorage.
        (وفيها يُنظَّف أي أثر قديم من نسخ سابقة — انظر التطبيع في التركيب.) */
+    sessionVersionRef.current += 1;
     setSessionState(newSession);
+    setReady(true);
   }, []);
 
   /* (P2-FIX-1) تبديل الأدوار بلا جلسة خادم أصلًا — بقاؤه في الإنتاج يعني
@@ -92,17 +84,23 @@ export function SessionProvider({ value, children }: {
      **القيمة** لا النداء: الدالّة تُبنى دائمًا، ولا تُسلَّم في الإنتاج. */
   const switchRoleCallback = useCallback((roleKey: "admin" | "doctor" | "reception") => {
     const user = PRESET_USERS[roleKey];
-    if (user) setSessionState(user);
+    if (user) {
+      sessionVersionRef.current += 1;
+      setSessionState(user);
+      setReady(true);
+    }
   }, []);
   const switchRole = process.env.NODE_ENV === "production" ? null : switchRoleCallback;
 
   const logout = useCallback(async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } catch {
       // ignore
     }
+    sessionVersionRef.current += 1;
     setSessionState(null);
+    setReady(true);
   }, []);
 
   useEffect(() => {
@@ -116,6 +114,7 @@ export function SessionProvider({ value, children }: {
     }
 
     if (value) {
+      sessionVersionRef.current += 1;
       setSessionState(value);
       setReady(true);
       return;
@@ -124,35 +123,28 @@ export function SessionProvider({ value, children }: {
     /* الاستعادة بعد التحديث من الخادم حصراً — /api/auth/me يعتمد كوكي
        HttpOnly ولا يُصدَّق أي شيء كتبه العميل في تخزينه المحلي. */
     let cancelled = false;
+    const versionAtStart = sessionVersionRef.current;
     (async () => {
       try {
-        const response = await fetch("/api/auth/me", { headers: { Accept: "application/json" } });
-        if (cancelled) return;
+        const response = await fetch("/api/auth/me", {
+          credentials: "include",
+          headers: { Accept: "application/json" },
+        });
+        if (cancelled || sessionVersionRef.current !== versionAtStart) return;
         if (response.ok) {
           const me = (await response.json()) as {
             username?: string;
             displayName?: string;
             role?: string;
             permissions?: DoctorPermissions | null;
-            canonical?: boolean;
-            isOwner?: boolean;
-            capabilities?: unknown;
-            patientScope?: unknown;
-            appointmentScope?: unknown;
           };
+          if (cancelled || sessionVersionRef.current !== versionAtStart) return;
           if (me?.username && me?.role) {
             setSessionState({
               username: me.username,
               displayName: me.displayName,
               role: me.role,
-              permissions: me.canonical ? null : me.permissions ?? null,
-              ...(me.canonical === true ? {
-                canonical: true,
-                isOwner: me.isOwner === true,
-                capabilities: Array.isArray(me.capabilities) ? me.capabilities.filter((c): c is string => typeof c === "string") : [],
-                patientScope: recordScope(me.patientScope),
-                appointmentScope: recordScope(me.appointmentScope),
-              } : {}),
+              permissions: me.permissions ?? null,
             });
           } else {
             setSessionState(null);
@@ -161,9 +153,13 @@ export function SessionProvider({ value, children }: {
           setSessionState(null);
         }
       } catch {
-        if (!cancelled) setSessionState(null);
+        if (!cancelled && sessionVersionRef.current === versionAtStart) {
+          setSessionState(null);
+        }
       } finally {
-        if (!cancelled) setReady(true);
+        if (!cancelled && sessionVersionRef.current === versionAtStart) {
+          setReady(true);
+        }
       }
     })();
 

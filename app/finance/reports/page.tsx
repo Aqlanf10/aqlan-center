@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { CLINIC_BASE_CURRENCY, CURRENCIES, CURRENCY_LABEL, formatMoney, type Currency } from "@/lib/money";
 import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABEL, type ExpenseCategory } from "@/lib/expenses";
 import { PrintMetadata } from "@/components/PrintDocument";
 import { ReportPrintHeader, ReportPrintFooter } from "@/components/ReportPrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { friendlyDateLong } from "@/lib/reminders";
-import { addDays, clinicDateString } from "@/lib/schedule";
+import { addDays } from "@/lib/schedule";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { useClinicToday } from "@/components/SettingsProvider";
 import type { VisibleFinanceSummary } from "@/lib/finance-report-visibility";
 
 /**
@@ -26,7 +26,7 @@ import type { VisibleFinanceSummary } from "@/lib/finance-report-visibility";
 export default function FinanceReportsPage() {
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   const [from, setFrom] = useState(today);

@@ -6,7 +6,7 @@ import { legacyCoverageStateFromContext } from "./legacy-treatment-coverage";
 import { readOrthoFinancialReference, type OrthoFinancialSource, type OrthoFinancialReference } from "./ortho-financial-reference";
 
 /** Caller owns a read-only snapshot. No bootstrap, writer, money totals or payment reads. */
-export async function readCaseFinancialReference(db: DbClient, patientId: number, orthoCaseId: number): Promise<OrthoFinancialReference> {
+export async function readCaseFinancialReference(db: Pick<DbClient, "query">, patientId: number, orthoCaseId: number): Promise<OrthoFinancialReference> {
   if (![patientId, orthoCaseId].every((value) => Number.isSafeInteger(value) && value > 0)) throw new Error("Invalid case identity");
   const { rows: cases } = await db.query<{ id: number }>(
     "SELECT id FROM clinical_cases WHERE patient_id = $1 AND ortho_case_id = $2 ORDER BY id", [patientId, orthoCaseId]);

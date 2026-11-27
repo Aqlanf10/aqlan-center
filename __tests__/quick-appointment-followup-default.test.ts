@@ -1,21 +1,12 @@
 import type { DependencyList, EffectCallback, ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickAppointmentModal } from "../components/QuickAppointmentModal";
-vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ username: "synthetic-reception", role: "reception" }) }));
-// Isolate service defaults/advisory invalidation after verified clinical context;
-// actual context reads, choices and actor lifetimes are covered by return-booking-context-ui.
-vi.mock("../components/useReturnBookingContext", () => ({ useReturnBookingContext: ({ enabled }: { enabled: boolean }) => ({
-  ready: true, verified: enabled ? { doctorId: 71001, doctorName: "Synthetic current responsible" } : null,
-  fingerprint: enabled ? "b".repeat(64) : null, view: null, isCurrent: () => true, handleRejection: () => {},
-  payload: enabled ? { returnBookingSource: { kind: "clinical_case", id: 41 }, returnBookingFingerprint: "b".repeat(64) } : {},
-}) }));
 
 // Tests only. Run the real component's state, effects, cleanup and rendered event
 // handlers with manually committed React hooks. No DOM/window, app, API route,
 // database, bootstrap, or live fetch is imported/executed.
 const hooks = vi.hoisted(() => ({
   values: [] as unknown[], cursor: 0, effectCursor: 0, dirty: false,
-  memos: new Map<number, { deps?: DependencyList; value: unknown }>(),
   effects: [] as { deps?: DependencyList; cleanup?: ReturnType<EffectCallback> }[],
   pending: [] as { index: number; deps?: DependencyList; run: EffectCallback }[],
 }));
@@ -26,19 +17,6 @@ vi.mock("react", async (original) => {
     if (!(index in hooks.values)) hooks.values[index] = initial;
     return index;
   }
-  const effect = (run: EffectCallback, deps?: DependencyList) => {
-      const index = hooks.effectCursor++;
-      const previous = hooks.effects[index];
-      if (!previous || !deps || !previous.deps || deps.length !== previous.deps.length ||
-        deps.some((value, position) => !Object.is(value, previous.deps![position]))) {
-        hooks.pending.push({ index, deps, run });
-      }
-    };
-  const memo = (fn: () => unknown, deps?: DependencyList) => {
-    const index = slot(undefined), old = hooks.memos.get(index);
-    if (old && deps && old.deps && deps.length === old.deps.length && deps.every((v, n) => Object.is(v, old.deps![n]))) return old.value;
-    const value = fn(); hooks.memos.set(index, { deps, value }); return value;
-  };
   return {
     ...react,
     useId: () => "booking-default-audit",
@@ -51,8 +29,14 @@ vi.mock("react", async (original) => {
       }];
     },
     useRef: (initial: unknown) => hooks.values[slot({ current: initial })],
-    useEffect: effect, useLayoutEffect: effect,
-    useMemo: memo, useCallback: (fn: unknown, deps?: DependencyList) => memo(() => fn, deps),
+    useEffect: (run: EffectCallback, deps?: DependencyList) => {
+      const index = hooks.effectCursor++;
+      const previous = hooks.effects[index];
+      if (!previous || !deps || !previous.deps || deps.length !== previous.deps.length ||
+        deps.some((value, position) => !Object.is(value, previous.deps![position]))) {
+        hooks.pending.push({ index, deps, run });
+      }
+    },
   };
 });
 // Modal's native dialog/window effects are outside this isolated hook audit.
@@ -129,7 +113,7 @@ async function settle() { for (let i = 0; i < 20; i++) await Promise.resolve(); 
 async function services(rows: ReturnType<typeof catalog>[], status = 200) { serviceRequest.resolve(response(status, { services: rows, chairs: 2 })); await settle(); }
 function selected() { return render().all.filter((node) => node.type === "button" && node.props["aria-pressed"] === true).map(text); }
 function cleanup() { for (const effect of hooks.effects) if (typeof effect.cleanup === "function") effect.cleanup(); }
-function resetHooks() { hooks.values = []; hooks.memos.clear(); hooks.cursor = 0; hooks.effectCursor = 0; hooks.effects = []; hooks.pending = []; hooks.dirty = false; }
+function resetHooks() { hooks.values = []; hooks.cursor = 0; hooks.effectCursor = 0; hooks.effects = []; hooks.pending = []; hooks.dirty = false; }
 beforeEach(() => {
   resetHooks(); open = true; patientProp = 91001; intent = "ortho_follow_up"; vi.clearAllMocks();
   serviceRequest = deferred(); vi.stubGlobal("fetch", fetchMock);
@@ -158,7 +142,7 @@ describe("explicit board follow-up booking intent", () => {
     expect(field("duration").props.value).toBe("10");
     expect(elements(field("duration")).some((node) => node.type === "option" && node.props.value === "10")).toBe(true);
     await render().submit();
-    expect(payload()).toMatchObject({ patientId: 91001, appointmentType: "follow_up", serviceId: row.id, durationMinutes: 10, bookingIntent: "ortho_follow_up", returnBookingSource: { kind: "clinical_case", id: 41 }, returnBookingFingerprint: "b".repeat(64) });
+    expect(payload()).toMatchObject({ patientId: 91001, appointmentType: "follow_up", serviceId: row.id, durationMinutes: 10, bookingIntent: "ortho_follow_up" });
     expect(payload()).not.toHaveProperty("doctorId"); expect(payload()).not.toHaveProperty("caseId");
   });
   it.each(["absent", "inactive", "specialty", "legacy", "duplicate"])("does not invent or auto-select a service when the catalogue is %s", async (kind) => {

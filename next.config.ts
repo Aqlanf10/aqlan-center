@@ -9,9 +9,39 @@ import { HSTS_HEADER, STATIC_SECURITY_HEADERS } from "./lib/csp";
  * CSP بـnonce **ليست هنا**: الترويسات الثابتة لا تستطيع توليد nonce لكل
  * طلب — مسؤولية proxy.ts (S3)، وهذه هي بقية الطبقة الثابتة.
  */
-const staticHeaders: Array<{ key: string; value: string }> = STATIC_SECURITY_HEADERS.map(
-  (header) => ({ key: header.key, value: header.value }),
-);
+const isProduction = process.env.NODE_ENV === "production";
+const DEV_EXCLUDED_HEADERS = new Set([
+  "X-Frame-Options",
+  "Cross-Origin-Opener-Policy",
+  "Cross-Origin-Resource-Policy",
+]);
+const staticHeaders: Array<{ key: string; value: string }> = STATIC_SECURITY_HEADERS
+  .filter((header) => isProduction || !DEV_EXCLUDED_HEADERS.has(header.key))
+  .map((header) =>
+    !isProduction && header.key === "Referrer-Policy"
+      ? { key: header.key, value: "strict-origin-when-cross-origin" }
+      : { key: header.key, value: header.value },
+  );
+
+const devAllowedOrigins: string[] = [
+  "**.run.app",
+  "*.run.app",
+  "**.usercontent.goog",
+  "*.usercontent.goog",
+  "**.google.com",
+  "*.google.com",
+  "127.0.0.1",
+];
+if (!isProduction && process.env.APP_URL) {
+  try {
+    const appHost = new URL(process.env.APP_URL).hostname.toLowerCase();
+    if (appHost && !devAllowedOrigins.includes(appHost)) {
+      devAllowedOrigins.push(appHost);
+    }
+  } catch {
+    // ignore malformed APP_URL
+  }
+}
 
 // HSTS في الإنتاج فقط: الترويسة تُقيّم عند تحميل الإعداد وقت التشغيل،
 // وstandalone server يعمل بproduction فتظهر — والتطوير المحلي بHTTP
@@ -19,13 +49,13 @@ const staticHeaders: Array<{ key: string; value: string }> = STATIC_SECURITY_HEA
 // القيمة محافظة عمدًا: بلا preload وبلا includeSubDomains — الأولى قرار
 // لا رجعة فيه على مستوى النطاق، والثانية تنتظر إثبات ملكية كل النطاقات
 // الفرعية — ولا واحد منهما متحقق اليوم.
-const isProduction = process.env.NODE_ENV === "production";
 if (isProduction) {
   staticHeaders.push({ key: HSTS_HEADER.key, value: HSTS_HEADER.value });
 }
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  ...(!isProduction ? { allowedDevOrigins: devAllowedOrigins } : {}),
   /**
    * حزم خارجية على الخادم: محرّك PGlite المدمج يحمّل ملف WASM من node_modules
    * وقت التشغيل بمسار محسوب من موضع الحزمة نفسها. حين يُحزم داخل بناء Next.js
@@ -85,8 +115,15 @@ const nextConfig: NextConfig = {
    * وهذا طبقة إضافية فحسب. القيمة فوق سقف رفع المستندات (25MB) بلا
    * تضخيم يبطل غايته.
    */
+  typescript: {
+    ignoreBuildErrors: process.env.SKIP_BUILD_TYPECHECK === "1",
+  },
+
   experimental: {
     proxyClientMaxBodySize: 32 * 1024 * 1024,
+    cpus: 1,
+    memoryBasedWorkersCount: true,
+    webpackMemoryOptimizations: true,
   },
 
   async headers() {

@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
-import { addDays, clinicDateString } from "@/lib/schedule";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { addDays } from "@/lib/schedule";
 import { CommissionDetailPanel } from "@/components/finance/CommissionDetailPanel";
 import { CommissionOverridesPanel } from "@/components/finance/CommissionOverridesPanel";
 import { useSession } from "@/components/SessionProvider";
+import { useClinicToday } from "@/components/SettingsProvider";
 
 /**
  * عمولات الأطباء.
@@ -42,7 +42,7 @@ interface CommissionRow {
 export default function CommissionsPage() {
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   const [base, setBase] = useState<Currency>(baseSetting);

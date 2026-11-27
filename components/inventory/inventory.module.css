@@ -19,17 +19,17 @@
 .title { font-size:22px; line-height:1.5; font-weight:700; color:var(--inventory-dark); margin:0; }
 .caption { color:var(--inventory-muted); font-size:12px; line-height:1.7; }
 .actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:8px 14px; border:1px solid var(--inventory-border); border-radius:7px; background:#fff; color:var(--inventory-dark); font-size:13px; font-weight:600; cursor:pointer; transition:background-color .15s; }
+.button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:8px 14px; border:1px solid var(--inventory-border); border-radius:8px; background:#fff; color:var(--inventory-dark); font-size:13px; font-weight:600; white-space:nowrap; flex-shrink:0; cursor:pointer; transition:background-color .15s; }
 .button:hover { background:#e9f5ff; }
 .button:active { background:#dcefff; }
 .button:disabled { cursor:default; opacity:.55; }
 .primary { background:var(--inventory-dark); color:#fff; border-color:var(--inventory-dark); border-bottom:3px solid var(--inventory-orange); }
 .primary:hover { background:#103b68; }
 .root button:focus-visible, .root a:focus-visible, .root input:focus-visible, .root summary:focus-visible { outline:3px solid var(--inventory-dark); outline-offset:3px; }
-.metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; font-variant-numeric:tabular-nums; }
 .metric { padding:18px; border:1px solid var(--inventory-border); border-radius:10px; background:#fff; }
 .metric dt { color:var(--inventory-muted); font-size:12px; margin-bottom:6px; }
-.metric dd { font-size:24px; font-weight:700; color:var(--inventory-dark); overflow-wrap:anywhere; }
+.metric dd { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--inventory-dark); overflow-wrap:anywhere; }
 .metric.warn { border-top:3px solid var(--inventory-orange); }
 .metric.warn dd { color:#92450e; font-size:20px; }
 .panel { background:#fff; border:1px solid var(--inventory-border); border-radius:10px; overflow:hidden; }

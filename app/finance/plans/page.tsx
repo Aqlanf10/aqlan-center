@@ -3,12 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CURRENCIES, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { installmentReminderText, type PlanStatus } from "@/lib/plans";
-import { useClinicName, useSetting } from "@/components/SettingsProvider";
+import { useClinicName, useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { friendlyDateLong, toWhatsAppNumber } from "@/lib/reminders";
-import { clinicDateString } from "@/lib/schedule";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { useSession } from "@/components/SessionProvider";
 
 /**
@@ -96,7 +94,7 @@ export default function PlansPage() {
   // (TD-05) الأساس دستوري من الكود.
   const clinicName = useClinicName();
   const clinicPhone = useSetting("clinic.phone");
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
 
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);

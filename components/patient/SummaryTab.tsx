@@ -1,9 +1,6 @@
 "use client";
 
-import { useReturnBookingContext } from "@/components/useReturnBookingContext";
-import { useNearbyBooking } from "@/components/useNearbyBooking";
-
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { hasPatientFinancialActivity, type PatientWorkflowFinancialBucket } from "@/lib/patient-agreement-summary";
 import type { ClinicalProgressView } from "@/lib/historical-clinical-projection";
 import { HistoricalClinicalNote } from "../HistoricalClinicalNote";
@@ -47,7 +44,6 @@ export interface WorkflowSummary {
   }[];
   plannedVisits: {
     id: number; planTitle: string | null; sequence: number; title: string;
-    remainingWork?: string | null; durationWarning?: string | null;
     doctorName: string | null; durationMinutes: number; status: PlannedVisitStatus;
     appointmentId: number | null; appointmentStatus: AppointmentStatus | null;
     canRebook: boolean; rebookBlockedReason: string | null; rebookGeneration: string;
@@ -101,20 +97,21 @@ export function SummaryTab({
   const [scheduleTime, setScheduleTime] = useState("16:00");
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [rebookReason, setRebookReason] = useState("");
-  const returnContext = useReturnBookingContext({ patientId, source: scheduleFor ? { kind: "planned_visit", id: scheduleFor } : null, enabled: scheduleFor !== null, locked: scheduleBusy });
-  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, scheduleFor, scheduleDate, scheduleTime, rebookReason, returnContext.fingerprint]));
   const [rebookUncertain, setRebookUncertain] = useState(false);
   const [scheduleError, setScheduleError] = useState<{ field?: "date" | "time" | "reason"; text: string } | null>(null);
   const scheduleInFlight = useRef(false);
-  const [rebookAttemptVisitId, setRebookAttemptVisitId] = useState<number | null>(null);
   const rebookAttempt = useRef<{ plannedVisitId: number; body: string; uncertain: boolean } | null>(null);
   const dateField = useRef<HTMLInputElement>(null);
   const timeField = useRef<HTMLInputElement>(null);
   const reasonField = useRef<HTMLTextAreaElement>(null);
-  const lifetime = useRef({ patientId, active: false });
-  useLayoutEffect(() => {
-    const owner = { patientId, active: true };
-    lifetime.current = owner;
+  const lifetime = useRef({ patientId, active: true });
+  if (lifetime.current.patientId !== patientId) {
+    lifetime.current.active = false;
+    lifetime.current = { patientId, active: true };
+  }
+  useEffect(() => {
+    const owner = lifetime.current;
+    owner.active = true;
     return () => { owner.active = false; };
   }, [patientId]);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -148,7 +145,6 @@ export function SummaryTab({
     const previous = rebookAttempt.current;
     if (previous && previous.plannedVisitId !== visit.id) return;
     if (!previous) {
-      if (visit.durationWarning && !window.confirm(`${visit.durationWarning}\nالمدة الأصلية: ${visit.durationMinutes} دقيقة. هل راجعتها وتريد إعادة الحجز بهذه المدة؟`)) return;
       if (!visit.canRebook || !visit.appointmentId) return;
       if (!/^[a-f0-9]{32}$/.test(visit.rebookGeneration)) {
         setScheduleError({ text: "تعذّر التحقق من نسخة الجلسة. حدّث الملف قبل إعادة الحجز." });
@@ -166,12 +162,10 @@ export function SummaryTab({
         setScheduleError({ field: "reason", text: "اكتب سبب إعادة الحجز من 3 أحرف على الأقل، بحد أقصى 500 حرف." });
         reasonField.current?.focus(); return;
       }
-      if (!returnContext.ready || !returnContext.isCurrent()) { setScheduleError({ text: "تحقق من سياق الحالة والطبيب المسؤول قبل الحجز." }); return; }
-      setRebookAttemptVisitId(visit.id);
       rebookAttempt.current = { plannedVisitId: visit.id, uncertain: false, body: JSON.stringify({
         expectedAppointmentId: visit.appointmentId, expectedGeneration: visit.rebookGeneration,
         date: scheduleDate, time: scheduleTime,
-        reason: rebookReason.trim(), requestId: crypto.randomUUID(), ...returnContext.intrinsicPayload,
+        reason: rebookReason.trim(), requestId: crypto.randomUUID(),
       }) };
     }
     const attempt = rebookAttempt.current!;
@@ -182,10 +176,10 @@ export function SummaryTab({
     setScheduleError(null);
     setMessage(null);
     try {
-      const response = await bookingFetch(`/api/planned-visits/${visit.id}/rebook`, {
+      const response = await fetch(`/api/planned-visits/${visit.id}/rebook`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: attempt.body,
         signal: AbortSignal.timeout(30_000),
-      }, isCurrent);
+      });
       const payload = await response.json().catch(() => null);
       if (!isCurrent()) {
         attempt.uncertain = true;
@@ -197,17 +191,14 @@ export function SummaryTab({
       }
       if (response.ok && Number.isSafeInteger(payload?.appointmentId) && payload.appointmentId > 0) {
         rebookAttempt.current = null;
-        setRebookAttemptVisitId(null);
         setRebookUncertain(false);
         setScheduleFor(null);
-        setMessage(`تمت إعادة حجز الجلسة. بقي الموعد السابق وحالته محفوظين في السجل.${typeof payload?.doctorName === "string" ? ` الطبيب: ${payload.doctorName}` : ""}`);
+        setMessage("تمت إعادة حجز الجلسة. بقي الموعد السابق وحالته محفوظين في السجل.");
         onChanged();
         return;
       }
       if (!response.ok && response.status < 500 && !attempt.uncertain) {
-        returnContext.handleRejection(payload);
         rebookAttempt.current = null;
-        setRebookAttemptVisitId(null);
         setScheduleError({ text: payload?.message ?? "لم تُقبل إعادة الحجز. راجع الموعد والصلاحية ثم حاول مجددًا." });
         return;
       }
@@ -227,26 +218,23 @@ export function SummaryTab({
   };
 
   const schedule = async (plannedVisitId: number) => {
-    if (scheduleInFlight.current || rebookAttempt.current || !currentWorkflow() || !returnContext.ready || !returnContext.isCurrent()) return;
-    const proposal = summary.plannedVisits.find(visit => visit.id === plannedVisitId);
-    if (proposal?.durationWarning && !window.confirm(`${proposal.durationWarning}\nالمدة الأصلية: ${proposal.durationMinutes} دقيقة. هل راجعتها وتريد الحجز بهذه المدة؟`)) return;
+    if (scheduleInFlight.current || rebookAttempt.current || !currentWorkflow()) return;
     scheduleInFlight.current = true;
     setScheduleBusy(true);
     setMessage(null);
     try {
-      const response = await bookingFetch(`/api/planned-visits/${plannedVisitId}/schedule`, {
+      const response = await fetch(`/api/planned-visits/${plannedVisitId}/schedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: scheduleDate, time: scheduleTime, ...returnContext.intrinsicPayload }),
-      }, currentWorkflow);
+        body: JSON.stringify({ date: scheduleDate, time: scheduleTime }),
+      });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        returnContext.handleRejection(payload);
         setMessage(payload?.message ?? "تعذّر حجز الجلسة.");
         return;
       }
       setScheduleFor(null);
-      setMessage(`تم حجز الجلسة القادمة — العلاج يُقرأ من الخطة بلا إعادة إدخال.${typeof payload?.doctorName === "string" ? ` الطبيب: ${payload.doctorName}` : ""}`);
+      setMessage("تم حجز الجلسة القادمة — العلاج يُقرأ من الخطة بلا إعادة إدخال.");
       onChanged();
     } catch {
       setMessage("تعذّر الاتصال بالخادم.");
@@ -285,7 +273,6 @@ export function SummaryTab({
 
   return (
     <div className="space-y-4">
-      {nearbyBookingDialog}
       {message ? (
         <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
           {message}
@@ -412,16 +399,14 @@ export function SummaryTab({
           <span className="text-xs font-bold text-slate-500">الجلسة التالية المخططة</span>
           <p className="mt-1.5 text-sm font-extrabold text-navy-900">
             {nextSession
-              ? (nextSession.remainingWork ?? nextSession.title)
+              ? nextSession.title
               : "لا جلسة مخطَّطة"}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500">
             {nextSession
-              ? `${plannedStatusLabel(nextSession)} · ${nextSession.durationWarning ? "المدة الأصلية: " : ""}${nextSession.durationMinutes} دقيقة`
+              ? `${plannedStatusLabel(nextSession)} · ${nextSession.durationMinutes} دقيقة`
               : "تُقترح تلقائيًا بعد إنهاء كل زيارة"}
           </p>
-          {nextSession?.remainingWork ? <p className="mt-1 text-[11px] text-slate-500">العنوان الأصلي: {nextSession.title}</p> : null}
-          {nextSession?.durationWarning ? <p className="mt-1 text-xs font-bold text-amber-800">{nextSession.durationWarning}</p> : null}
         </div>
       </div>
 
@@ -434,7 +419,7 @@ export function SummaryTab({
           <ul className="space-y-2">
             {summary.plannedVisits.map((visit) => {
               const terminalAppointment = visit.appointmentStatus === "no_show" || visit.appointmentStatus === "cancelled";
-              const isRebooking = terminalAppointment || rebookAttemptVisitId === visit.id;
+              const isRebooking = terminalAppointment || rebookAttempt.current?.plannedVisitId === visit.id;
               const errorId = `planned-visit-${visit.id}-error`;
               const historyId = `planned-visit-${visit.id}-history`;
               return (
@@ -442,16 +427,14 @@ export function SummaryTab({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-navy-900">
-                      {visit.remainingWork ?? visit.title}
+                      {visit.title}
                       {visit.planTitle ? <span className="text-[11px] font-normal text-slate-500"> · {visit.planTitle}</span> : null}
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      {plannedStatusLabel(visit)} · {visit.durationWarning ? "المدة الأصلية: " : ""}{visit.durationMinutes} دقيقة
+                      {plannedStatusLabel(visit)} · {visit.durationMinutes} دقيقة
                       {visit.doctorName ? ` · ${visit.doctorName}` : ""}
                       {visit.appointmentDate ? ` · ${terminalAppointment ? "الموعد السابق" : "محجوزة"} ${friendlyDate(visit.appointmentDate)} ${visit.appointmentTime}` : ""}
                     </p>
-                    {visit.remainingWork ? <p className="text-[11px] text-slate-500">العنوان الأصلي: {visit.title}</p> : null}
-                    {visit.durationWarning ? <p className="mt-1 text-xs font-bold text-amber-800">{visit.durationWarning}</p> : null}
                     {terminalAppointment ? <p id={historyId} className="mt-1 text-xs font-bold text-amber-900">
                       {visit.appointmentStatus === "no_show" ? "لم يحضر الموعد السابق." : "أُلغي الموعد السابق."} يبقى الموعد السابق وحالته محفوظين؛ إعادة الحجز تنشئ موعدًا جديدًا ولا تبدأ زيارة.
                     </p> : null}
@@ -495,7 +478,6 @@ export function SummaryTab({
                       if (isRebooking) void rebook(visit); else void schedule(visit.id);
                     }}
                     className="mt-2 flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
-                    <div className="w-full">{returnContext.view}</div>
                     <label className="text-[11px] font-bold text-slate-600">
                       التاريخ
                       <input ref={dateField} type="date" value={scheduleDate} min={clinicToday()} required
@@ -522,7 +504,7 @@ export function SummaryTab({
                       <span className="font-normal">مطلوب، من 3 إلى 500 حرف. لا تغيّر إعادة الحجز السجل السابق أو الحساب المالي.</span>
                     </label> : null}
                     {scheduleError ? <p id={errorId} role="alert" className="w-full text-xs font-bold text-amber-900">{scheduleError.text}</p> : null}
-                    <button type="submit" disabled={scheduleBusy || (!rebookUncertain && !returnContext.ready) || (isRebooking && !rebookUncertain && !visit.canRebook)}
+                    <button type="submit" disabled={scheduleBusy || (isRebooking && !rebookUncertain && !visit.canRebook)}
                       className="min-w-32 cursor-pointer rounded-xl bg-navy-800 px-4 py-2 text-xs font-bold text-white hover:bg-navy-700 active:bg-navy-900 disabled:cursor-not-allowed disabled:opacity-50">
                       {scheduleBusy ? "جارٍ الحجز…" : rebookUncertain ? "إعادة الطلب نفسه" : isRebooking ? "تأكيد إعادة الحجز" : "احجز"}
                     </button>
@@ -649,7 +631,7 @@ export function SummaryTab({
 
       {/* الخط الزمني الموحَّد (§٢٩-٣٠) — يُحمَّل عند فتحه، والفلترة تُجيب تاريخ
           العلاج وتاريخ المال من مكان واحد. */}
-      <PatientTimeline patientId={patientId} base={base} />
+      <PatientTimeline patientId={patientId} base={base} clinicZone={summary.timeZone} />
 
       <CollectPaymentModal
         patientId={patientId}

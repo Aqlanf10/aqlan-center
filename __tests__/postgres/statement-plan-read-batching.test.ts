@@ -16,27 +16,14 @@ beforeAll(async()=>{
  await plan();
 });
 afterAll(async()=>db.resetPoolForTesting());
-it('keeps draft-plan discovery bounded and patient-facing evidence adds exactly three reads at one and forty plans',async()=>{
- const measure=async(patientFacing=false)=>{const spy=vi.spyOn(Client.prototype,'query');try{const result=await db.patientStatementSnapshot(patientId,today,{patientFacing});return {result,calls:spy.mock.calls.length,sql:spy.mock.calls.map(args=>String(args[0]))};}finally{spy.mockRestore();}};
+it('keeps draft-plan discovery round trips bounded while returning every plan',async()=>{
+ const measure=async()=>{const spy=vi.spyOn(Client.prototype,'query');try{const result=await db.patientStatementSnapshot(patientId,today);return {result,calls:spy.mock.calls.length};}finally{spy.mockRestore();}};
  const one=await measure();expect(one.result.plans).toHaveLength(1);
- const onePatientFacing=await measure(true);expect(onePatientFacing.calls-one.calls).toBe(3);
- expect(onePatientFacing.result.statementEvidence).toBeDefined();
  for(let i=0;i<39;i++)await plan(i%2?'SAR':'YER');
  const many=await measure();expect(many.result.plans).toHaveLength(40);
  expect(many.result.planCurrencies.size).toBe(40);
  expect(many.calls).toBeLessThanOrEqual(one.calls+1);
  expect(many.result.plans).toEqual(await db.listPatientPlans(patientId,today));
- const manyPatientFacing=await measure(true);
- expect(manyPatientFacing.result.plans).toHaveLength(40);
- expect(manyPatientFacing.result.plans).toEqual(many.result.plans);
- expect(manyPatientFacing.result.planCurrencies).toEqual(many.result.planCurrencies);
- expect(manyPatientFacing.calls-many.calls).toBe(3);
- expect(manyPatientFacing.calls-onePatientFacing.calls).toBeLessThanOrEqual(1);
- for(const table of ['invoice_corrections WHERE patient_id=$1','audit_log WHERE','patient_opening_balance_history WHERE patient_id=$1']){
-  expect(manyPatientFacing.sql.filter(sql=>sql.includes(table))).toHaveLength(1);
- }
- expect(many.result.statementEvidence).toBeUndefined();
- expect(manyPatientFacing.result.statementEvidence).toEqual({invoiceCorrections:[],invoiceCancellations:[],paymentCorrections:[],openingHistory:[],allocationEffectiveAt:{}});
 });
 it('does not split the currency map from plans committed between snapshot reads',async()=>{
  const pool=db.getPool(),connect=pool.connect.bind(pool) as (...args:unknown[])=>unknown;
