@@ -1,24 +1,21 @@
 import { NextResponse } from "next/server";
 import { listPatientPrescriptions, prescribedBefore } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
-import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
 /**
- * وصفات المريض واقتراحاتها — للطبيب والمدير.
- *
- * تاريخ وصفاته الفاعلة والمبطلة، وأدويةٌ سبق أن وُصفت له تُقترح فيقلّ النقر
- * ولا تُفرض: التكرار الإداري المريح ليس قرارًا سريريًّا.
+ * وصفات المريض واقتراحاتها — للطبيب والمدير والمصرّح لهم.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role) && session.role !== "doctor") {
-    return NextResponse.json({ message: "الوصفات للطبيب والمدير." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "clinical.prescriptions.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض الوصفات الطبية." }, { status: 403 });
   }
 
   const { id: rawId } = await context.params;

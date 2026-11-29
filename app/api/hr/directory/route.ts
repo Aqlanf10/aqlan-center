@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { listStaffDirectory } from "@/lib/hr";
-import { canAssignTasks } from "@/lib/hr";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ const forbidden = () =>
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canAssignTasks(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "hr.directory.view"))) return forbidden();
   try {
     return NextResponse.json(await listStaffDirectory());
   } catch {

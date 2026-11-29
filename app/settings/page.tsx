@@ -73,7 +73,7 @@ const CATEGORY_HELP: Partial<Record<SettingCategory, string>> = {
 };
 
 const SPECIALIZED_LINKS = [
-  ["/settings/users", "المستخدمون والصلاحيات"],
+  ["/settings/users", "الطاقم والصلاحيات"],
   ["/settings/ortho-privacy", "خصوصية وصلاحيات وحدة التقويم"],
   ["/settings/patient-numbering", "ترقيم ملفات المرضى والأرشفة"],
   ["/settings/appointment-services", "خدمات المواعيد وأنواع الزيارات"],
@@ -325,7 +325,7 @@ export default function SettingsPage() {
   const headerLinks = [
     { href: "/settings", label: "الإعدادات المركزية", current: true },
     ...(canViewHistory ? [{ href: "/settings/history", label: "سجل تغييرات الإعدادات" }] : []),
-    { href: "/settings/users", label: "المستخدمون والصلاحيات" },
+    { href: "/settings/users", label: "الطاقم والصلاحيات" },
     { href: "/settings/audit", label: "سجل التدقيق العام" },
   ];
 

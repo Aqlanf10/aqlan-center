@@ -21,6 +21,7 @@ import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/
 import { rateFromSettings } from "@/lib/settings";
 import type { LabOrderStatus } from "@/lib/lab";
 import { isLabAccountingRate } from "@/lib/lab-accounting-edit";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+  if (source.action !== "events" && !(await hasLiveCapability(session, "lab.orders.edit"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل أوامر المختبر." }, { status: 403 });
+  }
 
   try {
     if (source.action === "update_clinical") {
@@ -189,9 +193,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
      * استثناء: لم يغادر العيادة ولم يدخل الدفاتر، فإلغاؤه حقٌّ تشغيلي للجميع. */
     if (status === "cancelled") {
       const existing = await getLabOrderById(id);
-      if (existing && existing.status !== "needed" && !isAdmin(session.role)) {
+      if (existing && existing.status !== "needed" && !(await hasLiveCapability(session, "lab.orders.cancel"))) {
         return NextResponse.json(
-          { message: "إلغاء إرسالية أُرسلت للمختبر للمدير وحده." },
+          { message: "إلغاء إرسالية أُرسلت للمختبر يتطلب صلاحية إلغاء أوامر المختبر." },
           { status: 403 },
         );
       }
@@ -247,8 +251,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف أوامر المختبر للمدير وحده." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "lab.orders.cancel"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية حذف أو إلغاء أوامر المختبر." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);

@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { CLINIC_TIME_ZONE, getOpenShift, listShifts, listShiftPayments, listShiftExpenses, shiftDrawerBreakdown } from "@/lib/db";
 import { requireSession } from "@/lib/session";
-import { canViewFinancialReports } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 
 export async function GET(_req: NextRequest) {
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "غير مصرح." }, { status: 401 });
-  if (!canViewFinancialReports(session.role)) {
+  if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) {
     return NextResponse.json(
-      { message: "المطابقة المالية للإدارة والمحاسبة فقط." },
+      { message: "المطابقة المالية تتطلب صلاحية إجماليات العيادة." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }

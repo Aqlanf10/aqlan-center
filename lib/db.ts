@@ -32,6 +32,7 @@ import { applyRuntimeMigrationFiles } from './migrations';
 import { applyOrthoAssessmentRuntime } from './ortho-assessment-runtime';
 import { ORTHO_PRIVACY_PERMISSIONS_SQL, ORTHO_ADJUSTMENT_PHOTOS_SQL, ORTHO_ADVANCED_WORKSPACE_AI_SQL } from './ortho-phase2-schema';
 import { INSURANCE_BILLING_AUTOMATION_SQL, INSURANCE_COMPANY_SETTINGS_SQL } from "./insurance-schema";
+import { STAFF_CAPABILITY_GRANTS_SQL } from "./staff-grants-schema";
 import { readActiveInsuranceApprovedByInvoice, readInsuranceJournalEntries } from "./insurance-db";
 import { HR_TASKS_SQL } from "./hr-tasks-schema";
 import { HR_CONTRACTS_ATTENDANCE_LEAVES_SQL } from "./hr-contracts-attendance-schema";
@@ -2145,6 +2146,7 @@ export function ensureSchema(): Promise<void> {
       { version: "0097", name: "ortho_advanced_workspace_ai", filename: "0097_ortho_advanced_workspace_ai.sql", sql: ORTHO_ADVANCED_WORKSPACE_AI_SQL, checksum: checksumOf(ORTHO_ADVANCED_WORKSPACE_AI_SQL) },
       { version: "0098", name: "insurance_billing_automation", filename: "0098_insurance_billing_automation.sql", sql: INSURANCE_BILLING_AUTOMATION_SQL, checksum: checksumOf(INSURANCE_BILLING_AUTOMATION_SQL) },
       { version: "0099", name: "insurance_company_settings", filename: "0099_insurance_company_settings.sql", sql: INSURANCE_COMPANY_SETTINGS_SQL, checksum: checksumOf(INSURANCE_COMPANY_SETTINGS_SQL) },
+      { version: "0100", name: "staff_capability_grants", filename: "0100_staff_capability_grants.sql", sql: STAFF_CAPABILITY_GRANTS_SQL, checksum: checksumOf(STAFF_CAPABILITY_GRANTS_SQL) },
     ]);
 
 

@@ -14,6 +14,7 @@ import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { contentMatchesMimeType, SIGNATURE_MISMATCH_MESSAGE } from "@/lib/magic-bytes";
 import { CONSENT_RECORD_NOTE_LIMIT, DOCUMENT_NOTE_LIMIT, parseStoredConsent } from "@/lib/consent-record";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 const CONSENT_NOTE_INVALID_MESSAGE = "بيانات الإقرار ناقصة أو أطول من الحد المسموح، فلم يُحفظ شيء. أعد فتح نموذج الإقرار وحاول مجددًا.";
 
@@ -43,16 +44,17 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!session) return denied();
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
-  if (session.role === "reception") {
-    return NextResponse.json(
-      { message: "يمكن للاستقبال رفع المستندات الخارجية فقط." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
-    );
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["patients.documents.view"]) {
+    if (session.role === "reception") {
+      return NextResponse.json(
+        { message: "يمكن للاستقبال رفع المستندات الخارجية فقط." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
-
-  /* صلاحيات الوكيل المساعد + عزل V2: الطبيب بلا صلاحية الأشعة ممنوع، ومن يملكها
-     لا يرى إلا أشعة مرضاه — الفحص في الخادم لا في الشاشة. */
-  if (!(await canAccessPatient(session, patientId, "canViewXrays"))) {
+  if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, patientId))) {
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
 
@@ -96,9 +98,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
 
-  /* صلاحيات الوكيل المساعد + عزل V2: رفع الأشعة بابٌ يغلقه المدير، والعزل قائم
-     حتى على المسموح له — الكتابة أضيق من القراءة دائمًا. */
-  if (!(await canAccessPatient(session, patientId, "canUploadXrays"))) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["patients.documents.upload"]) {
+    return NextResponse.json({ message: "غير مصرّح لك برفع مستندات لهذا المريض." }, { status: 403 });
+  }
+  if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, patientId))) {
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
 
@@ -119,7 +123,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
 
-  if (session.role === "reception") {
+  if (session.role === "reception" && !liveAccess.effective["patients.documents.view"]) {
     const allowed = new Set(["file", "kind", "title", "takenOn"]);
     if (
       Array.from(form.keys()).some((k) => !allowed.has(k) || form.getAll(k).length !== 1) ||
@@ -256,7 +260,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actorRole: session.role,
     });
     return NextResponse.json(
-      session.role === "reception" ? { uploaded: true } : document,
+      !liveAccess.effective["patients.documents.view"] ? { uploaded: true } : document,
       { status: 201, headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {

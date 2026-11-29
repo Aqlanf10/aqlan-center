@@ -13,6 +13,7 @@ import { requireSession } from "@/lib/session";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 import { parseLabShadeSpecification } from "@/lib/lab-shades";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,10 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["lab.orders.view"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض أوامر المختبر." }, { status: 403 });
+  }
   const url = new URL(request.url);
   const summaryOnly = url.searchParams.get("summary") === "1";
   const patientIdRaw = url.searchParams.get("patientId");
@@ -35,10 +40,9 @@ export async function GET(request: Request) {
     && (patientFilter < -2_147_483_648 || patientFilter > 2_147_483_647);
   const withServices = url.searchParams.get("services") === "1";
 
-  /* صلاحيات الوكيل المساعد: أسعار تكلفة المعامل من «المالية المخفية» — تُحجب
-     عن الطبيب ما لم يصرّح المدير. الطلب نفسه يبقى مرئيًا: مسار العمل سريري. */
-  let hideCosts = session.role === "reception";
-  if (session.role === "doctor") {
+  /* أسعار تكلفة المعامل منفصلة عن عرض الأوامر: لا تظهر التكلفة ما لم يملك الحساب lab.pricing.view. */
+  let hideCosts = !liveAccess.effective["lab.pricing.view"];
+  if (!hideCosts && session.role === "doctor" && liveAccess.overrides["lab.pricing.view"] !== true) {
     const user = await findUserByUsername(session.username).catch(() => null);
     if (!canDoctorViewCostPrices(user?.permissions, session.role)) hideCosts = true;
   }
@@ -66,6 +70,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  if (!(await hasLiveCapability(session, "lab.orders.create"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية إنشاء أوامر المختبر." }, { status: 403 });
+  }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });

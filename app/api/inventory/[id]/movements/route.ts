@@ -5,8 +5,8 @@ import { AUTO_MATERIAL_REASON_PREFIX, createInventoryMovement, visitPatientOf } 
 import { isMovementKind } from "@/lib/inventory";
 import { parseAmount, CLINIC_BASE_CURRENCY, type Currency } from "@/lib/money";
 import { inventoryMovementForRead } from "@/lib/inventory-domain/presentation";
-import { canHandleMoney, canManageInventory, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { canAccessPatient } from "@/lib/patient-access";
 import { createInventoryPurchase } from "@/lib/inventory-purchase-db";
 import { normalizePurchaseReason, canonicalPurchaseRequest, INVENTORY_PURCHASE_KEY_HEADER, isPurchaseKey, isPurchaseRecord, purchaseEnvelope, isUnwrappedFinancialPurchase } from "@/lib/inventory-purchase-protocol";
@@ -29,6 +29,13 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["inventory.movements"]) {
+    return NextResponse.json(
+      { message: "ليس لديك صلاحية تسجيل حركات المخزون." },
+      { status: 403 },
+    );
+  }
   const { id: rawId } = await context.params;
   const itemId = Number(rawId);
   if (!Number.isInteger(itemId) || itemId <= 0 || itemId > 2_147_483_647) {
@@ -74,7 +81,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return refuse("نوع الحركة غير معروف.");
   }
   const kind = source.kind;
-  if (!canManageInventory(session.role) && kind !== "out") {
+  if (!liveAccess.effective["inventory.manage"] && kind !== "out") {
     return NextResponse.json(
       { message: "الإدخال والتسوية للمدير والاستقبال — والطبيب يسجّل استهلاكه." },
       { status: 403 },
@@ -115,7 +122,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
      من الإعدادات — فالثمن لحظةَ الشراء لا بسعر اليوم. */
   // (TD-05) الأساس دستوري من الكود.
   const baseCurrency: Currency = CLINIC_BASE_CURRENCY;
-  const unitCost = kind === "in" && canManageInventory(session.role)
+  const unitCost = kind === "in" && liveAccess.effective["inventory.manage"]
     && typeof source.unitCost === "string" && source.unitCost.trim() !== ""
     ? parseAmount(source.unitCost, baseCurrency) : null;
   if (kind === "in" && typeof source.unitCost === "string"
@@ -181,7 +188,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     supplierPartyId = parsedSupplier;
   }
-  if (supplierPartyId !== null && !canHandleMoney(session.role)) {
+  if (supplierPartyId !== null && !liveAccess.effective["inventory.manage"] && !liveAccess.effective["finance.payments.collect"]) {
     return NextResponse.json({ message: "تسجيل فاتورة المورّد للإدارة والاستقبال." }, { status: 403 });
   }
   const supplierDueDate = typeof source.supplierDueDate === "string" && DATE_PATTERN.test(source.supplierDueDate)
@@ -200,7 +207,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!result.ok) {
       return NextResponse.json({ message: result.message }, { status: 409 });
     }
-    return NextResponse.json({ ...result, movement: inventoryMovementForRead(result.movement, isAdmin(session.role)) }, { status: 201 });
+    return NextResponse.json({ ...result, movement: inventoryMovementForRead(result.movement, liveAccess.effective["inventory.value.view"]) }, { status: 201 });
   } catch {
     return NextResponse.json({ message: "تعذّر تسجيل الحركة. أعد المحاولة." }, { status: 500 });
   }

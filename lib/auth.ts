@@ -54,6 +54,8 @@ export interface SessionPayload {
   credentialVersion?: string;
   financeAccess?: FinanceAccess;
   permissionVersion?: string;
+  /** صلاحيات إضافية ممنوحة صراحة فوق قالب الدور (تُمرَّر عبر الباب فقط ويعيد المسار فحصها حيًّا من القاعدة). */
+  grantedCapabilities?: string[];
 }
 
 function secret(): string {

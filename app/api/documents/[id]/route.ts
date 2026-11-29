@@ -7,6 +7,7 @@ import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -119,11 +120,15 @@ async function inspectOrthoDocumentBinding(docId: number): Promise<OrthoDocBindi
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
-    return NextResponse.json(
-      { message: "غير مصرّح للاستقبال بفتح صور ومستندات المرضى." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
-    );
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["patients.documents.view"]) {
+    if (session.role === "reception") {
+      return NextResponse.json(
+        { message: "غير مصرّح للاستقبال بفتح صور ومستندات المرضى." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return NextResponse.json({ message: "غير مصرّح لك بعرض هذا المستند." }, { status: 403 });
   }
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم المستند غير صالح." }, { status: 400 });
@@ -131,7 +136,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const found = await getDocumentForDownload(id);
     if (!found) return NextResponse.json({ message: "المستند غير موجود." }, { status: 404 });
-    if (!(await canAccessPatient(session, found.document.patientId, "canViewXrays"))) {
+    if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, found.document.patientId))) {
       return NextResponse.json({ message: "غير مصرّح لك بعرض هذا المستند." }, { status: 403 });
     }
     if (found.document.removedAt && !isAdmin(session.role)) {
@@ -231,8 +236,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إخفاء المستندات للمدير وحده." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "patients.documents.delete"))) {
+    return NextResponse.json({ message: "إخفاء المستندات يتطلب صلاحية أرشفة أو حذف المستندات." }, { status: 403 });
   }
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم المستند غير صالح." }, { status: 400 });

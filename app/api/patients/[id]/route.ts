@@ -8,7 +8,6 @@ import {
   CLINIC_TIME_ZONE,
   deletePatientCascade,
   doctorOwnsPatient, patientHasVisitToday,
-  findUserByUsername,
   getPatientFile,
   getSettings,
   recordAudit,
@@ -17,9 +16,9 @@ import {
 import { PATIENT_AUDIT_FIELDS, auditChanges } from "@/lib/audit-diff";
 import { validatePatient } from "@/lib/patient";
 import { isPreferredChannel, normalizePatientEmail, normalizePatientFlags, parseFlagList } from "@/lib/patient-identity";
-import { isAdmin } from "@/lib/roles";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -32,23 +31,28 @@ function readId(raw: string): number | null {
 }
 
 /** عزل الطبيب (§٣٩): طبيبٌ مربوطٌ لا يفتح ملفًا ليس من مرضاه — والفحص في الخادم.
- * صلاحيات الوكيل المساعد: منحه المدير «عرض جميع المرضى» يرفع الحجب عنه. */
+ * يقرأ نطاق الملفات الحي (patientScope) وجهة الطبيب النشطة (clinicianPartyId) مباشرة. */
 async function doctorBlocked(patientId: number, skipAllGrant = false): Promise<string | null> {
   const session = await requireSession();
   if (!session) return "انتهت الجلسة. سجّل الدخول من جديد.";
-  /* (P0-F) المساعد السريري: ملفات مرضى زيارات اليوم وحدها. */
-  if (session.role === "assistant") {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) return "الحساب غير نشط أو غير مخوّل.";
+  if (liveAccess.isOwner) return null;
+  if (liveAccess.patientScope === "none") return "نطاق الوصول إلى ملفات المرضى مغلق لحسابك.";
+  /* (P0-F) المساعد السريري: ملفات مرضى زيارات اليوم وحدها ما لم يُمنح نطاق الكل. */
+  if (liveAccess.role === "assistant" && liveAccess.patientScope !== "all") {
     return (await patientHasVisitToday(patientId).catch(() => false)) ? null : "المساعد السريري يرى مرضى زيارات اليوم وحدهم.";
   }
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!skipAllGrant && user?.permissions?.canViewAllPatients) return null;
-    const doctorPartyId = user?.partyId ?? (typeof session.partyId === "number" ? session.partyId : null);
-    if (!doctorPartyId) {
-      return "حساب الطبيب غير مرتبط بجهة سريرية معتمدة. تواصل مع إدارة المركز.";
+  if (liveAccess.patientScope === "own" || (liveAccess.role === "doctor" && skipAllGrant)) {
+    if (!skipAllGrant && liveAccess.patientScope === "all") return null;
+    if (liveAccess.role === "doctor") {
+      const doctorPartyId = liveAccess.clinicianPartyId;
+      if (!doctorPartyId) {
+        return "حساب الطبيب غير مرتبط بجهة سريرية نشطة. تواصل مع إدارة المركز.";
+      }
+      const owns = await doctorOwnsPatient(doctorPartyId, patientId).catch(() => false);
+      if (!owns) return "هذا الملف ليس من مرضاك.";
     }
-    const owns = await doctorOwnsPatient(doctorPartyId, patientId).catch(() => false);
-    if (!owns) return "هذا الملف ليس من مرضاك.";
   }
   return null;
 }
@@ -57,10 +61,16 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const privateHeaders = { "Cache-Control": "private, no-store" };
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401, headers: privateHeaders });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403, headers: privateHeaders });
+
   const { id: rawId } = await context.params;
   const query = new URL(_request.url).searchParams;
   const mode = query.get("projection");
   if (mode === "reception" || mode === "reception-money" || mode === "reception-booking") {
+    if (!liveAccess.effective["patients.view"] && !liveAccess.effective["finance.patient_balance.view"]) {
+      return NextResponse.json({ message: "لا تملك صلاحية عرض بيانات المريض." }, { status: 403, headers: privateHeaders });
+    }
     return receptionRead(_request, session, rawId);
   }
   const id = readId(rawId);
@@ -68,6 +78,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
   const projectionRequested = query.has("projection");
   if (!projectionRequested && session.role === "assistant") {
+    if (!liveAccess.effective["patients.view"] || !liveAccess.effective["clinical.record.view"]) {
+      return NextResponse.json({ message: "لا تملك صلاحية عرض ملف المريض." }, { status: 403, headers: privateHeaders });
+    }
     try {
       const shell = await getAssistantPatientFile(id);
       return NextResponse.json(
@@ -78,11 +91,14 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       return NextResponse.json({ message: "تعذّر التحقق من ملف زيارة اليوم." }, { status: 500, headers: privateHeaders });
     }
   }
-  if (!projectionRequested && session.role !== "admin" && session.role !== "doctor") {
+  if (!projectionRequested && (!liveAccess.effective["patients.view"] || !liveAccess.effective["clinical.record.view"])) {
     return NextResponse.json(
       { message: "الملف السريري الكامل متاح فقط للطبيب المخوّل والإدارة؛ استخدم واجهات المواعيد أو التحصيل المصرّح بها." },
       { status: 403, headers: privateHeaders },
     );
+  }
+  if (projectionRequested && !liveAccess.effective["patients.view"] && !liveAccess.effective["appointments.view"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض مواعيد المريض." }, { status: 403, headers: privateHeaders });
   }
 
   const blocked = await doctorBlocked(id);
@@ -110,17 +126,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const id = readId(rawId);
   if (id === null) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
 
-  /* صلاحيات الوكيل المساعد: تعديل بيانات المريض بابٌ يغلقه المدير على من يشاء،
-     والعزل يبقى قائمًا حتى على من أُذن له بالعرض — الرؤية شيء والكتابة شيء. */
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!user) return denied();
-    if (user.permissions && user.permissions.canEditPatient === false) {
-      return NextResponse.json(
-        { message: "تعديل بيانات المرضى مخفي عنك بحسب صلاحياتك." },
-        { status: 403 },
-      );
-    }
+  if (!(await hasLiveCapability(session, "patients.edit"))) {
+    return NextResponse.json(
+      { message: "تعديل بيانات المرضى غير مصرّح به بحسب صلاحياتك." },
+      { status: 403 },
+    );
   }
 
   const blocked = await doctorBlocked(id, true);
@@ -222,9 +232,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) {
+  if (!(await hasLiveCapability(session, "patients.archive"))) {
     return NextResponse.json(
-      { message: "حذف ملفات المرضى للمدير وحده." },
+      { message: "حذف أو أرشفة ملفات المرضى غير مصرّح بها لحسابك." },
       { status: 403 },
     );
   }

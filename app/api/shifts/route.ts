@@ -4,9 +4,9 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShift, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
 import { expenseTotals } from "@/lib/expenses";
 import { CURRENCIES, formatMoney, parseAmount, shiftTotals, type Currency } from "@/lib/money";
-import { canHandleMoney, canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -30,18 +30,23 @@ function readAmounts(source: Record<string, unknown>, key: string): Record<Curre
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  /* صلاحيات الوكيل المساعد: الصندوق والورديات من «المالية المخفية» — الطبيب
-     يراها بتصريح المدير فقط؛ والفتح والإغلاق يبقيان للإدارة والاستقبال. */
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!user?.permissions?.canViewCashDrawer) {
-      return NextResponse.json(
-        { message: "الصندوق والورديات مخفية بحسب صلاحيات الطبيب." },
-        { status: 403 },
-      );
+  const liveAccess = await resolveLiveStaffAccess(session);
+  const canReadShifts = Boolean(
+    liveAccess &&
+    (liveAccess.effective["finance.shifts.operate"] || liveAccess.effective["finance.clinic_totals.view"]),
+  );
+  if (!canReadShifts) {
+    if (session.role === "doctor") {
+      const user = await findUserByUsername(session.username).catch(() => null);
+      if (!user?.permissions?.canViewCashDrawer) {
+        return NextResponse.json(
+          { message: "الصندوق والورديات مخفية بحسب صلاحيات الطبيب." },
+          { status: 403 },
+        );
+      }
+    } else {
+      return NextResponse.json({ message: "لا تملك صلاحية عرض وردية الصندوق." }, { status: 403 });
     }
-  } else if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
   try {
     const open = await getOpenShift();
@@ -78,8 +83,8 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.shifts.operate"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية فتح وردية الصندوق." }, { status: 403 });
   }
 
   let body: unknown;
@@ -115,8 +120,8 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.shifts.operate"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية إقفال وردية الصندوق." }, { status: 403 });
   }
 
   let body: unknown;

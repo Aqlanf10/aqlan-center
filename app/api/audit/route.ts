@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auditActors, listAudit } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
+  if (!(await hasLiveCapability(session, "audit.view"))) {
     return NextResponse.json({ message: "سجل التدقيق للمدير وحده." }, { status: 403 });
   }
 

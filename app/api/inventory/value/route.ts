@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { readInventoryValuation } from "@/lib/inventory-domain/read";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
-import { isAdmin } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
+  if (!(await hasLiveCapability(session, "inventory.value.view"))) {
     return NextResponse.json({ message: "قيمة المخزون للمدير وحده." }, { status: 403 });
   }
   try {

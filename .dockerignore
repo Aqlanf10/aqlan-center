@@ -27,6 +27,8 @@ playwright-report
 public/assets/aistudio
 bun.lock
 *.log
+*.zip
+*.tar.gz
 
 # Generated operator artifact is rebuilt from source inside Docker.
 .preflight

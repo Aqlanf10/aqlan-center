@@ -131,7 +131,7 @@ function handlerAudits(local: Map<string, string>, handler: string, audited: Set
 const REFUSAL_ONLY = {
   "POST /api/plans": {
     reason: "إنشاء الخطط القديم موقوف: رفض 409 بعد الصلاحيات، بلا كتابة أو تدقيق نجاح.",
-    sha256: "cd5aa5ddddd9ccb7aba89bbdb3d060c96113a7a6226e1167f67634612a23ac2e",
+    sha256: "cbe96356d3b8ba934b49f0fc24c627df678f35195e433426342be4019e2e561c",
   },
 };
 const audited = auditingLibFunctions();

@@ -13,6 +13,7 @@ import { checkOrthoSessionDraft } from "@/lib/ortho-baseline";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { assistantProcedureChange } from "@/lib/clinical-finalizer";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,9 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
+  if (!(await hasLiveCapability(session, "clinical.record.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض السجل السريري للزيارة." }, { status: 403 });
+  }
   const visitId = await idFrom(context);
   if (!visitId) return NextResponse.json({ message: "رقم الزيارة غير صالح." }, { status: 400 });
 
@@ -67,7 +71,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role !== "doctor" && session.role !== "admin" && session.role !== "assistant") return clinicalOnly();
+  if (!(await hasLiveCapability(session, "clinical.record.edit"))) return clinicalOnly();
   const assistant = session.role === "assistant";
 
   const visitId = await idFrom(context);

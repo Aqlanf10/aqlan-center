@@ -3,8 +3,8 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getInvoice, invoiceLinkedPaymentsByCurrency, isPeriodLocked, recordAudit, setInvoiceStatus } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
-import { canHandleMoney, canViewMoney, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +13,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.invoices.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض الفواتير." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -35,8 +35,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || (!liveAccess.effective["finance.invoices.edit"] && !liveAccess.effective["finance.invoices.create"])) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل الفواتير." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -52,9 +53,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (status !== "open" && status !== "paid" && status !== "cancelled") {
     return NextResponse.json({ message: "حالة غير معروفة." }, { status: 400 });
   }
-  // الإلغاء يمسح مبلغًا من رصيد المريض، فهو للمدير وحده.
-  if (status === "cancelled" && !isAdmin(session.role)) {
-    return NextResponse.json({ message: "إلغاء الفاتورة للمدير وحده." }, { status: 403 });
+  // الإلغاء يمسح مبلغًا من رصيد المريض، فيتطلب صلاحية تعديل/إلغاء الفاتورة صراحة.
+  if (status === "cancelled" && !liveAccess.effective["finance.invoices.edit"]) {
+    return NextResponse.json({ message: "إلغاء الفاتورة يتطلب صلاحية تعديل وإلغاء الفواتير." }, { status: 403 });
   }
   /* (P2-4) الإلغاء قرارٌ مسبَّب: بلا سببٍ مكتوب لا يُعرف لاحقًا لماذا سقط مبلغٌ من
      رصيد مريض. */
@@ -63,8 +64,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (status === "cancelled" && reason.length < 3) {
     return NextResponse.json({ message: "اكتب سبب إلغاء الفاتورة." }, { status: 400 });
   }
-  // وسم الفاتورة كـ paid يدوياً دون سند مالي للمدير وحده — الاستقبال تسجل سند قبض
-  if (status === "paid" && !isAdmin(session.role)) {
+  // وسم الفاتورة كـ paid يدوياً دون سند مالي يتطلب صلاحية تعديل الفاتورة صراحة.
+  if (status === "paid" && !liveAccess.effective["finance.invoices.edit"]) {
     return NextResponse.json({ message: "سداد الفاتورة يتم تلقائياً عبر تسجيل سند قبض بالصندوق." }, { status: 403 });
   }
 

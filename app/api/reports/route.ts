@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { canAccessUnifiedReport, isDisbursementReport, isKnownUnifiedReport, projectReportForRole } from "@/lib/report-access";
+import { isDisbursementReport, isKnownUnifiedReport, projectReportForRole } from "@/lib/report-access";
 import { requireSession } from "@/lib/session";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { ReportInputError, buildReport, dbTodayISO, parseFilters, reportOptions, validateCustomReportRange } from "@/lib/reports";
+import { canAccessLiveUnifiedReport } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -34,13 +35,14 @@ export async function GET(request: Request) {
   if (!isKnownUnifiedReport(report)) {
     return NextResponse.json({ message: "نوع تقرير غير معروف." }, { status: 400 });
   }
-  if (!canAccessUnifiedReport(session.role, report, session.financeAccess)) {
+  const reportAccess = await canAccessLiveUnifiedReport(session, report);
+  if (!reportAccess.allowed) {
     return NextResponse.json(
       { message: internal || session.role === "reception"
-          ? "هذا التقرير مالي/إداري ومتاح للمدير فقط."
+          ? "هذا التقرير مالي/إداري ويتطلب صلاحية التقارير المالية."
           : session.role === "accountant"
-          ? "هذا التقرير تشغيلي/سريري وخارج صلاحيات المحاسب."
-          : "مركز التقارير غير متاح لهذا الدور." },
+          ? "هذا التقرير تشغيلي/سريري وخارج صلاحياتك الحالية."
+          : "مركز التقارير غير متاح ضمن صلاحياتك الحالية." },
       { status: 403, headers: responseHeaders },
     );
   }
@@ -58,7 +60,9 @@ export async function GET(request: Request) {
     validateCustomReportRange(params);
     // «اليوم» من القاعدة نفسها — مطابقةً للطريقة التي حُسبت بها تواريخ كل حركة.
     const filters = parseFilters(params, await dbTodayISO());
-    const result = projectReportForRole(await buildReport(report, filters), session.role);
+    const builtReport = await buildReport(report, filters);
+    const hasFinancialReportCap = Boolean(reportAccess.snapshot?.effective["reports.financial.view"]);
+    const result = hasFinancialReportCap ? builtReport : projectReportForRole(builtReport, "reception");
     /* (P1-2) العقد الذي تقرؤه الصفحة (`LoadedReport`): التقرير داخل `result`. كان
        يُعاد مسطّحًا ({...result}) فتقرأ الصفحة `data.result` غير معرَّف وتنهار لكل
        مستخدم — والمسار نفسه يعيد 200. */

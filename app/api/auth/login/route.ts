@@ -19,6 +19,7 @@ import {
   sessionCredentialVersion,
   sessionPermissionVersion,
 } from "@/lib/auth";
+import { positiveOverridesForUser } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -135,6 +136,7 @@ export async function POST(request: Request) {
       /* تصفير العدّاد تحسين — تعذّره لا يمنع دخولًا صحيحًا. */
     }
 
+    const grantedCapabilities = await positiveOverridesForUser(user.id).catch(() => []);
     const expiresAt = Date.now() + SESSION_DURATION_MS;
     const token = createSessionToken({
       userId: user.id,
@@ -148,6 +150,7 @@ export async function POST(request: Request) {
         financeAccess: user.permissions?.financeAccess,
         permissionVersion: sessionPermissionVersion(user.role, user.permissions?.financeAccess),
       } : {}),
+      ...(grantedCapabilities.length > 0 ? { grantedCapabilities } : {}),
     });
 
     /* (P2-FIX-1) دخول المتصفح كوكي HttpOnly حصراً: جسم JSON لا يحمل التوكن

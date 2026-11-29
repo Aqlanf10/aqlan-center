@@ -5,7 +5,8 @@ import { requireSession } from "@/lib/session";
 import { callVisitAgain, callVisitGated, clearVisit, deferVisitPayment, deleteVisit, finishVisit, linkVisitToPatient, openVisitPatientFile, recordAudit, returnVisitToWaiting, seatVisitGated, type GatedMoveResult } from "@/lib/db";
 import { normalizeEmergencyReason } from "@/lib/chair-readiness";
 import { authorizeVisit, authorizeVisitLink } from "@/lib/operational-access";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
+import { isAdmin } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "visits.edit"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية تحديث حالة الزيارة والكرسي." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -115,8 +119,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     /* (CHAIR-1 Slice 5) «تأجيل الدفع» عند الشبّاك: قرارٌ يُدقَّق لا حركةٌ مالية — لا سند ولا فاتورة،
        والرصيد يبقى على المريض كما هو. لمن يلمس المال وحده. */
     if (action === "defer") {
-      if (!canHandleMoney(session.role)) {
-        return NextResponse.json({ message: "تأجيل الدفع للاستقبال أو المدير." }, { status: 403 });
+      if (!(await hasLiveCapability(session, "finance.payments.collect"))) {
+        return NextResponse.json({ message: "تأجيل الدفع يتطلب صلاحية التحصيل." }, { status: 403 });
       }
       const deferReason = typeof source.reason === "string" && source.reason.trim() ? source.reason.trim().slice(0, 300) : null;
       const deferred = await deferVisitPayment(id, actor, deferReason);
@@ -196,8 +200,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف الزيارات للمدير وحده." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "visits.delete"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية حذف الزيارات." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);

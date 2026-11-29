@@ -11,8 +11,8 @@ import {
 } from "@/lib/db";
 import { csvFile, exportFileName } from "@/lib/csv";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canExportLiveTable } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -162,13 +162,11 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  // التصدير يُخرج كل بيانات المرضى والمال في ملف واحد — للمدير وحده.
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "التصدير للمدير وحده." }, { status: 403 });
-  }
-
   const params = new URL(request.url).searchParams;
   const table = params.get("table") ?? "";
+  if (!(await canExportLiveTable(session, table))) {
+    return NextResponse.json({ message: "لا تملك صلاحية تصدير هذا الجدول." }, { status: 403 });
+  }
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
 
   if (table === "journal") {
