@@ -1,12 +1,9 @@
-vi.mock("@/lib/staff-entry-mode", () => ({ currentStaffEntryMode: async () => "legacy" as const }));
-import { createHmac } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   cookie: vi.fn(), header: vi.fn(), user: vi.fn(), update: vi.fn(), audit: vi.fn(),
   limit: vi.fn(), sharedLimit: vi.fn(), clearLimits: vi.fn(),
 }));
-vi.mock("@/lib/staff-authenticated-identity", () => ({ readStaffIdentityClaims: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: mocks.cookie }),
   headers: async () => ({ get: mocks.header }),
@@ -21,7 +18,7 @@ import { POST as login } from "../app/api/auth/login/route";
 import { POST as changePassword } from "../app/api/auth/password/route";
 import {
   SESSION_COOKIE, SESSION_DURATION_MS, hashPassword, readSessionToken,
-  sessionCredentialVersion, sessionPermissionVersion, verifyPassword, revalidateLegacySessionEvidence,
+  sessionCredentialVersion, sessionPermissionVersion, verifyPassword,
 } from "../lib/auth";
 import type { StaffUser } from "../lib/db";
 import { parseDoctorPermissions } from "../lib/doctor-permissions";
@@ -82,8 +79,6 @@ async function loginToken(password = OLD_PASSWORD) {
   expect(response.status).toBe(200);
   const token = response.cookies.get(SESSION_COOKIE)?.value;
   expect(token).toBeTruthy();
-  const claims = readSessionToken(token)!;
-  for (const key of ["authority", "staffAuthority", "durableIdentity"]) expect(Object.hasOwn(claims, key)).toBe(false);
   return token!;
 }
 async function renew() {
@@ -116,7 +111,6 @@ describe("self-password session renewal", () => {
     const token = response.cookies.get(SESSION_COOKIE)?.value;
     expect(token).toBeTruthy();
     const payload = readSessionToken(token)!;
-    for (const key of ["authority", "staffAuthority", "durableIdentity"]) expect(Object.hasOwn(payload, key)).toBe(false);
     expect(payload).toMatchObject({ userId: user.id, username: user.username, role, partyId: user.partyId });
     expect(payload.expiresAt).toBeGreaterThanOrEqual(before + SESSION_DURATION_MS);
     expect(payload.expiresAt).toBeLessThanOrEqual(Date.now() + SESSION_DURATION_MS);
@@ -124,17 +118,14 @@ describe("self-password session renewal", () => {
     expect(payload.credentialVersion).not.toBe(sessionCredentialVersion(originalHash));
     expect(await verifyPassword(NEW_PASSWORD, user.passwordHash)).toBe(true);
     expect(await verifyPassword(OLD_PASSWORD, user.passwordHash)).toBe(false);
-    expect(mocks.update).toHaveBeenCalledWith(user.id, { passwordHash: user.passwordHash },
-      {actor:user.username,actorRole:role,reason:"تغيير كلمة المرور ذاتياً"},
-      {evidence:expect.any(Object),selfPassword:true});
-    expect(revalidateLegacySessionEvidence(mocks.update.mock.calls[0][3].evidence)?.userId).toBe(user.id);
+    expect(mocks.update).toHaveBeenCalledWith(user.id, { passwordHash: user.passwordHash });
 
     const restricted = role === "accountant" || role === "cashier";
     const expectedAccess = restricted ? financeAccessFor(role, access) : undefined;
     expect(payload.financeAccess).toEqual(expectedAccess);
     expect(payload.permissionVersion).toBe(restricted ? sessionPermissionVersion(role, expectedAccess) : undefined);
     const proxy = await verifiedSessionAccess(token);
-    expect(proxy).toEqual({ kind: "legacy", role, financeAccess: expectedAccess });
+    expect(proxy).toEqual({ role, financeAccess: expectedAccess });
     if (restricted) {
       // Exercise the same per-user limits and fixed role ceilings the proxy uses.
       for (const [path, method] of [
@@ -251,7 +242,6 @@ describe("self-password session renewal", () => {
     expect(response.status).toBe(200);
     const token = response.cookies.get(SESSION_COOKIE)?.value;
     const payload = readSessionToken(token)!;
-    for (const key of ["authority", "staffAuthority", "durableIdentity"]) expect(Object.hasOwn(payload, key)).toBe(false);
     expect(payload.credentialVersion).toBe(sessionCredentialVersion(mocks.update.mock.calls[0][1].passwordHash));
     expect(payload.credentialVersion).not.toBe(sessionCredentialVersion(competingHash));
     useToken(token!);
@@ -267,12 +257,4 @@ describe("self-password session renewal", () => {
     expect(response.cookies.get(SESSION_COOKIE)).toBeUndefined();
     expect(mocks.audit).not.toHaveBeenCalled();
   });
-});
-
-it("does not renew a signed canonical-marked session through legacy password flow", async () => {
- const body = Buffer.from(JSON.stringify({userId:user.id,username:user.username,role:user.role,expiresAt:Date.now()+60_000,durableIdentity:{schemaVersion:2}})).toString("base64url");
- const signature = createHmac("sha256",process.env.SESSION_SECRET!).update(body).digest("base64url");
- useToken(`${body}.${signature}`);
- expect((await renew()).status).toBe(401);
- expect(mocks.update).not.toHaveBeenCalled();
 });

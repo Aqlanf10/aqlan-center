@@ -36,7 +36,11 @@ export interface DoctorShareItem {
   serviceName?: string;
   category?: string;
   labCostMinor?: number;
+  /** 0134: how this share's lab cost was allocated; absent = the line doctor carries it. */
+  labCostBasis?: LabCostBasis;
   materialCostMinor?: number;
+  /** 0141 (Charter §18): service exempt from specialty material-consumption rate deduction (e.g. consultation). */
+  materialConsumptionExempt?: boolean;
   /** (COMM-DETAIL-1) الحالة التخصصية للعمل — مشتقة: بند الفاتورة ← إجراء الزيارة ← بند الخطة. */
   caseId?: number;
   /** (COMM-DETAIL-1) خطة العلاج التي جاء منها العمل — مشتقة بالطريق نفسه. */
@@ -64,6 +68,8 @@ export interface DoctorCommission {
   accruedMinor: number;
   /** نسبته من المحصّل فعلًا — وهو المستحق للدفع — بعملة الاتفاق. */
   earnedMinor: number;
+  /** (Charter §17 / TD-10) نسبته من المحصّل بعد خصم إهلاك مواد التخصص من أساس العمولة قبل ضرب نسبة الطبيب. */
+  netEarnedAfterMaterialRateMinor?: number;
   /** ما صُرف له بعملته نفسها حصرًا — لا يُطرح منه ما صُرف بعملةٍ أخرى. */
   paidMinor: number;
   dueMinor: number;
@@ -436,6 +442,164 @@ export function resolvePolicyForShare(
   return resolved;
 }
 
+/**
+ * Owner decision 2026-11-11 (finance point 1): the doctor's percentage is taken after the invoice
+ * discount. An invoice-level discount is spread over the invoice's lines in proportion to each
+ * line's amount, in whole minor units of the invoice currency: floor shares first, then the
+ * leftover units one by one to the largest remainders (ties to the earlier line). The parts add up
+ * to the discount exactly, no line is discounted below zero or beyond its own amount, and no
+ * float is involved. A discount equal to or above the total leaves every line at zero.
+ * Lines with a non-positive amount take no discount.
+ */
+export function allocateInvoiceDiscount(amounts: readonly number[], discountMinor: number, tieKeys?: readonly string[]): number[] {
+  if (amounts.some(amount => !Number.isSafeInteger(amount)) || !Number.isSafeInteger(discountMinor) || (tieKeys && tieKeys.length !== amounts.length)) {
+    throw new Error("Invalid invoice discount allocation inputs");
+  }
+  /* Equal remainders are ordered by the group's own identity (`tieKeys`), not by the order the
+     rows were read in: the same invoice always gives every doctor the same part of the discount.
+     Without keys the position decides, as before. */
+  const tie = (a: number, b: number) => (tieKeys && tieKeys[a] !== tieKeys[b] ? (tieKeys[a] < tieKeys[b] ? -1 : 1) : a - b);
+  const weights = amounts.map(amount => (amount > 0 ? BigInt(amount) : 0n));
+  const total = weights.reduce((sum, weight) => sum + weight, 0n);
+  if (discountMinor <= 0 || total === 0n) return amounts.map(() => 0);
+  const discount = BigInt(discountMinor);
+  if (discount >= total) return amounts.map(amount => (amount > 0 ? amount : 0));
+  const parts = weights.map((weight, index) => ({ index, part: (weight * discount) / total, remainder: (weight * discount) % total }));
+  let left = discount - parts.reduce((sum, entry) => sum + entry.part, 0n);
+  for (const entry of [...parts].sort((a, b) => (a.remainder === b.remainder ? tie(a.index, b.index) : a.remainder > b.remainder ? -1 : 1))) {
+    if (left === 0n) break;
+    if (entry.remainder === 0n) continue;
+    entry.part += 1n; left -= 1n;
+  }
+  return parts.map(entry => Number(entry.part));
+}
+
+/** The identity of one invoice line group for discount tie-breaking: fixed-width, so plain string
+ * order is numeric order; a missing value sorts last. Unique per group within an invoice. */
+export function discountGroupKey(group: { doctorId?: number | null; serviceId?: number | null; category?: string | null; serviceName?: string | null;
+  caseId?: number | null; planId?: number | null }): string {
+  const id = (value: number | null | undefined) => (typeof value === "number" ? String(value).padStart(12, "0") : "~");
+  return [id(group.doctorId), id(group.serviceId), group.category ?? "~", group.serviceName ?? "~", id(group.caseId), id(group.planId)].join("\u0001");
+}
+
+/**
+ * Owner decision 2026-11-11 (finance point 3, option 2, decided per case): when two or more
+ * doctors share a case, the centre approves each participant's share of the work, in basis points
+ * that add up to 10,000 (100%). Each participant is then paid at HIS OWN contract rate on HIS part
+ * of the line's base (after the invoice discount; laboratory and material costs are split in the
+ * same proportion and deducted by each participant's own policy). Nobody receives the whole
+ * percentage, the parts of the base add up to the line exactly, and the result does not depend on
+ * which doctor is recorded on the line. A `pending` decision is a review marker only (owner #483
+ * 6905003552): the line is paid to its recorded doctor as with no decision, and listed as under review.
+ */
+/** 0134: `labCostBp` is the optional administrative allocation of the case's lab cost (all participants or none; 10,000 in total). */
+export interface CaseParticipant { doctorId: number; shareBp: number; labCostBp?: number }
+/** 0134: the basis a share's lab cost was allocated by. */
+export type LabCostBasis = "work_shares" | "admin_allocation" | "line_doctor";
+/** 0134: whether the participants carry a complete administrative lab-cost allocation. `null` = none carry one. */
+export function labCostAllocationProblem(participants: readonly CaseParticipant[]): "incomplete" | null {
+  const carrying = participants.filter(part => part.labCostBp !== undefined);
+  if (carrying.length === 0) return null;
+  if (carrying.length !== participants.length) return "incomplete";
+  if (carrying.some(part => !Number.isSafeInteger(part.labCostBp) || part.labCostBp! < 0 || part.labCostBp! > FULL_PARTICIPATION_BP)) return "incomplete";
+  return carrying.reduce((sum, part) => sum + part.labCostBp!, 0) === FULL_PARTICIPATION_BP ? null : "incomplete";
+}
+export interface CaseParticipation {
+  caseId: number;
+  status: "approved" | "pending";
+  /** Empty while pending. */
+  participants: readonly CaseParticipant[];
+  /** 0134: set by the reader from the owner's settings; absent = by work shares. */
+  labCostBasis?: LabCostBasis;
+}
+export type CaseParticipationResolver = (caseId: number, atIso: string) => CaseParticipation | undefined;
+export const FULL_PARTICIPATION_BP = 10_000;
+
+export type CaseParticipationProblem = "no_participants" | "duplicate_doctor" | "invalid_doctor" | "invalid_share" | "shares_below_full" | "shares_above_full";
+/** Why an approved split is not acceptable; `null` when it is. A single participant must hold 100%. */
+export function caseParticipationProblem(participants: readonly CaseParticipant[]): CaseParticipationProblem | null {
+  if (participants.length === 0) return "no_participants";
+  if (participants.some(part => !Number.isSafeInteger(part.doctorId) || part.doctorId <= 0)) return "invalid_doctor";
+  if (new Set(participants.map(part => part.doctorId)).size !== participants.length) return "duplicate_doctor";
+  if (participants.some(part => !Number.isSafeInteger(part.shareBp) || part.shareBp <= 0 || part.shareBp > FULL_PARTICIPATION_BP)) return "invalid_share";
+  const total = participants.reduce((sum, part) => sum + part.shareBp, 0);
+  return total < FULL_PARTICIPATION_BP ? "shares_below_full" : total > FULL_PARTICIPATION_BP ? "shares_above_full" : null;
+}
+
+/** Splits a whole number of minor units by weights, exactly: floors first, leftover units to the
+ * largest remainders (ties to the earlier weight). The parts add up to `totalMinor`. */
+export function allocateByWeights(totalMinor: number, weights: readonly number[]): number[] {
+  if (!Number.isSafeInteger(totalMinor) || totalMinor < 0 || weights.some(weight => !Number.isSafeInteger(weight) || weight < 0)) {
+    throw new Error("Invalid weighted allocation inputs");
+  }
+  const sum = weights.reduce((acc, weight) => acc + BigInt(weight), 0n);
+  if (sum === 0n) { if (totalMinor === 0) return weights.map(() => 0); throw new Error("Invalid weighted allocation inputs"); }
+  const total = BigInt(totalMinor);
+  const parts = weights.map((weight, index) => ({ index, part: (BigInt(weight) * total) / sum, remainder: (BigInt(weight) * total) % sum }));
+  let left = total - parts.reduce((acc, entry) => acc + entry.part, 0n);
+  for (const entry of [...parts].sort((a, b) => (a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1))) {
+    if (left === 0n) break;
+    entry.part += 1n; left -= 1n;
+  }
+  return parts.map(entry => Number(entry.part));
+}
+
+/** One line share of a shared case as one share per participant (option 2). The amount and each
+ * cost are split by the approved shares; every other attribute of the line is kept. */
+export function splitShareByParticipation(share: DoctorShareItem, participation: CaseParticipation): DoctorShareItem[] {
+  if (participation.status !== "approved" || caseParticipationProblem(participation.participants) !== null) {
+    throw new Error("Case participation is not an approved, complete split");
+  }
+  const weights = participation.participants.map(part => part.shareBp);
+  const amounts = allocateByWeights(Math.max(0, share.amountMinor), weights);
+  const administrative = participation.labCostBasis === "admin_allocation" && participation.participants.every(part => part.labCostBp !== undefined)
+    && labCostAllocationProblem(participation.participants) === null;
+  const onLineDoctor = !administrative && participation.labCostBasis === "line_doctor" && participation.participants.some(part => part.doctorId === share.doctorId);
+  const labBasis: LabCostBasis = administrative ? "admin_allocation" : onLineDoctor ? "line_doctor" : "work_shares";
+  const labWeights = administrative ? participation.participants.map(part => part.labCostBp!)
+    : onLineDoctor ? participation.participants.map(part => (part.doctorId === share.doctorId ? 1 : 0)) : weights;
+  const lab = share.labCostMinor ? allocateByWeights(share.labCostMinor, labWeights) : null;
+  const materials = share.materialCostMinor ? allocateByWeights(share.materialCostMinor, weights) : null;
+  return participation.participants.map((part, index) => ({
+    ...share, doctorId: part.doctorId, amountMinor: amounts[index], labCostBasis: labBasis,
+    ...(lab ? { labCostMinor: lab[index] } : {}), ...(materials ? { materialCostMinor: materials[index] } : {}),
+  }));
+}
+
+export type ParticipationUnderReviewShare = { invoiceId: number; caseId: number; lineDoctorId: number; currency: Currency; amountMinor: number; category: string | null };
+
+/**
+ * The shares an invoice actually pays commission on (owner decision 2026-11-11, point 3): a line
+ * of a case with an approved split becomes one share per participant; a line of a case whose
+ * decision is pending stays with its recorded doctor and is reported through `onUnderReview`; every
+ * other line is unchanged. One function for the engine and for every reader of the same shares.
+ */
+export function effectiveDoctorShares(
+  invoice: Pick<CommissionInvoice, "id" | "createdAt" | "currency" | "doctorShares">,
+  participationAt?: CaseParticipationResolver,
+  onUnderReview?: (line: ParticipationUnderReviewShare) => void,
+): DoctorShareItem[] {
+  if (!participationAt) return invoice.doctorShares;
+  const shares: DoctorShareItem[] = [];
+  for (const line of invoice.doctorShares) {
+    const participation = line.caseId ? participationAt(line.caseId, invoice.createdAt) : undefined;
+    if (!participation) { shares.push(line); continue; }
+    if (participation.status !== "approved" || caseParticipationProblem(participation.participants) !== null) {
+      // Owner #483 6905003552: a pending decision holds nothing. The line stays with its recorded doctor,
+      // exactly as with no decision, and is reported as under review.
+      // A record marked approved whose shares do not add up is a storage fault the database check forbids;
+      // it is never paid on. Only a pending decision keeps the line with its doctor.
+      if (participation.status === "pending") {
+        onUnderReview?.({ invoiceId: invoice.id, caseId: line.caseId!, lineDoctorId: line.doctorId, currency: invoice.currency, amountMinor: line.amountMinor, category: line.category ?? null });
+        shares.push(line);
+      }
+      continue;
+    }
+    shares.push(...splitShareByParticipation(line, participation));
+  }
+  return shares;
+}
+
 function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
 }
@@ -477,6 +641,8 @@ export interface CommissionDetailLine {
   /** حصة الطبيب من البند قبل أي خصم. */
   amountMinor: number;
   labCostMinor: number;
+  /** 0134: how the lab cost reached this doctor. */
+  labCostBasis: LabCostBasis;
   materialCostMinor: number;
   labDeducted: boolean;
   materialDeducted: boolean;
@@ -498,6 +664,12 @@ export interface CommissionEngineOptions {
   overrideAt?: CaseOverrideResolver;
   /** (F-8) مصبّ التفصيل — لا يغيّر شيئًا من الحساب. */
   sink?: CommissionDetailSink;
+  /** (Owner decision 2026-11-11, point 3) the approved split of a shared case at a given time. */
+  participationAt?: CaseParticipationResolver;
+  /** Called for every line share of a case whose participation decision is pending: paid to its line doctor, under review. */
+  onUnderReview?: (line: ParticipationUnderReviewShare) => void;
+  /** (Charter §17 / TD-10) Resolves specialty material consumption rate (basis points) at payment event time so consumption is deducted from the commission base BEFORE multiplying by the doctor's commission percentage. */
+  materialRateAt?: (category: string, atIso: string) => number | null;
 }
 
 /**
@@ -522,19 +694,37 @@ export function commissionForPatientAtEventTime(
   policyAt: CommissionPolicyResolver,
   include?: (invoice: CommissionInvoice) => boolean,
   options: CommissionEngineOptions = {},
-): Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number }>> {
-  const result = new Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number }>>();
-  const bump = (doctorId: number, currency: Currency, accrued: number, earned: number) => {
-    const byCurrency = result.get(doctorId) ?? {
-      YER: { accruedMinor: 0, earnedMinor: 0 },
-      SAR: { accruedMinor: 0, earnedMinor: 0 },
-      USD: { accruedMinor: 0, earnedMinor: 0 },
-    };
+): Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number; netEarnedAfterMaterialRateMinor?: number }>> {
+  const result = new Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number; netEarnedAfterMaterialRateMinor?: number }>>();
+  const { overrideAt, sink, participationAt, onUnderReview, materialRateAt } = options;
+  const includeMaterialRateNet = typeof materialRateAt === "function";
+  const bump = (doctorId: number, currency: Currency, accrued: number, earned: number, netEarnedAfterRate: number) => {
+    const byCurrency = result.get(doctorId) ?? (includeMaterialRateNet
+      ? {
+          YER: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
+          SAR: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
+          USD: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
+        }
+      : {
+          YER: { accruedMinor: 0, earnedMinor: 0 },
+          SAR: { accruedMinor: 0, earnedMinor: 0 },
+          USD: { accruedMinor: 0, earnedMinor: 0 },
+        });
     byCurrency[currency].accruedMinor += accrued;
     byCurrency[currency].earnedMinor += earned;
+    if (includeMaterialRateNet) {
+      byCurrency[currency].netEarnedAfterMaterialRateMinor =
+        (byCurrency[currency].netEarnedAfterMaterialRateMinor ?? 0) + netEarnedAfterRate;
+    }
     result.set(doctorId, byCurrency);
   };
-  const { overrideAt, sink } = options;
+  const resolveShareMaterialRateBp = (share: DoctorShareItem, policy: ResolvedPolicy, atIso: string): number | null => {
+    if (!materialRateAt) return null;
+    if (share.materialConsumptionExempt === true) return null;
+    if (policy.deductMaterials && share.materialCostMinor && share.materialCostMinor > 0) return null;
+    if (!share.category) return null;
+    return materialRateAt(share.category, atIso);
+  };
   const overrideFor = (doctorId: number, share: DoctorShareItem, atIso: string) =>
     overrideAt && (share.caseId || share.planId) ? overrideAt(doctorId, share, atIso) : undefined;
 
@@ -551,7 +741,9 @@ export function commissionForPatientAtEventTime(
     if (include && !include(invoice)) continue;
     const covering = chunksByInvoice.get(invoice.id) ?? [];
 
-    for (const share of invoice.doctorShares) {
+    const shares = effectiveDoctorShares(invoice, participationAt, onUnderReview);
+
+    for (const share of shares) {
       // (تصحيح ٣) حصة بعملةٍ تخالف فاتورتها = فساد بيانات يُقال لا يُدار.
       if (share.currency !== invoice.currency) {
         throw new FinancialCurrencyIntegrityError(
@@ -568,13 +760,23 @@ export function commissionForPatientAtEventTime(
       const accrued = Math.round((shareBase(share, atInvoice) * atInvoice.percent) / 100);
 
       let earned = 0;
+      let netEarnedAfterRate = 0;
       const parts: CommissionEarnedPart[] = [];
       if (atInvoice.basis === "invoiced") {
         earned = accrued;
+        const invRateBp = resolveShareMaterialRateBp(share, atInvoice, invoice.createdAt);
+        if (invRateBp !== null && invRateBp > 0) {
+          const invConsumption = Math.round((Math.max(0, share.amountMinor) * invRateBp) / 10_000);
+          const invNetBase = Math.max(0, shareBase(share, atInvoice) - invConsumption);
+          netEarnedAfterRate = Math.round((invNetBase * atInvoice.percent) / 100);
+        } else {
+          netEarnedAfterRate = accrued;
+        }
       } else {
         /* الأجزاء تُجمع بحسب السياسة التي سرت عند دفعتها — فكل مجموعةٍ تُحسب
            بصيغتها الأصلية على ما غطّته هي وحدها. */
         const groups = new Map<string, { policy: ResolvedPolicy; covered: number; sources: Set<CommissionRuleSource>; overrides: Set<number> }>();
+        const netGroups = new Map<string, { policy: ResolvedPolicy; rateBp: number | null; covered: number }>();
         for (const chunk of covering) {
           const policy = policyAt(share.doctorId, chunk.sourceTime);
           if (!policy) continue;
@@ -587,6 +789,12 @@ export function commissionForPatientAtEventTime(
           group.sources.add(resolved.ruleSource);
           if (resolved.overrideId !== undefined) group.overrides.add(resolved.overrideId);
           groups.set(key, group);
+
+          const rateBp = resolveShareMaterialRateBp(share, resolved, chunk.sourceTime);
+          const netKey = `${key}|${rateBp ?? "none"}`;
+          const netGroup = netGroups.get(netKey) ?? { policy: resolved, rateBp, covered: 0 };
+          netGroup.covered += chunk.amount;
+          netGroups.set(netKey, netGroup);
         }
         for (const group of groups.values()) {
           if (group.policy.percent <= 0) continue;
@@ -600,6 +808,16 @@ export function commissionForPatientAtEventTime(
             coveredMinor: group.covered,
             earnedMinor: part,
           });
+        }
+        for (const netGroup of netGroups.values()) {
+          if (netGroup.policy.percent <= 0) continue;
+          const consumptionOnShare =
+            netGroup.rateBp !== null && netGroup.rateBp > 0
+              ? Math.round((Math.max(0, share.amountMinor) * netGroup.rateBp) / 10_000)
+              : 0;
+          const baseAfterMaterialRate = Math.max(0, shareBase(share, netGroup.policy) - consumptionOnShare);
+          const groupNetAccrued = Math.round((baseAfterMaterialRate * netGroup.policy.percent) / 100);
+          netEarnedAfterRate += Math.round(groupNetAccrued * Math.min(1, netGroup.covered / invoice.netMinor));
         }
       }
       if (sink) {
@@ -617,6 +835,7 @@ export function commissionForPatientAtEventTime(
           planId: share.planId ?? null,
           amountMinor: share.amountMinor,
           labCostMinor: share.labCostMinor ?? 0,
+          labCostBasis: share.labCostBasis ?? "line_doctor",
           materialCostMinor: share.materialCostMinor ?? 0,
           labDeducted: atInvoice.deductLab && Boolean(share.labCostMinor),
           materialDeducted: atInvoice.deductMaterials && Boolean(share.materialCostMinor),
@@ -631,7 +850,7 @@ export function commissionForPatientAtEventTime(
         });
       }
       if (accrued === 0 && earned === 0) continue;
-      bump(share.doctorId, invoice.currency, accrued, earned);
+      bump(share.doctorId, invoice.currency, accrued, earned, netEarnedAfterRate);
     }
   }
   return result;
@@ -671,21 +890,24 @@ export function commissionForPatient(
 
 /** (تصحيح ٢) يجمع نتائج عدة مرضى ويطرح ما دُفع للطبيب بعملته نفسها. */
 export function summarizeCommissions(
-  perPatient: Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number }>>[],
+  perPatient: Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number; netEarnedAfterMaterialRateMinor?: number }>>[],
   paidByDoctor: Map<number, Record<Currency, number>>,
 ): DoctorCommission[] {
   const emptyByCurrency = () => ({
-    YER: { accruedMinor: 0, earnedMinor: 0 },
-    SAR: { accruedMinor: 0, earnedMinor: 0 },
-    USD: { accruedMinor: 0, earnedMinor: 0 },
+    YER: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
+    SAR: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
+    USD: { accruedMinor: 0, earnedMinor: 0, netEarnedAfterMaterialRateMinor: 0 },
   });
-  const totals = new Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number }>>();
+  const totals = new Map<number, Record<Currency, { accruedMinor: number; earnedMinor: number; netEarnedAfterMaterialRateMinor: number }>>();
   for (const entry of perPatient) {
     for (const [doctorId, byCurrency] of entry) {
       const current = totals.get(doctorId) ?? emptyByCurrency();
       for (const currency of CURRENCIES) {
+        const earned = byCurrency?.[currency]?.earnedMinor ?? 0;
+        const netAfterRate = byCurrency?.[currency]?.netEarnedAfterMaterialRateMinor ?? earned;
         current[currency].accruedMinor += byCurrency?.[currency]?.accruedMinor ?? 0;
-        current[currency].earnedMinor += byCurrency?.[currency]?.earnedMinor ?? 0;
+        current[currency].earnedMinor += earned;
+        current[currency].netEarnedAfterMaterialRateMinor += netAfterRate;
       }
       totals.set(doctorId, current);
     }
@@ -707,6 +929,7 @@ export function summarizeCommissions(
         currency,
         accruedMinor: value.accruedMinor,
         earnedMinor: value.earnedMinor,
+        netEarnedAfterMaterialRateMinor: value.netEarnedAfterMaterialRateMinor,
         paidMinor,
         dueMinor: value.earnedMinor - paidMinor,
       });

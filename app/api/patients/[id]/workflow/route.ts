@@ -1,5 +1,3 @@
-import { canonicalPatientGet } from "@/lib/canonical-patient-http";
-import { readCanonicalPatientWorkflow } from "@/lib/canonical-patient-reads";
 import { NextResponse } from "next/server";
 import { CLINIC_TIME_ZONE, getSettings, patientWorkflow } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
@@ -28,12 +26,15 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
  * بلا أرصدة — إخفاء الزر في الشاشة ليس منعًا (المواصفة §٣٦).
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  // Canonical identity (M2 slice 6): projection by grant and scope, never by role label.
-  const canonical = await canonicalPatientGet((await context.params).id, readCanonicalPatientWorkflow, "تعذّر تحميل ملخص المريض.");
-  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "استخدم ملخص الاستقبال لهذا المريض." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
   const patientId = await idFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم ملف غير صالح." }, { status: 400 });

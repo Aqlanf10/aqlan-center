@@ -1,7 +1,6 @@
 import type { Invoice, OpeningBalance, Payment, TreatmentPlan } from "./db";
-import type { Balance, Currency } from "./money";
-import { statementAgreements, statementAgreementsRequireReview } from "./statement-lines";
-import type { PatientStatementProjection } from "./patient-statement-projection";
+import { invoiceNet, type Balance, type Currency } from "./money";
+import { currentStatementInvoices, statementAgreements, statementAgreementsRequireReview, statementPaymentLabel } from "./statement-lines";
 import type { HistoricalOpeningBucket } from "./statement-historical-details";
 
 /**
@@ -114,36 +113,35 @@ export function portalHistoricalTreatment(buckets: readonly HistoricalOpeningBuc
 }
 
 export function portalStatementView(
-  _ledger: { invoices: readonly Invoice[]; payments: readonly Payment[]; openings: readonly OpeningBalance[] },
-  _balances: Record<Currency, Balance>,
+  ledger: { invoices: readonly Invoice[]; payments: readonly Payment[]; openings: readonly OpeningBalance[] },
+  balances: Record<Currency, Balance>,
   baseCurrency: Currency,
   plans: readonly Pick<TreatmentPlan, "title" | "status" | "totalFromItems" | "totalMinor" | "baseCurrency" | "progress" | "approvedAgreement">[],
   historicalBuckets: readonly HistoricalOpeningBucket[] | null,
-  projected: PatientStatementProjection,
 ): PortalStatement {
   return {
     ...(statementAgreementsRequireReview(plans) ? { agreementsRequireReview: true } : {}),
-    invoices: projected.invoices.map((invoice) => ({
+    invoices: currentStatementInvoices(ledger.invoices).map((invoice) => ({
       invoiceNumber: invoice.invoiceNumber,
       createdAt: invoice.createdAt,
       totalMinor: invoice.totalMinor,
       discountMinor: invoice.discountMinor,
-      netMinor: invoice.netMinor,
+      netMinor: invoiceNet(invoice),
       status: invoice.status === "paid" ? "paid" : "open",
       baseCurrency: invoice.baseCurrency,
       items: invoice.items.map((item) => ({
         description: item.description, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor, totalMinor: item.totalMinor,
       })),
     })),
-    payments: projected.payments.map((payment) => ({
+    payments: ledger.payments.map((payment) => ({
       receiptNumber: payment.receiptNumber,
       createdAt: payment.createdAt,
       amountMinor: payment.amountMinor,
       currency: payment.currency,
       kind: payment.kind,
-      label: payment.label,
+      label: statementPaymentLabel(payment, ledger.payments),
     })),
-    openings: projected.openings.map((opening) => ({
+    openings: ledger.openings.map((opening) => ({
       currency: opening.currency, amountMinor: opening.amountMinor, asOfDate: opening.asOfDate,
     })),
     agreements: statementAgreements(plans).map((plan) => ({
@@ -151,7 +149,7 @@ export function portalStatementView(
       paidMinor: plan.progress.paidMinor, remainingMinor: plan.progress.remainingMinor,
     })),
     historical: portalHistoricalTreatment(historicalBuckets),
-    balances: projected.balances,
+    balances,
     baseCurrency,
   };
 }

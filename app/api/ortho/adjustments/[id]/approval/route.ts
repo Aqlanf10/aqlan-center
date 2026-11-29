@@ -1,0 +1,108 @@
+import { NextResponse } from "next/server";
+import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { requireSession } from "@/lib/session";
+import { canAccessPatient } from "@/lib/patient-access";
+import { recordAudit } from "@/lib/db";
+import { getAdjustmentContext, getAdjustmentLock, setAdjustmentLock } from "@/lib/ortho-adjustment-photos-db";
+import { resolveSessionOrthoPermissions, logOrthoPrivacyAudit } from "@/lib/ortho-privacy-db";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const session = await requireSession();
+  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const { id } = await context.params;
+  const adjustmentId = Number(id);
+  if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
+    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400 });
+  }
+
+  const adj = await getAdjustmentContext(adjustmentId);
+  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404 });
+  if (!(await canAccessPatient(session, adj.patient_id))) {
+    return NextResponse.json({ message: "غير مصرّح لك." }, { status: 403 });
+  }
+
+  const perms = await resolveSessionOrthoPermissions(session, {
+    patientId: String(adj.patient_id),
+    caseId: String(adj.case_id),
+    doctorName: adj.responsible_doctor_name ?? undefined,
+  });
+
+  if (!perms.permissions["ortho.module.access"]) {
+    return NextResponse.json({ message: "وحدة التقويم محجوبة لهذا الحساب." }, { status: 403 });
+  }
+
+  let body: { action?: "approve" | "reopen"; reason?: string };
+  try {
+    body = await readJsonBody<{ action?: "approve" | "reopen"; reason?: string }>(request, SETTINGS_BODY_LIMIT_BYTES);
+  } catch (error) {
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+  }
+
+  if (body.action === "approve") {
+    if (!perms.isOwner && !perms.permissions["ortho.adjustments.approve"]) {
+      await logOrthoPrivacyAudit({
+        actorId: String(session.userId),
+        actorName: session.username,
+        actorRole: session.role,
+        action: "denied_attempt",
+        permissionKey: "ortho.adjustments.approve",
+        scopeType: "case",
+        scopeValue: String(adj.case_id),
+        details: `Blocked adjustment #${adjustmentId} approval`,
+      });
+      return NextResponse.json(
+        { message: "اعتماد وقفل الشدّة يتطلب صلاحية اعتماد الشدّات (ortho.adjustments.approve)." },
+        { status: 403 },
+      );
+    }
+    await setAdjustmentLock({ adjustmentId, locked: true, actor: session.username });
+    await recordAudit({
+      action: "ortho.adjustment.lock",
+      entity: "ortho_adjustment",
+      entityId: adjustmentId,
+      details: { patientId: adj.patient_id, caseId: adj.case_id },
+      actor: session.username,
+      actorRole: session.role,
+    });
+    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) });
+  }
+
+  if (body.action === "reopen") {
+    // Sovereign Owner or explicit ortho.records.reopen_approved grant ONLY (generic admin manager does NOT get it automatically!)
+    if (!perms.isOwner && !perms.permissions["ortho.records.reopen_approved"]) {
+      await logOrthoPrivacyAudit({
+        actorId: String(session.userId),
+        actorName: session.username,
+        actorRole: session.role,
+        action: "denied_attempt",
+        permissionKey: "ortho.records.reopen_approved",
+        scopeType: "case",
+        scopeValue: String(adj.case_id),
+        details: `Blocked locked adjustment #${adjustmentId} reopen`,
+      });
+      return NextResponse.json(
+        { message: "إعادة فتح شدّة معتمدة ومقفلة محصورة بالمالك السيادي أو من فُوِّض بصلاحية إعادة فتح السجلات المعتمدة." },
+        { status: 403 },
+      );
+    }
+    const reason = (body.reason || "").trim();
+    if (reason.length < 4) {
+      return NextResponse.json({ message: "يجب كتابة سبب واضح (4 أحرف على الأقل) لإعادة فتح الشدّة." }, { status: 400 });
+    }
+    await setAdjustmentLock({ adjustmentId, locked: false, actor: session.username, reason });
+    await recordAudit({
+      action: "ortho.adjustment.reopen",
+      entity: "ortho_adjustment",
+      entityId: adjustmentId,
+      details: { patientId: adj.patient_id, caseId: adj.case_id, reason },
+      actor: session.username,
+      actorRole: session.role,
+    });
+    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) });
+  }
+
+  return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
+}

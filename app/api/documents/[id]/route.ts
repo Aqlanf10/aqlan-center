@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE } from "@/lib/canonical-patient-http";
-import { canonicalDocumentFailure, commandCanonicalDocumentHide, readCanonicalDocumentFile } from "@/lib/canonical-documents";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { getDocumentForDownload, recordAudit, removeDocument } from "@/lib/db";
+import { getDocumentForDownload, getPool, recordAudit, removeDocument } from "@/lib/db";
 import { readFileByKey } from "@/lib/files";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 
 export const dynamic = "force-dynamic";
-
-/**
- * تنزيل مستند — بجلسةٍ لا برابطٍ عام.
- *
- * أشعةُ المريض بياناتٌ طبية. ولو خرجت من رابطٍ ثابتٍ مفتوح لصارت مقروءةً لكل من
- * وصل إليه: أُرسل في محادثة، أو بقي في سجل متصفّح، أو فُهرس. فيمرّ كل تنزيل من
- * هنا: جلسةٌ صالحة أولًا، ثم يُقرأ الملف من القرص بمفتاحٍ لا يخرج إلى المتصفّح
- * أصلًا — المتصفّح يعرف رقم المستند فقط.
- */
 
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -30,23 +19,112 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
   return Number.isInteger(value) && value > 0 ? value : null;
 };
 
-export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
-  /* M2 slice 75: clinical.xrays.view inside the patient scope; the file read only after admission. */
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      const { document, bytes } = await readCanonicalDocumentFile(selected.handle, (await context.params).id);
-      const download = new URL(request.url).searchParams.get("download") === "1";
-      return new NextResponse(new Uint8Array(bytes), { headers: {
-        "Content-Type": document.mimeType, "Content-Length": String(bytes.length),
-        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(document.title)}`,
-        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-      } });
-    } catch (error) { return canonicalDocumentFailure(error, "تعذّر فتح المستند."); }
+interface OrthoDocBinding {
+  isOrthoBound: boolean;
+  orthoCaseId: number | null;
+  adjustmentId: number | null;
+  adjustmentLocked: boolean;
+  caseNumber: string | null;
+  doctorName: string | null;
+  branchId: string | null;
+}
+
+async function inspectOrthoDocumentBinding(docId: number): Promise<OrthoDocBinding> {
+  try {
+    const pool = getPool();
+    const { rows } = await pool.query<{
+      kind: string;
+      ortho_case_id: number | null;
+      adjustment_id: number | null;
+      linked_case_id: number | null;
+      linked_adj_id: number | null;
+      locked: boolean | null;
+      workspace_json: string | null;
+    }>(
+      `SELECT d.kind,
+              d.ortho_case_id,
+              d.adjustment_id,
+              ap.case_id AS linked_case_id,
+              ap.adjustment_id AS linked_adj_id,
+              al.locked,
+              w.workspace_json
+         FROM patient_documents d
+         LEFT JOIN ortho_adjustment_photos ap ON ap.document_id = d.id
+         LEFT JOIN ortho_adjustment_locks al ON al.adjustment_id = COALESCE(d.adjustment_id, ap.adjustment_id)
+         LEFT JOIN ortho_case_workspaces w ON w.case_id = COALESCE(d.ortho_case_id, ap.case_id)
+        WHERE d.id = $1
+        LIMIT 1`,
+      [docId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return {
+        isOrthoBound: false,
+        orthoCaseId: null,
+        adjustmentId: null,
+        adjustmentLocked: false,
+        caseNumber: null,
+        doctorName: null,
+        branchId: null,
+      };
+    }
+    const orthoCaseId = row.ortho_case_id ?? row.linked_case_id ?? null;
+    const adjustmentId = row.adjustment_id ?? row.linked_adj_id ?? null;
+    const isOrthoBound =
+      orthoCaseId !== null ||
+      adjustmentId !== null ||
+      row.kind === "ceph" ||
+      row.kind === "opg";
+
+    let caseNumber: string | null = orthoCaseId ? `ORTHO-${orthoCaseId}` : null;
+    let doctorName: string | null = null;
+    let branchId: string | null = "main";
+    if (row.workspace_json) {
+      try {
+        const parsed = JSON.parse(row.workspace_json) as {
+          caseNumber?: string;
+          assignedDoctor?: string;
+          branchId?: string;
+        };
+        if (parsed.caseNumber) caseNumber = parsed.caseNumber;
+        if (parsed.assignedDoctor) doctorName = parsed.assignedDoctor;
+        if (parsed.branchId) branchId = parsed.branchId;
+      } catch {
+        // ignore invalid json
+      }
+    }
+
+    return {
+      isOrthoBound,
+      orthoCaseId,
+      adjustmentId,
+      adjustmentLocked: Boolean(row.locked),
+      caseNumber,
+      doctorName,
+      branchId,
+    };
+  } catch {
+    return {
+      isOrthoBound: false,
+      orthoCaseId: null,
+      adjustmentId: null,
+      adjustmentLocked: false,
+      caseNumber: null,
+      doctorName: null,
+      branchId: null,
+    };
   }
+}
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "غير مصرّح للاستقبال بفتح صور ومستندات المرضى." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم المستند غير صالح." }, { status: 400 });
 
@@ -60,25 +138,86 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       return NextResponse.json({ message: "المستند مخفيّ." }, { status: 404 });
     }
 
+    const searchParams = new URL(request.url).searchParams;
+    const download = searchParams.get("download") === "1";
+    const exportMode = searchParams.get("export") === "1";
+
+    const orthoBinding = await inspectOrthoDocumentBinding(id);
+    if (orthoBinding.isOrthoBound) {
+      const operation = exportMode ? "export_report" : download ? "download_media" : "view_media";
+      const orthoPerms = await resolveSessionOrthoPermissions(session, {
+        patientId: String(found.document.patientId),
+        caseNumber: orthoBinding.caseNumber ?? undefined,
+        doctorName: orthoBinding.doctorName ?? undefined,
+        branchId: orthoBinding.branchId ?? undefined,
+        section: "media",
+        tab: "media",
+        field: "media",
+        operation,
+      });
+
+      if (!orthoPerms.isOwner) {
+        if (!orthoPerms.permissions["ortho.module.access"] || !orthoPerms.permissions["ortho.media.view"]) {
+          await logOrthoPrivacyAudit({
+            actorId: String(session.userId),
+            actorName: session.username,
+            actorRole: session.role,
+            action: "DENIED_ACCESS",
+            permissionKey: "ortho.media.view",
+            scopeType: "patient",
+            scopeValue: String(found.document.patientId),
+            details: `Blocked viewing ortho document #${id}`,
+          });
+          return NextResponse.json({ message: "غير مصرّح لك بمشاهدة صور أو أشعة التقويم لهذه الحالة." }, { status: 403 });
+        }
+
+        if (download && !orthoPerms.permissions["ortho.photo.download"]) {
+          await logOrthoPrivacyAudit({
+            actorId: String(session.userId),
+            actorName: session.username,
+            actorRole: session.role,
+            action: "DENIED_ACCESS",
+            permissionKey: "ortho.photo.download",
+            scopeType: "patient",
+            scopeValue: String(found.document.patientId),
+            details: `Blocked downloading original ortho document #${id}`,
+          });
+          return NextResponse.json(
+            { message: "تملك صلاحية المشاهدة داخل النظام فقط ولا تملك صلاحية تنزيل الصور والأشعة الأصلية." },
+            { status: 403 },
+          );
+        }
+
+        if (exportMode && !orthoPerms.permissions["ortho.report.export"]) {
+          await logOrthoPrivacyAudit({
+            actorId: String(session.userId),
+            actorName: session.username,
+            actorRole: session.role,
+            action: "DENIED_ACCESS",
+            permissionKey: "ortho.report.export",
+            scopeType: "patient",
+            scopeValue: String(found.document.patientId),
+            details: `Blocked exporting ortho document #${id}`,
+          });
+          return NextResponse.json({ message: "لا تملك صلاحية تصدير ملفات التقويم." }, { status: 403 });
+        }
+      }
+    }
+
     const bytes = await readFileByKey(found.storageKey);
     if (!bytes) {
-      // الصف موجود والملف مفقود: عطلٌ في التخزين لا في الطلب — ويُقال صراحةً بدل
-      // صفحةٍ فارغة تجعل الطبيب يظنّ أن الأشعة لم تُرفع أصلًا.
       return NextResponse.json(
         { message: "وصف المستند موجود وملفّه مفقود من التخزين. راجع القرص الملحق." },
         { status: 410 },
       );
     }
 
-    const download = new URL(request.url).searchParams.get("download") === "1";
     const name = encodeURIComponent(found.document.title);
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         "Content-Type": found.document.mimeType,
         "Content-Length": String(bytes.length),
-        // `inline` ليُعرض في الشاشة، و`attachment` حين يُطلب التنزيل صراحةً.
         "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`,
-        // لا تخزين وسيط: بياناتٌ طبية لا تُترك في ذاكرة وسيطٍ مشترك.
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },
@@ -88,18 +227,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
 }
 
-/** إخفاء مستند — للمدير وحده، وبسببٍ مكتوب. */
+/** إخفاء مستند — للمدير في المستندات العامة، وللمالك أو صاحب `ortho.data.delete` في مستندات التقويم (مع منع المساس بالشدّات المقفلة). */
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  /* M2 slice 75: patients.documents.delete inside the patient scope, a written reason, one transaction. */
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    let canonicalBody: Record<string, unknown> = {};
-    try { const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); canonicalBody = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; }
-    catch (error) { return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE }); }
-    try { return NextResponse.json(await commandCanonicalDocumentHide(selected.handle, (await context.params).id, canonicalBody), { headers: NO_STORE }); }
-    catch (error) { return canonicalDocumentFailure(error, "تعذّر إخفاء المستند."); }
-  }
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {
@@ -109,21 +238,64 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!id) return NextResponse.json({ message: "رقم المستند غير صالح." }, { status: 400 });
 
   let body: unknown;
-  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+  try {
+    body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+  } catch (error) {
+    const bounded = bodyErrorResponse(error);
+    if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const note = typeof (body as Record<string, unknown>)?.note === "string"
-    ? String((body as Record<string, unknown>).note) : "";
+    ? String((body as Record<string, unknown>).note)
+    : "";
 
   try {
     const found = await getDocumentForDownload(id);
+    if (!found) return NextResponse.json({ message: "المستند غير موجود." }, { status: 404 });
+
+    const orthoBinding = await inspectOrthoDocumentBinding(id);
+    if (orthoBinding.isOrthoBound) {
+      if (orthoBinding.adjustmentLocked) {
+        return NextResponse.json(
+          { message: "لا يمكن حذف أو إخفاء صورة تابعة لشدّة معتمدة ومقفلة إلا بعد إعادة فتحها رسميًا." },
+          { status: 409 },
+        );
+      }
+      const orthoPerms = await resolveSessionOrthoPermissions(session, {
+        patientId: String(found.document.patientId),
+        caseNumber: orthoBinding.caseNumber ?? undefined,
+        doctorName: orthoBinding.doctorName ?? undefined,
+        branchId: orthoBinding.branchId ?? undefined,
+        section: "media",
+        tab: "media",
+        field: "media",
+        operation: "delete",
+      });
+      if (!orthoPerms.isOwner && !orthoPerms.permissions["ortho.data.delete"]) {
+        await logOrthoPrivacyAudit({
+          actorId: String(session.userId),
+          actorName: session.username,
+          actorRole: session.role,
+          action: "DENIED_ACCESS",
+          permissionKey: "ortho.data.delete",
+          scopeType: "patient",
+          scopeValue: String(found.document.patientId),
+          details: `Blocked deleting ortho document #${id}`,
+        });
+        return NextResponse.json(
+          { message: "حذف أو إخفاء سجلات وصور التقويم محصور بالمالك أو من يملك صلاحية الحذف المعتمدة." },
+          { status: 403 },
+        );
+      }
+    }
+
     const result = await removeDocument({ id, actor: session.username, note });
     if (!result.ok) return NextResponse.json({ message: result.message }, { status: 409 });
     void recordAudit({
       action: "document.remove",
       entity: "patient_documents",
       entityId: id,
-      entityLabel: found?.document.title ?? null,
+      entityLabel: found.document.title ?? null,
       details: { السبب: note.trim().slice(0, 200) },
       actor: session.username,
       actorRole: session.role,

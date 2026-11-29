@@ -1,7 +1,7 @@
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import labelStyles from "./labels.module.css";
 import { statementAgreementsRequireReview } from "@/lib/statement-lines";
-import { StatementHistoricalDetails, StatementInvoiceDetails, currentStatementInvoices, statementAgreements } from "./presentation";
+import { StatementHistoricalDetails, StatementInvoiceDetails, currentStatementInvoices, statementAgreements, statementPaymentLabel } from "./presentation";
 import { notFound } from "next/navigation";
 import { CLINIC_TIME_ZONE, getPatient, getSettingsSafe, ledgerBalancesByCurrency, patientStatementSnapshot } from "@/lib/db";
 import {
@@ -12,14 +12,12 @@ import { clinicDateString } from "@/lib/schedule";
 import { formatClinicDate } from "@/lib/clinic-clock";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
-import { PatientStatementDocument } from "@/components/PatientStatementDocument";
-import { loadPatientStatementDocument } from "@/lib/patient-statement-build";
-import { parsePatientStatementOptions, StatementInputError } from "@/lib/patient-statement-options";
-import { projectPatientStatement, StatementProjectionError } from "@/lib/patient-statement-projection";
-import { financeAccessFor } from "@/lib/finance-permissions";
+import { PrintableReportDocument } from "@/components/reports/PrintableReportDocument";
+import { buildReport, parseFilters, ReportInputError } from "@/lib/reports";
 import { canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { historicalOpeningBuckets } from "@/lib/statement-historical-details";
+import { readPatientInsuranceSummary } from "@/lib/insurance-db";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +30,12 @@ export const dynamic = "force-dynamic";
  */
 type SearchValue = string | string[] | undefined;
 
+function isClinicDate(value: SearchValue): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 export default async function StatementPage({ params, searchParams }: {
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, SearchValue>>;
@@ -40,7 +44,6 @@ export default async function StatementPage({ params, searchParams }: {
   // مفتوحة لكل من يملك جلسة.
   const session = await requireSession();
   if (!session || !canViewMoney(session.role)) notFound();
-  if ((session.role === "cashier" || session.role === "accountant") && !financeAccessFor(session.role, session.financeAccess).viewPatientLedger) notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
@@ -49,38 +52,43 @@ export default async function StatementPage({ params, searchParams }: {
   const query = await searchParams ?? {};
   // The path remains the patient authority; a copied/tampered query cannot retarget it.
   if (query.patientId !== undefined && query.patientId !== String(id)) notFound();
-  if (query.type !== undefined || query.to !== undefined || query.from !== undefined) {
-    const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (Array.isArray(value)) notFound();
-      if (value !== undefined) search.set(key, value);
-    }
-    let document;
+  if (query.to !== undefined || query.from !== undefined) {
+    if (!isClinicDate(query.to) || (query.from !== undefined && !isClinicDate(query.from))) notFound();
+    const from = query.from ?? query.to;
+    if (from > query.to) notFound();
+    const filters = parseFilters(new URLSearchParams({
+      report: "patient-statement", patientId: String(id), preset: "custom", from, to: query.to,
+    }), query.to);
+    let result;
     try {
-      document = await loadPatientStatementDocument(id, parsePatientStatementOptions(search, id));
+      result = await buildReport("patient-statement", filters);
     } catch (error) {
-      if (error instanceof StatementInputError) notFound();
+      if (error instanceof ReportInputError) notFound();
       throw error;
     }
-    if (!document) notFound();
-    return <><PrintButton /><PatientStatementDocument document={document} /></>;
+    const settings = await getSettingsSafe();
+    const generatedAt = new Intl.DateTimeFormat("ar-YE", {
+      timeZone: CLINIC_TIME_ZONE, dateStyle: "medium", timeStyle: "short",
+    }).format(new Date());
+    return <><PrintButton /><PrintableReportDocument result={result} settings={settings}
+      generatedAt={generatedAt} generatedBy={session.username} /></>;
   }
 
   // The existing no-query print remains the current, all-history ledger and plan agreement view.
   // Its ledger, plan currencies and agreement progress come from one read-only snapshot, so the
   // receipts, balances and agreement on one sheet always describe the same committed state.
-  const [patient, settings, { ledger, planCurrencies, plans, historicalAgreements, statementEvidence }] = await Promise.all([
+  const [patient, settings, { ledger, planCurrencies, plans, historicalAgreements }, insurance] = await Promise.all([
     getPatient(id), getSettingsSafe(),
-    patientStatementSnapshot(id, clinicDateString(new Date(), CLINIC_TIME_ZONE), { historicalAgreements: true, patientFacing: true }),
+    patientStatementSnapshot(id, clinicDateString(new Date(), CLINIC_TIME_ZONE), { historicalAgreements: true }),
+    readPatientInsuranceSummary(id),
   ]);
   if (!patient) notFound();
+  const activeApprovals = insurance.approvals.filter((a) => a.status === "active");
 
   /* (TD-05) الأساس دستوري من الكود، وكشف الحساب يعرض كل عملةٍ بسطرها الموسوم:
      فاتورةٌ بعملتها، ورصيدٌ لكل عملة — لا رقمٌ واحد يمزج الريال بالسعودي بالدولار. */
   const base = CLINIC_BASE_CURRENCY;
   const balances = ledgerBalancesByCurrency(id, ledger, planCurrencies);
-  if (!statementEvidence) throw new StatementProjectionError();
-  const patientView = projectPatientStatement({ patientId: id, ledger, planCurrencies, evidence: statementEvidence });
   if (!historicalAgreements) throw new Error("Current statement requires its historical agreements from the same snapshot");
   const historicalBuckets = historicalOpeningBuckets(historicalAgreements, ledger.openings, ledger.payments);
   // Patient handout: a currency whose previous balance is explained by its historical agreements shows those
@@ -128,6 +136,7 @@ export default async function StatementPage({ params, searchParams }: {
         {ledger.openings.filter((opening) => !explainedOpenings.has(opening.currency)).map((opening) => (
           <div className="line" key={opening.currency}>
             <span>رصيد افتتاحي — ما كان على المريض قبل بدء العمل بالبرنامج
+              {opening.note ? ` (${opening.note})` : ""}
             </span>
             <span className="num">{formatMoney(opening.amountMinor, opening.currency)}</span>
           </div>
@@ -145,15 +154,17 @@ export default async function StatementPage({ params, searchParams }: {
             </tr>
           </thead>
           <tbody>
-            {patientView.payments.length === 0 ? (
+            {ledger.payments.length === 0 ? (
               <tr><td colSpan={4}>لا دفعات</td></tr>
-            ) : patientView.payments.map((payment) => (
-              <tr key={payment.receiptNumber}>
+            ) : ledger.payments.map((payment) => (
+              <tr key={payment.id}>
                 <td dir="ltr">{payment.receiptNumber}</td>
                 <td>{formatClinicDate(payment.createdAt, CLINIC_TIME_ZONE)}</td>
                 <td>
-                  {payment.label}{" — "}
+                  {statementPaymentLabel(payment, ledger.payments)}{" — "}
                   {formatMoney(payment.amountMinor, payment.currency)}
+                  {payment.currency !== base ? ` (سعر ${payment.exchangeRate})` : ""}
+                  {payment.settlementAllocation?<small> — تسوية مصححة {formatMoney(payment.settlementAllocation.targetMinor,payment.settlementAllocation.targetCurrency)}، دون نقد جديد</small>:null}
                 </td>
                 <td className="num">
                   {payment.kind === "refund" ? "− " : ""}{formatMoney(payment.baseAmountMinor, base)}
@@ -163,9 +174,44 @@ export default async function StatementPage({ params, searchParams }: {
           </tbody>
         </table></PrintTableFrame>
 
+        {activeApprovals.length > 0 ? (
+          <>
+            <p style={{ fontSize: "10pt", fontWeight: 700, margin: "5mm 0 2mm" }}>موافقات شركات التأمين الموثّقة</p>
+            <PrintTableFrame><table className="items">
+              <thead>
+                <tr>
+                  <th>الشركة</th>
+                  <th>رقم الموافقة</th>
+                  <th>التاريخ</th>
+                  <th>الفاتورة</th>
+                  <th className="num">المبلغ المعتمد</th>
+                  <th className="num">المتبقي على الشركة</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeApprovals.map((approval) => {
+                  const inv = insurance.byInvoice[approval.invoiceId];
+                  return (
+                    <tr key={approval.id}>
+                      <td>{approval.insurerName}</td>
+                      <td dir="ltr">{approval.approvalNumber}</td>
+                      <td dir="ltr">{approval.approvalDate}</td>
+                      <td dir="ltr">{inv?.invoiceNumber ?? `#${approval.invoiceId}`}</td>
+                      <td className="num">{formatMoney(approval.approvedMinor, approval.currency)}</td>
+                      <td className="num">{formatMoney(inv?.insurerRemainingMinor ?? approval.approvedMinor, approval.currency)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table></PrintTableFrame>
+          </>
+        ) : null}
+
         <div style={{ marginTop: "5mm" }}>
           {activeCurrencies.map((currency) => {
             const bucket = balances[currency];
+            const approvedMinor = insurance.byCurrency[currency]?.approvedMinor ?? 0;
+            const insurerRemainingMinor = insurance.byCurrency[currency]?.insurerRemainingMinor ?? 0;
             return (
               <div key={currency} style={{ marginBottom: activeCurrencies.length > 1 ? "3mm" : 0 }}>
                 {activeCurrencies.length > 1 ? (
@@ -183,18 +229,40 @@ export default async function StatementPage({ params, searchParams }: {
                   <span>إجمالي المفوتر</span>
                   <span className="num">{formatMoney(bucket.billedMinor, currency)}</span>
                 </div>
+                {approvedMinor > 0 ? (
+                  <div className="line">
+                    <span>حصة شركات التأمين المعتمدة (مُحوَّلة لذمة التأمين)</span>
+                    <span className="num">− {formatMoney(approvedMinor, currency)}</span>
+                  </div>
+                ) : null}
                 <div className={`line ${labelStyles.labelRow}`}>
-                  <span>صافي المدفوع</span>
+                  <span>صافي المحصّل بعد الاستردادات وعكس السندات</span>
                   <span className="num">{formatMoney(bucket.collectedMinor, currency)}</span>
                 </div>
                 <div className="line line-strong">
-                  <span>الرصيد الحالي</span>
+                  <span>{approvedMinor > 0 ? "الرصيد الحالي على المريض" : "الرصيد الحالي"}</span>
                   <span className="num">{bucket.dueMinor === 0 ? "المستحق الحالي مسدّد" : balanceText(bucket, currency)}</span>
                 </div>
+                {approvedMinor > 0 ? (
+                  <div className="line">
+                    <span>المتبقي في ذمة شركات التأمين</span>
+                    <span className="num">{formatMoney(insurerRemainingMinor, currency)}</span>
+                  </div>
+                ) : null}
               </div>
             );
           })}
         </div>
+
+        {insurance.creditBalanceAlerts.length > 0 ? (
+          <p role="alert" style={{ marginTop: "3mm", fontWeight: 700, fontSize: "9.5pt" }}>
+            تنبيه رصيد دائن للمريض:{" "}
+            {insurance.creditBalanceAlerts
+              .map((a) => `الفاتورة ${a.invoiceNumber} (${formatMoney(a.creditMinor, a.currency)})`)
+              .join("، ")}{" "}
+            — دفع المريض مبلغًا يزيد على حصته بعد اعتماد موافقة التأمين، ويُعالج بسند مرتجع أو تسوية موثّقة.
+          </p>
+        ) : null}
 
         {statementAgreementsRequireReview(plans) ? <p role="status">بعض أرصدة اتفاقات العلاج غير متاحة وتحتاج مراجعة مصدرها؛ لا يعني ذلك أنها مسددة. الفواتير وكشف الحساب أعلاه مستقلان عن هذا الملخص.</p> : null}
         {statementAgreements(plans).map((plan) => <div key={plan.id} style={{ marginTop: "4mm" }}>

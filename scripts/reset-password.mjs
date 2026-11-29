@@ -26,8 +26,6 @@
  *  5. كلمة المرور لا تقل عن 8 أحرف — القاعدة نفسها في واجهة الإنشاء.
  */
 import "./load-env.mjs";
-import fs from "node:fs";
-import { resetLegacyPassword } from "./security/legacy-password-reset.mjs";
 import { Client } from "pg";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -50,96 +48,38 @@ async function verifyPassword(password, stored) {
   return timingSafeEqual(derived, expectedBuffer);
 }
 
-const PROJECT_DATABASES = {
-  "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a": "aqlan_center_mini_v2",
-  "69ad4134-ac96-4c4d-9cb1-17cfef5bb012": "aqlan_center_staging_v2",
-};
-const DEFAULT_RAILWAY_DB = "aqlan_center_mini_v2";
-
-function resolveTrustedCa() {
-  const inline = process.env.PGSSL_ROOT_CERT_PEM?.trim();
-  if (inline) {
-    if (!inline.startsWith("-----BEGIN CERTIFICATE-----") || !inline.endsWith("-----END CERTIFICATE-----")) {
-      throw new Error("PGSSL_ROOT_CERT_PEM غير صالح.");
-    }
-    return `${inline}\n`;
-  }
-  const certPath = process.env.PGSSL_ROOT_CERT?.trim();
-  if (!certPath) return null;
-  return fs.readFileSync(certPath, "utf8");
-}
-
-function stripSslParams(raw) {
-  const parsed = new URL(raw);
-  for (const key of [...parsed.searchParams.keys()]) {
-    if (["sslmode", "ssl", "sslrootcert", "sslcert", "sslkey", "sslcrl", "uselibpqcompat"].includes(key.toLowerCase())) {
-      parsed.searchParams.delete(key);
-    }
-  }
-  return parsed.toString();
-}
-
-/** نفس قاعدة التشفير في `lib/db-tls.ts`: تحقق كامل عند ضبط شهادة الجذر. */
+/** نفس قاعدة التشفير في `lib/db.ts`: المزوّدون المُدارون يفرضون TLS. */
 function sslFor(url) {
-  const parsed = new URL(url);
-  const host = parsed.hostname.toLowerCase();
-  const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-  const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase() ?? null;
-  const prodContext =
-    process.env.NODE_ENV === "production"
-    || Boolean(process.env.RAILWAY_PROJECT_ID)
-    || Boolean(process.env.RAILWAY_SERVICE_ID);
-
-  if (sslmode === "disable") {
-    if (isLocalHost) return false;
-    if (prodContext) throw new Error("sslmode=disable مرفوض على مضيف بعيد في الإنتاج.");
-    return false;
-  }
-  if (isLocalHost) return false;
-
-  const ca = resolveTrustedCa();
-  if (sslmode === "no-verify" && (ca || prodContext)) {
-    throw new Error("sslmode=no-verify مرفوض في الإنتاج أو عند تفعيل شهادة الجذر.");
-  }
-  if (ca) return { rejectUnauthorized: true, ca: [ca] };
-  if (sslmode === "verify-full" || sslmode === "verify-ca") {
-    throw new Error(`sslmode=${sslmode} يتطلب ضبط PGSSL_ROOT_CERT_PEM أو PGSSL_ROOT_CERT.`);
-  }
-  console.warn("[db-tls] تنبيه أمني: اتصال PostgreSQL بعيد بلا PGSSL_ROOT_CERT_PEM / PGSSL_ROOT_CERT.");
+  const lowered = url.toLowerCase();
+  if (lowered.includes("sslmode=disable")) return false;
+  if (/@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(lowered)) return false;
   return { rejectUnauthorized: false };
 }
 
-/** يقرر إن كان الرابط يحتاج توجيهًا إلى القاعدة الفعالة للمشروع. */
+const MINI_DB = "aqlan_center_mini_v2";
+
+/** يقرر إن كان الرابط يحتاج توجيهًا إلى قاعدة Mini — مرآة سلوك الإنتاج. */
 function resolveDatabaseUrl(raw) {
   const parsed = new URL(raw);
   const host = parsed.hostname.toLowerCase();
   const isRailwayHost = host.includes(".rlwy.net") || host.includes(".railway.internal");
-  const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "::1";
   const path = decodeURIComponent(parsed.pathname || "/").replace(/\/+$/, "");
   const defaultish = path === "" || path === "/" || path === "/railway" || path === "/postgres";
 
-  const projectId = process.env.RAILWAY_PROJECT_ID?.trim();
-  if (projectId && !PROJECT_DATABASES[projectId]) {
-    throw new Error("هوية مشروع Railway غير معتمدة.");
-  }
-  const targetDb = projectId ? PROJECT_DATABASES[projectId] : DEFAULT_RAILWAY_DB;
-
-  if (projectId && path !== "" && path !== "/" && path !== "/railway" && path !== `/${targetDb}`) {
-    throw new Error("اسم القاعدة لا يطابق المشروع المعتمد.");
-  }
-  if (path === `/${targetDb}`) return { url: raw, redirected: false, targetDb };
-  if (isRailwayHost && host.includes(".railway.internal") && !projectId) {
+  if (path === `/${MINI_DB}`) return { url: raw, redirected: false };
+  if (isRailwayHost && host.includes(".railway.internal") && !process.env.RAILWAY_PROJECT_ID) {
     console.error(
       "خطأ: هذا الرابط الداخلي (postgres.railway.internal) لا يعمل إلا داخل شبكة Railway.\n" +
         "خذ الرابط العام بدلًا منه: لوحة Railway ← خدمة PostgreSQL ← تبويب Connect ← Public Networking.",
     );
     process.exit(1);
   }
-  if ((projectId || isRailwayHost || (!isLocalHost && defaultish)) && path !== `/${targetDb}`) {
-    parsed.pathname = `/${targetDb}`;
-    return { url: parsed.toString(), redirected: true, targetDb };
+  if ((isRailwayHost || (!isLocalHost && defaultish)) && path !== `/${MINI_DB}`) {
+    parsed.pathname = `/${MINI_DB}`;
+    return { url: parsed.toString(), redirected: true };
   }
-  return { url: raw, redirected: false, targetDb };
+  return { url: raw, redirected: false };
 }
 
 function usage() {
@@ -197,34 +137,70 @@ if (!rawUrl.trim()) {
   process.exit(1);
 }
 
-let resolved;
-try { resolved = resolveDatabaseUrl(rawUrl.trim()); } catch {
-  console.error("رابط قاعدة البيانات غير صالح.");
-  process.exit(1);
-}
-const { url, redirected, targetDb } = resolved;
+const { url, redirected } = resolveDatabaseUrl(rawUrl.trim());
 if (redirected) {
-  console.log(`ℹ التوجيه إلى القاعدة المخصصة «${targetDb}» — كما يفعل التطبيق داخل Railway.`);
+  console.log(`ℹ التوجيه إلى قاعدة الإنتاج «${MINI_DB}» — كما يفعل التطبيق داخل Railway.`);
 }
 
-let client;
+const client = new Client({ connectionString: url, ssl: sslFor(url) });
+
 try {
-  const ssl = sslFor(url);
-  client = new Client({ connectionString: stripSslParams(url), ssl });
   await client.connect();
 } catch (error) {
-  console.error("خطأ في الاتصال بالقاعدة.");
+  console.error("خطأ في الاتصال بالقاعدة:", error?.message ?? error);
   console.error("تأكد من الرابط العام (Public Networking) وصلاحيته.");
   process.exit(1);
 }
 
 try {
-  await resetLegacyPassword(client, { username, password, hashPassword, verifyPassword });
-  console.log("✓ أُعيدت كلمة المرور وتم التحقق منها وحفظ المعاملة بنجاح.");
-} catch {
-  // Database/driver errors may contain sensitive connection or query details.
-  console.error("تعذّر تغيير كلمة المرور. قد يكون الهدف محجوزاً لترقية الصلاحيات أو غير صالح. لم يُؤكَّد نجاح العملية.");
-  process.exitCode = 1;
+  const found = await client.query(
+    "SELECT id, username, display_name, role, is_active FROM users WHERE username = $1",
+    [username],
+  );
+  if (found.rowCount === 0) {
+    console.error(`خطأ: لا يوجد مستخدم باسم «${username}» في هذه القاعدة.`);
+    const list = await client.query(
+      "SELECT username, role, is_active FROM users ORDER BY id LIMIT 30",
+    );
+    if (list.rows.length > 0) {
+      console.error("\nالمستخدمون الموجودون:");
+      for (const row of list.rows) {
+        console.error(`  - ${row.username} (${row.role})${row.is_active ? "" : " [موقوف]"}`);
+      }
+    }
+    process.exit(1);
+  }
+
+  const target = found.rows[0];
+  if (target.role !== "admin") {
+    console.error(
+      `تنبيه: «${username}» دوره «${target.role}» لا مدير — ستُغيَّر كلمة مروره كما طلبت.`,
+    );
+  }
+
+  const newHash = await hashPassword(password);
+  const updated = await client.query(
+    "UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING id, username",
+    [newHash, target.id],
+  );
+  if (updated.rowCount === 0) {
+    console.error("خطأ: لم يُحدَّث أي صف — جرِّب من جديد.");
+    process.exit(1);
+  }
+
+  // تحقق قراءة-رجوع: كلمة المرور الجديدة تعمل فعلًا ضد التجزئة المخزَّنة.
+  const stored = await client.query("SELECT password_hash FROM users WHERE id = $1", [target.id]);
+  const ok = await verifyPassword(password, stored.rows[0].password_hash);
+  if (!ok) {
+    console.error("خطأ: التحقق بعد الكتابة فشل — لم تُحفظ كلمة المرور بشكل صحيح.");
+    process.exit(1);
+  }
+
+  console.log(`✓ أُعيدت كلمة مرور «${username}» بنجاح وتم التحقق منها في القاعدة.`);
+  console.log("سجّل الدخول الآن من شاشة الدخول، ثم غيّرها من الإعدادات ← المستخدمون إن أردت.");
+} catch (error) {
+  console.error("خطأ أثناء التنفيذ:", error?.message ?? error);
+  process.exit(1);
 } finally {
   await client.end().catch(() => {});
 }

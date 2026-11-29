@@ -8,6 +8,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { canViewMoney } from "@/lib/roles";
+import { restrictedRouteAllowed } from "@/lib/role-routes";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -22,11 +23,13 @@ export const dynamic = "force-dynamic";
 export default async function PartyStatementPrintPage({ params }: { params: Promise<{ id: string }> }) {
   // صفحة الطباعة بابٌ خلفي إلى المال لو تُركت مفتوحة لكل من يملك جلسة.
   const session = await requireSession();
-  if (!session || !canViewMoney(session.role)) notFound();
+  if (!session || session.role === "reception" || !canViewMoney(session.role)) notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
+  // Reuse the route gate with freshly revalidated permissions before any data reads.
+  if (!restrictedRouteAllowed(session.role, `/print/party/${id}`, "GET", session.financeAccess)) notFound();
 
   const [party, statement, settings] = await Promise.all([
     getParty(id), partyStatement(id), getSettingsSafe(),

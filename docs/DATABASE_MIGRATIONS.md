@@ -589,51 +589,6 @@ Require exact-head PostgreSQL, schema/ownership, populated SQL/full-archive
 restore, HTTP/browser retry and Staging acceptance evidence before release.
 Neither this listing nor passing unit tests alone authorizes Production rollout.
 
-### 0081_invoice_archive.sql / 0082_invoice_service_additions.sql
-
-Local activation candidate: immutable documentary archive events/refusals and separate dated service-addition receipts/refusals. Runtime registers exact migration bytes under the common migration lock; no baseline adoption;0079 is the separately reviewed routine orthodontic coverage migration and0080 is the separately reviewed patient-numbering migration below. Archive never changes financial/clinical rows; adding service creates a separate invoice through existing financial/clinical authority.
-
-All four evidence tables are protected reset history: any row refuses reset before backup; empty tables participate under EXCLUSIVE locks and READ COMMITTED-only empty TRUNCATE guards. Backup restores archive versions in order and invoice items before addition receipts. Historical actor status and subsequent source cancellation do not invalidate restore; current authorization remains enforced by command writers.
-
-These changes are local only pending complete synthetic activation/ownership evidence and root review; no production activation or deployment is claimed.
-
-### 0080_patient_numbering.sql
-
-Local patient-file numbering activation: new generated files start at P-07000 or
-above the sequence/current/retired high-water. Existing numbers are never mass
-rewritten. Explicit admin edits retain stable patient IDs and immutable aliases;
-normalized current/retired ownership is enforced, including official restore.
-Runtime/file SQL bytes and checksum must match;0079 is separately registered routine orthodontic coverage.0081/0082
-may already be locally registered before this migration is added.
-
-Predeployment `--patient-numbering-readiness` is a mandatory count-only read-only
-gate: ambiguous historical aliases block release and require separate reviewed
-correction, never automatic cleanup. Current patients or historical aliases block
-factory reset; the patient-number sequence is never restarted. Local verification
-is not a Production readiness claim.
-
-### 0079_ortho_followup_coverage.sql
-
-Local activation of explicit routine-adjustment coverage revisions and durable
-exact-command refusal receipts. An ordinary invoice alone does not imply covered
-followups. Current source applicability is checked separately from immutable
-historical decisions; signed visits carry exact adjustment/revision manifests.
-Existing signed history cannot acquire a new proof or have its proof rewritten.
-Patient reassignment preserves recorded ownership and requires current-source
-review, not retrospective financial or clinical mutation.
-
-Numbered and runtime SQL are byte-identical and registered by checksum. Prior
-migration files remain unchanged. An exact registered 0080/0081/0082 database may
-apply missing 0079 as an additive migration; pre-existing unregistered proposal
-tables are refused, not adopted. Both coverage history tables are protected from
-populated reset and restore with their guards enabled. Migration-driven populated
-SQL/full-archive replay, upgrade, ownership and local UI evidence are required;
-local activation does not authorize Production deployment.
-
-
-## Local laboratory identity reservation (2026-10-26)
-
-`0074_lab_work_intents.sql` is locally registered in the isolated unified lab branch, with exact paired runtime SQL. It excludes deferred0073 clinical authorization and keeps0075 cross-domain corrections unregistered. It adds explicit work/member/source/command identity without legacy-source backfill, protects historical graphs and fresh-snapshot lab history, and uses READ COMMITTED UUID insertion fences compatible with0080. See [local scope, baseline adoption refusal and remaining gates](LAB_UNIFIED_LOCAL_ACCEPTANCE_20261026.md). This is not a live migration or deployment approval.
 ### 0087_agreement_reminder_metadata.sql
 
 Additive replacement of the reconciliation terms guard permits only
@@ -665,3 +620,43 @@ Application shade edits commit their audit record in the same transaction and
 use the previously observed specification to reject stale writes. Rollback of
 application code must not delete the new column or migration registry history.
 Exact-head CI and Staging verification remain required before Production rollout.
+
+### 0095_ortho_privacy_permissions.sql
+
+Adds granular orthodontic privacy and permission governance (`users.is_owner`,
+`ortho_permission_rules`, `ortho_permission_delegations`, and append-only privacy
+audit records) separating True Owner authority from standard administrative roles
+across nine scope levels (`global`, `branch`, `doctor`, `patient`, `case`,
+`section`, `tab`, `field`, `operation`) with bounded expiration and revocation
+history. Provisional numbering leaves `0090` reserved for cross-branch coordination.
+Neither this listing nor CI authorizes a Production rollout.
+
+### 0096_ortho_adjustment_photos.sql
+
+Adds chairside orthodontic adjustment draft/idempotency columns
+(`ortho_adjustments.is_draft`, `client_request_key`, `performing_doctor`),
+adjustment lock/reopen governance, and `ortho_adjustment_photos` linking
+multi-view clinical photographs (`before_procedure`, `during_procedure`,
+`after_procedure`, `general`) directly to `patient_documents` and `visits`
+without storing binary blobs in PostgreSQL. Neither this listing nor CI
+authorizes a Production rollout.
+
+### 0097_ortho_advanced_workspace_ai.sql
+
+Adds `ortho_case_workspaces` (versioned JSONB clinical workspace with optimistic
+concurrency control, cephalometric calibration/dual-clinician approval metadata,
+and educational photo consent flags) alongside `ortho_ai_usage_logs` for governed,
+PHI-guarded orthodontic AI assistance (`local_deterministic` and
+`external_educational` modes). Neither this listing nor CI authorizes a
+Production rollout.
+
+### 0098_insurance_billing_automation.sql
+
+Adds billing and insurance automation tables (`insurance_companies`,
+`insurance_approvals`, `insurance_payments`) and `insurance_receipt_number_seq`
+for documented insurer approvals, patient/insurer receivable reclassification
+(`1202` vs `1201`), partial insurer settlements, and append-only insurer refunds
+with strict per-currency isolation and idempotency keys. Neither this listing
+nor CI authorizes a Production rollout.
+
+

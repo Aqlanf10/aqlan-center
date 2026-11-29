@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE } from "@/lib/canonical-patient-http";
-import { SIGNATURE_MISMATCH_MESSAGE as CANONICAL_SIGNATURE_MESSAGE, canonicalDocumentFailure, commandCanonicalDocumentUpload, parseCanonicalDocumentUpload, readCanonicalPatientDocuments } from "@/lib/canonical-documents";
 import {
-  DocumentAssociationError, getSettings, listPatientDocuments, recordAudit, recordDocument,
+  DocumentAssociationError, getPool, getSettings, listPatientDocuments, recordAudit, recordDocument,
   validateDocumentAssociations,
 } from "@/lib/db";
 import { putFile, storageStatus } from "@/lib/files";
@@ -16,6 +13,7 @@ import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
 import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { contentMatchesMimeType, SIGNATURE_MISMATCH_MESSAGE } from "@/lib/magic-bytes";
 import { CONSENT_RECORD_NOTE_LIMIT, DOCUMENT_NOTE_LIMIT, parseStoredConsent } from "@/lib/consent-record";
+import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 
 const CONSENT_NOTE_INVALID_MESSAGE = "بيانات الإقرار ناقصة أو أطول من الحد المسموح، فلم يُحفظ شيء. أعد فتح نموذج الإقرار وحاول مجددًا.";
 
@@ -41,19 +39,16 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  /* M2 slice 75: clinical.xrays.view inside the patient scope; hidden ones only with patients.documents.delete. */
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    const canonicalId = await patientIdFrom(context);
-    if (!canonicalId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE });
-    try { return NextResponse.json(await readCanonicalPatientDocuments(selected.handle, canonicalId), { headers: NO_STORE }); }
-    catch (error) { return canonicalDocumentFailure(error, "تعذّر تحميل المستندات."); }
-  }
   const session = await requireSession();
   if (!session) return denied();
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "يمكن للاستقبال رفع المستندات الخارجية فقط." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
 
   /* صلاحيات الوكيل المساعد + عزل V2: الطبيب بلا صلاحية الأشعة ممنوع، ومن يملكها
      لا يرى إلا أشعة مرضاه — الفحص في الخادم لا في الشاشة. */
@@ -62,10 +57,31 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
 
   try {
-    const storage = await storageStatus();
+    const [storage, rawDocuments, orthoPerms] = await Promise.all([
+      storageStatus(),
+      listPatientDocuments(patientId, isAdmin(session.role)),
+      resolveSessionOrthoPermissions(session, {
+        patientId: String(patientId),
+        section: "media",
+        tab: "media",
+        field: "media",
+        operation: "view_media",
+      }),
+    ]);
+    const canSeeOrthoDocs =
+      orthoPerms.isOwner ||
+      (orthoPerms.permissions["ortho.module.access"] && orthoPerms.permissions["ortho.media.view"]);
+    const documents = canSeeOrthoDocs
+      ? rawDocuments
+      : rawDocuments.filter(
+          (d) =>
+            d.orthoCaseId === null &&
+            d.adjustmentId === null &&
+            (d.kind as string) !== "ceph" &&
+            (d.kind as string) !== "opg",
+        );
     return NextResponse.json({
-      documents: await listPatientDocuments(patientId, isAdmin(session.role)),
-      // الشاشة تحتاج أن تعرف قبل أن يختار المستخدم ملفًّا — لا بعد أن يرفعه فيفشل.
+      documents,
       storageReady: storage.ready,
       storageMessage: storage.ready ? null : storage.message,
     });
@@ -75,20 +91,6 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  /* M2 slice 75: one admitted clinical.xrays.upload transaction; admission before any disk write. */
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    let canonicalForm: FormData;
-    try { canonicalForm = await readBoundedFormData(request, UPLOAD_BODY_LIMIT_BYTES); } catch (error) {
-      return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
-    }
-    try {
-      const result = await commandCanonicalDocumentUpload(selected.handle, (await context.params).id, parseCanonicalDocumentUpload(canonicalForm));
-      if (result.kind === "rejected_signature") return NextResponse.json({ message: CANONICAL_SIGNATURE_MESSAGE }, { status: 400, headers: NO_STORE });
-      return NextResponse.json(result.document, { status: 201, headers: NO_STORE });
-    } catch (error) { return canonicalDocumentFailure(error, "تعذّر حفظ الملف. أعد المحاولة."); }
-  }
   const session = await requireSession();
   if (!session) return denied();
   const patientId = await patientIdFrom(context);
@@ -115,6 +117,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+  }
+
+  if (session.role === "reception") {
+    const allowed = new Set(["file", "kind", "title", "takenOn"]);
+    if (
+      Array.from(form.keys()).some((k) => !allowed.has(k) || form.getAll(k).length !== 1) ||
+      !["xray", "report", "other"].includes(String(form.get("kind")))
+    ) {
+      return NextResponse.json({ message: "اختر أشعة أو مستندًا خارجيًا." }, { status: 400 });
+    }
   }
 
   const file = form.get("file");
@@ -170,6 +182,34 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   try {
     await validateDocumentAssociations({ patientId, visitId, orthoCaseId, adjustmentId });
+    if (orthoCaseId !== null || adjustmentId !== null || (kind as string) === "ceph" || (kind as string) === "opg") {
+      const orthoPerms = await resolveSessionOrthoPermissions(session, {
+        patientId: String(patientId),
+        section: "media",
+        tab: "media",
+        field: "media",
+        operation: "create",
+      });
+      if (
+        !orthoPerms.isOwner &&
+        (!orthoPerms.permissions["ortho.module.access"] ||
+          (!orthoPerms.permissions["ortho.photo.upload"] && !orthoPerms.permissions["ortho.photo.capture"]))
+      ) {
+        return NextResponse.json({ message: "لا تملك صلاحية رفع صور أو أشعة التقويم." }, { status: 403 });
+      }
+      if (adjustmentId !== null) {
+        const { rows: lockRows } = await getPool().query<{ locked: boolean }>(
+          `SELECT locked FROM ortho_adjustment_locks WHERE adjustment_id = $1 LIMIT 1`,
+          [adjustmentId],
+        );
+        if (lockRows[0]?.locked) {
+          return NextResponse.json(
+            { message: "هذه الشدّة معتمدة ومقفلة ولا يمكن إضافة صور إليها قبل إعادة فتحها." },
+            { status: 409 },
+          );
+        }
+      }
+    }
     const bytes = Buffer.from(await file.arrayBuffer());
     /* (P2/S9) بصمة المحتوى الفعلية (magic bytes): المُمَوّه يكتبه العميل —
        البايتات لا تكذب. ملف يقول image/png ومحتواه تنفيذي/نص ⇒ رفض قبل
@@ -215,7 +255,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json(document, { status: 201 });
+    return NextResponse.json(
+      session.role === "reception" ? { uploaded: true } : document,
+      { status: 201, headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (error) {
     if (error instanceof DocumentAssociationError) {
       return NextResponse.json({ message: error.message }, { status: 400 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getExpenseAttachment } from "@/lib/db";
 import { readFileByKey } from "@/lib/files";
-import { canViewMoney } from "@/lib/roles";
+import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +15,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!canReadExpenseVoucher(session)) {
+    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);

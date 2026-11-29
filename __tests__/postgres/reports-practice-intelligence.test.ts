@@ -42,7 +42,9 @@ let l1 = 0;
 beforeAll(async () => {
   await dropPublicSchema(process.env.DATABASE_URL!);
   await ensureSchema();
-  // Fresh schema has no patients; only remove seeded party fixtures.
+  // Preserve empty HR history guards: DELETE fixture parents after clearing their financial rows.
+  await q(`TRUNCATE payments, invoice_items, invoices, visits, appointments, lab_orders, plan_items, treatment_plans,
+           patients RESTART IDENTITY CASCADE`);
   await q("DELETE FROM parties");
   for (const [key, value] of [["clinic.day_start", "09:00"], ["clinic.day_end", "17:00"], ["clinic.shift2_start", ""],
     ["clinic.shift2_end", ""], ["clinic.chairs", "2"]]) {

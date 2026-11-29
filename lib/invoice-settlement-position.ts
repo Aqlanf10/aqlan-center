@@ -1,4 +1,5 @@
 import {readCurrencyReclassificationEvidence} from "./invoice-currency-evidence";
+import {readActiveInsuranceApprovedByInvoice} from "./insurance-db";
 import {createHash} from "node:crypto";
 import type {DbClient} from "./db";
 import {CLINIC_BASE_CURRENCY,isCurrency,requireCurrency,settlePaymentMinor,type Currency} from "./money";
@@ -9,7 +10,7 @@ export class InvoiceSettlementError extends Error {
 }
 const safe=(value:string|number)=>{const result=Number(value);if(!Number.isSafeInteger(result))throw new InvoiceSettlementError();return result;};
 export interface InvoiceSettlementPosition {
-  patientId:number;invoiceId:number;currency:Currency;principalMinor:number;settledMinor:number;remainingMinor:number;creditMinor:number;
+  patientId:number;invoiceId:number;currency:Currency;principalMinor:number;insuranceApprovedMinor:number;patientShareMinor:number;settledMinor:number;remainingMinor:number;creditMinor:number;
   available:boolean;lineageInvoiceIds:number[];paymentIds:number[];proofHash:string;sourceSnapshot:Record<string,unknown>;
 }
 /** Read on the caller's transaction client. A write caller takes patient/visit
@@ -65,11 +66,19 @@ export async function readInvoiceSettlementPosition(client:DbClient,target:{pati
   const totalMinor=safe(current.total_minor),discountMinor=safe(current.discount_minor);
   if(totalMinor<0||discountMinor<0||discountMinor>totalMinor)throw new InvoiceSettlementError();
   const available=current.status!=="cancelled",principalMinor=available?totalMinor-discountMinor:0;
+  const approvedMap=available?await readActiveInsuranceApprovedByInvoice(client,lineageInvoiceIds):new Map();
+  let rawInsuranceApproved=0;
+  for(const id of lineageInvoiceIds){
+    const entry=approvedMap.get(id);
+    if(entry&&entry.currency===target.currency)rawInsuranceApproved=safe(rawInsuranceApproved+entry.approvedMinor);
+  }
+  const insuranceApprovedMinor=Math.min(principalMinor,rawInsuranceApproved);
+  const patientShareMinor=Math.max(0,principalMinor-insuranceApprovedMinor);
   const sourceSnapshot={invoiceId:current.id,patientId:current.patient_id,currency:current.base_currency,totalMinor,discountMinor,cancelled:!available,
     lineage:invoices.map(row=>({id:row.id,patientId:row.patient_id,currency:row.base_currency,totalMinor:safe(row.total_minor),discountMinor:safe(row.discount_minor),status:row.status})),
     corrections:edges.map(({original_currency,...edge})=>original_currency?{...edge,original_currency}:edge),payments,
     ...(reclassifications.length?{reclassifications}:{} )};
   const proofHash=createHash("sha256").update(JSON.stringify(sourceSnapshot)).digest("hex");
-  return {...target,principalMinor,settledMinor,remainingMinor:Math.max(0,principalMinor-settledMinor),creditMinor:Math.max(0,settledMinor-principalMinor),available,
+  return {...target,principalMinor,insuranceApprovedMinor,patientShareMinor,settledMinor,remainingMinor:Math.max(0,patientShareMinor-settledMinor),creditMinor:Math.max(0,settledMinor-patientShareMinor),available,
     lineageInvoiceIds,paymentIds:payments.map(row=>row.id),proofHash,sourceSnapshot};
 }

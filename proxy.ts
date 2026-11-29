@@ -7,6 +7,7 @@ import {
   UPLOAD_BODY_LIMIT_BYTES,
 } from "@/lib/security-limits";
 import { verifiedSessionAccess } from "@/lib/proxy-role";
+import { LEGACY_RX_DRAFT_KEYS } from "@/lib/prescription-print-query";
 import { ROLE_HOME, RESTRICTED_ROUTE_DENIED, isGatedRole, restrictedRouteAllowed } from "@/lib/role-routes";
 import { API_METHOD_NOT_ALLOWED_MESSAGE, API_ROUTE_UNKNOWN_MESSAGE, apiRouteVerdict } from "@/lib/http-permissions";
 import {
@@ -246,7 +247,11 @@ function declaredBodyLimitFor(request: NextRequest): number {
   if (contentType.includes("multipart/form-data")) {
     return UPLOAD_BODY_LIMIT_BYTES;
   }
-  if (pathname === "/api/messages" || pathname === "/api/portal/messages") {
+  if (
+    pathname === "/api/messages" ||
+    pathname === "/api/portal/messages" ||
+    /^\/api\/ortho\/\d+\/(?:workspace|media\/derived)$/.test(pathname)
+  ) {
     return MESSAGES_BODY_LIMIT_BYTES;
   }
   return PROXY_JSON_DECLARED_LIMIT_BYTES;
@@ -258,19 +263,23 @@ function securedNext(request: NextRequest): NextResponse {
   const isProduction = process.env.NODE_ENV === "production";
   const { pathname } = request.nextUrl;
   const frameAncestors = /^\/api\/documents\/\d+$/.test(pathname) ? "'self'" : "'none'";
-  const csp = buildCspHeaderValue({ nonce, isProduction, frameAncestors });
+  let csp = buildCspHeaderValue({ nonce, isProduction, frameAncestors });
+  if (!isProduction) {
+    csp = csp.replace(
+      `frame-ancestors ${frameAncestors}`,
+      "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.usercontent.goog",
+    );
+  }
 
   const requestHeaders = new Headers(request.headers);
   // Next يقرأ CSP من ترويسات الطلب فيطبّق الـnonce على سكربتاته — ونمرره
   // أيضًا باسم صريح يقرؤه الخادم عند الحاجة.
   requestHeaders.set("Content-Security-Policy", csp);
   requestHeaders.set("x-nonce", nonce);
-  // Overwrite client input: the public display must never serialize staff context.
-  requestHeaders.set("x-aqlan-public-display", pathname === "/display" ? "1" : "0");
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
-  if (pathname === "/display" || pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
+  if (pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
@@ -288,11 +297,24 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   // لا يمنعها كوكي كاشيرٍ قائم (القائمة تضيّق ما وراء الجلسة لا ما قبلها).
   if (PUBLIC_PATHS.has(pathname) || PUBLIC_API.has(pathname) || pathname.startsWith("/portal/")) return null;
   const cookieToken = request.cookies.get(SESSION_COOKIE)?.value;
-  // Keep the same signed-envelope eligibility and cookie precedence as lib/session.
-  // A canonical selection has no legacy grants, but must not fall through to Bearer.
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
   const role = access?.role;
+  if (role === "reception") {
+    const clinicFinance = /^\/api\/(?:accounting|executive|reports|export|payables|finance\/(?:report|commissions|commission-overrides|debts|lab-accounting|lab-reconciliation|reconciliation)|lab\/pricing)(?:\/|$)/.test(pathname);
+    const dailyTransactions = /^\/api\/(?:payments|expenses)\/?$/.test(pathname) && ["GET", "HEAD"].includes(request.method);
+    const clinicalMedia = /^\/api\/(?:ortho|ceph|patients\/[^/]+\/(?:photo|ceph))(?:\/|$)/.test(pathname);
+    const operationalReport = pathname === "/api/reports" || pathname === "/api/reports/saved";
+    const bookingRead = ["GET", "HEAD"].includes(request.method)
+      && (pathname === "/api/ortho/followups" || /^\/api\/ortho\/\d+\/return-booking$/.test(pathname));
+    const agreementLink = request.method === "PATCH" && /^\/api\/ortho\/\d+$/.test(pathname);
+    if ((clinicFinance && !operationalReport) || dailyTransactions || (clinicalMedia && !bookingRead && !agreementLink)) {
+      return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
+    }
+    if (pathname !== "/ortho" && pathname !== "/print/report" && /^\/(?:finance\/(?:plans|debts|lab-accounting|reports|reconciliation|accounting|commissions|fx)|reports|executive|ortho|ceph|print\/(?:shift|voucher|report|party|commission-statement|dossier|ceph|ceph-compare))(?:\/|$)/.test(pathname)) {
+      return NextResponse.redirect(new URL("/patients", request.url));
+    }
+  }
   if (!isGatedRole(role) || restrictedRouteAllowed(role, pathname, request.method, access?.financeAccess)) return null;
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403 });
@@ -348,6 +370,19 @@ export async function proxy(request: NextRequest) {
     ? await restrictedRoleVerdict(request, hasAuthHeader ? authHeader!.slice(7).trim() : null)
     : null;
   if (roleDenied && !pathname.startsWith("/api/portal/")) return roleDenied;
+
+  // A page-level notFound() can still serialize the incoming query into the
+  // App Router response. End legacy Rx draft requests here, with no redirect,
+  // page rendering, or use of their values. Saved-only links still go through
+  // the existing page's patient scope, role and prescription checks.
+  if ((pathname === "/print/prescription" || pathname.startsWith("/print/prescription/"))
+    && LEGACY_RX_DRAFT_KEYS.some(key => request.nextUrl.searchParams.has(key))) {
+    return new NextResponse(null, { status: 404, headers: {
+      "Cache-Control": "private, no-store",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+    } });
+  }
 
   if (PUBLIC_API.has(pathname)
     || PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {

@@ -1,10 +1,7 @@
 "use client";
 
-import { useNearbyBooking } from "@/components/useNearbyBooking";
-
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
-import { useSession } from "@/components/SessionProvider";
 import { clinicDateString } from "@/lib/schedule";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import {
@@ -69,11 +66,6 @@ function formatMoment(value: string | null | undefined): string {
 }
 
 export default function WaitingListPage() {
-  /* جلسة الهوية الموحّدة (M2 slice 14): الخادم يُرجع `canEdit` من صلاحية appointments.edit،
-     فتُخفى أزرار الكتابة عمّن لا يملكها؛ وشاشة المواعيد لم تُنقل بعد فلا تُربط. */
-  const canonical = useSession()?.canonical === true;
-  const [canEdit, setCanEdit] = useState(true);
-
   const [entries, setEntries] = useState<WaitingEntry[]>([]);
   const [history, setHistory] = useState<Record<number, ContactEvent[]>>({});
   const [loading, setLoading] = useState(true);
@@ -85,7 +77,6 @@ export default function WaitingListPage() {
   const [editing, setEditing] = useState<{ id: number; draft: PreferenceDraft } | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([closing, contacting, editing, expanded]));
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -97,7 +88,6 @@ export default function WaitingListPage() {
       }
       setEntries(Array.isArray(data?.entries) ? data.entries : []);
       setHistory(data?.history && typeof data.history === "object" ? data.history : {});
-      setCanEdit(data?.canEdit !== false);
       setError(null);
     } catch {
       setError("تعذّر الاتصال بالخادم.");
@@ -111,7 +101,7 @@ export default function WaitingListPage() {
   const act = async (id: number, body: Record<string, unknown>, done?: () => void) => {
     setBusyId(id);
     try {
-      const res = await bookingFetch(`/api/waiting-list/${id}`, {
+      const res = await fetch(`/api/waiting-list/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -148,7 +138,6 @@ export default function WaitingListPage() {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-5" dir="rtl">
-      {nearbyBookingDialog}
       <PageHeader
         title="قائمة الانتظار"
         subtitle="من طلب موعدًا ولم يجد مكانًا — يُنادى حين يشغر"
@@ -245,8 +234,7 @@ export default function WaitingListPage() {
                     )}
                   </div>
 
-                  <div className="flex max-w-full shrink-0 flex-wrap gap-1.5">
-                    {canEdit && (<>
+                  <div className="flex shrink-0 flex-wrap gap-1.5">
                     <button
                       type="button"
                       data-action="contact"
@@ -268,7 +256,6 @@ export default function WaitingListPage() {
                     >
                       تعديل التفضيلات
                     </button>
-                    </>)}
                     {events.length > 0 && (
                       <button
                         type="button"
@@ -279,7 +266,6 @@ export default function WaitingListPage() {
                         سجلّ الاتصال ({events.length})
                       </button>
                     )}
-                    {canEdit && (
                     <button
                       type="button"
                       data-action="close"
@@ -289,7 +275,6 @@ export default function WaitingListPage() {
                     >
                       إغلاق
                     </button>
-                    )}
                   </div>
                 </div>
 
@@ -578,7 +563,7 @@ export default function WaitingListPage() {
         القائمة ترشِّح ولا تحجز: الحجز يتمّ من شاشة المواعيد — حين يشغر مكانٌ تظهر
         هناك لوحةُ المرشَّحين بسبب ترشيح كلٍّ منهم — فيمرّ من محرّك السعة نفسه.
         وموعدٌ يُفرض على مريضٍ لم يؤكّد هو وعدٌ لا يستطيع المركز الوفاء به. و
-        {canonical ? <span className="font-bold">شاشة المواعيد</span> : <a href="/appointments" className="font-bold text-navy-800 underline">شاشة المواعيد</a>}
+        <a href="/appointments" className="font-bold text-navy-800 underline">شاشة المواعيد</a>
         {" "}هي مكان الحجز.
       </p>
     </div>

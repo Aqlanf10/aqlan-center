@@ -18,7 +18,7 @@ beforeAll(async()=>{h=await harness();const url=new URL(h.seeded.dbUrl);expect(u
  await db.query("INSERT INTO inventory_locations(id,branch_key,label,kind,doctor_party_id) VALUES($1,'clinic','عهدة الطبيب التجريبي','custody',$2),($3,'clinic','قيد النقل التجريبي','transit',NULL)",[custodyLocation,users.rows.find(row=>row.username==="secdoctora").party_id,transitLocation]);
  const item=await db.query("INSERT INTO inventory_items(name,category,unit,min_level,created_by) VALUES('SYN-PROC cartridges','anesthesia','cartridge',5,'secadmin') RETURNING id");itemId=item.rows[0].id;
  const party=await db.query("INSERT INTO parties(name,kind) VALUES('SYN-PROC supplier','supplier') RETURNING id");supplierId=party.rows[0].id;
- await db.query("INSERT INTO inventory_item_unit_versions(item_id,version,entered_unit,base_unit,factor,entered_precision,base_precision) VALUES($1,1,'box','cartridge',50,0,0)",[itemId]);await db.query("INSERT INTO inventory_locations(id,branch_key,label,kind) VALUES($1,'clinic','Synthetic store','store')",[location]);await db.query("INSERT INTO inventory_approval_policies(id,branch_key,version,currency,limit_minor,created_by) SELECT $1,'clinic',COALESCE(MAX(version),0)+1,'YER',150000,$2 FROM inventory_approval_policies WHERE branch_key='clinic'",[randomUUID(),adminId]);browser=await chromium.launch({headless:true,...(process.env.INVENTORY_CHROMIUM_EXECUTABLE?{executablePath:process.env.INVENTORY_CHROMIUM_EXECUTABLE}:{})});await mkdir(artifacts,{recursive:true});
+ await db.query("INSERT INTO inventory_item_unit_versions(item_id,version,entered_unit,base_unit,factor,entered_precision,base_precision) VALUES($1,1,'box','cartridge',50,0,0)",[itemId]);await db.query("INSERT INTO inventory_locations(id,branch_key,label,kind) VALUES($1,'clinic','Synthetic store','store')",[location]);await db.query("INSERT INTO inventory_approval_policies(id,branch_key,version,currency,limit_minor,created_by) VALUES($1,'clinic',1,'YER',150000,$2)",[randomUUID(),adminId]);browser=await chromium.launch({headless:true,...(process.env.INVENTORY_CHROMIUM_EXECUTABLE?{executablePath:process.env.INVENTORY_CHROMIUM_EXECUTABLE}:{})});await mkdir(artifacts,{recursive:true});
 });afterAll(async()=>{await browser?.close();await db?.end();});
 const operation=(command:string,payload:object)=>JSON.stringify({command,operationKey:randomUUID(),...payload});
 const conversion=()=>({itemId,version:1,baseUnit:"cartridge",enteredUnit:"box",baseUnitsPerEnteredUnit:"50",enteredPrecision:0,basePrecision:0});
@@ -47,84 +47,11 @@ describe("procurement HTTP/UI fixture, migration registration and finance postin
  it("actual missing-price/unnumbered invoice UI saves review evidence without inventing zero or stock/debt/cash",async()=>{const before=await counts(),context=await browser.newContext({viewport:{width:390,height:900}});const [name,...value]=h.sessions.admin.cookie.split("=");await context.addCookies([{name,value:value.join("="),url:baseUrl}]);try{const page=await context.newPage();await page.goto(`${baseUrl}/inventory/procurement/operations`,{waitUntil:"domcontentloaded"});const root=page.getByTestId("procurement-operations");await root.getByRole("button",{name:"فحص واستلام ومطابقة هذا الأمر",exact:true}).first().click();const form=root.getByTestId("supplier-invoice-form");await form.getByRole("checkbox",{name:"رقم الفاتورة غير متوفر، للمراجعة فقط",exact:true}).check();await form.getByLabel("سبب غياب رقم الفاتورة",{exact:true}).fill("SYN official number unavailable");await form.getByLabel("تاريخ فاتورة المورد",{exact:true}).fill("2026-10-14");await form.getByLabel("مصدر تقييم الفاتورة",{exact:true}).fill("SYN supplier price not supplied");await form.getByLabel("كمية الفاتورة",{exact:true}).fill("1");await form.getByRole("checkbox",{name:"سعر البند غير معلوم؛ ليس مجانيًا",exact:true}).check();const pending=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/inventory/procurement"&&response.request().method()==="POST");await form.getByRole("button",{name:"حفظ نتيجة المطابقة",exact:true}).click();const response=await pending;expect(response.status()).toBe(201);const result=await response.json();expect(result.match.total).toBeNull();expect(result.status).toBe("needs_review");expect(result.match.issues).toContain("missing_price");expect(result.match.issues).toContain("missing_invoice_number");await root.getByText("سعر غير معلوم",{exact:true}).waitFor();await page.screenshot({path:`${artifacts}/invoice-missing-review-ar-390.png`,fullPage:true});}finally{await context.close();}expect(await counts()).toEqual(before);});
  it("doctor reads withdraw prices and cannot approve/issue/amend/receive/match",async()=>{expect((await authedMutation("/api/inventory/procurement/unregistered",h.sessions.admin,"POST",operation("request.submit",{}))).status).toBe(404);for(const actor of [h.sessions.doctorA,h.sessions.reception])for(const command of ["request.approve","order.issue","order.amend","receipt.post","invoice.match"]){expect((await authedMutation("/api/inventory/procurement",actor,"POST",operation(command,{}))).status).toBe(403);}for(const actor of [h.sessions.doctorA,h.sessions.reception])expect((await authedGet("/api/inventory/procurement?view=workbench",actor)).status).toBe(403);const requests=await (await authedGet("/api/inventory/procurement",h.sessions.doctorA)).json();expect(requests.items.every((row:{document:{value:unknown}})=>row.document.value===null)).toBe(true);});
  it("revoked actor cannot write through an existing authenticated cookie",async()=>{const before=await counts();await db.query("UPDATE users SET is_active=FALSE WHERE id=$1",[doctorId]);try{const response=await authedMutation("/api/inventory/procurement",h.sessions.doctorA,"POST",operation("request.submit",{document:{}}));expect([401,403]).toContain(response.status);expect(await counts()).toEqual(before);}finally{await db.query("UPDATE users SET is_active=TRUE WHERE id=$1",[doctorId]);}});
- it.each([390,1280])("P11 durable requester recovery survives reload, refusal and concurrent tabs with the same command at %ipx",async width=>{
-  const recoveryReason=`SYN-DURABLE-LOST-RESPONSE-${width}`;
-  const before=await counts();
-  const context=await browser.newContext({viewport:{width,height:900}});
-  const [name,...value]=h.sessions.doctorA.cookie.split("=");
-  await context.addCookies([{name,value:value.join("="),url:baseUrl}]);
-  const unexpected:string[]=[],writes:string[]=[],identities:string[]=[];
-  const replays:boolean[]=[];
-  const guard=await guardBrowserRoutes(context,baseUrl,unexpected,async route=>{
-   const request=route.request(),url=new URL(request.url());
-   if(url.origin!==baseUrl){unexpected.push(request.url());await route.abort();return;}
-   if(request.method()==="POST"&&url.pathname==="/api/inventory/procurement"){
-    const raw=request.postData()!;expect(JSON.parse(raw).command).toBe("request.submit");writes.push(raw);
-    const headers=request.headers();
-    identities.push(JSON.stringify([headers["x-inventory-recovery"],headers["x-inventory-actor"],headers["x-inventory-actor-id"],headers["x-inventory-digest"]]));
-    if(writes.length===2){
-     // A generic refusal cannot prove that the earlier committed operation did not happen.
-     await route.fulfill({status:403,contentType:"application/json",body:JSON.stringify({error:"forbidden"})});return;
-    }
-    const result=await route.fetch();expect(result.status()).toBe(201);
-    if(writes.length===1){await route.abort("failed");return;}
-    const body=await result.json();replays.push(body.replayed);expect(body.recovery.status).toBe("committed");
-    await route.fulfill({response:result});return;
-   }
-   if(!["GET","HEAD","OPTIONS"].includes(request.method())){unexpected.push(`${request.method()} ${url.pathname}`);await route.abort();return;}
-   await route.continue();
-  });
-  try{
-   await guard.run(async()=>{
-    const page=await context.newPage();
-    await page.goto(`${baseUrl}/inventory/procurement`,{waitUntil:"domcontentloaded"});
-    const root=page.getByTestId("inventory-procurement");
-    await root.getByRole("button",{name:"إضافة مادة",exact:true}).click();
-    await root.getByLabel("سبب الاحتياج").fill(recoveryReason);
-    await root.getByLabel("المادة والعبوة").selectOption("0");
-    await root.getByLabel("الكمية",{exact:true}).fill("1");
-    await root.getByRole("button",{name:"تقديم طلب الشراء",exact:true}).click();
-    const retry=root.getByRole("button",{name:"إعادة تأكيد الطلب نفسه",exact:true});
-    await retry.waitFor();
-    expect(await root.getByLabel("سبب الاحتياج").isDisabled()).toBe(true);
-    expect(await root.getByLabel("الكمية",{exact:true}).isDisabled()).toBe(true);
-    await page.reload({waitUntil:"domcontentloaded"});
-    await retry.waitFor();
-    expect(writes).toHaveLength(1); // Reload does not send automatically.
-    expect(await root.getByLabel("سبب الاحتياج").isDisabled()).toBe(true);
-    await retry.click();
-    await retry.waitFor();
-    expect(writes).toHaveLength(2); // 403 preserved the first key and exact bytes.
-    const other=await context.newPage();
-    await other.goto(`${baseUrl}/inventory/procurement`,{waitUntil:"domcontentloaded"});
-    const otherRoot=other.getByTestId("inventory-procurement");
-    const otherRetry=otherRoot.getByRole("button",{name:"إعادة تأكيد الطلب نفسه",exact:true});
-    await otherRetry.waitFor();
-    expect(await otherRoot.getByRole("button",{name:"إضافة مادة",exact:true}).isDisabled()).toBe(true);
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-    await page.screenshot({path:`${artifacts}/request-durable-uncertain-${width}.png`,fullPage:true});
-    await Promise.all([retry.click(),otherRetry.click()]);
-    // The committed request headings already exist after reload. Wait for each
-    // tab's own acknowledgement and durable retirement before inspecting replies.
-    await Promise.all([retry.waitFor({state:"hidden"}),otherRetry.waitFor({state:"hidden"})]);
-    await Promise.all([page,other].map(tab=>tab.waitForFunction(()=>!(document.querySelector("#procurement-reason") as HTMLTextAreaElement)?.disabled)));
-    await root.getByRole("heading",{name:recoveryReason,exact:true}).waitFor();
-    await otherRoot.getByRole("heading",{name:recoveryReason,exact:true}).waitFor();
-    expect(writes).toHaveLength(4);
-    expect(new Set(writes).size).toBe(1);expect(new Set(identities).size).toBe(1);
-    expect(replays).toEqual([true,true]);
-    const saved=JSON.parse(writes[0]);
-    expect((await db.query("SELECT count(*)::int AS n FROM purchase_requests WHERE id=$1",[saved.document.id])).rows[0].n).toBe(1);
-    expect((await db.query("SELECT count(*)::int AS n FROM inventory_operations WHERE scope='request.submit' AND actor_id=$1 AND operation_key=$2",[doctorId,saved.operationKey])).rows[0].n).toBe(1);
-    await page.reload({waitUntil:"domcontentloaded"});
-    await root.getByRole("button",{name:"إضافة مادة",exact:true}).waitFor();
-    await page.waitForFunction(()=>!(document.querySelector("#procurement-reason") as HTMLTextAreaElement)?.disabled);
-    expect(await retry.count()).toBe(0);
-   },()=>expect(unexpected).toEqual([]));
-   expect(await counts()).toEqual(before);
-  }finally{await context.close();}
+ it("P11 requester lost response retains exact content/key, freezes edits and confirms one committed request",async()=>{
+  const before=await counts();const context=await browser.newContext({viewport:{width:390,height:900}});const [name,...value]=h.sessions.doctorA.cookie.split("=");await context.addCookies([{name,value:value.join("="),url:baseUrl}]);const unexpected:string[]=[],writes:string[]=[];let replayed=false;
+  const guard=await guardBrowserRoutes(context,baseUrl,unexpected,async route=>{const request=route.request(),url=new URL(request.url());if(url.origin!==baseUrl){unexpected.push(request.url());await route.abort();return;}if(request.method()==="POST"&&url.pathname==="/api/inventory/procurement"){const raw=request.postData()!;expect(JSON.parse(raw).command).toBe("request.submit");writes.push(raw);const result=await route.fetch();expect(result.status()).toBe(201);if(writes.length===1){await route.abort("failed");return;}replayed=(await result.json()).replayed;await route.fulfill({response:result});return;}if(!["GET","HEAD","OPTIONS"].includes(request.method())){unexpected.push(`${request.method()} ${url.pathname}`);await route.abort();return;}await route.continue();});
+  await guard.run(async()=>{const page=await context.newPage();await page.goto(`${baseUrl}/inventory/procurement`,{waitUntil:"domcontentloaded"});const root=page.getByTestId("inventory-procurement");await root.getByRole("button",{name:"إضافة مادة",exact:true}).click();await root.getByLabel("سبب الاحتياج").fill("SYN-LOST-RESPONSE");await root.getByLabel("المادة والعبوة").selectOption("0");await root.getByLabel("الكمية",{exact:true}).fill("1");await root.getByRole("button",{name:"تقديم طلب الشراء",exact:true}).click();await root.getByRole("button",{name:"إعادة تأكيد الطلب نفسه",exact:true}).waitFor();expect(await root.getByLabel("سبب الاحتياج").isDisabled()).toBe(true);expect(await root.getByLabel("الكمية",{exact:true}).isDisabled()).toBe(true);await page.screenshot({path:`${artifacts}/request-uncertain-390.png`,fullPage:true});await root.getByRole("button",{name:"إعادة تأكيد الطلب نفسه",exact:true}).click();await root.getByRole("heading",{name:"SYN-LOST-RESPONSE",exact:true}).waitFor();expect(writes).toHaveLength(2);expect(writes[1]).toBe(writes[0]);expect(replayed).toBe(true);const id=JSON.parse(writes[0]).document.id;expect((await db.query("SELECT count(*)::int AS n FROM purchase_requests WHERE id=$1",[id])).rows[0].n).toBe(1);},()=>expect(unexpected).toEqual([]));expect(await counts()).toEqual(before);
  });
-
  it.each([390,1280])("P49/P61 actual custody UI dispatch/doctor acceptance at %ipx preserves clinic quantity, debt and cash",async width=>{
   const before=await counts();const contexts=[];const [lot]=(await db.query("SELECT id FROM stock_lots WHERE item_id=$1",[itemId])).rows;
   const clinicBefore=(await db.query("SELECT SUM(CASE kind WHEN 'out' THEN -qty ELSE qty END)::text AS qty FROM inventory_movements WHERE item_id=$1",[itemId])).rows[0].qty;

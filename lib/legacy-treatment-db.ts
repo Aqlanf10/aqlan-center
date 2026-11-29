@@ -11,12 +11,13 @@
  * التصميم: docs/INVOICE_FIRST_LEGACY_TREATMENT.md.
  */
 import { createHash } from "node:crypto";
-import { assertDebtSession, DebtRepaymentError, debtRequestHash, isCanonicalDebtActor, writeDebtRepaymentInTransaction, type DebtActorSource } from "./debt-installments-db";
+import type { SessionPayload } from "./auth";
+import { assertDebtSession, DebtRepaymentError, debtRequestHash, writeDebtRepaymentInTransaction } from "./debt-installments-db";
 import { lockDebtAccountForSchedule } from "./debt-account-position";
 import { openingBalanceAccess } from "./opening-access";
 import {
   CLINIC_TIME_ZONE, OpeningBalanceChanged, OpeningBalanceExists, PLAN_ITEM_FINANCIAL_LINEAGE_SQL, PLAN_ITEM_FINANCIAL_REVIEW_SQL, PLAN_ITEM_LEGACY_LINEAGE_SQL, PLAN_ITEM_LEGACY_CONTEXT_SQL, clearPatientOpeningBalanceInTx, ensureSchema,
-  getPool, getSettingsInTransaction, insertAuditRow, insertPlanV2InTx, setPatientOpeningBalanceInTx,
+  getPool, getSettingsInTransaction, insertAuditRow, insertPlanV2InTx, isPeriodLocked, setPatientOpeningBalanceInTx,
   type AuditInput, type DbClient,
 } from "./db";
 import {
@@ -35,7 +36,7 @@ import { formatMoney, isCurrency, type Currency } from "./money";
 import { clinicDateString } from "./schedule";
 import type { SpecialtyTemplate } from "./specialty-templates";
 
-export interface LegacyAgreementClinicalView {
+export interface LegacyAgreementView {
   id: number;
   documentId: number | null;
   patientId: number;
@@ -48,7 +49,13 @@ export interface LegacyAgreementClinicalView {
   specialty: string;
   specialtyLabel: string;
   toothCode: number | null;
+  currency: Currency;
+  agreedMinor: number;
+  previouslyPaidMinor: number | null;
+  remainingMinor: number | null;
   historicalAsOf: string;
+  openingEffect: "none" | "created" | "increased";
+  openingHistoryId: number | null;
   note: string | null;
   createdBy: string;
   createdAt: string;
@@ -60,37 +67,15 @@ export interface LegacyAgreementClinicalView {
   coverageSite: Readonly<LineSite> | null;
 }
 
-export interface LegacyAgreementView extends LegacyAgreementClinicalView {
-  currency: Currency;
-  agreedMinor: number;
-  previouslyPaidMinor: number | null;
-  remainingMinor: number | null;
-  openingEffect: "none" | "created" | "increased";
-  openingHistoryId: number | null;
-}
-
-interface ClinicalAgreementRow {
+interface AgreementRow {
   id: number; document_id: number | null; patient_id: number; plan_item_id: number; plan_id: number; case_id: number | null; case_title: string | null;
-  service_id: number; service_name: string; specialty: string; tooth_code: number | null; historical_as_of: string; note: string | null;
+  service_id: number; service_name: string; specialty: string; tooth_code: number | null; currency: string;
+  agreed_minor: string; previously_paid_minor: string | null; remaining_minor: string | null; historical_as_of: string;
+  opening_effect: "none" | "created" | "increased"; opening_history_id: number | null; note: string | null;
   created_by: string; created_at: Date; status: "live" | "void"; voided_by: string | null; voided_at: Date | null;
   void_reason: string | null;
   coverage_snapshot: unknown;
 }
-
-interface AgreementRow extends ClinicalAgreementRow {
-  currency: string;
-  agreed_minor: string; previously_paid_minor: string | null; remaining_minor: string | null;
-  opening_effect: "none" | "created" | "increased"; opening_history_id: number | null;
-}
-
-const CLINICAL_AGREEMENT_SELECT = `
-  SELECT a.id, a.document_id, a.patient_id, a.plan_item_id, i.plan_id, a.case_id, c.title AS case_title, a.service_id, a.service_name,
-         a.specialty, a.tooth_code, a.historical_as_of::text, a.note,
-         a.created_by, a.created_at, a.status, a.voided_by, a.voided_at, a.void_reason, to_jsonb(cs) AS coverage_snapshot
-    FROM legacy_treatment_agreements a
-    JOIN plan_items i ON i.id = a.plan_item_id
-    LEFT JOIN clinical_cases c ON c.id = a.case_id AND c.patient_id = a.patient_id
-    LEFT JOIN legacy_treatment_coverage_snapshots cs ON cs.agreement_id = a.id`;
 
 const AGREEMENT_SELECT = `
   SELECT a.id, a.document_id, a.patient_id, a.plan_item_id, i.plan_id, a.case_id, c.title AS case_title, a.service_id, a.service_name,
@@ -102,62 +87,36 @@ const AGREEMENT_SELECT = `
     LEFT JOIN clinical_cases c ON c.id = a.case_id AND c.patient_id = a.patient_id
     LEFT JOIN legacy_treatment_coverage_snapshots cs ON cs.agreement_id = a.id`;
 
-function toClinicalView(row: ClinicalAgreementRow): LegacyAgreementClinicalView {
+function toView(row: AgreementRow): LegacyAgreementView {
   const coverage = legacyCoverageStateFromSnapshot(row.coverage_snapshot, {
     agreementId: row.id, serviceId: row.service_id, anchorToothCode: row.tooth_code,
   });
+  if (!isCurrency(row.currency)) throw new Error(`عملة اتفاق تاريخي غير صالحة: ${row.currency}`);
   return {
     id: row.id, documentId: row.document_id, patientId: row.patient_id, planItemId: row.plan_item_id, planId: row.plan_id,
     caseId: row.case_id, caseTitle: row.case_title, serviceId: row.service_id, serviceName: row.service_name,
     specialty: row.specialty,
     specialtyLabel: (LINKAGE_SPECIALTY_LABEL as Record<string, string>)[row.specialty] ?? row.specialty,
-    toothCode: row.tooth_code, historicalAsOf: row.historical_as_of, note: row.note,
+    toothCode: row.tooth_code, currency: row.currency,
+    agreedMinor: Number(row.agreed_minor), previouslyPaidMinor: row.previously_paid_minor === null ? null : Number(row.previously_paid_minor),
+    remainingMinor: row.remaining_minor === null ? null : Number(row.remaining_minor), historicalAsOf: row.historical_as_of,
+    openingEffect: row.opening_effect, openingHistoryId: row.opening_history_id, note: row.note,
     createdBy: row.created_by, createdAt: row.created_at.toISOString(), status: row.status,
     voidedBy: row.voided_by, voidedAt: row.voided_at?.toISOString() ?? null, voidReason: row.void_reason,
     coverageState: coverage.kind, coverageSite: coverage.kind === "verified" ? coverage.coverage.site : null,
   };
 }
 
-function toView(row: AgreementRow): LegacyAgreementView {
-  const clinical = toClinicalView(row);
-  if (!isCurrency(row.currency)) throw new Error(`عملة اتفاق تاريخي غير صالحة: ${row.currency}`);
-  return {
-    ...clinical,
-    currency: row.currency,
-    agreedMinor: Number(row.agreed_minor),
-    previouslyPaidMinor: row.previously_paid_minor === null ? null : Number(row.previously_paid_minor),
-    remainingMinor: row.remaining_minor === null ? null : Number(row.remaining_minor),
-    openingEffect: row.opening_effect,
-    openingHistoryId: row.opening_history_id,
-  };
-}
-
-/** Clinical-only agreement reader over a caller-owned snapshot (M2 slice 95, G4-2: no money columns read). */
-export async function listLegacyClinicalTreatmentsWith(q: Pick<DbClient, "query">, patientId: number): Promise<LegacyAgreementClinicalView[]> {
-  const { rows } = await q.query<ClinicalAgreementRow>(
-    `${CLINICAL_AGREEMENT_SELECT} WHERE a.patient_id = $1 ORDER BY (a.status = 'live') DESC, a.id DESC`, [patientId]);
-  return rows.map(toClinicalView);
-}
-
-/** Full agreement reader over a caller-owned snapshot (no ensureSchema). */
-export async function listLegacyTreatmentsWith(q: Pick<DbClient, "query">, patientId: number): Promise<LegacyAgreementView[]> {
-  const { rows } = await q.query<AgreementRow>(
+export async function listLegacyTreatments(patientId: number): Promise<LegacyAgreementView[]> {
+  await ensureSchema();
+  const { rows } = await getPool().query<AgreementRow>(
     `${AGREEMENT_SELECT} WHERE a.patient_id = $1 ORDER BY (a.status = 'live') DESC, a.id DESC`, [patientId]);
   return rows.map(toView);
 }
 
-export async function listLegacyTreatments(patientId: number): Promise<LegacyAgreementView[]> {
-  await ensureSchema();
-  return listLegacyTreatmentsWith(getPool(), patientId);
-}
-
-export async function readAgreementOn(q: Pick<DbClient, "query">, id: number): Promise<LegacyAgreementView> {
-  const { rows: [row] } = await q.query<AgreementRow>(`${AGREEMENT_SELECT} WHERE a.id = $1`, [id]);
-  return toView(row);
-}
-
 async function readAgreement(id: number): Promise<LegacyAgreementView> {
-  return readAgreementOn(getPool(), id);
+  const { rows: [row] } = await getPool().query<AgreementRow>(`${AGREEMENT_SELECT} WHERE a.id = $1`, [id]);
+  return toView(row);
 }
 
 class Refusal extends Error {
@@ -189,7 +148,7 @@ export type CreateLegacyTreatmentResult =
   | { ok: true; replayed: boolean; agreement: LegacyAgreementView; caseCreated: boolean }
   | { ok: false; reason: LegacyTreatmentRefusal };
 
-export interface CreateLegacyTreatmentInput {
+export async function createLegacyTreatment(input: {
   patientId: number;
   request: LegacyTreatmentRequest;
   actor: string;
@@ -197,31 +156,12 @@ export interface CreateLegacyTreatmentInput {
   /** من يملك تعديل الرصيد السابق (المدير): يضيف المتبقي إلى رصيدٍ أنشأته اتفاقاتٌ سابقة. وغيره يُنشئ فقط. */
   canEditOpening: boolean;
   templates: readonly SpecialtyTemplate[];
-  session?: DebtActorSource;
-}
-
-export async function createLegacyTreatmentOn(
-  client: DbClient,
-  input: CreateLegacyTreatmentInput,
-  afterPatientLock?: (patientId: number) => Promise<void>,
-): Promise<CreateLegacyTreatmentResult> {
-  const written = await writeLegacyTreatment(input, { client, afterPatientLock });
-  if (!written.ok) return written;
-  return { ok: true, replayed: written.replayed, caseCreated: written.caseCreated, agreement: await readAgreementOn(client, written.id) };
-}
-
-export async function createLegacyTreatment(input: CreateLegacyTreatmentInput): Promise<CreateLegacyTreatmentResult> {
+  session?: SessionPayload;
+}): Promise<CreateLegacyTreatmentResult> {
   await ensureSchema();
   const written = await writeLegacyTreatment(input);
   if (!written.ok) return written;
   return { ok: true, replayed: written.replayed, caseCreated: written.caseCreated, agreement: await readAgreement(written.id) };
-}
-
-async function isPeriodLockedInTx(client: Pick<DbClient, "query">, ...dates: string[]): Promise<boolean> {
-  const { rows: [period] } = await client.query<{ value: string }>(
-    `SELECT value FROM settings WHERE key = 'finance.locked_before'`);
-  const lockedBefore = (period?.value ?? "").trim();
-  return lockedBefore !== "" && dates.some((date) => date < lockedBefore);
 }
 
 /** ما سيفعله الحفظ بالاتفاق — يقرّره الكاتب تحت الأقفال، وتقرأه المعاينة بلا أقفال ولا كتابة، بالقواعد نفسها. */
@@ -336,14 +276,14 @@ export async function decideLegacyTreatment(client: DbClient, input: {
       }
       if (!input.canEditOpening) throw new Refusal("opening_edit_forbidden");
       const asOfDate = existing.asOfDate < request.historicalAsOf ? existing.asOfDate : request.historicalAsOf;
-      if (await isPeriodLockedInTx(client, existing.asOfDate, asOfDate)) throw new Refusal("period_locked");
+      if (await isPeriodLocked(existing.asOfDate) || await isPeriodLocked(asOfDate)) throw new Refusal("period_locked");
       opening = {
         effect: "increased", existingNote: existing.note,
         before: { amountMinor: existing.amountMinor, asOfDate: existing.asOfDate },
         after: { amountMinor: existing.amountMinor + request.remainingMinor, asOfDate },
       };
     } else {
-      if (await isPeriodLockedInTx(client, request.historicalAsOf)) throw new Refusal("period_locked");
+      if (await isPeriodLocked(request.historicalAsOf)) throw new Refusal("period_locked");
       opening = { effect: "created", existingNote: null, before: null,
         after: { amountMinor: request.remainingMinor, asOfDate: request.historicalAsOf } };
     }
@@ -400,10 +340,13 @@ export type LegacyTreatmentPreviewResult =
  * (LEGACY-FIX) معاينة التسجيل من بيانات الاتفاق التاريخي نفسها وبقرار الحفظ نفسه — قراءةٌ فقط في معاملة READ ONLY.
  * لا سعر فاتورة ولا صلاحية تسعير؛ والحفظ يعيد القرار تحت الأقفال (المعاينة ليست وعدًا).
  */
-export async function previewLegacyTreatmentOn(client: Pick<DbClient, "query">, input: {
+export async function previewLegacyTreatment(input: {
   patientId: number; request: LegacyTreatmentRequest; canEditOpening: boolean;
 }): Promise<LegacyTreatmentPreviewResult> {
+  await ensureSchema();
+  const client = await getPool().connect();
   try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const { rows: [patient] } = await client.query(`SELECT id FROM patients WHERE id = $1`, [input.patientId]);
     if (!patient) throw new Refusal("no_patient");
     let replayed = false;
@@ -417,7 +360,7 @@ export async function previewLegacyTreatmentOn(client: Pick<DbClient, "query">, 
         replayed = true;
       }
     }
-    const decision = replayed ? null : await decideLegacyTreatment(client as DbClient, input, false);
+    const decision = replayed ? null : await decideLegacyTreatment(client, input, false);
     const preview: LegacyTreatmentPreview = decision === null
       ? { case: null, opening: null }
       : {
@@ -432,17 +375,6 @@ export async function previewLegacyTreatmentOn(client: Pick<DbClient, "query">, 
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyTreatmentRefusal };
     throw error;
-  }
-}
-
-export async function previewLegacyTreatment(input: {
-  patientId: number; request: LegacyTreatmentRequest; canEditOpening: boolean;
-}): Promise<LegacyTreatmentPreviewResult> {
-  await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    return await previewLegacyTreatmentOn(client, input);
   } finally {
     await client.query("ROLLBACK").catch(() => undefined);
     client.release();
@@ -451,38 +383,30 @@ export async function previewLegacyTreatment(input: {
 
 export type LegacyDocumentLineContext = { documentId: number; line: number; doctorId: number | null };
 /** Internal composition entry: outer writer owns all financial locks and transaction rollback. */
-export async function writeLegacyDocumentLine(client: DbClient, input: CreateLegacyTreatmentInput, document: LegacyDocumentLineContext) {
+export async function writeLegacyDocumentLine(client: DbClient, input: Parameters<typeof createLegacyTreatment>[0], document: LegacyDocumentLineContext) {
   return writeLegacyTreatment(input, { client, document });
 }
 
-async function writeLegacyTreatment(
-  input: CreateLegacyTreatmentInput,
-  callerTx?: { client: DbClient; document?: LegacyDocumentLineContext; afterPatientLock?: (patientId: number) => Promise<void> },
-): Promise<{ ok: true; id: number; replayed: boolean; caseCreated: boolean } | { ok: false; reason: LegacyTreatmentRefusal }> {
+async function writeLegacyTreatment(input: Parameters<typeof createLegacyTreatment>[0], composition?: { client: DbClient; document: LegacyDocumentLineContext }):
+  Promise<{ ok: true; id: number; replayed: boolean; caseCreated: boolean } | { ok: false; reason: LegacyTreatmentRefusal }> {
   const { patientId, request } = input;
   const requestHash = request.idempotencyKey ? request.repaymentTerms
     ? debtRequestHash({intent:legacyTreatmentFingerprint(patientId,request),actor:input.actor,role:input.actorRole,userId:input.session?.userId})
     : legacyTreatmentFingerprint(patientId, request) : null;
-  const ownTx = !callerTx;
-  const client = callerTx?.client ?? await getPool().connect();
-  const document = callerTx?.document;
+  const client = composition?.client ?? await getPool().connect();
+  const document = composition?.document;
   try {
-    if (ownTx) await client.query("BEGIN");
+    if (!composition) await client.query("BEGIN");
     // Same patient-first financial fence as invoice creation, signatures and plan edits.
     // The opening engine retains its own add-only fence when a new opening is actually inserted.
     const { rows: [patient] } = await client.query(`SELECT id FROM patients WHERE id = $1 FOR NO KEY UPDATE`, [patientId]);
     if (!patient) throw new Refusal("no_patient");
-    if (callerTx?.afterPatientLock) await callerTx.afterPatientLock(patientId);
     if(request.repaymentTerms){
       if(!input.session||input.actor!==input.session.username||input.actorRole!==input.session.role)throw new DebtRepaymentError("unauthorized","جلسة الاتفاق غير صالحة.");
       await assertDebtSession(client,input.session);
       await lockDebtAccountForSchedule(client,patientId);
-      if (isCanonicalDebtActor(input.session)) {
-        await assertDebtSession(client, input.session);
-      } else {
-        const access=openingBalanceAccess(input.session.role,(await getSettingsInTransaction(client))["finance.reception_adds_opening_balance"]==="true");
-        if(!access.add||input.canEditOpening&&!access.edit)throw new DebtRepaymentError("unauthorized","تغيّرت صلاحية تسجيل الرصيد السابق.");
-      }
+      const access=openingBalanceAccess(input.session.role,(await getSettingsInTransaction(client))["finance.reception_adds_opening_balance"]==="true");
+      if(!access.add||input.canEditOpening&&!access.edit)throw new DebtRepaymentError("unauthorized","تغيّرت صلاحية تسجيل الرصيد السابق.");
     }
 
     if (request.idempotencyKey) {
@@ -493,7 +417,7 @@ async function writeLegacyTreatment(
         if (prior.idempotency_request_hash !== requestHash || prior.patient_id !== patientId) {
           throw new Refusal("idempotency_conflict");
         }
-        if (ownTx) await client.query("ROLLBACK");
+        if (!composition) await client.query("ROLLBACK");
         return { ok: true, id: prior.id, replayed: true, caseCreated: false };
       }
     }
@@ -636,11 +560,11 @@ async function writeLegacyTreatment(
         idempotencyKey:`legacy:${agreement.id}:repayment`,session:input.session!});
     }
     if(input.session)await assertDebtSession(client,input.session);
-    if (ownTx) await client.query("COMMIT");
+    if (!composition) await client.query("COMMIT");
     return { ok: true, id: agreement.id, replayed: false, caseCreated };
   } catch (error) {
-    if (document) throw error;
-    if (ownTx) await client.query("ROLLBACK").catch(() => undefined);
+    if (composition) throw error;
+    await client.query("ROLLBACK").catch(() => undefined);
     if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyTreatmentRefusal };
     if (error instanceof OpeningBalanceExists) return { ok: false, reason: "opening_edit_forbidden" };
     if (error instanceof OpeningBalanceChanged) return { ok: false, reason: "opening_changed" };
@@ -653,7 +577,7 @@ async function writeLegacyTreatment(
     }
     throw error;
   } finally {
-    if (ownTx) client.release();
+    if (!composition) client.release();
   }
 }
 
@@ -742,24 +666,6 @@ async function readLegacyVoidPreviewInTx(client: DbClient, input: {
   return { preview: { ...impact, previewToken } satisfies LegacyVoidPreview, existing };
 }
 
-export async function getLegacyVoidPreviewOn(client: Pick<DbClient, "query">, input: {
-  patientId: number; agreementId: number; actor: string; actorRole: string | null; mode?: LegacyVoidMode;
-}): Promise<{ ok: true; preview: LegacyVoidPreview } | { ok: false; reason: LegacyVoidRefusal }> {
-  const mode = input.mode ?? "ordinary";
-  if (!isLegacyVoidMode(mode)) return { ok: false, reason: "bad_void_request" };
-  try {
-    const { rows: [agreement] } = await client.query<VoidAgreementRow>(
-      `SELECT document_id, status, currency, remaining_minor::text, opening_effect, service_name, plan_item_id
-         FROM legacy_treatment_agreements WHERE id = $1 AND patient_id = $2`, [input.agreementId, input.patientId]);
-    if (!agreement) throw new Refusal("not_found");
-    const { preview } = await readLegacyVoidPreviewInTx(client as DbClient, { ...input, mode }, agreement, false);
-    return { ok: true, preview };
-  } catch (error) {
-    if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyVoidRefusal };
-    throw error;
-  }
-}
-
 export async function getLegacyVoidPreview(input: {
   patientId: number; agreementId: number; actor: string; actorRole: string | null; mode?: LegacyVoidMode;
 }): Promise<{ ok: true; preview: LegacyVoidPreview } | { ok: false; reason: LegacyVoidRefusal }> {
@@ -770,12 +676,16 @@ export async function getLegacyVoidPreview(input: {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const result = await getLegacyVoidPreviewOn(client, { ...input, mode });
-    if (result.ok) await client.query("COMMIT");
-    else await client.query("ROLLBACK").catch(() => undefined);
-    return result;
+    const { rows: [agreement] } = await client.query<VoidAgreementRow>(
+      `SELECT document_id, status, currency, remaining_minor::text, opening_effect, service_name, plan_item_id
+         FROM legacy_treatment_agreements WHERE id = $1 AND patient_id = $2`, [input.agreementId, input.patientId]);
+    if (!agreement) throw new Refusal("not_found");
+    const { preview } = await readLegacyVoidPreviewInTx(client, { ...input, mode }, agreement, false);
+    await client.query("COMMIT");
+    return { ok: true, preview };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
+    if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyVoidRefusal };
     throw error;
   } finally { client.release(); }
 }
@@ -791,27 +701,26 @@ export type VoidLegacyTreatmentResult =
  * Agreement, canonical master, item, cases and sessions are retained.
  * No clinical signature or new invoice may turn the historical amount into a new charge while review is unresolved.
  */
-export async function voidLegacyTreatmentOn(
-  client: DbClient,
-  input: {
-    patientId: number; agreementId: number; reason: string; actor: string; actorRole: string | null;
-    mode?: LegacyVoidMode; previewToken?: string;
-  },
-  afterPatientLock?: (patientId: number) => Promise<void>,
-): Promise<VoidLegacyTreatmentResult> {
+export async function voidLegacyTreatment(input: {
+  patientId: number; agreementId: number; reason: string; actor: string; actorRole: string | null;
+  mode?: LegacyVoidMode; previewToken?: string;
+}): Promise<VoidLegacyTreatmentResult> {
+  // Enforce authority in the writer as well as HTTP. No caller-provided boolean can elevate a role.
+  if (!isAdmin(input.actorRole)) return { ok: false, reason: "void_forbidden" };
   const parsed = parseLegacyVoidRequest({ reason: input.reason, mode: input.mode, previewToken: input.previewToken });
   if (!parsed.ok) return parsed;
   const { reason, mode, previewToken } = parsed.value;
+  await ensureSchema();
+  const client = await getPool().connect();
   try {
-    // Match signatures, invoice creation and plan edits: patient -> plans -> item -> agreement.
-    // The completed-session snapshot below is taken only after the patient lock wait has finished.
-    const { rows: [patient] } = await client.query(`SELECT id FROM patients WHERE id = $1 FOR NO KEY UPDATE`, [input.patientId]);
-    if (!patient) throw new Refusal("not_found");
-    if (afterPatientLock) await afterPatientLock(input.patientId);
+    await client.query("BEGIN");
     const { rows: [found] } = await client.query<{ plan_item_id: number }>(
       `SELECT plan_item_id FROM legacy_treatment_agreements WHERE id = $1 AND patient_id = $2`,
       [input.agreementId, input.patientId]);
     if (!found) throw new Refusal("not_found");
+    // Match signatures, invoice creation and plan edits: patient -> plans -> item -> agreement.
+    // The completed-session snapshot below is taken only after the patient lock wait has finished.
+    await client.query(`SELECT id FROM patients WHERE id = $1 FOR NO KEY UPDATE`, [input.patientId]);
     await client.query(`SELECT id FROM treatment_plans WHERE patient_id = $1 ORDER BY id FOR UPDATE`, [input.patientId]);
     const { rows: [item] } = await client.query<{ id: number; plan_id: number; status: string; service_name: string; done: string }>(
       `SELECT i.id, i.plan_id, i.status, i.service_name,
@@ -891,39 +800,16 @@ export async function voidLegacyTreatmentOn(
       },
       actor: input.actor, actorRole: input.actorRole,
     });
-    return { ok: true, agreement: await readAgreementOn(client, input.agreementId) };
-  } catch (error) {
-    if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyVoidRefusal };
-    if (error instanceof OpeningBalanceChanged) return { ok: false, reason: "opening_changed" };
-    throw error;
-  }
-}
-
-export async function voidLegacyTreatment(input: {
-  patientId: number; agreementId: number; reason: string; actor: string; actorRole: string | null;
-  mode?: LegacyVoidMode; previewToken?: string;
-}): Promise<VoidLegacyTreatmentResult> {
-  // Enforce authority in the writer as well as HTTP. No caller-provided boolean can elevate a role.
-  if (!isAdmin(input.actorRole)) return { ok: false, reason: "void_forbidden" };
-  const parsed = parseLegacyVoidRequest({ reason: input.reason, mode: input.mode, previewToken: input.previewToken });
-  if (!parsed.ok) return parsed;
-  await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN");
-    const result = await voidLegacyTreatmentOn(client, input);
-    if (!result.ok) {
-      await client.query("ROLLBACK");
-      return result;
-    }
     await client.query("COMMIT");
-    return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
+    if (error instanceof Refusal) return { ok: false, reason: error.reason as LegacyVoidRefusal };
+    if (error instanceof OpeningBalanceChanged) return { ok: false, reason: "opening_changed" };
     throw error;
   } finally {
     client.release();
   }
+  return { ok: true, agreement: await readAgreement(input.agreementId) };
 }
 
 export { Refusal as LegacyTreatmentWriteError };

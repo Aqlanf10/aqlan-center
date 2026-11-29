@@ -1,6 +1,14 @@
 import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, ensureSchema, getPool, journalEntries, recordAudit } from "@/lib/db";
+import {
+  CLINIC_TIME_ZONE,
+  ensureSchema,
+  getPool,
+  journalEntries,
+  payableAmountSql,
+  payableBaseAmountSql,
+  recordAudit,
+} from "@/lib/db";
 import { csvFile, exportFileName } from "@/lib/csv";
 import { clinicDateString } from "@/lib/schedule";
 import { isAdmin } from "@/lib/roles";
@@ -116,9 +124,9 @@ const TABLES: Record<string, {
   },
   payables: {
     label: "الالتزامات",
-    headers: ["الجهة", "البند", "البيان", "التاريخ", "المبلغ", "العملة", "المكافئ", "تاريخ الاستحقاق"],
+    headers: ["الجهة", "البند", "البيان", "التاريخ", "المبلغ الأصلي", "المبلغ الفعلي", "العملة", "المكافئ الفعلي", "تاريخ الاستحقاق"],
     sql: `SELECT t.name, b.category, b.description, (b.created_at AT TIME ZONE $1)::date,
-                 b.amount_minor, b.currency, b.base_amount_minor, b.due_date
+                 b.amount_minor, ${payableAmountSql("b")}, b.currency, ${payableBaseAmountSql("b")}, b.due_date
             FROM payables b JOIN parties t ON t.id = b.party_id
            WHERE (b.created_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
            ORDER BY b.id`,

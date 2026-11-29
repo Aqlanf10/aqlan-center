@@ -129,6 +129,7 @@ See [direct-entry and owned-cleanup safety](OPERATIONAL_VERIFICATION_SAFETY.md).
 | `TEST_DATABASE_URL` | إلزامي اختبار (PG + أمن HTTP + بيان خط الأساس) | لا (قاعدة اختبار) | قاعدة اختبار التكامل المعزولة — لا تُوجَّه لإنتاج أبدًا؛ يفحصها `verify:environment` مع كل المسارات الحية |
 | `SESSION_SECRET` | **إلزامي إنتاج (سرّ)** | نعم | ≥32 حرفًا؛ توليد أمره في `.env.example` |
 | `SETUP_TOKEN` | إلزامي إعداد أول (سرّ) — يُحذف بعده | نعم | مرة واحدة عند إنشاء حساب المدير |
+| `INTERNAL_TRIAL_BALANCE_RUN_TOKEN` | اختياري إنتاج (سرّ للمجدول الخارجي) | نعم | لتشغيل فحص توازن الميزانية اليومي عبر `POST /api/internal/trial-balance/run` |
 | `CLINIC_TIME_ZONE` | اختياري (الافتراض `Asia/Aden`) | لا | تعاقدي — انظر عقد التوقيت |
 | `DATABASE_ENVIRONMENT` | إلزامي لأدوات DB على أهداف بعيدة | لا | `test \| development \| staging \| production` — بوابة fail-closed في `lib/db-target.ts` |
 | `USE_LOCAL_DB` | **محلي تطوير فقط** | لا | PGlite للتجربة؛ مرفوض في الإنتاج قطعًا |

@@ -83,15 +83,6 @@ describe("عقد Node — صريحٌ ومُفحَص (TD-REG-019)", () => {
     expect(checkNodeContract(`v${SUPPORTED_NODE_MAJOR}.20.0`)).toBeNull();
   });
 
-  it("enforces the modern lint toolchain Node 22.13 minimum without widening the major", () => {
-    expect(checkNodeContract("v22.12.0")?.rule).toBe("node.minor.unsupported");
-    expect(checkNodeContract("v22.0.0")?.rule).toBe("node.minor.unsupported");
-    expect(checkNodeContract("v22.13.0")).toBeNull();
-    expect(checkNodeContract("v22.23.3")).toBeNull();
-    expect(checkNodeContract("v23.0.0")?.rule).toBe("node.major.unsupported");
-    expect(checkNodeContract("v22")?.rule).toBe("node.version.unparseable");
-  });
-
   it("نصٌّ لا يُفسَّر كإصدار يُرفض لا يُتجاهَل", () => {
     expect(checkNodeContract("نثّة")?.rule).toBe("node.version.unparseable");
   });
@@ -121,28 +112,12 @@ describe("عقد npm — التثبيت والتدقيق (المرحلة C)", ()
 
 describe("توافق Docker وCI وengines على إصدار Node واحد", () => {
   it("مراحل Dockerfile كلها على الصورة التعاقدية node:22-alpine", () => {
-    const stagesUseSupportedNode = (dockerfile: string) => {
-      const supportedStages = new Set<string>();
-      const fromLines = dockerfile.split("\n").filter((line) => /^\s*FROM\s+/i.test(line));
-      for (const line of fromLines) {
-        const parsed = /^\s*FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$/i.exec(line);
-        if (!parsed) return false;
-        const [, base, name] = parsed;
-        if (base !== `node:${SUPPORTED_NODE_MAJOR}-alpine` && !supportedStages.has(base)) return false;
-        if (name) {
-          if (supportedStages.has(name)) return false;
-          supportedStages.add(name);
-        }
-      }
-      return fromLines.length >= 3;
-    };
     const dockerfile = readRepoFile("Dockerfile");
-    expect(stagesUseSupportedNode(dockerfile)).toBe(true);
-    for (const unsupported of ["node:20-alpine", "unknown-stage", "busybox:latest"]) {
-      expect(stagesUseSupportedNode(dockerfile.replace("FROM toolchain AS builder", `FROM ${unsupported} AS builder`))).toBe(false);
+    const fromLines = dockerfile.split("\n").filter((line) => /^\s*FROM\s+/i.test(line));
+    expect(fromLines.length).toBeGreaterThanOrEqual(3);
+    for (const line of fromLines) {
+      expect(line).toMatch(new RegExp(`^\\s*FROM\\s+node:${SUPPORTED_NODE_MAJOR}-alpine\\s`, "i"));
     }
-    expect(dockerfile).toContain("RUN npm install -g npm@11.21.1");
-    expect(dockerfile).toContain("FROM node:22-alpine AS runner");
   });
 
   it("setup-node في CI على الإصدار التعاقدي نفسه", () => {

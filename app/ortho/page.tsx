@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   friendlyDateLong, friendlyTime, reminderText, toWhatsAppNumber, unbookedFollowupText,
 } from "@/lib/reminders";
-import { clinicDateString, getAppointmentTypeLabel } from "@/lib/schedule";
+import { getAppointmentTypeLabel } from "@/lib/schedule";
 import { sinceAdjustmentText } from "@/lib/ortho-followup";
 import {
   BUCKET_LABEL, BUCKET_ORDER, BUCKET_TONE,
@@ -13,10 +13,7 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { OrthoPendingDecisions } from "@/components/OrthoPendingDecisions";
 import { QuickAppointmentModal } from "@/components/QuickAppointmentModal";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
-import { useSession } from "@/components/SessionProvider";
-import { CanonicalOrthoPendingDecisions } from "@/components/CanonicalOrthoPendingDecisions";
-import { CanonicalOrthoFollowups } from "@/components/CanonicalOrthoFollowups";
+import { useClinicToday } from "@/components/SettingsProvider";
 
 /**
  * مركز متابعة التقويم — قائمة يومية للاستقبال.
@@ -47,14 +44,7 @@ const TONE_CLASS: Record<string, string> = {
 };
 
 export default function OrthoFollowupPage() {
-  const session = useSession();
-  if (!session) return null;
-  const canReadDecisions = session.isOwner === true || session.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all");
-  return session.canonical ? <>{canReadDecisions ? <CanonicalOrthoPendingDecisions key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}`} /> : null}<CanonicalOrthoFollowups /></> : <LegacyOrthoFollowupPage />;
-}
-
-function LegacyOrthoFollowupPage() {
-  const fallbackToday = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const fallbackToday = useClinicToday();
   const [feed, setFeed] = useState<BoardFeed | null>(null);
   const today = feed?.today ?? fallbackToday;
   const [loading, setLoading] = useState(true);
@@ -171,7 +161,7 @@ function LegacyOrthoFollowupPage() {
             <li key={row.caseId} className="rounded-2xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <a href={`/patients/${row.patientId}`}
+                  <a href={`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}`}
                     className="text-sm font-extrabold text-navy-900 underline decoration-navy-200 underline-offset-4 hover:decoration-navy-800">
                     {row.patientName}
                   </a>
@@ -257,7 +247,7 @@ function LegacyOrthoFollowupPage() {
                       {appointment ? "واتساب تذكير" : "واتساب لترتيب متابعة"}
                     </a>
                   ) : null}
-                  <a href={`/patients/${row.patientId}?tab=treatment`}
+                  <a href={`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}`}
                     className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600">
                     ملف التقويم
                   </a>

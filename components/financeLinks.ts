@@ -43,6 +43,8 @@ export const FINANCE_PILLARS: FinancePillar[] = [
     badge: "إيرادات وذمم",
     links: [
       { href: "/finance/debts", label: "أعمار الديون والمطالبات", description: "أرصدة المرضى والتحصيل بحسب فترات الاستحقاق" },
+      { href: "/finance/insurance", label: "ذمم شركات التأمين", description: "كشف ذمم كل شركة تأمين ومطابقة تحصيلاتهم والموافقات الموثّقة" },
+      { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", description: "إضافة شركات التأمين ونسب التغطية المرجعية وحسابات الربط المالي" },
       { href: "/finance/plans", label: "خطط الأقساط العلاجية", description: "متابعة دفعات التقويم والزراعة المجدولة" },
       { href: "/finance/services", label: "تسعيرة الخدمات الطبية", description: "التعريفات الطبية وتكاليف الإجراءات والتأمينات" },
     ],
@@ -80,6 +82,8 @@ const ORDERED_LINKS: { href: string; label: string; group: string; pillarId: "ca
 
   // ٢. حسابات وإيرادات المرضى
   { href: "/finance/debts", label: "أعمار الديون", group: "إيرادات المرضى", pillarId: "ar" },
+  { href: "/finance/insurance", label: "ذمم شركات التأمين", group: "إيرادات المرضى", pillarId: "ar" },
+  { href: "/finance/insurance/settings", label: "إعدادات التأمين", group: "إيرادات المرضى", pillarId: "ar" },
   { href: "/finance/plans", label: "أقساط العلاج", group: "إيرادات المرضى", pillarId: "ar" },
   { href: "/finance/services", label: "تسعير الخدمات", group: "إيرادات المرضى", pillarId: "ar" },
 

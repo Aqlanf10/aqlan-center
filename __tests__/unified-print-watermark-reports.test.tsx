@@ -21,7 +21,7 @@ vi.mock("react", async importOriginal => {
   } };
 });
 vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ username: "synthetic-admin", role: "admin" }) }));
-vi.mock("../components/SettingsProvider", () => ({ useClinicName: () => "مركز صناعي لفحص جميع المطبوعات", useSetting: (key: string) => ({
+vi.mock("../components/SettingsProvider", () => ({ useClinicToday: () => "2031-01-05", useClinicName: () => "مركز صناعي لفحص جميع المطبوعات", useSetting: (key: string) => ({
   "clinic.name": "مركز صناعي لفحص جميع المطبوعات", "clinic.lead_doctor": "طبيب صناعي", "clinic.lead_doctor_title": "اختبار العرض",
   "clinic.lead_doctor_credentials": "", "clinic.phone": "000-000000", "clinic.address": "عنوان صناعي فقط",
 }[key] ?? "") }));

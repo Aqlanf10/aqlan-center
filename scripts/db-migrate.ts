@@ -42,26 +42,17 @@ async function main(): Promise<number> {
     console.error("USE_LOCAL_DB=true (PGlite) — نظام الهجرات لقاعدة حقيقية لا للمحاكي الذاكري.");
     return 1;
   }
-  const { databaseUrlForProject } = await import("../lib/database-scope");
-  let effectiveUrl: string;
-  try {
-    effectiveUrl = databaseUrlForProject(raw.trim(), process.env);
-  } catch (error) {
-    console.error(`رفض نطاق مشروع قاعدة البيانات قبل أي اتصال: ${error instanceof Error ? error.message : "نطاق غير معتمد"}`);
-    return 1;
-  }
-  const { decideTls, stripPgSslQueryParams } = await import("../lib/db-tls");
+  const { decideTls } = await import("../lib/db-tls");
   const { classifyDbTarget } = await import("../lib/db-target");
-  const target = classifyDbTarget(effectiveUrl, process.env);
+  const target = classifyDbTarget(raw, process.env);
 
-  let tlsDecision: ReturnType<typeof decideTls>;
+  let tlsMode: string;
   try {
-    tlsDecision = decideTls(effectiveUrl);
+    tlsMode = decideTls(raw).mode;
   } catch (error) {
     console.error(`رفض سياسة TLS قبل أي اتصال: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
-  const tlsMode = tlsDecision.mode;
 
   console.log("─".repeat(60));
   console.log("هدف الهجرة (بلا كلمة سر):");
@@ -96,8 +87,8 @@ async function main(): Promise<number> {
   console.log(`الملفات: ${files.map((file) => file.version).join("، ")}`);
 
   const client = new Client({
-    connectionString: stripPgSslQueryParams(effectiveUrl),
-    ssl: tlsDecision.ssl === false ? false : { ...(tlsDecision.ssl as object) },
+    connectionString: raw,
+    ssl: decideTls(raw).ssl === false ? false : { ...(decideTls(raw).ssl as object) },
   });
   try {
     await client.connect();

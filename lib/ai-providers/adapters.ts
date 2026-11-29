@@ -326,9 +326,16 @@ export class GoogleGeminiAdapter implements AIProviderAdapter {
       }
     }
 
+    const activeModel = /^(?:models\/)?(?:gemini-1\.5-|gemini-2\.0-|gemini-2\.5-|gemini-pro\b|gemini-flash-latest\b)/i.test(
+      config.model ?? "",
+    )
+      ? "gemini-4-hydrogen"
+      : (config.model || "gemini-4-hydrogen");
+    const isGemini4 = /^gemini-4-(?:hydrogen|neon|argon|carbon)\b/i.test(activeModel);
+
     let endpoint = config.apiEndpoint?.trim()
       ? config.apiEndpoint.trim()
-      : `/v1beta/models/${config.model}:generateContent`;
+      : `/v1beta/models/${activeModel}:generateContent`;
     if (!endpoint.includes("key=")) {
       endpoint += (endpoint.includes("?") ? "&" : "?") + `key=${encodeURIComponent(apiKey)}`;
     }
@@ -336,12 +343,13 @@ export class GoogleGeminiAdapter implements AIProviderAdapter {
 
     const guard = await guardOutbound(targetUrl, config, options);
     if ("error" in guard) {
-      return { ok: false, content: "", model: config.model, latencyMs: Date.now() - started, error: guard.error };
+      return { ok: false, content: "", model: activeModel, latencyMs: Date.now() - started, error: guard.error };
     }
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "X-goog-api-key": apiKey,
+      "User-Agent": "aistudio-build",
       ...guard.headers,
     };
 
@@ -355,10 +363,14 @@ export class GoogleGeminiAdapter implements AIProviderAdapter {
         body: JSON.stringify({
           contents,
           systemInstruction: systemInstruction ? { parts: [{ text: systemInstruction }] } : undefined,
-          generationConfig: {
-            maxOutputTokens: options.maxTokens ?? config.maxTokens ?? 1024,
-            temperature: options.temperature ?? config.temperature ?? 0.2,
-          },
+          ...(isGemini4
+            ? {}
+            : {
+                generationConfig: {
+                  maxOutputTokens: options.maxTokens ?? config.maxTokens ?? 1024,
+                  temperature: options.temperature ?? config.temperature ?? 0.2,
+                },
+              }),
         }),
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
@@ -369,20 +381,20 @@ export class GoogleGeminiAdapter implements AIProviderAdapter {
       if (!response.ok) {
         /* (P2-FIX-4) تعقيم تفصيلة المزود الخام قبل أي خروج أو تخزين. */
         const detail = sanitizeProviderDetail(payload?.error?.message);
-        return { ok: false, content: "", model: config.model, latencyMs: Date.now() - started, error: `رفض Gemini: ${providerFailureCategory(response.status)}${detail ? ` — ${detail}` : ""}` };
+        return { ok: false, content: "", model: activeModel, latencyMs: Date.now() - started, error: `رفض Gemini: ${providerFailureCategory(response.status)}${detail ? ` — ${detail}` : ""}` };
       }
 
       const content = payload?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
       if (!content.trim()) {
-        return { ok: false, content: "", model: config.model, latencyMs: Date.now() - started, error: "أعاد Gemini ناتجاً فارغاً." };
+        return { ok: false, content: "", model: activeModel, latencyMs: Date.now() - started, error: "أعاد Gemini ناتجاً فارغاً." };
       }
 
-      return { ok: true, content, model: config.model, latencyMs: Date.now() - started };
+      return { ok: true, content, model: activeModel, latencyMs: Date.now() - started };
     } catch (err) {
       const isTimeout = err instanceof Error
         && (err.name === "TimeoutError" || err.name === "AbortError" || /timeout|aborted/i.test(err.message));
       const detail = isTimeout ? null : sanitizeProviderDetail(err instanceof Error ? err.message : undefined);
-      return { ok: false, content: "", model: config.model, latencyMs: Date.now() - started, error: isTimeout
+      return { ok: false, content: "", model: activeModel, latencyMs: Date.now() - started, error: isTimeout
         ? `انتهت مهلة الاتصال بـ Gemini.${detail ? ` — ${detail}` : ""}`
         : `تعذر الاتصال بـ Gemini.${detail ? ` — ${detail}` : ""}` };
     }

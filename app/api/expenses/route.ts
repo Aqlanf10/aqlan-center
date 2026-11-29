@@ -20,6 +20,12 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "المصروفات غير متاحة للاستقبال." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   /* صلاحيات الوكيل المساعد: المصروفات من «المالية المخفية» — تُفتح للطبيب
      بتصريح المدير الصريح فقط، وللإدارة والاستقبال كما كانت. */
   if (session.role === "doctor") {
@@ -47,8 +53,14 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "المصروفات غير متاحة للاستقبال." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.createExpenses)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والكاشير." }, { status: 403 });
   }
 
   let body: unknown;

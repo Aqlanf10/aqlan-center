@@ -15,7 +15,10 @@
 
 /** الأفعال المسجَّلة. قائمة مغلقة عمدًا: نصٌّ حرّ يجعل السجل غير قابل للتصفية. */
 export type AuditAction =
-  | "invoice.create" | "invoice.cancel" | "invoice.correct" | "invoice.status" | "invoice.archive" | "invoice.restore" | "invoice.service_add"
+  | "invoice.create" | "invoice.cancel" | "invoice.correct" | "invoice.status"
+  | "insurance.company.create" | "insurance.company.update"
+  | "insurance.approval.create" | "insurance.approval.void"
+  | "insurance.payment.create" | "insurance.payment.refund"
   | "payment.create" | "payment.refund" | "payment.idempotent_replay"
   | "payment.recover_installment" | "payment.attempt_retire"
   | "debt_repayment.create" | "debt_repayment.revise" | "debt_repayment.cancel" | "debt_repayment.collect"
@@ -23,7 +26,7 @@ export type AuditAction =
   | "payment.correct"
   | "expense.create"
   | "shift.open" | "shift.close"
-  | "patient.create" | "patient.update" | "patient.number.change" | "patient.numbering.configure"
+  | "patient.create" | "patient.update"
   /* (P2-7) دمج ملفٍّ مكرَّر في الملف الأصلي. */
   | "patient.merge"
   /* (P1-5) استيراد دفعة مرضى من ملف المركز القديم — ببصمة الملف. */
@@ -54,6 +57,7 @@ export type AuditAction =
   | "legacy_document.create" | "legacy_document.correct"
   | "fx.revalue"
   | "journal.manual"
+  | "accounting.trial_balance.check" | "accounting.trial_balance.imbalance"
   | "settings.update"
   /* إعدادات المركز المركزية — فعلٌ مستقلّ عن "settings.update" المُثقَل بمسارات
      المختبرات ومحاسبتها، ومعه entity="clinic_setting" فيصير التمييز مزدوجًا. */
@@ -61,9 +65,6 @@ export type AuditAction =
   | "clinic_settings.secret.replace" | "clinic_settings.secret.remove"
   | "user.create" | "user.update" | "user.disable"
   | "doctor.permissions.update" | "user.finance-permissions.update" | "doctor.commission.update"
-  /* الهوية الموحّدة (canonical): دخولٌ أصدرته جهة الإصدار الخاصة، وتعديل وثيقة صلاحيات
-     موظف بمراجعة رقمية (revision) تحت سياج الكتابة الحصري. */
-  | "auth.canonical_login" | "staff.capabilities.update" | "staff.account.update"
   /* (COMM-DETAIL-1) نسبة خاصة بحالة/خطة لطبيب — تعيين أو إلغاء بصفٍّ جديد مسبَّب. */
   | "commission.case_override.set" | "commission.case_override.void"
   | "backup.download" | "export.download"
@@ -81,7 +82,7 @@ export type AuditAction =
   | "ceph.create" | "ceph.update" | "ceph.complete" | "ceph.discard"
   | "inventory.item" | "inventory.move"
   | "lab.create" | "lab.update" | "lab.delete"
-  | "lab_order.cancel" | "lab_order.delete" | "lab_order.prescription_updated" | "lab_order.shade" | "lab_order.clinical" | "lab_order.accounting"
+  | "lab_order.cancel" | "lab_order.delete" | "lab_order.shade" | "lab_order.clinical" | "lab_order.accounting"
   | "lab_service.create" | "lab_service.update" | "lab_service.delete" | "lab_service.deactivate" | "lab_services.seed"
   | "lab_pricing.create" | "lab_pricing.update" | "lab_pricing.delete"
   | "lab.accounting.update"
@@ -95,16 +96,14 @@ export type AuditAction =
   | "ai.confirmation.execute"
   | "diagnosis.create" | "ortho.book_next"
   /* (CASE-1) حالة تقويمٍ سابقة (قبل النظام)، وشدّةٌ سُجّلت (من التبويب أو داخل توقيع الزيارة). */
-  | "ortho.followup_coverage.append" | "ortho.baseline" | "ortho.adjustment" | "ortho.plan_link" | "ortho.billing_decision"
-  | "ortho.case_create" | "ortho.case_update" | "visit.create" | "visit.link"
+  | "ortho.baseline" | "ortho.adjustment" | "ortho.plan_link" | "ortho.billing_decision"
+  | "ortho.case_create" | "visit.create"
   | "ortho.strategy_revision" | "ortho.assessment.append"
   | "service_material.set" | "service_material.remove" | "recall.contact" | "plan.installment_reminder"
   | "appointment.create" | "appointment.update" | "lab_order.create"
-  /* (M2 slice 21) معالجة طلبات الحجز الإلكتروني بالهوية الموحّدة: التأكيد والرفض. */
-  | "booking_request.confirm" | "booking_request.reject"
   /* تجاوز منع السعة — فعلٌ مستقلّ يُستخرج وحده: «كم مرّة تجاوزنا الشهر الماضي
      ومن فعل ولماذا» سؤالُ إدارةٍ لا يُجاب عليه إن اختلط التجاوز بالحجز العادي. */
-  | "appointment.capacity_override" | "appointment.reschedule" | "planned_visit.rebook" | "planned_visit.reconcile"
+  | "appointment.capacity_override" | "appointment.reschedule" | "planned_visit.rebook"
   /* (المرحلة ٤ب) إدارة كتالوج خدمات المواعيد وحجب الأطباء — أفعالٌ مستقلّة،
      فتُستخرج وحدها ولا تختلط بتغييرات الإعدادات ولا بحجز المواعيد. */
   | "appointment_service.create" | "appointment_service.update"
@@ -127,7 +126,7 @@ export type AuditAction =
   /* (REF-2) خطوات النظام: الوصول، والتقدّم بالتوقيع، وعودة الإحالة لانتظار الحجز. */
   | "referral.arrive" | "referral.progress" | "referral.unschedule"
   /* (CASE-MODEL-1) الحالات التخصصية وقائمة المشاكل وترتيب بنود الخطة واعتمادياتها. */
-  | "case.create" | "case.status" | "case.responsibility_change" | "problem.create" | "problem.status"
+  | "case.create" | "case.status" | "problem.create" | "problem.status"
   | "plan.item_case" | "plan.dependency_add" | "plan.dependency_remove" | "plan.dependency_override"
   | "plan.item_add" | "plan.item_update" | "plan.item_remove"
   /* (PAT-4) العائلات والضامن — معلومةٌ لا مال. */
@@ -145,7 +144,14 @@ export type AuditAction =
   | "hr.attendance.record" | "hr.attendance.correct" | "hr.attendance.overtime"
   | "hr.leave.request" | "hr.leave.decision" | "hr.leave.balance_adjust"
   | "hr.payroll.period.create" | "hr.payroll.calculate" | "hr.payroll.approve"
-  | "hr.payroll.disburse" | "hr.payroll.close" | "hr.settings.update";
+  | "hr.payroll.disburse" | "hr.payroll.close" | "hr.settings.update"
+  | "ortho.privacy.rule_create" | "ortho.privacy.rule_revoke" | "ortho.privacy.preset_apply"
+  | "ortho.privacy.delegation_create" | "ortho.privacy.delegation_revoke" | "ortho.privacy.denied"
+  | "ortho.adjustment.photo_upload" | "ortho.adjustment.photo_derive" | "ortho.adjustment.photo_update"
+  | "ortho.adjustment.draft_create"
+  | "ortho.adjustment.lock" | "ortho.adjustment.reopen"
+  | "ortho.workspace.save" | "ortho.presentation.export"
+  | "ortho.ai.aqlan_use";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
   "hr.staff.create": "إنشاء ملف موظف",
@@ -180,13 +186,33 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "hr.payroll.disburse": "صرف مستحقات مسير",
   "hr.payroll.close": "إقفال فترة مسير رواتب",
   "hr.settings.update": "تحديث سياسات الموارد البشرية",
+  "ortho.privacy.rule_create": "إضافة قاعدة خصوصية وصلاحيات تقويم",
+  "ortho.privacy.rule_revoke": "إلغاء قاعدة خصوصية تقويم",
+  "ortho.privacy.preset_apply": "تطبيق قالب صلاحيات تقويم",
+  "ortho.privacy.delegation_create": "تفويض إدارة صلاحيات التقويم",
+  "ortho.privacy.delegation_revoke": "إلغاء تفويض صلاحيات التقويم",
+  "ortho.privacy.denied": "رفض وصول وفق قواعد خصوصية التقويم",
+  "ortho.adjustment.photo_upload": "رفع صورة شدّة تقويم وربطها بالأرشيف",
+  "ortho.adjustment.photo_derive": "حفظ نسخة صورة معدّلة مع إبقاء الأصل",
+  "ortho.adjustment.photo_update": "تحديث بيانات صورة شدّة تقويم",
+  "ortho.adjustment.draft_create": "إنشاء مسودة شدّة تقويم",
+  "ortho.adjustment.lock": "اعتماد وقفل جلسة شدّة تقويم",
+  "ortho.adjustment.reopen": "إعادة فتح جلسة شدّة تقويم مقفلة",
+  "ortho.workspace.save": "حفظ ملف مساحة التقويم المتقدمة",
+  "ortho.presentation.export": "تصدير أو طباعة عرض حالة تقويم",
+  "ortho.ai.aqlan_use": "استخدام عقلان المساعد الذكي للتقويم",
+  "accounting.trial_balance.check": "فحص يومي لتوازن الميزانية والقيود المحاسبية",
+  "accounting.trial_balance.imbalance": "تنبيه فوري لعدم توازن في القيود المحاسبية أو ميزان المراجعة",
   "invoice.create": "إنشاء فاتورة",
-  "invoice.archive": "أرشفة فاتورة دون تغيير الحساب",
-  "invoice.restore": "استرجاع فاتورة من الأرشيف",
-  "invoice.service_add": "إضافة خدمة بمستند مرتبط",
   "invoice.cancel": "إلغاء فاتورة",
   "invoice.correct": "تصحيح فاتورة",
   "invoice.status": "تغيير حالة فاتورة يدويًّا",
+  "insurance.company.create": "إضافة شركة تأمين",
+  "insurance.company.update": "تعديل بيانات شركة تأمين",
+  "insurance.approval.create": "تسجيل موافقة تأمين موثّقة",
+  "insurance.approval.void": "إلغاء موافقة تأمين بعكس قيدها",
+  "insurance.payment.create": "تحصيل دفعة من شركة تأمين",
+  "insurance.payment.refund": "مرتجع دفعة إلى شركة تأمين",
   "payment.recover_installment": "استعادة تحصيل قسط معكوس على فاتورته الأصلية",
   "payment.attempt_retire": "إلغاء محاولة تحصيل ثبت أنها لم تُحفظ",
   "debt_repayment.create": "توزيع سداد دين قائم",
@@ -202,8 +228,6 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "shift.close": "إغلاق وردية وجرد",
   "patient.create": "إضافة مريض",
   "patient.update": "تعديل بيانات مريض",
-  "patient.number.change": "تعديل رقم ملف المريض",
-  "patient.numbering.configure": "تعديل حد ترقيم الملفات الجديدة",
   "patient.merge": "دمج ملف مريض مكرر",
   "system.reset": "إعادة ضبط — مسح البيانات التجريبية",
   "patient.import": "استيراد مرضى من ملف",
@@ -259,9 +283,6 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "doctor.permissions.update": "تعديل صلاحيات الطبيب",
   "user.finance-permissions.update": "تعديل صلاحيات مالية لمستخدم",
   "doctor.commission.update": "تعديل نسبة/طريقة احتساب الطبيب",
-  "auth.canonical_login": "تسجيل دخول موظف (الهوية الموحّدة)",
-  "staff.capabilities.update": "تعديل صلاحيات موظف",
-  "staff.account.update": "تعديل حساب موظف (تفعيل/إيقاف/اسم/دور/ربط طبيب/كلمة مرور مؤقتة)",
   "commission.case_override.set": "تعيين نسبة عمولة خاصة بحالة",
   "commission.case_override.void": "إلغاء نسبة عمولة خاصة بحالة",
   "backup.download": "تنزيل نسخة احتياطية",
@@ -293,7 +314,6 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "lab.create": "إضافة مختبر جديد",
   "lab.update": "تعديل بيانات مختبر",
   "lab.delete": "حذف/تعطيل مختبر",
-  "lab_order.prescription_updated": "تحديث مواصفات إرسالية المختبر",
   "lab_order.cancel": "إلغاء إرسالية مختبر",
   "lab_order.delete": "حذف أمر مختبر نهائيًا",
   "lab_service.create": "إضافة خدمة مختبر",
@@ -354,7 +374,6 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "referral.unschedule": "عودة الإحالة لانتظار الحجز (أُلغي موعدها أو لم يحضر)",
   "case.create": "فتح حالة تخصصية",
   "case.status": "تغيير حالة تخصصية",
-  "case.responsibility_change": "تغيير الطبيب المسؤول عن الحالة",
   "problem.create": "تسجيل مشكلة في قائمة المشاكل",
   "problem.status": "تغيير حالة مشكلة",
   "endo.open": "فتح نوبة علاج جذور",
@@ -380,25 +399,19 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "ortho.book_next": "حجز جلسة التقويم القادمة",
   "ortho.baseline": "تسجيل حالة تقويم سابقة (قبل النظام)",
   "ortho.case_create": "فتح حالة تقويم",
-  "ortho.case_update": "تحديث مرحلة أو مثبت أو إقفال حالة تقويم",
   "ortho.strategy_revision": "توثيق مراجعة خطة الحالة التقويمية",
   "ortho.assessment.append": "حفظ مراجعة تقييم وقياسات الحالة التقويمية",
   "visit.create": "فتح زيارة اليوم",
-  "visit.link": "ربط زيارة بملف مريض",
   "service_material.set": "ربط خدمة بمادة استهلاك",
   "service_material.remove": "إزالة ربط خدمة بمادة",
   "recall.contact": "متابعة مريض (موعد فائت أو انقطاع)",
   "plan.installment_reminder": "تنبيه مريض بقسط مستحق",
   "ortho.adjustment": "تسجيل شدّة تقويم",
-  "ortho.followup_coverage.append": "اعتماد نطاق المتابعات الروتينية للتقويم",
   "ortho.plan_link": "ربط حالة التقويم باتفاقها المالي",
   "ortho.billing_decision": "قرار فوترة شدّة خارج العقد",
   "appointment.create": "حجز موعد",
-  "booking_request.confirm": "تأكيد طلب حجز إلكتروني",
-  "booking_request.reject": "رفض طلب حجز إلكتروني",
   "appointment.capacity_override": "تجاوز منع السعة",
   "appointment.reschedule": "نقل موعد",
-  "planned_visit.reconcile": "تسوية جلسة مخطَّطة أُنجز عملها",
   "planned_visit.rebook": "إعادة حجز جلسة مخطَّطة",
   "appointment_service.create": "إنشاء خدمة موعد",
   "appointment_service.update": "تعديل خدمة موعد",
@@ -424,23 +437,24 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
  * على المالك قراءة ألف سطر ليصل إلى العشرة التي تهمّه.
  */
 export const SENSITIVE_ACTIONS: AuditAction[] = [
-  "case.responsibility_change",
   "appointment.capacity_override",
   "appointment_service.create", "appointment_service.update",
   "appointment_service.activate", "appointment_service.deactivate",
   "system.reset",
   "patient.import", "legacy.import",
-  "invoice.cancel", "invoice.correct", "invoice.status", "invoice.archive", "invoice.restore", "invoice.service_add", "plan.status",
+  "invoice.cancel", "invoice.correct", "invoice.status", "plan.status",
   "party_opening.create", "party_opening.adjust", "party_advance.create", "party_advance.void", "payment.refund", "payment.correct", "expense.void", "expense.rate_override", "expense.prepayment", "opening_balance.set", "opening_balance.clear",
   "legacy_treatment.create", "legacy_treatment.void",
   "journal.manual", "fx.revalue", "settings.update", "user.create", "user.update",
   "clinic_settings.update", "clinic_settings.reset",
   "clinic_settings.secret.replace", "clinic_settings.secret.remove",
   "user.disable", "doctor.permissions.update", "user.finance-permissions.update", "doctor.commission.update",
-  "staff.capabilities.update", "staff.account.update",
   "commission.case_override.set", "commission.case_override.void",
   "backup.download", "export.download", "document.reprint",
   "visit.addendum", "visit.clearance_bypass", "ai.settings.update", "ai.provider.save", "ai.provider.delete",
+  "ortho.privacy.rule_create", "ortho.privacy.rule_revoke", "ortho.privacy.preset_apply",
+  "ortho.privacy.delegation_create", "ortho.privacy.delegation_revoke", "ortho.privacy.denied",
+  "ortho.adjustment.reopen", "ortho.presentation.export", "ortho.ai.aqlan_use",
 ];
 
 export function isSensitive(action: AuditAction): boolean {

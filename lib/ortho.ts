@@ -70,30 +70,6 @@ export const PHASE_ORDER: OrthoPhase[] = ["aligning", "working", "finishing", "r
 
 export type CaseStatus = "active" | "retention" | "completed" | "discontinued";
 
-/** M2 slice 29: a case summary only, not the clinical history, imaging or funding record. */
-export interface OrthoCaseSummary {
-  id: number;
-  patientId: number;
-  patientName: string;
-  appliance: Appliance;
-  arches: Arches;
-  status: CaseStatus;
-  phase: OrthoPhase;
-  startDate: string;
-  plannedMonths: number;
-  upperWire: string | null;
-  lowerWire: string | null;
-  responsibleDoctorId: number | null;
-  responsibleDoctorName: string | null;
-  baselineKind: "legacy" | null;
-}
-export interface OrthoCaseSummaryFeed {
-  cases: OrthoCaseSummary[];
-  today: string;
-  hasMore: boolean;
-  projection: "case-summary";
-}
-
 export const CASE_STATUS_LABEL: Record<CaseStatus, string> = {
   active: "جارية",
   retention: "تثبيت",
@@ -157,6 +133,58 @@ export function wiresFor(slot: SlotSize): Archwire[] {
 
 export function findWire(slot: SlotSize, code: string): Archwire | null {
   return wiresFor(slot).find((wire) => wire.code === code) ?? null;
+}
+
+export interface ArchwireChoiceGroup {
+  id: string;
+  label: string;
+  codes: string[];
+}
+
+export function archwireChoices(
+  slot: SlotSize,
+  recorded: Array<string | null | undefined> = [],
+): {
+  recorded: string[];
+  sequence: string[];
+  groups: ArchwireChoiceGroup[];
+} {
+  const sequence = wiresFor(slot).map((wire) => wire.code);
+  const sequenceSet = new Set(sequence);
+  const recordedUnique: string[] = [];
+  for (const entry of recorded) {
+    const trimmed = typeof entry === "string" ? entry.trim() : "";
+    if (trimmed && !sequenceSet.has(trimmed) && !recordedUnique.includes(trimmed)) {
+      recordedUnique.push(trimmed);
+    }
+  }
+  const extraByGroup: ArchwireChoiceGroup[] = [
+    {
+      id: "cuniti",
+      label: "نحاس نيكل تيتانيوم (CuNiTi)",
+      codes: ["014 CuNiTi", "016 CuNiTi", "018 CuNiTi", "016×022 CuNiTi", "018×025 CuNiTi"].filter(
+        (c) => !sequenceSet.has(c),
+      ),
+    },
+    {
+      id: "ss",
+      label: "فولاذ مقاوم للصدأ (SS)",
+      codes: ["016 SS", "018 SS", "016×022 SS", "017×025 SS", "018×025 SS", "019×025 SS"].filter(
+        (c) => !sequenceSet.has(c),
+      ),
+    },
+    {
+      id: "tma",
+      label: "بيتا تيتانيوم (TMA)",
+      codes: ["016×022 TMA", "017×025 TMA", "019×025 TMA"].filter((c) => !sequenceSet.has(c)),
+    },
+  ].filter((g) => g.codes.length > 0);
+
+  return {
+    recorded: recordedUnique,
+    sequence,
+    groups: extraByGroup,
+  };
 }
 
 /**
@@ -357,43 +385,3 @@ export function suggestCephPhase(
   return "during";
 }
 
-
-/** M2 slice 30: native ortho clinical data only. Financial agreements, visit
- * records/notes and documents have independent capabilities and readers. */
-export interface OrthoClinicalCase extends OrthoCaseSummary {
-  slot: SlotSize;
-  bracketSystem: string | null;
-  retainer: RetainerType | null;
-  retainerOn: string | null;
-  note: string | null;
-  closedAt: string | null;
-  closedNote: string | null;
-  baselineRecordedAt: string | null;
-  elastics: string | null;
-  remainingObjectives: string | null;
-}
-export interface OrthoClinicalAdjustment {
-  id: number;
-  doneOn: string;
-  phase: OrthoPhase | null;
-  upperWire: string | null;
-  lowerWire: string | null;
-  elastics: ElasticClass;
-  elasticNote: string | null;
-  done: string | null;
-  nextWeeks: number;
-  note: string | null;
-  recordedBy: string;
-}
-export interface OrthoClinicalDetail {
-  /** Server-resolved zone supplied by the canonical detail read. */
-  clinicTimeZone?: string;
-  /** Present on the canonical saved-detail projection; not mutation authority. */
-  editVersion?: string | null;
-  projection: "case-clinical";
-  case: OrthoClinicalCase;
-  adjustments: OrthoClinicalAdjustment[];
-  hasMore: boolean;
-  progress: CaseProgress;
-  today: string;
-}

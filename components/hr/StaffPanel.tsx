@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Download, Printer, UserPlus } from "lucide-react";
 import { StaffProfileModal } from "./StaffProfileModal";
 import { CurrentPaySummary } from "./CurrentPaySummary";
 import { useHrNavigation } from "./HrNavigation";
@@ -91,9 +92,84 @@ export function HrStaffPanel() {
   useEffect(() => { void load(); return invalidateRead; }, [load, readEpoch, invalidateRead]);
 
 
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+
+  const filteredStaff = useMemo(() => {
+    if (statusFilter === "all") return staff;
+    return staff.filter((m) => operationalStatus(m) === statusFilter);
+  }, [staff, statusFilter]);
+
+  const kpis = useMemo(() => {
+    const active = staff.filter((m) => operationalStatus(m) === "active").length;
+    const linked = staff.filter((m) => m.userId !== null).length;
+    const needsPayReview = staff.filter((m) => !m.currentPay?.terms || (m.currentPay?.blockers?.length ?? 0) > 0).length;
+    return { total: staff.length, active, linked, needsPayReview };
+  }, [staff]);
+
+  const exportStaffCsv = () => {
+    const headers = ["الرقم", "الاسم الكامل", "المسمى الوظيفي", "القسم", "حالة العمل", "تاريخ الالتحاق", "نوع التعاقد", "الحساب"];
+    const rows = filteredStaff.map((m) => [
+      m.id,
+      m.fullName,
+      m.jobTitle || "",
+      HR_DEPARTMENT_LABEL[m.department],
+      operationalStatusLabel(m),
+      m.hireDate ?? "",
+      m.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[m.currentPay.terms.kind] : "يحتاج مراجعة",
+      m.userId !== null ? "مرتبط" : "بلا حساب",
+    ]);
+    const esc = (v: string | number) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "hr-staff-directory.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <section aria-label="ملفات الطاقم">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+    <section aria-label="ملفات الطاقم" className="space-y-4">
+      {/* Workforce KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => setStatusFilter("all")}
+          className="rounded-xl border border-navy-100 bg-white p-3.5 text-right transition-colors hover:border-navy-300"
+        >
+          <span className="block text-xs text-navy-500">إجمالي ملفات الطاقم</span>
+          <span className="mt-1 block font-mono text-2xl font-extrabold tabular-nums text-navy-900">
+            {loading ? "—" : kpis.total}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatusFilter("active")}
+          className="rounded-xl border border-navy-100 bg-white p-3.5 text-right transition-colors hover:border-emerald-300"
+        >
+          <span className="block text-xs text-navy-500">نشط على رأس العمل</span>
+          <span className="mt-1 block font-mono text-2xl font-extrabold tabular-nums text-emerald-700">
+            {loading ? "—" : kpis.active}
+          </span>
+        </button>
+        <div className="rounded-xl border border-navy-100 bg-white p-3.5 text-right">
+          <span className="block text-xs text-navy-500">مرتبط بحساب دخول</span>
+          <span className="mt-1 block font-mono text-2xl font-extrabold tabular-nums text-navy-900">
+            {loading ? "—" : kpis.linked}
+          </span>
+        </div>
+        <div className="rounded-xl border border-navy-100 bg-white p-3.5 text-right">
+          <span className="block text-xs text-navy-500">شروط أجر تحتاج مراجعة</span>
+          <span className={`mt-1 block font-mono text-2xl font-extrabold tabular-nums ${kpis.needsPayReview > 0 ? "text-amber-700" : "text-navy-900"}`}>
+            {loading ? "—" : kpis.needsPayReview}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-navy-100 bg-white p-3">
         <input
           type="search" value={search} onChange={(event) => setSearch(event.target.value)}
           placeholder="ابحث بالاسم أو المسمّى…" aria-label="بحث في الطاقم"
@@ -106,23 +182,51 @@ export function HrStaffPanel() {
             <option key={department} value={department}>{HR_DEPARTMENT_LABEL[department]}</option>
           ))}
         </select>
+        <select
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+          aria-label="حالة العمل"
+          className="rounded-xl border border-navy-200 bg-white px-3 py-2 text-sm"
+        >
+          <option value="all">كل حالات العمل</option>
+          <option value="active">نشط</option>
+          <option value="suspended">موقوف</option>
+          <option value="ended">منتهي</option>
+        </select>
+        <button
+          type="button"
+          onClick={exportStaffCsv}
+          disabled={filteredStaff.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2 text-xs font-bold text-navy-700 hover:bg-navy-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+        >
+          <Download className="h-3.5 w-3.5" />
+          تصدير CSV
+        </button>
+        <Link
+          href="/print/hr/staff"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2 text-xs font-bold text-navy-700 hover:bg-navy-50 whitespace-nowrap shrink-0"
+        >
+          <Printer className="h-3.5 w-3.5" />
+          طباعة السجل
+        </Link>
         <button onClick={() => setEditor({ mode: "create" })}
-          className="rounded-xl bg-accent-500 px-4 py-2 text-sm font-bold text-white shadow-card hover:bg-accent-600">
+          className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-sm font-bold text-white hover:bg-accent-600 whitespace-nowrap shrink-0">
+          <UserPlus className="h-4 w-4" />
           ملف موظف جديد
         </button>
       </div>
 
-      {error && <p role="alert" className="mb-3 rounded-xl bg-danger-50 p-3 text-sm text-danger-700">{error}</p>}
+      {error && <p role="alert" className="rounded-xl bg-danger-50 p-3 text-sm text-danger-700">{error}</p>}
 
       {loading ? (
-        <p className="rounded-xl bg-white p-6 text-center text-sm text-navy-500 shadow-card">جارٍ التحميل…</p>
-      ) : staff.length === 0 ? (
-        <p className="rounded-xl bg-white p-6 text-center text-sm text-navy-500 shadow-card">لا ملفات طاقم بعد.</p>
+        <p className="rounded-xl border border-navy-100 bg-white p-6 text-center text-sm text-navy-500">جارٍ التحميل…</p>
+      ) : filteredStaff.length === 0 ? (
+        <p className="rounded-xl border border-navy-100 bg-white p-6 text-center text-sm text-navy-500">لا ملفات طاقم مطابقة للعرض الحالي.</p>
       ) : (
-        <div className="overflow-x-auto rounded-xl bg-white shadow-card">
+        <div className="overflow-x-auto rounded-xl border border-navy-100 bg-white">
           <table className="w-full min-w-160 text-right text-sm">
             <thead>
-              <tr className="border-b border-navy-100 text-xs text-navy-600">
+              <tr className="border-b border-navy-100 bg-navy-50/50 text-xs text-navy-600">
                 <th className="p-3 font-semibold">الاسم</th>
                 <th className="p-3 font-semibold">المسمّى الوظيفي</th>
                 <th className="p-3 font-semibold">القسم</th>
@@ -134,7 +238,7 @@ export function HrStaffPanel() {
               </tr>
             </thead>
             <tbody>
-              {staff.map((member) => (
+              {filteredStaff.map((member) => (
                 <tr key={member.id} className="border-b border-navy-50 last:border-0 hover:bg-navy-50/50">
                   <td className="p-3">
                     <Link prefetch={false} scroll={false} href={navigation?.href({ staffId: String(member.id), profileTab: "overview", contractId: null }) ?? hrHref("", { tab: "staff", staffId: String(member.id) })} className="font-semibold text-brand-blue hover:underline">
@@ -145,19 +249,19 @@ export function HrStaffPanel() {
                   <td className="p-3">{member.jobTitle || "—"}</td>
                   <td className="p-3">{HR_DEPARTMENT_LABEL[member.department]}</td>
                   <td className="p-3">
-                    <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                      operationalStatus(member) === "active" ? "bg-success-50 text-success-700"
-                        : operationalStatus(member) === "suspended" ? "bg-warning-50 text-warning-900"
-                        : "bg-navy-100 text-navy-700"}`}>
+                    <span className={`text-xs font-semibold ${
+                      operationalStatus(member) === "active" ? "text-success-700"
+                        : operationalStatus(member) === "suspended" ? "text-warning-900"
+                        : "text-navy-600"}`}>
                       {operationalStatusLabel(member)}
                     </span>
                   </td>
-                  <td className="p-3 text-xs">{fmtDate(member.hireDate)}</td>
+                  <td className="p-3 text-xs tabular-nums">{fmtDate(member.hireDate)}</td>
                   <td className="p-3 text-xs">{member.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[member.currentPay.terms.kind] : "نوع التعاقد يحتاج مراجعة"}</td>
-                  <td className="p-3 text-xs">
+                  <td className="p-3 text-xs tabular-nums">
                     <CurrentPaySummary pay={member.currentPay} staffId={member.id} compact />
                   </td>
-                  <td className="p-3 text-xs">{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
+                  <td className="p-3 text-xs text-navy-600">{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
                 </tr>
               ))}
             </tbody>

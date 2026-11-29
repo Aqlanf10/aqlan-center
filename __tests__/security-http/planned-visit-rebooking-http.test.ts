@@ -39,17 +39,11 @@ async function fixture(status: "no_show" | "cancelled" = "no_show", referral = f
   const patient = (await db.query<{ id: number }>(`INSERT INTO patients
     (patient_number, full_name, primary_doctor_id) VALUES ($1, 'مريض إعادة حجز اصطناعي', $2) RETURNING id`,
   [`SYN-RB-${unique}`, doctorA])).rows[0].id;
-  const doctor = referral ? doctorB : doctorA;
-  // The planned session must resolve through real clinical provenance, not the
-  // historical appointment doctor or the patient's primary doctor.
-  const clinicalCase = (await db.query<{ id: number }>(`INSERT INTO clinical_cases
-    (patient_id, specialty, title, responsible_party_id, created_by)
-    VALUES ($1, 'general', 'حالة إعادة حجز اصطناعية', $2, 'synthetic-rebook') RETURNING id`,
-  [patient, doctor])).rows[0].id;
   const plan = (await db.query<{ id: number }>(`INSERT INTO treatment_plans
     (patient_id, title, total_minor, status) VALUES ($1, 'خطة اصطناعية لإعادة الحجز', 1200, 'active') RETURNING id`, [patient])).rows[0].id;
   const item = (await db.query<{ id: number }>(`INSERT INTO plan_items
-    (plan_id, service_name, unit_price_minor, case_id) VALUES ($1, 'بند علاجي اصطناعي', 1200, $2) RETURNING id`, [plan, clinicalCase])).rows[0].id;
+    (plan_id, service_name, unit_price_minor) VALUES ($1, 'بند علاجي اصطناعي', 1200) RETURNING id`, [plan])).rows[0].id;
+  const doctor = referral ? doctorB : doctorA;
   const old = (await db.query<{ id: number }>(`INSERT INTO appointments
     (patient_id, scheduled_date, scheduled_time, status, ended_at, cancel_reason, doctor_id)
     VALUES ($1, $2::date - 1, '10:00', $3, NOW(), 'سبب تاريخي محفوظ', $4) RETURNING id`,
@@ -81,26 +75,11 @@ async function fixture(status: "no_show" | "cancelled" = "no_show", referral = f
   const payload = await workflow.json() as { plannedVisits: { id: number; rebookGeneration: string }[] };
   const projected = payload.plannedVisits.find(visit => visit.id === planned)!;
   expect(projected.rebookGeneration).toMatch(/^[a-f0-9]{32}$/);
-  const returnContext = await returnContextFor(patient, planned);
-  expect(returnContext).toMatchObject({ patientId: patient, clinicalCaseId: clinicalCase, doctorId: doctor,
-    source: { kind: "planned_visit", id: planned } });
-  return { patient, plan, item, old, planned, status, referralId, clinicalCase, doctor, body: {
+  return { patient, plan, item, old, planned, status, referralId, body: {
     expectedAppointmentId: old, expectedGeneration: projected.rebookGeneration,
     date: addDays(today, 800 + serial), time: "10:00",
     reason: "طلب المريض موعدًا بديلًا", requestId: randomUUID(),
-    returnBookingSource: { kind: "planned_visit" as const, id: planned },
-    returnBookingFingerprint: returnContext.fingerprint,
   } };
-}
-async function returnContextFor(patient: number, planned: number) {
-  const response = await authedGet(`/api/patients/${patient}/return-booking-context`
-    + `?kind=planned_visit&sourceId=${planned}&originKind=planned_visit&originId=${planned}`, h.sessions.admin);
-  expect(response.status).toBe(200);
-  const context = await response.json() as { ok: boolean; patientId: number; clinicalCaseId: number;
-    doctorId: number; source: { kind: string; id: number }; fingerprint: string };
-  expect(context.ok).toBe(true);
-  expect(context.fingerprint).toMatch(/^[a-f0-9]{64}$/);
-  return context;
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const post = (f: Fixture, session: Session, body: unknown = f.body) =>
@@ -109,7 +88,7 @@ const post = (f: Fixture, session: Session, body: unknown = f.body) =>
 async function untouchedFingerprint() {
   const tables = ["invoices", "invoice_items", "payments", "cashier_shifts", "journal_manual", "journal_manual_lines",
     "patient_opening_balances", "expenses", "payables", "treatment_plans", "plan_items", "treatment_sessions",
-    "visits", "visit_procedures", "plan_installments", "clinical_cases"] as const;
+    "visits", "visit_procedures", "plan_installments"] as const;
   const result: Record<string, string> = {};
   for (const table of tables) {
     result[table] = (await db.query<{ value: string }>(`SELECT md5(COALESCE(
@@ -164,37 +143,13 @@ describe("explicit planned-session rebooking through the built app and proxy", (
     expect(Number.isSafeInteger(result.appointmentId)).toBe(true);
     expect(await history(f)).toEqual(before);
     expect(await untouchedFingerprint()).toEqual(untouched);
-    expect((await db.query("SELECT id, planned_visit_id, status, doctor_id FROM appointments WHERE patient_id = $1 ORDER BY id", [f.patient])).rows).toEqual([
-      { id: f.old, planned_visit_id: null, status, doctor_id: f.doctor },
-      { id: result.appointmentId, planned_visit_id: f.planned, status: "booked", doctor_id: f.doctor },
+    expect((await db.query("SELECT id, planned_visit_id, status FROM appointments WHERE patient_id = $1 ORDER BY id", [f.patient])).rows).toEqual([
+      { id: f.old, planned_visit_id: null, status },
+      { id: result.appointmentId, planned_visit_id: f.planned, status: "booked" },
     ]);
     expect((await db.query("SELECT appointment_id, status FROM planned_visits WHERE id = $1", [f.planned])).rows[0])
       .toEqual({ appointment_id: result.appointmentId, status: "scheduled" });
     await projection(f, h.sessions[who], false);
-  });
-
-  it.each(["missing", "stale"] as const)("rejects a %s return fingerprint without replacing history or clinical work", async kind => {
-    const f = await fixture();
-    const body: Record<string, unknown> = { ...f.body };
-    if (kind === "missing") delete body.returnBookingFingerprint;
-    else {
-      // A real current-responsibility change invalidates the displayed proposal.
-      await db.query("UPDATE clinical_cases SET responsible_party_id = $2 WHERE id = $1", [f.clinicalCase, doctorB]);
-      const current = await returnContextFor(f.patient, f.planned);
-      expect(current.doctorId).toBe(doctorB);
-      expect(current.fingerprint).not.toBe(f.body.returnBookingFingerprint);
-    }
-    const before = await history(f);
-    const untouched = await untouchedFingerprint();
-    const response = await post(f, h.sessions.reception, body);
-    expect(response.status).toBe(409);
-    const result = await response.json() as { message: string; code: string };
-    expect(result.code).toBe(kind === "missing" ? "return_booking_context_required" : "return_booking_source_changed");
-    expect(result.message).toMatch(/[\u0600-\u06ff]/);
-    await noReplacement(f);
-    expect(await history(f)).toEqual(before);
-    expect(await untouchedFingerprint()).toEqual(untouched);
-    expect((await db.query("SELECT id FROM audit_log WHERE action = 'planned_visit.rebook' AND entity_id = $1", [String(f.planned)])).rows).toHaveLength(0);
   });
 
   it.each(["cashier", "accountant", "doctorB", "portalA"] as const)("denies %s before any replacement or side effect", async who => {

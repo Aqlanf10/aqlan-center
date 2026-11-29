@@ -10,6 +10,9 @@ import {
   listLeaveTypes,
   leaveStaffOptions,
   type CreateLeaveRequestInput,
+  type HrLeaveRequestStatus,
+  type HrLeaveRequestView,
+  type HrLeaveTypeCode,
 } from "@/lib/hr-contracts-attendance";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +28,8 @@ export async function GET(request: Request) {
   const includeTypes = url.searchParams.get("types") === "true";
   const staffIdStr = url.searchParams.get("staffId");
   const staffId = staffIdStr ? parseInt(staffIdStr, 10) : undefined;
-  const status = (url.searchParams.get("status") as any) || undefined;
+  const rawStatus = url.searchParams.get("status");
+  const status = (rawStatus as HrLeaveRequestStatus | null) || undefined;
   const startDate = url.searchParams.get("startDate") || undefined;
   const endDate = url.searchParams.get("endDate") || undefined;
 
@@ -55,8 +59,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
 
-  const payload = (body ?? {}) as Record<string, any>;
-  const leaveTypeCode = payload.leaveTypeCode || payload.leaveTypeId;
+  const payload = (body ?? {}) as Record<string, unknown>;
+  const leaveTypeCode = (payload.leaveTypeCode || payload.leaveTypeId) as HrLeaveTypeCode | undefined;
   if (!payload.staffId || !leaveTypeCode || !payload.startDate || !payload.endDate) {
     return NextResponse.json(
       { message: "يرجى تحديد الموظف ونوع الإجازة وتاريخ البدء والانتهاء." },
@@ -65,8 +69,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const start = new Date(payload.startDate);
-    const end = new Date(payload.endDate);
+    const start = new Date(String(payload.startDate));
+    const end = new Date(String(payload.endDate));
     const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
     const daysCount = payload.daysCount ? Number(payload.daysCount) : diffDays;
 
@@ -79,14 +83,17 @@ export async function POST(request: Request) {
       reason: String(payload.reason || "طلب إجازة"),
       isPartialDay: Boolean(payload.isPartialDay),
       partialHours: payload.partialHours ? Number(payload.partialHours) : null,
-      attachmentRefs: payload.attachmentRefs || [],
+      attachmentRefs: Array.isArray(payload.attachmentRefs)
+        ? (payload.attachmentRefs as HrLeaveRequestView["attachmentRefs"])
+        : [],
     };
     const leave = await createLeaveRequest(input, session);
     return NextResponse.json(leave, { status: 201 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to create leave request:", error);
+    const message = error instanceof Error && error.message ? error.message : "تعذّر رفع طلب الإجازة.";
     return NextResponse.json(
-      { message: error?.message || "تعذّر رفع طلب الإجازة." },
+      { message },
       { status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400 }
     );
   }
