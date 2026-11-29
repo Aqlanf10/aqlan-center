@@ -18090,8 +18090,17 @@ export class ClinicalPlanConflict extends Error {
  * فاتورته الملغاة لا تغطّيه (الإلغاء يضعه في مراجعة مالية مع حفظ النسب — وهذا حارسٌ ثانٍ).
  */
 export const PLAN_ITEM_INVOICE_LINEAGE_SQL =
-  `(i.billed_invoice_id IS NOT NULL OR i.origin_invoice_id IS NOT NULL OR EXISTS (
-    SELECT 1 FROM invoice_items hi WHERE hi.plan_item_id = i.id OR (hi.source_type = 'plan_item' AND hi.source_id = i.id)))`;
+  `((i.billed_invoice_id IS NOT NULL AND NOT (
+      i.billing_status = 'included_in_package' AND EXISTS (
+        SELECT 1 FROM approved_agreement_principals ap
+        JOIN invoices apv ON apv.id = ap.invoice_id
+        WHERE ap.plan_id = i.plan_id AND ap.patient_id = t.patient_id
+          AND ap.invoice_id = i.billed_invoice_id AND apv.status <> 'cancelled'
+      )
+    )) OR i.origin_invoice_id IS NOT NULL OR EXISTS (
+    SELECT 1 FROM invoice_items hi
+    WHERE (hi.plan_item_id = i.id AND COALESCE(hi.source_type, '') <> 'visit_procedure')
+       OR (hi.source_type = 'plan_item' AND hi.source_id = i.id)))`;
 
 /** Durable historical identity is independent of invoice provenance and remains after void. */
 export const PLAN_ITEM_LEGACY_LINEAGE_SQL =

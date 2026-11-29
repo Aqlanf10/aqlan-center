@@ -260,16 +260,10 @@ function declaredBodyLimitFor(request: NextRequest): number {
 /** يبني طلب الرد بترويسات الطلب المحدثة (CSP للـnonce) ويطبق أمن الرد. */
 function securedNext(request: NextRequest): NextResponse {
   const nonce = crypto.randomUUID();
-  const isProduction = process.env.NODE_ENV === "production";
+  const isProduction = process.env.NODE_ENV !== "development";
   const { pathname } = request.nextUrl;
   const frameAncestors = /^\/api\/documents\/\d+$/.test(pathname) ? "'self'" : "'none'";
-  let csp = buildCspHeaderValue({ nonce, isProduction, frameAncestors });
-  if (!isProduction) {
-    csp = csp.replace(
-      `frame-ancestors ${frameAncestors}`,
-      "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.usercontent.goog",
-    );
-  }
+  const csp = buildCspHeaderValue({ nonce, isProduction, frameAncestors });
 
   const requestHeaders = new Headers(request.headers);
   // Next يقرأ CSP من ترويسات الطلب فيطبّق الـnonce على سكربتاته — ونمرره

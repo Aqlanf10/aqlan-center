@@ -54,7 +54,7 @@ vi.mock("react", async (original) => {
   };
 });
 vi.mock("../components/SessionProvider", () => ({ useSession: () => hooks.session }));
-vi.mock("../components/SettingsProvider", () => ({ useClinicName: () => "Synthetic clinic", useSetting: () => "" }));
+vi.mock("../components/SettingsProvider", () => ({ useClinicName: () => "Synthetic clinic", useClinicToday: () => "2030-01-01", useSetting: () => "" }));
 vi.mock("../components/PageHeader", () => ({ PageHeader: () => null }));
 vi.mock("../components/financeLinks", () => ({ financeLinks: () => [] }));
 vi.mock("../components/FinanceNavigation", () => ({ FinanceNavigation: () => null }));
@@ -86,6 +86,10 @@ function render() {
     if (++rounds > 10) throw new Error("Hook render did not settle");
     hooks.cursor = 0; hooks.changed = false;
     tree = FinancePage();
+    while (tree && typeof tree === "object" && "type" in tree && typeof tree.type === "function"
+      && (tree.type.name === "FullFinancePage" || tree.type.name === "ReceptionShift")) {
+      tree = (tree.type as (props: Record<string, unknown>) => ReactNode)((tree as Element).props ?? {});
+    }
     hooks.pending.splice(0).forEach((effect) => effect());
   } while (hooks.changed);
   return elements(tree);

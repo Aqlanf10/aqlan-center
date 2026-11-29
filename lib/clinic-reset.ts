@@ -37,6 +37,10 @@ export const RESET_WIPE_TABLES = [
   "endo_canal_records",
   "endo_visits",
   "endo_treatments",
+  "ortho_adjustment_photos",
+  "ortho_adjustment_locks",
+  "ortho_case_workspaces",
+  "ortho_ai_usage_logs",
   "ortho_adjustments",
   "ortho_strategy_revisions",
   "ortho_assessment_revisions",
@@ -103,6 +107,8 @@ export const RESET_WIPE_TABLES = [
   "legacy_treatment_documents",
   "debt_repayment_revisions",
   "debt_repayment_arrangements",
+  "insurance_payments",
+  "insurance_approvals",
   "invoice_items",
   "invoices",
   "plan_installments",
@@ -167,6 +173,10 @@ export const RESET_KEEP_TABLES = [
   "hr_settings",
   "settings",
   "parties",
+  "insurance_companies",
+  "ortho_permission_rules",
+  "ortho_permission_delegations",
+  "ortho_permission_audit_logs",
   "doctor_commission_history",
   "services",
   "service_materials",
@@ -195,6 +205,7 @@ export const RESET_SEQUENCES = [
   "invoice_number_seq",
   "receipt_number_seq",
   "voucher_number_seq",
+  "insurance_receipt_number_seq",
 ] as const;
 
 /** الجداول التي تحمل ملفات على القرص (مفتاح التخزين) — تُحذف ملفاتها بعد نجاح المسح. */

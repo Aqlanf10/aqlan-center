@@ -176,20 +176,10 @@ export async function POST(request: Request) {
      * Secure=true دائمًا — x-forwarded-proto:http أو أي ترويسة يكتبها
      * العميل لا تستطيع إطفاءها، والتساهل المحلي dev/test-only فوق مضيف
      * محلي حقيقي لا من ترويسة مُعاد توجيهها. */
-    const originHdr = (request.headers.get("origin") ?? "").trim().toLowerCase();
-    const refererHdr = (request.headers.get("referer") ?? "").trim().toLowerCase();
-    const forwardedProto = (request.headers.get("x-forwarded-proto") ?? "").split(",")[0].trim().toLowerCase();
-    const isDevHttpsIframe =
-      process.env.NODE_ENV !== "production" &&
-      (forwardedProto === "https" ||
-        originHdr.startsWith("https://") ||
-        refererHdr.startsWith("https://") ||
-        (process.env.APP_URL ?? "").trim().toLowerCase().startsWith("https://"));
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,      // لا تستطيع أي نصوص في الصفحة قراءتها
-      secure: isDevHttpsIframe ? true : staffSessionCookieSecure(request.headers.get("host")), // (P2-FINAL-1)
-      sameSite: isDevHttpsIframe ? "none" : "lax",     // (P2/S4) — لا None ولا Partitioned في الإنتاج
-      ...(isDevHttpsIframe ? { partitioned: true } : {}),
+      secure: staffSessionCookieSecure(request.headers.get("host")), // (P2-FINAL-1)
+      sameSite: "lax",     // (P2/S4) — لا None ولا Partitioned في الإنتاج
       path: "/",
       maxAge: Math.floor(SESSION_DURATION_MS / 1000),
     });

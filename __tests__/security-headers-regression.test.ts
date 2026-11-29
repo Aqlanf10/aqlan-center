@@ -72,7 +72,7 @@ describe("الترويسات الثابتة — الانحدار", () => {
   it("Permissions-Policy: microphone=(self) للتسجيل الصوتي — والبقي مغلقة", () => {
     const policy = STATIC_SECURITY_HEADERS.find((h) => h.key === "Permissions-Policy")?.value ?? "";
     expect(policy).toContain("microphone=(self)");
-    expect(policy).toContain("camera=()");
+    expect(policy).toContain("camera=(self)");
     expect(policy).toContain("geolocation=()");
     expect(policy).toContain("payment=()");
     expect(policy).toContain("usb=()");

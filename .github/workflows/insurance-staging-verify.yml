@@ -2,7 +2,7 @@ name: Insurance Staging Verification (PG18 + E2E)
 
 on:
   push:
-    branches: ["staging/**", "feat/insurance**", "insurance/**"]
+    branches: ["staging/**", "feat/insurance**", "feat/orthocore**", "insurance/**"]
   pull_request:
     branches: ["main", "staging/**"]
   workflow_dispatch:

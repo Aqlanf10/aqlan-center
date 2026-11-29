@@ -24,6 +24,7 @@ describe.each(["", "scripts/dependency-review/consumer-fixture/"])("official dep
     expect(manifest.overrides).toEqual(prefix ? overrides : {
       ...overrides,
       "@typescript-eslint/typescript-estree@8.70.0": { minimatch: "11.0.3" },
+      "pptxgenjs@4.0.1": { "image-size": "2.2.0" },
     });
   });
   it("contains only the two exact official patched parser copies", () => {
