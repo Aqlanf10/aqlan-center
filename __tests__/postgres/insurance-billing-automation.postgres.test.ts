@@ -63,9 +63,9 @@ describe("PostgreSQL 18 Billing & Insurance Automation", () => {
          VALUES ('شركة تأمين قديمة 0098', 'LEGACY-0098', 'YER', 'pg_test')`,
       );
 
-      // Step 2: Apply full migration chain including 0099_insurance_company_settings.sql
+      // Step 2: Apply full migration chain including 0099_insurance_company_settings.sql (and subsequent migrations)
       const secondRun = await migrate(pool as never, { apply: true, files: allFiles });
-      expect(secondRun.appliedVersions).toEqual(["0099"]);
+      expect(secondRun.appliedVersions).toContain("0099");
 
       // Verify migrationStatus is strictly consistent with zero checksum mismatches
       const status = await migrationStatus(pool as never, allFiles);

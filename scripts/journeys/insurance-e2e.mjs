@@ -64,11 +64,18 @@ async function seedTestAccounts() {
   const adminHash = await hashPassword(ADMIN_PASS);
   const receptHash = await hashPassword(RECEPTION_PASS);
   await db.query(
-    `INSERT INTO users (username, full_name, role, password_hash, is_active)
+    `INSERT INTO users (username, display_name, role, password_hash, is_active)
      VALUES ($1, 'مدير تجريبي للتأمين', 'admin', $2, TRUE),
             ($3, 'استقبال تجريبي للتأمين', 'reception', $4, TRUE)
      ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, is_active = TRUE`,
     [ADMIN_USER, adminHash, RECEPTION_USER, receptHash],
+  );
+  await db.query(
+    `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
+     SELECT 1, id, 'owner-v1', 'insurance-e2e'
+       FROM users WHERE username = $1
+     ON CONFLICT (singleton_id) DO NOTHING`,
+    [ADMIN_USER],
   );
   // Ensure an open cashier shift exists for reception payments
   const openShift = await db.query(`SELECT id FROM cashier_shifts WHERE closed_at IS NULL LIMIT 1`);
@@ -213,7 +220,7 @@ try {
   assert.equal(patPayRes.status(), 201, "Reception must be allowed to collect patient payment");
 
   // Verify Reception sees patient ledger with 15,000 YER remaining
-  await receptionPage.goto(`${BASE}/patients/${patient.id}?tab=finance`, { waitUntil: "networkidle" });
+  await receptionPage.goto(`${BASE}/patients/${patient.id}?tab=account`, { waitUntil: "networkidle" });
   await receptionPage.screenshot({ path: `${OUT}/2-reception-patient-ledger.png`, fullPage: true });
   const ledgerBodyText = await receptionPage.locator("body").innerText();
   assert.match(ledgerBodyText, /15[,٬]?000/, "Reception must see 15,000 YER remaining on patient");
@@ -283,13 +290,13 @@ try {
   assert.match(statementText, /50[,٬]?000/, "Company statement must show 50,000 YER remaining");
   await adminPage.screenshot({ path: `${OUT}/4-admin-insurer-receivables.png`, fullPage: true });
 
-  // Verify accounting report equilibrium & single 100,000 YER revenue via API
-  const accRes = await adminPage.request.get(`${BASE}/api/finance/accounting?from=${TODAY}&to=${TODAY}`);
-  assert.equal(accRes.status(), 200, "Admin GET /api/finance/accounting must return 200");
+  // Verify accounting report equilibrium & GL 1203 = 50,000 YER via API
+  const accRes = await adminPage.request.get(`${BASE}/api/accounting?from=${TODAY}&to=${TODAY}`);
+  assert.equal(accRes.status(), 200, "Admin GET /api/accounting must return 200");
   const acc = await accRes.json();
-  const tb = Array.isArray(acc.trialBalance) ? acc.trialBalance : [];
+  const tb = Array.isArray(acc.cumulativeBalances) ? acc.cumulativeBalances : [];
   const yer1203 = tb.find((r) => r.code === "1203" && r.currency === "YER");
-  assert.ok(yer1203 && yer1203.balanceMinor >= 50_000, "Trial balance must reflect 50,000 YER in GL 1203");
+  assert.ok(yer1203 && (yer1203.debitMinor - yer1203.creditMinor) >= 50_000, "Trial balance must reflect 50,000 YER in GL 1203");
   assert.equal(pageErrors.length, 0, `Unexpected browser page errors: ${pageErrors.join("; ")}`);
 
   console.log("4) تحصيل الشركة 30,000 YER ناجح؛ المتبقي 50,000 على الشركة و15,000 على المريض؛ القيود متوازنة");
