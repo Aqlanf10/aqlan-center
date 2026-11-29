@@ -27,6 +27,9 @@ export async function GET(request: Request) {
   if (!liveAccess || (!liveAccess.effective["clinical.plans.view"] && !financeBalancePlanRead)) {
     return NextResponse.json({ message: "غير مصرّح لك بعرض خطط العلاج." }, { status: 403 });
   }
+  if (session.role === "doctor" && !(Number.isInteger(patientId) && patientId > 0)) {
+    return NextResponse.json({ message: "حدّد المريض أولًا — القائمة الشاملة للإدارة والاستقبال." }, { status: 403 });
+  }
   if (!financeBalancePlanRead && liveAccess.patientScope === "own") {
     if (Number.isInteger(patientId) && patientId > 0) {
       const doctorPartyId = liveAccess.clinicianPartyId;

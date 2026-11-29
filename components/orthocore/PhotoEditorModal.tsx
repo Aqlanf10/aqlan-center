@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from 'react';
+import { clinicTodayYmd } from "@/lib/clinicZone";
 import {
   ArrowUpRight,
   Crop,
@@ -238,7 +239,7 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
         id: `doc-${res.documentId}`,
         title: `${media.title} (${state.anonymizeBar.enabled ? tr(lang, 'نسخة مجهولة الهوية', 'Anonymized') : tr(lang, 'نسخة معدلة', 'Edited')})`,
         originalUrl: res.url,
-        uploadDate: new Date().toISOString().slice(0, 10),
+        uploadDate: clinicTodayYmd(),
         isDerivedCopy: true,
         parentMediaId: media.id,
         sessionId: res.adjustmentId ? `adj-${res.adjustmentId}` : media.sessionId,
@@ -304,7 +305,7 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
         id: `doc-${res.documentId}`,
         title: tr(lang, 'لوحة سريرية مجمعة (2×2)', 'Clinical Composite Board (2×2)'),
         originalUrl: res.url,
-        uploadDate: new Date().toISOString().slice(0, 10),
+        uploadDate: clinicTodayYmd(),
         isDerivedCopy: true,
         parentMediaId: media.id,
         sessionId: res.adjustmentId ? `adj-${res.adjustmentId}` : media.sessionId,

@@ -7,6 +7,7 @@ import { STAGE_LABELS, tr } from "@/lib/orthocore/translations";
 import { CEPH_NORM_BANDS, computeBoltonAndSpace } from "@/lib/orthocore/orthoMath";
 import { scrubCaseForAnonymizedExport } from "@/lib/orthocore/aqlanAiEngine";
 import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
+import { clinicTodayYmd } from "@/lib/clinicZone";
 
 export interface PrintSectionsConfig {
   demographicsAndHistory: boolean;
@@ -270,7 +271,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
             </div>
             <div className="text-end text-xs text-navy-600 font-mono tabular-nums space-y-0.5 shrink-0">
               <p>
-                {tr(lang, 'تاريخ التقرير:', 'Date:')} {new Date().toISOString().slice(0, 10)}
+                {tr(lang, 'تاريخ التقرير:', 'Date:')} {clinicTodayYmd()}
               </p>
               <p className="font-sans text-navy-900 font-semibold">{patient.assignedDoctor}</p>
               {!anonymize && patient.dateOfBirth && (
@@ -876,7 +877,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
             </div>
             <div className="text-end">
               <p className="text-slate-500">{tr(lang, 'ختم العيادة والتاريخ', 'Clinic Stamp & Date')}</p>
-              <p className="font-mono tabular-nums text-slate-700 mt-2">{new Date().toISOString().slice(0, 10)}</p>
+              <p className="font-mono tabular-nums text-slate-700 mt-2">{clinicTodayYmd()}</p>
               <div className="mt-6 border-b border-dashed border-slate-400 w-52 ms-auto" />
             </div>
           </footer>

@@ -82,7 +82,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
           creditBalanceAlerts: patientInsurance.creditBalanceAlerts,
         }
       : null;
-    if (session.role === "reception") {
+    if (session.role === "reception" && Array.isArray(walkout.balances) && walkout.checkout) {
       const { visitId, patientId, patientName, arrivedAt, signedAt, deferred, invoice, balances, nextAppointment } = walkout;
       return NextResponse.json({
         visitId,

@@ -26,8 +26,9 @@ export async function GET(request: Request) {
   const term = params.get("q") ?? "";
 
   const liveAccess = await resolveLiveStaffAccess(session);
-  const financeBalanceSearch = isRestrictedRole(session.role) && Boolean(liveAccess?.effective["finance.patient_balance.view"]);
-  if (!liveAccess || (!liveAccess.effective["patients.view"] && !financeBalanceSearch)) {
+  if (!liveAccess) return denied();
+  const financeBalanceSearch = isRestrictedRole(session.role) && Boolean(liveAccess.effective["finance.patient_balance.view"]);
+  if (!liveAccess.effective["patients.view"] && !financeBalanceSearch) {
     return NextResponse.json({ message: "لا تملك صلاحية عرض ملفات المرضى." }, { status: 403 });
   }
 
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
     }
     if (liveAccess.patientScope === "own") {
       if (liveAccess.clinicianPartyId === null) {
-        return NextResponse.json({ message: "لا يمكنك عرض المرضى دون ربط حسابك بطبيب نشط." }, { status: 403 });
+        return NextResponse.json({ message: "لا يمكنك عرض المرضى دون ربط حسابك بطبيب." }, { status: 403 });
       }
       doctorPartyId = liveAccess.clinicianPartyId;
     }

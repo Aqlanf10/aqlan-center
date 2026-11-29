@@ -1,4 +1,5 @@
 import * as dbMod from "./db";
+import { CLINIC_ZONE_FALLBACK } from "./clinicZone";
 import { clinicDateString } from "./schedule";
 import type { CapturePhase } from "./orthocore/types";
 
@@ -41,7 +42,7 @@ export async function resolveActiveVisitIdForPatient(
       ? targetDate
       : clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
 
-  const clinicZone = dbMod.CLINIC_TIME_ZONE || "Asia/Aden";
+  const clinicZone = dbMod.CLINIC_TIME_ZONE || CLINIC_ZONE_FALLBACK;
   const exactRes = await db.query<{ id: number }>(
     `SELECT id
      FROM visits

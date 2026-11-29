@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { clinicTodayYmd } from "@/lib/clinicZone";
 import {
   AlertTriangle,
   Camera,
@@ -280,7 +281,7 @@ export const AdjustmentPhotoCapturePanel: React.FC<AdjustmentPhotoCapturePanelPr
           stage,
           viewType: item.viewType,
           captureDate: (uploaded.takenAt || item.capturedAt).slice(0, 10),
-          uploadDate: new Date().toISOString().slice(0, 10),
+          uploadDate: clinicTodayYmd(),
           source: `chairside_adjustment (${actorName})`,
           notes: item.notes,
           originalUrl: uploaded.url,

@@ -11,7 +11,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/lib/idempotency-key";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
-import { hasLiveCapability } from "@/lib/staff-access-server";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -146,7 +146,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "clinical.plans.edit"))) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (
+    !liveAccess ||
+    !liveAccess.effective["clinical.plans.edit"] ||
+    (session.role === "doctor" && liveAccess.overrides["clinical.plans.edit"] !== true)
+  ) {
     return NextResponse.json({ message: "خطط العلاج للإدارة والاستقبال." }, { status: 403 });
   }
 

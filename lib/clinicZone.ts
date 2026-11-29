@@ -79,3 +79,17 @@ export function clinicDayStart(dateISO: string, timeZone: string): Date {
   const guess = new Date(naiveUtc - offsetMinutesAt(new Date(naiveUtc), timeZone) * 60_000);
   return new Date(naiveUtc - offsetMinutesAt(guess, timeZone) * 60_000);
 }
+
+/** يوم العيادة بصيغة YYYY-MM-DD بتوقيت المركز المعتمد لا بتوقيت UTC. */
+export function clinicTodayYmd(now: Date = new Date(), timeZone: string = CLINIC_ZONE_FALLBACK): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: resolveClinicZone(timeZone),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const y = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const m = parts.find((p) => p.type === "month")?.value ?? "01";
+  const d = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${y}-${m}-${d}`;
+}

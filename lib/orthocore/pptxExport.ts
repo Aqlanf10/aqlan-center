@@ -1,4 +1,5 @@
 import PptxGenJS from 'pptxgenjs';
+import { clinicTodayYmd } from "../clinicZone";
 import {
   ClinicSettings,
   ExamField,
@@ -846,7 +847,7 @@ export async function exportCaseToPowerPoint(options: {
       }
 
       slide.addText(
-        `${t('مقدّم الحالة / الطبيب المعالج', 'Presenter / Attending Orthodontist')}: ${patient.assignedDoctor}     ·     ${t('تاريخ العرض', 'Date')}: ${new Date().toISOString().slice(0, 10)}`,
+        `${t('مقدّم الحالة / الطبيب المعالج', 'Presenter / Attending Orthodontist')}: ${patient.assignedDoctor}     ·     ${t('تاريخ العرض', 'Date')}: ${clinicTodayYmd()}`,
         {
           x: 0.9,
           y: 6.35,

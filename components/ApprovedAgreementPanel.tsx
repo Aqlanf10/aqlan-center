@@ -6,6 +6,7 @@ import { formatMoney, parseAmount, toInputAmount, type Currency } from "@/lib/mo
 import { ACCOUNT_BY_CODE } from "@/lib/accounting";
 import type { approvedAgreementPosition } from "@/lib/approved-agreements";
 import { suggestedCoverageMinor, type InsuranceCompany } from "@/lib/insurance";
+import { clinicTodayYmd } from "@/lib/clinicZone";
 
 type Position = Awaited<ReturnType<typeof approvedAgreementPosition>>;
 export function ApprovedAgreementPanel({ planId, totalMinor, currency, position, canApprove, isAdmin, onChanged }: {
@@ -20,7 +21,7 @@ export function ApprovedAgreementPanel({ planId, totalMinor, currency, position,
   const [companies, setCompanies] = useState<InsuranceCompany[]>([]);
   const [companyId, setCompanyId] = useState("");
   const [approvalNumber, setApprovalNumber] = useState("");
-  const [approvalDate, setApprovalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [approvalDate, setApprovalDate] = useState(() => clinicTodayYmd());
   const [approvedAmount, setApprovedAmount] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);

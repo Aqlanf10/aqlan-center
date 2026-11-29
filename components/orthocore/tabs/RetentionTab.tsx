@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { CalendarCheck, Plus, ShieldCheck } from 'lucide-react';
 import { Language, PatientCase, RetentionRecord } from "@/lib/orthocore/types";
 import { tr } from "@/lib/orthocore/translations";
+import { clinicTodayYmd } from "@/lib/clinicZone";
 
 interface RetentionTabProps {
   patient: PatientCase;
@@ -14,7 +15,7 @@ interface RetentionTabProps {
 export const RetentionTab: React.FC<RetentionTabProps> = ({ patient, lang, onChange }) => {
   const ret = patient.retention;
   const [intervalLabel, setIntervalLabel] = useState('متابعة 6 أشهر');
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState(clinicTodayYmd());
   const [repairJaw, setRepairJaw] = useState<'upper' | 'lower' | 'both'>('lower');
   const [repairIssue, setRepairIssue] = useState('');
   const [repairAction, setRepairAction] = useState('');
@@ -45,7 +46,7 @@ export const RetentionTab: React.FC<RetentionTabProps> = ({ patient, lang, onCha
       repairsAndReplacements: [
         {
           id: `rep-${Date.now()}`,
-          date: new Date().toISOString().slice(0, 10),
+          date: clinicTodayYmd(),
           jaw: repairJaw,
           issue: repairIssue.trim(),
           actionTaken: repairAction.trim(),
@@ -224,7 +225,7 @@ export const RetentionTab: React.FC<RetentionTabProps> = ({ patient, lang, onCha
                           ? {
                               ...x,
                               status: e.target.value as 'scheduled' | 'completed' | 'missed',
-                              completedDate: e.target.value === 'completed' ? new Date().toISOString().slice(0, 10) : x.completedDate,
+                              completedDate: e.target.value === 'completed' ? clinicTodayYmd() : x.completedDate,
                             }
                           : x,
                       );

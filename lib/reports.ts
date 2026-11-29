@@ -610,31 +610,36 @@ async function loadMovementsInSnapshot(opts:Parameters<typeof loadMovements>[0],
     WHERE d.patient_id=ANY($2::int[]) AND (d.created_at AT TIME ZONE $1)::date<=$3::date`,[CLINIC_TIME_ZONE,ids,opts.asOf??clinicTodayISO()]);
   for(const row of currencyCorrections){const patient=byId.get(row.patient_id);if(patient)(patient.currencyCorrections??=[]).push({invoiceId:row.invoice_id,invoiceNumber:row.invoice_number,issuedDate:row.issued_date,date:row.date,minor:num(row.minor),currency:row.currency});}
 
-  const { rows: insuranceApprovalRows } = await pool.query<{
-    id: number;
-    patient_id: number;
-    invoice_id: number;
-    invoice_number: string;
-    insurer_name: string;
-    approval_number: string;
-    approval_date: string;
-    voided_date: string | null;
-    currency: Currency;
-    approved_minor: string;
-  }>(
-    `SELECT ia.id, ia.patient_id, ia.invoice_id, i.invoice_number,
-            COALESCE(NULLIF(ia.insurer_name_snapshot, ''), ic.name) AS insurer_name,
-            ia.approval_number, ia.approval_date::text AS approval_date,
-            CASE WHEN ia.voided_at IS NULL THEN NULL ELSE (ia.voided_at AT TIME ZONE $1)::date::text END AS voided_date,
-            ia.currency, ia.approved_minor::text
-     FROM insurance_approvals ia
-     JOIN insurance_companies ic ON ic.id = ia.insurance_company_id
-     JOIN invoices i ON i.id = ia.invoice_id
-     WHERE ia.patient_id = ANY($2::int[])
-       AND i.status <> 'cancelled'
-       AND ia.approval_date <= $3::date`,
-    [CLINIC_TIME_ZONE, ids, opts.asOf ?? clinicTodayISO()],
+  const { rows: insTableCheck } = await pool.query<{ present: boolean }>(
+    "SELECT to_regclass('public.insurance_approvals') IS NOT NULL AS present",
   );
+  const { rows: insuranceApprovalRows } = insTableCheck[0]?.present
+    ? await pool.query<{
+        id: number;
+        patient_id: number;
+        invoice_id: number;
+        invoice_number: string;
+        insurer_name: string;
+        approval_number: string;
+        approval_date: string;
+        voided_date: string | null;
+        currency: Currency;
+        approved_minor: string;
+      }>(
+        `SELECT ia.id, ia.patient_id, ia.invoice_id, i.invoice_number,
+                COALESCE(NULLIF(ia.insurer_name_snapshot, ''), ic.name) AS insurer_name,
+                ia.approval_number, ia.approval_date::text AS approval_date,
+                CASE WHEN ia.voided_at IS NULL THEN NULL ELSE (ia.voided_at AT TIME ZONE $1)::date::text END AS voided_date,
+                ia.currency, ia.approved_minor::text
+         FROM insurance_approvals ia
+         JOIN insurance_companies ic ON ic.id = ia.insurance_company_id
+         JOIN invoices i ON i.id = ia.invoice_id
+         WHERE ia.patient_id = ANY($2::int[])
+           AND i.status <> 'cancelled'
+           AND ia.approval_date <= $3::date`,
+        [CLINIC_TIME_ZONE, ids, opts.asOf ?? clinicTodayISO()],
+      )
+    : { rows: [] };
   for (const row of insuranceApprovalRows) {
     const patient = byId.get(row.patient_id);
     if (patient) {

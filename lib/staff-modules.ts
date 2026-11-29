@@ -1118,7 +1118,7 @@ export function computeRoleBaseline(
       "patients.view", "patients.create", "patients.edit", "patients.documents.upload",
       "appointments.view", "appointments.create", "appointments.edit",
       "visits.view", "visits.create", "visits.edit",
-      "clinical.plans.view",
+      "clinical.plans.view", "clinical.plans.edit",
       "lab.orders.view", "lab.orders.create", "lab.orders.edit",
       "finance.patient_balance.view",
       "finance.invoices.view", "finance.invoices.create",
@@ -1161,8 +1161,6 @@ export function computeRoleBaseline(
       Boolean(p.canViewOwnCommissions && (p.canViewClinicRevenue || p.canViewClinicFinance || p.canViewOtherDoctorsAccounts)),
       "finance.commissions.view_all",
     );
-    enable(Boolean(p.canViewClinicRevenue || p.canViewClinicFinance), "finance.clinic_totals.view");
-    enable(Boolean(p.canViewAdminReports || p.canViewClinicProfits), "reports.financial.view");
 
     return {
       capabilities: caps,

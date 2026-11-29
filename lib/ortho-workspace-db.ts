@@ -714,7 +714,7 @@ function buildBaselinePatientCase(
       lastReviewedAt: snapshot.medicalHistorySummary.reviewedAt,
     },
     clinicalExam: {
-      examDate: orthoCase.startDate || new Date().toISOString().slice(0, 10),
+      examDate: orthoCase.startDate || clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE),
       examiner: orthoCase.responsibleDoctorName ?? "",
       extraoral: {
         symmetry: unexaminedField(),
@@ -798,7 +798,7 @@ function buildBaselinePatientCase(
     },
     timeline: [],
     customReports: [],
-    createdAt: orthoCase.startDate || new Date().toISOString().slice(0, 10),
+    createdAt: orthoCase.startDate || clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE),
     updatedAt: new Date().toISOString(),
   };
 }

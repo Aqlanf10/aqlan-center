@@ -136,9 +136,9 @@ jobs:
           set -euo pipefail
           cp -r .next/static .next/standalone/.next/static
           cp -r public .next/standalone/public
-          PORT=3000 HOSTNAME=127.0.0.1 NODE_ENV=production node .next/standalone/server.js > /tmp/standalone-server.log 2>&1 &
+          APP_ORIGIN=http://127.0.0.1:3000 PORT=3000 HOSTNAME=127.0.0.1 NODE_ENV=production node .next/standalone/server.js > /tmp/standalone-server.log 2>&1 &
           SERVER_PID=$!
-          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          trap 'code=$?; if [ "$code" -ne 0 ]; then echo "=== Standalone server log ==="; tail -n 120 /tmp/standalone-server.log || true; fi; kill "$SERVER_PID" 2>/dev/null || true' EXIT
 
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:3000/api/health | grep -q '"ready":true'; then

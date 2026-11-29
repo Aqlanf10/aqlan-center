@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from 'react';
+import { clinicTodayYmd } from "@/lib/clinicZone";
 import {
   AlertCircle,
   AlertTriangle,
@@ -38,7 +39,7 @@ export const MediaTab: React.FC<MediaTabProps> = ({ patient, settings, lang, rol
   const [uploadStage, setUploadStage] = useState<RecordStage>('T0');
   const [uploadView, setUploadView] = useState<string>('intraoral_right');
   const [uploadKind, setUploadKind] = useState<MediaKind>('photo');
-  const [captureDate, setCaptureDate] = useState(new Date().toISOString().slice(0, 10));
+  const [captureDate, setCaptureDate] = useState(clinicTodayYmd());
   const [sourceNote, setSourceNote] = useState('كاميرا العيادة');
   const [uploading, setUploading] = useState(false);
 
@@ -126,7 +127,7 @@ export const MediaTab: React.FC<MediaTabProps> = ({ patient, settings, lang, rol
           stage: uploadStage,
           viewType: uploadView,
           captureDate,
-          uploadDate: new Date().toISOString().slice(0, 10),
+          uploadDate: clinicTodayYmd(),
           source: sourceNote,
           notes: '',
           originalUrl: uploaded.url,

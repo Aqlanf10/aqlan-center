@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { clinicTodayYmd } from "@/lib/clinicZone";
 import {
   AlertCircle,
   ArrowDown,
@@ -251,7 +252,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           {
             id: `rep-${Date.now()}`,
             reportType,
-            title: `${reportType} (${new Date().toISOString().slice(0, 10)})`,
+            title: `${reportType} (${clinicTodayYmd()})`,
             body: reportText,
             createdAt: new Date().toISOString(),
             createdBy: actorName,
@@ -718,7 +719,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               {effectivePatient.assignedDoctor}
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-slate-500">{new Date().toISOString().slice(0, 10)}</span>
+          <span className="text-xs font-mono tabular-nums text-slate-500">{clinicTodayYmd()}</span>
         </div>
 
         <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 leading-relaxed">{reportText}</pre>
