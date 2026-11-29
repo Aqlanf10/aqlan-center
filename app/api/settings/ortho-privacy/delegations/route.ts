@@ -11,6 +11,12 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  if (session.role !== "admin") {
+    return NextResponse.json(
+      { message: "إنشاء تفويضات خصوصية التقويم محصور بإدارة المركز." },
+      { status: 403 },
+    );
+  }
 
   let body: {
     delegateUserId?: string;

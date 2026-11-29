@@ -63,6 +63,14 @@ export async function PUT(
   const session = await requireSession();
   if (!session) return unauthorized();
 
+  const actor = await resolveLiveStaffAccess(session);
+  if (!actor || (!actor.isOwner && !actor.effective["staff.permissions.edit"])) {
+    return NextResponse.json(
+      { code: "forbidden", message: "لا تملك صلاحية تعديل صلاحيات الطاقم." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
+
   const { id: rawId } = await context.params;
   const targetUserId = parseUserId(rawId);
   if (!targetUserId) {
