@@ -55,6 +55,19 @@ if (isProduction) {
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  turbopack: {},
+  webpack(config, { isServer, webpack }) {
+    if (!isServer) {
+      // PptxGenJS dynamically loads these modules only on its Node.js path.
+      config.plugins.push(new webpack.IgnorePlugin({
+        checkResource(resource: string, context: string) {
+          return /^node:(fs|https)$/.test(resource) &&
+            /[/\\]pptxgenjs[/\\]dist$/.test(context);
+        },
+      }));
+    }
+    return config;
+  },
   ...(!isProduction ? { allowedDevOrigins: devAllowedOrigins } : {}),
   /**
    * حزم خارجية على الخادم: محرّك PGlite المدمج يحمّل ملف WASM من node_modules
@@ -124,6 +137,7 @@ const nextConfig: NextConfig = {
     cpus: 1,
     memoryBasedWorkersCount: true,
     webpackMemoryOptimizations: true,
+    serverSourceMaps: true,
   },
 
   async headers() {

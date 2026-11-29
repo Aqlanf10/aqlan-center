@@ -11,7 +11,7 @@
     "backfill:image-size": "tsx scripts/backfill-image-size.mts",
     "backup": "node scripts/backup.mjs",
     "backup:full": "node --import tsx scripts/backup-full.mts",
-    "build": "NODE_OPTIONS='--max-old-space-size=1792' NODE_ENV=production next build --webpack",
+    "build": "NODE_OPTIONS='--max-old-space-size=4096' NODE_ENV=production next build --turbopack",
     "ci:audit": "node --import tsx scripts/ci-audit.mjs",
     "ci:scan:body": "node scripts/scan-raw-body-parsers.mjs",
     "scan:money": "node --import tsx scripts/scan-money-aggregation.mjs",

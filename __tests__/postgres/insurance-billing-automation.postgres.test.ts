@@ -138,20 +138,20 @@ describe("PostgreSQL 18 Billing & Insurance Automation", () => {
       createInsuranceCompany,
       recordInsuranceApproval,
       recordInsurancePayment,
-      readInsuranceReceivablesReport,
+      readInsuranceReceivablesStatement,
       readPatientInsuranceSummary,
     } = await import("../../lib/insurance-db");
     const {
       AR_ACCOUNT,
       REVENUE_ACCOUNT,
       trialBalance,
-      verifyLedgerEquilibrium,
     } = await import("../../lib/accounting");
-    const { ledgerBalancesByCurrency } = await import("../../lib/ledger-balance");
+    const { verifyLedgerEquilibrium } = await import("../../lib/trial-balance-monitor");
+    const { ledgerBalancesByCurrency } = db;
 
     try {
       await db.ensureSchema();
-      const shift = await db.openShift("pg_reception", { YER: 0, SAR: 0, USD: 0 });
+      const shift = await db.openShift({ openedBy: "pg_reception", opening: { YER: 0, SAR: 0, USD: 0 } });
       expect(shift).not.toBeNull();
 
       // 1) Company with custom receivable GL 1203 + settlement asset 1111 + 80% coverage
@@ -241,7 +241,7 @@ describe("PostgreSQL 18 Billing & Insurance Automation", () => {
         idempotencyKey: "pg18-patient-pay-5k",
       });
 
-      const emptyPlans = new Map<number, never[]>();
+      const emptyPlans = new Map();
       const balMid = ledgerBalancesByCurrency(patient!.id, await db.patientLedger(patient!.id), emptyPlans);
       expect(balMid.YER.dueMinor).toBe(15_000);
 
@@ -282,11 +282,11 @@ describe("PostgreSQL 18 Billing & Insurance Automation", () => {
       const balEnd = ledgerBalancesByCurrency(patient!.id, await db.patientLedger(patient!.id), emptyPlans);
       expect(balEnd.YER.dueMinor).toBe(15_000);
 
-      const report = await readInsuranceReceivablesReport({ companyId: company.id, currency: "YER" });
-      expect(report.statements).toHaveLength(1);
-      expect(report.statements[0].totals.YER.approvedMinor).toBe(80_000);
-      expect(report.statements[0].totals.YER.collectedMinor).toBe(30_000);
-      expect(report.statements[0].totals.YER.remainingMinor).toBe(50_000);
+      const report = await readInsuranceReceivablesStatement({ companyId: company.id, currency: "YER" });
+      const yerTotals = report.totalsByCurrency.find((t) => t.currency === "YER");
+      expect(yerTotals?.approvedMinor).toBe(80_000);
+      expect(yerTotals?.netCollectedMinor).toBe(30_000);
+      expect(yerTotals?.remainingMinor).toBe(50_000);
 
       // Verify balanced Trial Balance + single 100,000 revenue + custom GL 1203 = 50,000
       const entries = await db.journalEntries("2000-01-01", "2099-12-31");
