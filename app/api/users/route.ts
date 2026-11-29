@@ -5,6 +5,11 @@ import { createStaffUser, findUserByUsername, listUsers, recordAudit } from "@/l
 import { hashPassword } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import {
+  authorizeUserAccountMutation,
+  listAllStaffAccessSnapshots,
+  resolveLiveStaffAccess,
+} from "@/lib/staff-access-server";
 import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
 import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
 
@@ -18,9 +23,28 @@ const forbidden = () =>
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) return forbidden();
+  const actor = await resolveLiveStaffAccess(session);
+  if (!actor || (!actor.isOwner && !isAdmin(session.role) && !actor.effective["staff.view"])) {
+    return forbidden();
+  }
+  if (!actor.isOwner && !actor.effective["staff.view"]) return forbidden();
   try {
-    return NextResponse.json(await listUsers());
+    const [users, accessList] = await Promise.all([
+      listUsers(),
+      listAllStaffAccessSnapshots(),
+    ]);
+    const accessById = new Map(accessList.map((entry) => [entry.userId, entry]));
+    return NextResponse.json(
+      users.map((user) => {
+        const access = accessById.get(user.id);
+        return {
+          ...user,
+          isOwner: access?.isOwner ?? false,
+          permissionVersion: access?.version ?? 1,
+          hasCustomOverrides: access?.hasCustomOverrides ?? false,
+        };
+      }),
+    );
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل المستخدمين." }, { status: 500 });
   }
@@ -29,13 +53,21 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) return forbidden();
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+
+  const authCheck = await authorizeUserAccountMutation({
+    actorSession: session,
+    isCreatingAccount: true,
+    nextRole: typeof source.role === "string" ? source.role : undefined,
+  });
+  if (!authCheck.ok) {
+    return NextResponse.json({ message: authCheck.message }, { status: authCheck.status });
+  }
 
   const username = typeof source.username === "string" ? source.username.trim() : "";
   // اسم الدخول بلا مسافات ولا حروف عربية: يُكتب على لوحة مفاتيح قد تكون بالإنجليزية،

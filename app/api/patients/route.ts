@@ -10,6 +10,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { duplicateWarning } from "@/lib/duplicates";
 import { isRestrictedRole } from "@/lib/role-routes";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -24,27 +25,34 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const term = params.get("q") ?? "";
 
-  // Match canAccessPatient: use the current doctor account and honor the explicit
-  // all-patient grant before requiring its current party link. Null is the SQL
-  // all-patients scope, so a missing link or failed account read must never reach it.
+  const liveAccess = await resolveLiveStaffAccess(session);
+  const financeBalanceSearch = isRestrictedRole(session.role) && Boolean(liveAccess?.effective["finance.patient_balance.view"]);
+  if (!liveAccess || (!liveAccess.effective["patients.view"] && !financeBalanceSearch)) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض ملفات المرضى." }, { status: 403 });
+  }
+
   let doctorPartyId: number | null = null;
-  if (session.role === "doctor") {
+  if (!financeBalanceSearch) {
+    if (liveAccess.patientScope === "none") {
+      return NextResponse.json({ message: "نطاق الوصول إلى ملفات المرضى مغلق لحسابك." }, { status: 403 });
+    }
+    if (liveAccess.patientScope === "own") {
+      if (liveAccess.clinicianPartyId === null) {
+        return NextResponse.json({ message: "لا يمكنك عرض المرضى دون ربط حسابك بطبيب نشط." }, { status: 403 });
+      }
+      doctorPartyId = liveAccess.clinicianPartyId;
+    }
+  } else if (session.role === "doctor") {
     const user = await findUserByUsername(session.username).catch(() => null);
     if (!user || user.isActive !== true || user.id !== session.userId
       || user.username.toLowerCase() !== session.username.toLowerCase()
       || user.role !== session.role) return denied();
-    if (user.permissions?.canViewAllPatients !== true) {
-      if (typeof user.partyId !== "number" || !Number.isSafeInteger(user.partyId) || user.partyId <= 0) {
-        return NextResponse.json({ message: "لا يمكنك عرض المرضى دون ربط حسابك بطبيب." }, { status: 403 });
-      }
-      doctorPartyId = user.partyId;
-    }
   }
 
   try {
     // Explicit server projection: finance & reception staff never receive clinical fields,
     // even when requesting this API directly rather than through the UI.
-    const identityOnly = session.role === "reception" || isRestrictedRole(session.role);
+    const identityOnly = !liveAccess.effective["clinical.record.view"] || session.role === "reception" || isRestrictedRole(session.role);
     const identitySummary = (patient: { id: number; patientNumber: string; fullName: string; phone: string | null }) => ({
       id: patient.id, patientNumber: patient.patientNumber, fullName: patient.fullName, phone: patient.phone,
     });
@@ -79,17 +87,11 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  /* صلاحيات الوكيل المساعد: الطبيب الذي أغلق المدير عليه «إضافة مريض» لا ينشئ
-     ملفات — الاستقبال والإدارة يبقى لهم الحق دائمًا. */
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!user) return denied();
-    if (user.permissions && user.permissions.canAddPatient === false) {
-      return NextResponse.json(
-        { message: "إضافة المرضى مخفية عنك بحسب صلاحياتك." },
-        { status: 403 },
-      );
-    }
+  if (!(await hasLiveCapability(session, "patients.create"))) {
+    return NextResponse.json(
+      { message: "إضافة المرضى غير مصرّح بها بحسب صلاحياتك." },
+      { status: 403 },
+    );
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;

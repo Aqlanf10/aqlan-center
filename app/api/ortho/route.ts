@@ -8,6 +8,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -31,9 +32,9 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
+  if (!(await hasLiveCapability(session, "clinical.ortho.view"))) {
     return NextResponse.json(
-      { message: "الملف السريري مخصّص للفريق المعالج." },
+      { message: "حالات التقويم غير مصرّح بها لحسابك." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }
@@ -105,9 +106,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
+  if (!(await hasLiveCapability(session, "clinical.ortho.edit"))) {
     return NextResponse.json(
-      { message: "الملف السريري مخصّص للفريق المعالج." },
+      { message: "تعديل أو فتح حالات التقويم غير مصرّح به لحسابك." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
   }

@@ -5,6 +5,7 @@ import { countActiveAdmins, linkUserDoctor, listUsers, recordAudit, updateUser }
 import { hashPassword } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { authorizeUserAccountMutation } from "@/lib/staff-access-server";
 import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
 import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
 
@@ -14,9 +15,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
   }
 
   const { id: rawId } = await context.params;
@@ -36,6 +34,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
    * لهم. والفكّ (null) يعيده إلى السلوك القديم — يرى الكل — حتى يُربط من جديد.
    */
   if (source.action === "link_doctor") {
+    const linkAuth = await authorizeUserAccountMutation({
+      actorSession: session,
+      targetUserId: id,
+      isChangingClinicianLink: true,
+    });
+    if (!linkAuth.ok) {
+      return NextResponse.json({ message: linkAuth.message }, { status: linkAuth.status });
+    }
     const rawParty = Number(source.partyId);
     const partyId = Number.isInteger(rawParty) && rawParty > 0 ? rawParty : null;
     const updated = await linkUserDoctor(id, partyId, {
@@ -54,6 +60,20 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       actor: session.username, actorRole: session.role,
     });
     return NextResponse.json(updated);
+  }
+
+  const mutationAuth = await authorizeUserAccountMutation({
+    actorSession: session,
+    targetUserId: id,
+    nextRole: typeof source.role === "string" ? source.role : undefined,
+    isDeactivating: typeof source.isActive === "boolean" && source.isActive === false,
+    isResettingPassword: typeof source.password === "string" && source.password.length > 0,
+  });
+  if (!mutationAuth.ok) {
+    return NextResponse.json({ message: mutationAuth.message }, { status: mutationAuth.status });
+  }
+  if (!mutationAuth.actor.isOwner && !isAdmin(session.role) && !mutationAuth.actor.effective["staff.profile.edit"] && !mutationAuth.actor.effective["staff.accounts.disable"]) {
+    return NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
   }
 
   const patch: {

@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/session";
 import { ActiveVisitExists, addVisit, listTodayVisits, recordAudit, startVisitFromPlannedVisit } from "@/lib/db";
 import { listReceptionHandoffs } from "@/lib/reception-handoff-db";
 import { canReadReceptionHandoff, isHandoffDate } from "@/lib/reception-handoff";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,9 @@ export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "visits.view"))) {
+    return failed("لا تملك صلاحية عرض طابور الانتظار والزيارات.", 403);
   }
   const params = new URL(request.url).searchParams;
   if (params.has("view")) {
@@ -43,6 +47,9 @@ export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "visits.create"))) {
+    return failed("لا تملك صلاحية تسجيل وصول مريض وفتح زيارة.", 403);
   }
   let body: unknown;
   try {

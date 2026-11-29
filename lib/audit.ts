@@ -64,7 +64,7 @@ export type AuditAction =
   | "clinic_settings.update" | "clinic_settings.reset"
   | "clinic_settings.secret.replace" | "clinic_settings.secret.remove"
   | "user.create" | "user.update" | "user.disable"
-  | "doctor.permissions.update" | "user.finance-permissions.update" | "doctor.commission.update"
+  | "doctor.permissions.update" | "user.finance-permissions.update" | "staff.permissions.update" | "doctor.commission.update"
   /* (COMM-DETAIL-1) نسبة خاصة بحالة/خطة لطبيب — تعيين أو إلغاء بصفٍّ جديد مسبَّب. */
   | "commission.case_override.set" | "commission.case_override.void"
   | "backup.download" | "export.download"
@@ -428,6 +428,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "provider_block.cancel": "إلغاء حجب طبيب",
   "appointment.update": "تعديل حالة موعد",
   "lab_order.create": "إنشاء أمر معمل",
+  "staff.permissions.update": "تعديل صلاحيات الطاقم",
 };
 
 /**
@@ -448,7 +449,7 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "journal.manual", "fx.revalue", "settings.update", "user.create", "user.update",
   "clinic_settings.update", "clinic_settings.reset",
   "clinic_settings.secret.replace", "clinic_settings.secret.remove",
-  "user.disable", "doctor.permissions.update", "user.finance-permissions.update", "doctor.commission.update",
+  "user.disable", "doctor.permissions.update", "user.finance-permissions.update", "staff.permissions.update", "doctor.commission.update",
   "commission.case_override.set", "commission.case_override.void",
   "backup.download", "export.download", "document.reprint",
   "visit.addendum", "visit.clearance_bypass", "ai.settings.update", "ai.provider.save", "ai.provider.delete",

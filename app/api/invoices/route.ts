@@ -12,7 +12,7 @@ import { checkInvoiceAuthority, formatPriceOverrides } from "@/lib/invoice-prici
 import { foreignRatesFromSettings } from "@/lib/service-pricing";
 import { parseInvoiceCommand, invoiceCommandFingerprint, invoiceTemplateRequestFingerprint, hasInvoiceCatalogQuote, invoiceCatalogRequestFingerprint } from "@/lib/invoice-template";
 import { InvoiceTemplateAuthorityError, InvoiceTemplateBusyError, InvoiceTemplateAuthorizationError } from "@/lib/invoice-template-db";
-import { canHandleMoney, canViewMoney } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
 import { DebtRepaymentError, invoiceDebtRepaymentReceipt } from "@/lib/debt-installments-db";
 import { requestsInvoiceLabWork, unavailableLabWork } from "@/lib/unavailable-lab-work";
@@ -25,7 +25,7 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewMoney(session.role)) {
+  if (!(await hasLiveCapability(session, "finance.invoices.view"))) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
   const patientId = Number(new URL(request.url).searchParams.get("patientId"));
@@ -51,8 +51,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.invoices.create"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية إصدار الفواتير." }, { status: 403 });
   }
 
   let body: unknown;

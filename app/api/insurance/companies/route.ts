@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { isCurrency, type Currency } from "@/lib/money";
@@ -39,8 +40,8 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (session.role !== "admin") {
-    return NextResponse.json({ message: "إضافة شركات التأمين للإدارة فقط." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "settings.finance.edit"))) {
+    return NextResponse.json({ message: "إضافة شركات التأمين تتطلب صلاحية الإعدادات المالية." }, { status: 403 });
   }
   try {
     const body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);

@@ -6,7 +6,7 @@ import {
 } from "@/lib/db";
 import { itemCategoryLabel } from "@/lib/inventory";
 import { clinicDateString } from "@/lib/schedule";
-import { canManageInventory } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
@@ -19,6 +19,9 @@ const denied = () =>
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
+  if (!(await hasLiveCapability(session, "inventory.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض المخزون." }, { status: 403 });
+  }
   try {
     const [items, alerts] = await Promise.all([
       listInventoryItems(),
@@ -34,9 +37,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageInventory(session.role)) {
+  if (!(await hasLiveCapability(session, "inventory.manage"))) {
     return NextResponse.json(
-      { message: "بنود المخزون للمدير والاستقبال — الطبيب يسجّل الاستهلاك على البنود القائمة." },
+      { message: "إضافة بنود المخزون تتطلب صلاحية إدارة المخزون." },
       { status: 403 },
     );
   }

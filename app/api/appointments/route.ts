@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  CLINIC_TIME_ZONE, doctorOwnedPatientIds, findUserByUsername, labWorkForPatients, listAppointmentsByDate,
+  CLINIC_TIME_ZONE, doctorOwnedPatientIds, labWorkForPatients, listAppointmentsByDate,
 } from "@/lib/db";
 import { labReadinessFor, type LabReadinessItem } from "@/lib/lab-readiness";
 import { clinicDateString, type Appointment } from "@/lib/schedule";
 import { bookAppointment } from "@/lib/book-appointment";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -41,29 +42,28 @@ async function withLabReadiness(list: Appointment[], date: string): Promise<(App
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["appointments.view"] || liveAccess.appointmentScope === "none") {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض جدول المواعيد." }, { status: 403 });
+  }
   const date = new URL(request.url).searchParams.get("date") ?? "";
   if (!DATE_PATTERN.test(date)) {
     return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
   }
   try {
     const list = await listAppointmentsByDate(date);
-    /* صلاحيات الوكيل المساعد: الطبيب بلا منحٍ صريح يرى مواعيده ومواعيد مرضاه
-       والمواعيد غير المسندة — لا جدول زملائه. الفلترة في الخادم بعد الجلب
-       (قائمة يوم كامل بضع عشرات صفوف) لا في الشاشة. */
-    if (session.role === "doctor") {
-      const user = await findUserByUsername(session.username).catch(() => null);
-      if (!user?.permissions?.canViewAllAppointments) {
-        const doctorPartyId = user?.partyId ?? (typeof session.partyId === "number" ? session.partyId : null);
-        if (doctorPartyId) {
-          const candidateIds = Array.from(new Set(list.map((a) => a.patientId)));
-          const owned = await doctorOwnedPatientIds(doctorPartyId, candidateIds).catch(() => new Set<number>());
-          return appointmentListResponse(await withLabReadiness(
-            list.filter((a) => !a.doctorId || a.doctorId === doctorPartyId || owned.has(a.patientId)),
-            date,
-          ));
-        }
-        return appointmentListResponse([]);
+    /* النطاق الحيّ للمواعيد: "own" يقيّد الموظف بمواعيده ومواعيد مرضاه عبر جهة الطبيب النشطة. */
+    if (liveAccess.appointmentScope === "own") {
+      const doctorPartyId = liveAccess.clinicianPartyId;
+      if (doctorPartyId) {
+        const candidateIds = Array.from(new Set(list.map((a) => a.patientId)));
+        const owned = await doctorOwnedPatientIds(doctorPartyId, candidateIds).catch(() => new Set<number>());
+        return appointmentListResponse(await withLabReadiness(
+          list.filter((a) => !a.doctorId || a.doctorId === doctorPartyId || owned.has(a.patientId)),
+          date,
+        ));
       }
+      return appointmentListResponse([]);
     }
     return appointmentListResponse(await withLabReadiness(list, date));
   } catch {
@@ -74,6 +74,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["appointments.create"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية حجز موعد جديد." }, { status: 403 });
+  }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded; return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 }); }
 
@@ -88,10 +92,7 @@ export async function POST(request: Request) {
   };
 
   try {
-    /* التجاوز يُقرأ من المستخدم في القاعدة لا من الجلسة: الجلسة كوكي، والصلاحية
-       قرارٌ يُغيَّر من شاشة المستخدمين فيسري فورًا لا بعد خروجٍ ودخول. */
-    const actor = await findUserByUsername(session.username).catch(() => null);
-    /* بابٌ واحد للحجز — هو نفسه الذي يمرّ منه الوكيل الذكي. */
+    /* التجاوز يُقرأ من الصلاحيات الحية في القاعدة لا من الجلسة. */
     const result = await bookAppointment({
       patientId: Number(source.patientId),
       date: typeof source.date === "string" ? source.date : "",
@@ -108,8 +109,8 @@ export async function POST(request: Request) {
     }, {
       username: session.username,
       role: session.role,
-      doctorPartyId: actor?.partyId ?? (typeof session.partyId === "number" ? session.partyId : null),
-      canOverrideCapacity: actor?.permissions?.canOverrideCapacity === true,
+      doctorPartyId: liveAccess.clinicianPartyId,
+      canOverrideCapacity: liveAccess.effective["appointments.override_capacity"] === true,
       channel: "ui",
     });
 

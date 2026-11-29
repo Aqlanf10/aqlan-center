@@ -294,7 +294,100 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
   const role = access?.role;
+  const grants = new Set<string>(access?.grantedCapabilities ?? []);
+  const hasExplicitGrantForPath = (): boolean => {
+    if (grants.size === 0) return false;
+    if (pathname.startsWith("/api/patients") && (grants.has("patients.view") || grants.has("patients.create") || grants.has("patients.edit") || grants.has("patients.archive") || grants.has("patients.documents.view") || grants.has("patients.documents.upload") || grants.has("clinical.chart.view") || grants.has("clinical.chart.edit") || grants.has("clinical.prescriptions.create") || grants.has("finance.patient_balance.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/documents") && grants.has("patients.documents.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/appointments") && (grants.has("appointments.view") || grants.has("appointments.create") || grants.has("appointments.edit") || grants.has("appointments.cancel"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/visits") && (grants.has("visits.view") || grants.has("visits.create") || grants.has("visits.edit") || grants.has("visits.delete") || grants.has("clinical.chart.view") || grants.has("clinical.chart.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/plans") && (grants.has("clinical.plans.view") || grants.has("clinical.plans.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/ortho") && (grants.has("clinical.ortho.view") || grants.has("clinical.ortho.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/prescriptions") && (grants.has("clinical.prescriptions.create") || grants.has("clinical.chart.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/lab/pricing") && (grants.has("lab.pricing.view") || grants.has("lab.pricing.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/lab") && !pathname.startsWith("/api/lab/pricing") && (grants.has("lab.orders.view") || grants.has("lab.orders.create") || grants.has("lab.orders.edit") || grants.has("lab.orders.cancel"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/export") && (grants.has("patients.export") || grants.has("appointments.export") || grants.has("visits.export") || grants.has("finance.export") || grants.has("reports.export"))) {
+      return true;
+    }
+    if (pathname === "/api/payments" && ["GET", "HEAD"].includes(request.method) && grants.has("finance.clinic_totals.view")) {
+      return true;
+    }
+    if (pathname === "/api/payments" && request.method === "POST" && grants.has("finance.payments.collect")) {
+      return true;
+    }
+    if (pathname === "/api/expenses" && ["GET", "HEAD"].includes(request.method) && grants.has("finance.expenses.view")) {
+      return true;
+    }
+    if (pathname === "/api/expenses" && request.method === "POST" && grants.has("finance.expenses.create")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/shifts") && grants.has("finance.shifts.operate")) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/accounting") || pathname.startsWith("/api/finance/reconciliation") || pathname.startsWith("/api/insurance/receivables")) && grants.has("finance.clinic_totals.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/finance/commissions") && (grants.has("finance.commissions.view_own") || grants.has("finance.commissions.view_all"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/reports") && (grants.has("reports.financial.view") || grants.has("reports.clinical.view") || grants.has("reports.operational.view"))) {
+      return true;
+    }
+    if ((pathname === "/reports" || pathname === "/print/report") && (grants.has("reports.financial.view") || grants.has("reports.clinical.view") || grants.has("reports.operational.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/inventory/value") && grants.has("inventory.value.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/inventory") && !pathname.startsWith("/api/inventory/value") && (grants.has("inventory.view") || grants.has("inventory.manage") || grants.has("inventory.movements"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/staff") && grants.has("hr.staff.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/directory") && grants.has("hr.directory.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/attendance") && grants.has("hr.attendance.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/payroll") && grants.has("hr.payroll.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/invoices") && (grants.has("finance.invoices.view") || grants.has("finance.invoices.create") || grants.has("finance.invoices.edit"))) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/audit") || pathname.startsWith("/api/staff-access/audit")) && grants.has("audit.view")) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/staff-access") || pathname.startsWith("/api/users")) && (grants.has("staff.view") || grants.has("staff.permissions.edit") || grants.has("staff.accounts.create") || grants.has("staff.profile.edit") || grants.has("staff.accounts.disable"))) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/settings") || pathname.startsWith("/api/insurance/companies")) && (grants.has("settings.view") || grants.has("settings.operational.edit") || grants.has("settings.finance.edit"))) {
+      return true;
+    }
+    return false;
+  };
   if (role === "reception") {
+    if (hasExplicitGrantForPath()) return null;
     const clinicFinance = /^\/api\/(?:accounting|executive|reports|export|payables|finance\/(?:report|commissions|commission-overrides|debts|lab-accounting|lab-reconciliation|reconciliation)|lab\/pricing)(?:\/|$)/.test(pathname);
     const dailyTransactions = /^\/api\/(?:payments|expenses)\/?$/.test(pathname) && ["GET", "HEAD"].includes(request.method);
     const clinicalMedia = /^\/api\/(?:ortho|ceph|patients\/[^/]+\/(?:photo|ceph))(?:\/|$)/.test(pathname);
@@ -309,7 +402,7 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
       return NextResponse.redirect(new URL("/patients", request.url));
     }
   }
-  if (!isGatedRole(role) || restrictedRouteAllowed(role, pathname, request.method, access?.financeAccess)) return null;
+  if (!isGatedRole(role) || restrictedRouteAllowed(role, pathname, request.method, access?.financeAccess) || hasExplicitGrantForPath()) return null;
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403 });
   }

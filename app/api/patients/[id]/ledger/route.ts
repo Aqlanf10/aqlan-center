@@ -7,11 +7,11 @@ import { planLedgerSummary } from "@/lib/plans";
 import {
   CLINIC_BASE_CURRENCY, patientBalancesByCurrency, toCurrencyPaymentLikes,
 } from "@/lib/money";
-import { canViewMoney } from "@/lib/roles";
 import { CLINIC_TIME_ZONE, openingMinorsOf } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { listLegacyBalanceArrangements, listLegacyOpeningPositions } from "@/lib/legacy-balance-arrangements-db";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { readReceptionPatientAccount } from "@/lib/reception-patient-account";
@@ -31,19 +31,21 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
   }
 
-  /* صلاحيات الوكيل المساعد + «المالية المخفية»: مدفوعات مريضٍ أمرٌ مالي يُدار
-     بصراحة — الطبيب يراها فقط إن منحه المدير ذلك، ومعها عزل مرضاه. V2 أبقى
-     الباب مفتوحًا للإدارة والاستقبال كما هو. */
-  if (session.role === "doctor") {
-    const allowed = await canAccessPatient(session, id, "canViewPatientPayments");
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["finance.patient_balance.view"]) {
+    return NextResponse.json(
+      { message: "غير مصرّح لك بالاطلاع على حساب هذا المريض." },
+      { status: 403 },
+    );
+  }
+  if (liveAccess.patientScope === "own") {
+    const allowed = await canAccessPatient(session, id);
     if (!allowed) {
       return NextResponse.json(
         { message: "غير مصرّح لك بالاطلاع على حساب هذا المريض." },
         { status: 403 },
       );
     }
-  } else if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
 
   try {

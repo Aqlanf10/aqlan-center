@@ -10,7 +10,7 @@ import { parseRecoveryIntent } from "@/lib/reversed-installment-recovery";
 import { isCurrency, parseAmount, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
-import { canHandleMoney, canViewMoney } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/lib/idempotency-key";
@@ -25,14 +25,14 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
-    return NextResponse.json(
-      { message: "مقبوضات المركز اليومية غير متاحة للاستقبال؛ استخدم حساب المريض." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
-    );
-  }
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) {
+    if (session.role === "reception") {
+      return NextResponse.json(
+        { message: "مقبوضات المركز اليومية غير متاحة للاستقبال؛ استخدم حساب المريض." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return NextResponse.json({ message: "مقبوضات المركز اليومية تتطلب صلاحية عرض إجماليات العيادة." }, { status: 403 });
   }
   const requested = new URL(request.url).searchParams.get("date") ?? "";
   const date = DATE_PATTERN.test(requested)
@@ -47,8 +47,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.collectPayments)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.payments.collect"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية تحصيل الدفعات." }, { status: 403 });
   }
 
   let body: unknown;
@@ -57,9 +57,9 @@ export async function POST(request: Request) {
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
-  // A refund reverses a receipt. Only the manager may correct an issued receipt.
-  if (source.kind === "refund" && session.role !== "admin") {
-    return NextResponse.json({ message: "تصحيح سند القبض أو ردّه يتطلب صلاحية المدير." }, { status: 403 });
+  // A refund reverses a receipt. Requires live finance.payments.refund capability.
+  if (source.kind === "refund" && !(await hasLiveCapability(session, "finance.payments.refund"))) {
+    return NextResponse.json({ message: "تصحيح سند القبض أو ردّه يتطلب صلاحية رد الدفعات." }, { status: 403 });
   }
 
   // Advisory similar-receipt review for every NEW collection (never refunds); checked inside

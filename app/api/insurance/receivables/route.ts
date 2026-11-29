@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { isCurrency, type Currency } from "@/lib/money";
 import { readInsuranceReceivablesStatement } from "@/lib/insurance-db";
 
@@ -10,8 +11,8 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (session.role !== "admin" && session.role !== "accountant") {
-    return NextResponse.json({ message: "كشف ذمم شركات التأمين ومطابقة تحصيلاتهم للإدارة والمحاسبة فقط." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) {
+    return NextResponse.json({ message: "كشف ذمم شركات التأمين ومطابقة تحصيلاتهم يتطلب صلاحية إجماليات العيادة." }, { status: 403 });
   }
   const url = new URL(request.url);
   const companyId = url.searchParams.get("companyId") ? Number(url.searchParams.get("companyId")) : undefined;

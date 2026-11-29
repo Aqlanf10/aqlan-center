@@ -42,7 +42,7 @@ function sameString(a: string, b: string): boolean {
 
 /** Signed role and its per-user finance limits, or null for an invalid token. */
 export async function verifiedSessionAccess(token: string | undefined | null, secret = process.env.SESSION_SECRET): Promise<{
-  role: string; financeAccess?: Record<string, unknown>;
+  role: string; financeAccess?: Record<string, unknown>; grantedCapabilities?: string[];
 } | null> {
   if (!token || !secret || secret.length < 32) return null;
   const [body, signature] = token.split(".");
@@ -50,11 +50,23 @@ export async function verifiedSessionAccess(token: string | undefined | null, se
   try {
     const expected = toBase64Url(await crypto.subtle.sign("HMAC", await hmacKey(secret), encoder.encode(body)));
     if (!sameString(expected, signature)) return null;
-    const payload = JSON.parse(fromBase64Url(body)) as { role?: unknown; expiresAt?: unknown; financeAccess?: unknown };
+    const payload = JSON.parse(fromBase64Url(body)) as {
+      role?: unknown;
+      expiresAt?: unknown;
+      financeAccess?: unknown;
+      grantedCapabilities?: unknown;
+    };
     if (typeof payload.expiresAt !== "number" || payload.expiresAt < Date.now()) return null;
+    const grantedCapabilities = Array.isArray(payload.grantedCapabilities)
+      ? payload.grantedCapabilities.filter((item): item is string => typeof item === "string")
+      : undefined;
     return typeof payload.role === "string"
-      ? { role: payload.role, financeAccess: payload.financeAccess && typeof payload.financeAccess === "object"
-        ? payload.financeAccess as Record<string, unknown> : undefined }
+      ? {
+          role: payload.role,
+          financeAccess: payload.financeAccess && typeof payload.financeAccess === "object"
+            ? payload.financeAccess as Record<string, unknown> : undefined,
+          ...(grantedCapabilities && grantedCapabilities.length > 0 ? { grantedCapabilities } : {}),
+        }
       : null;
   } catch {
     return null;

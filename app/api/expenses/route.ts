@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { CLINIC_TIME_ZONE, findUserByUsername, getSettings, listExpensesBetween, ratesFromSettings, recordExpense, voidExpense } from "@/lib/db";
+import { CLINIC_TIME_ZONE, getSettings, listExpensesBetween, ratesFromSettings, recordExpense, voidExpense } from "@/lib/db";
 import { parseExpenseRequest, refusalStatus } from "@/lib/expense-request";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { refusalMessage } from "@/lib/supplier-payments";
 import { clinicDateString } from "@/lib/schedule";
-import { canHandleMoney, canViewMoney, isAdmin } from "@/lib/roles";
-import { canDoctorViewExpenses } from "@/lib/doctor-permissions";
+import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,24 +20,11 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
+  if (!(await hasLiveCapability(session, "finance.expenses.view"))) {
     return NextResponse.json(
-      { message: "المصروفات غير متاحة للاستقبال." },
+      { message: "عرض سندات الصرف والمصروفات غير مصرّح به لحسابك." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
-  }
-  /* صلاحيات الوكيل المساعد: المصروفات من «المالية المخفية» — تُفتح للطبيب
-     بتصريح المدير الصريح فقط، وللإدارة والاستقبال كما كانت. */
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!canDoctorViewExpenses(user?.permissions, session.role)) {
-      return NextResponse.json(
-        { message: "المصروفات وبنود الصرف مخفية بحسب سياسة المالية المخفية." },
-        { status: 403 },
-      );
-    }
-  } else if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
   const params = new URL(request.url).searchParams;
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
@@ -53,14 +40,11 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role === "reception") {
+  if (!(await hasLiveCapability(session, "finance.expenses.create"))) {
     return NextResponse.json(
-      { message: "المصروفات غير متاحة للاستقبال." },
+      { message: "تسجيل سند صرف مصروف غير مصرّح به لحسابك." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },
     );
-  }
-  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.createExpenses)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والكاشير." }, { status: 403 });
   }
 
   let body: unknown;

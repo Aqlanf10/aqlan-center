@@ -6,9 +6,8 @@ import { readManualReminderSnapshot, recordManualAppointmentReminder, STALE_MANU
 import { findWaitingCandidatesForSlot } from "@/lib/waiting-list-match";
 import { authorizeAppointment } from "@/lib/operational-access";
 import { rescheduleAppointment } from "@/lib/book-appointment";
-import { findUserByUsername } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +51,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) {
+    return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403 });
+  }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -69,6 +72,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded; return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 }); }
   const action = typeof (body as Record<string, unknown>)?.action === "string"
     ? String((body as Record<string, unknown>).action) : "";
+  if (action === "cancel" || action === "no_show") {
+    const canCancel =
+      liveAccess.effective["appointments.cancel"] ||
+      (liveAccess.effective["appointments.edit"] && liveAccess.overrides["appointments.cancel"] !== false);
+    if (!canCancel) {
+      return NextResponse.json({ message: "لا تملك صلاحية إلغاء المواعيد." }, { status: 403 });
+    }
+  } else if (!liveAccess.effective["appointments.edit"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل المواعيد." }, { status: 403 });
+  }
   /* سببُ الإلغاء — يُقصّ عند حدٍّ معقول: السجلّ لا يُحذف منه، فلا يُترك بابًا لنصٍّ
      بلا حدّ. وغيابه يجعل الطبقة الأدنى تكتب سببها الافتراضي لا أن تُسقط الحقل. */
   const bodyReason = typeof (body as Record<string, unknown>)?.reason === "string"
@@ -114,7 +127,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
        وقبل هذا لم يكن في النظام نقلٌ أصلًا: كان يُلغى الموعد ويُحجز غيره، فيُحتسب
        المريض في «الملغى» وهو لم يُلغِ. */
     if (action === "reschedule") {
-      const user = await findUserByUsername(session.username).catch(() => null);
       const body_ = body as Record<string, unknown>;
       const result = await rescheduleAppointment({
         appointmentId: id,
@@ -132,9 +144,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }, {
         username: session.username,
         role: session.role,
-        doctorPartyId: user?.partyId ?? null,
-        /* صلاحيةُ التجاوز من المستخدم في الخادم لا من الطلب. */
-        canOverrideCapacity: user?.permissions?.canOverrideCapacity === true,
+        doctorPartyId: liveAccess.clinicianPartyId,
+        /* صلاحيةُ التجاوز من الصلاحيات الحية في القاعدة لا من الطلب. */
+        canOverrideCapacity: liveAccess.effective["appointments.override_capacity"] === true,
         channel: "ui",
       });
 
@@ -179,8 +191,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف المواعيد للمدير وحده." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "appointments.cancel"))) {
+    return NextResponse.json({ message: "حذف أو إلغاء المواعيد غير مصرّح به لحسابك." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);

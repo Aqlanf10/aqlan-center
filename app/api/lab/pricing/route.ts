@@ -12,9 +12,9 @@ import {
   CLINIC_TIME_ZONE,
 } from "@/lib/db";
 import { isCurrency, parseAmount, type Currency } from "@/lib/money";
-import { isAdmin } from "@/lib/roles";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,9 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
+  if (!(await hasLiveCapability(session, "lab.pricing.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية الاطلاع على تسعير خدمات المختبرات." }, { status: 403 });
+  }
 
   const { searchParams } = new URL(request.url);
   const partyIdRaw = searchParams.get("partyId");
@@ -55,8 +58,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة تسعير خدمات المختبرات للمدير وحده." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "lab.pricing.edit"))) {
+    return NextResponse.json({ message: "إدارة تسعير خدمات المختبرات تتطلب صلاحية تعديل تسعير المختبر." }, { status: 403 });
   }
 
   let body: unknown;

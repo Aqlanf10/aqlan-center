@@ -6,6 +6,7 @@ import { CONDITION_LABEL, STAGE_LABEL, isValidTooth, toothName,
   type ConditionStage, type ToothCondition } from "@/lib/dental";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,9 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
+  if (!(await hasLiveCapability(session, "clinical.record.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض المخطط السني." }, { status: 403 });
+  }
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
   if (!(await canAccessPatient(session, patientId))) {
@@ -43,8 +47,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role !== "doctor" && session.role !== "admin") {
-    return NextResponse.json({ message: "المخطط السني للطبيب والمدير." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "clinical.record.edit"))) {
+    return NextResponse.json({ message: "المخطط السني يتطلب صلاحية التوثيق السريري." }, { status: 403 });
   }
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });

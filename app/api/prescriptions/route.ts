@@ -11,6 +11,7 @@ import {
   buildSafetyAcknowledgementToken,
   verifySafetyAcknowledgementToken,
 } from "@/lib/prescription-safety-ack";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,9 @@ export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "clinical.prescriptions.create"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية إصدار الوصفات الطبية." }, { status: 403 });
   }
 
   /* التفويض السريري: طبيب، أو مدير له هوية سريرية صريحة (جهة طبيب مرتبطة). */

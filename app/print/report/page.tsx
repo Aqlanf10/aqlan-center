@@ -1,11 +1,12 @@
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { PrintableReportDocument } from "@/components/reports/PrintableReportDocument";
-import { canAccessUnifiedReport, isDisbursementReport, projectReportForRole } from "@/lib/report-access";
+import { isDisbursementReport, projectReportForRole } from "@/lib/report-access";
 import { buildReport, dbTodayISO, parseFilters, ReportInputError, validateCustomReportRange } from "@/lib/reports";
 import { CLINIC_TIME_ZONE, getSettingsSafe } from "@/lib/db";
 import { requireSession } from "@/lib/session";
 import { parseReportView } from "@/lib/report-view";
+import { canAccessLiveUnifiedReport } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,9 @@ export default async function OfficialReportPrintPage({
   const search = await searchParams;
   const params = toParams(search);
   const report = params.get("report") ?? "daily";
-  if (!canAccessUnifiedReport(session.role, report, session.financeAccess) || report === "options") notFound();
+  if (report === "options") notFound();
+  const reportAccess = await canAccessLiveUnifiedReport(session, report);
+  if (!reportAccess.allowed) notFound();
 
   let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
   let result: Awaited<ReturnType<typeof buildReport>>;
@@ -46,7 +49,9 @@ export default async function OfficialReportPrintPage({
     const [today, printSettings] = await Promise.all([dbTodayISO(), getSettingsSafe()]);
     settings = printSettings;
     const filters = parseFilters(params, today);
-    result = projectReportForRole(await buildReport(report, filters), session.role);
+    const built = await buildReport(report, filters);
+    const hasFinancialCap = Boolean(reportAccess.snapshot?.effective["reports.financial.view"]);
+    result = hasFinancialCap ? built : projectReportForRole(built, "reception");
   } catch (error) {
     if (error instanceof ReportInputError) notFound();
     throw error;

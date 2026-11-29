@@ -4,9 +4,10 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getSettings, readStoredSettings, saveSettingsAudited } from "@/lib/db";
 import { ALL_SETTING_KEYS, SETTING_DEFAULTS, withDefaults, type SettingKey } from "@/lib/settings";
 import { settingDefinition } from "@/lib/settings-definitions";
-import { canManageCategory, denialMessage, roleCan } from "@/lib/settings-permissions";
+import { CATEGORY_PERMISSION, denialMessage } from "@/lib/settings-permissions";
 import { validateSettingSet, validateTypedSetting } from "@/lib/settings-validate";
 import { requireSession } from "@/lib/session";
+import { canManageLiveSettingCategory, hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -47,8 +48,8 @@ async function settingsSnapshot(extra: Record<string, unknown> = {}) {
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  if (!roleCan(session.role, "settings.view")) {
-    return NextResponse.json({ message: "عرض الإعدادات غير مسموح لهذا الدور." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "settings.view"))) {
+    return NextResponse.json({ message: "عرض الإعدادات غير مسموح ضمن صلاحياتك الحالية." }, { status: 403 });
   }
   try {
     return await settingsSnapshot();
@@ -88,7 +89,7 @@ export async function PATCH(request: Request) {
     }
     const definition = settingDefinition(key);
     if (!definition) return NextResponse.json({ message: "مفتاح غير معروف.", key }, { status: 400 });
-    if (!canManageCategory(session.role, definition.category)) {
+    if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
       return NextResponse.json({ message: denialMessage(definition.category), key }, { status: 403 });
     }
     const problem = validateTypedSetting(key, raw);
@@ -167,7 +168,7 @@ export async function POST(request: Request) {
   for (const key of keys) {
     const definition = settingDefinition(key);
     if (!definition) return NextResponse.json({ message: "مفتاح غير معروف.", key }, { status: 400 });
-    if (!canManageCategory(session.role, definition.category)) {
+    if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
       return NextResponse.json({ message: denialMessage(definition.category), key }, { status: 403 });
     }
     if (definition.systemLocked) {

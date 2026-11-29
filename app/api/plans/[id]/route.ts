@@ -9,9 +9,9 @@ import { CLINIC_TIME_ZONE, getPlan, getSettings, recordPlanInstallment, setPlanS
 import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/lib/idempotency-key";
-import { canHandleMoney } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +22,7 @@ const denied = () =>
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!(await hasLiveCapability(session, "finance.payments.collect"))) {
     return NextResponse.json({ message: "التحصيل للإدارة والاستقبال." }, { status: 403 });
   }
 
@@ -146,7 +146,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!(await hasLiveCapability(session, "clinical.plans.edit"))) {
     return NextResponse.json({ message: "خطط العلاج للإدارة والاستقبال." }, { status: 403 });
   }
 

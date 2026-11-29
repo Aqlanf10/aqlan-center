@@ -55,25 +55,26 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Static financial & security scanners
+      - name: Static financial, security, typecheck & lint gates
         run: |
           npm run scan:money
           npm run ci:scan:body
           npm run typecheck
+          npm run lint
 
-      - name: Apply full numbered migrations (0001..0099) and verify status
+      - name: Apply full numbered migrations (0001..0100) and verify status
         run: |
           npm run db:migrate -- --apply
           npm run db:status
 
-      - name: Run insurance unit & PGlite acceptance tests
-        run: npx vitest run __tests__/insurance-schema.test.ts __tests__/insurance-billing-automation.test.ts __tests__/http-permissions.test.ts
+      - name: Run staff permissions (0100) & insurance unit/PGlite acceptance tests
+        run: npx vitest run __tests__/staff-permissions-panel.test.ts __tests__/staff-capabilities.test.ts __tests__/staff-authority-snapshot.test.ts __tests__/staff-permission-envelope.test.ts __tests__/http-permissions.test.ts __tests__/role-routes.test.ts __tests__/audit-coverage.test.ts __tests__/plans-creation-entry.test.ts __tests__/settings-users-commission-intent-characterization.test.tsx __tests__/insurance-schema.test.ts __tests__/insurance-billing-automation.test.ts
 
       - name: Run real PostgreSQL 18 insurance integration & 0098→0099 upgrade tests
         run: npx vitest run --config vitest.config.postgres.mts __tests__/postgres/insurance-billing-automation.postgres.test.ts
 
   insurance_production_e2e:
-    name: Clean Production Build + Standalone Server + Playwright Insurance E2E
+    name: Clean Production Build + Standalone Server + Playwright E2E + HTTP Permission Matrix
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -96,8 +97,8 @@ jobs:
       DATABASE_ENVIRONMENT: test
       SESSION_SECRET: ci-placeholder-secret-0123456789abcdef
       CLINIC_TIME_ZONE: Asia/Aden
-      DURABLE_STORAGE_ROOT: /tmp/staging-volume
-      DOCUMENTS_DIR: /tmp/staging-volume/documents
+      DURABLE_STORAGE_ROOT: /var/lib/aqlan-staging-volume
+      DOCUMENTS_DIR: /var/lib/aqlan-staging-volume/documents
 
     steps:
       - name: Check out repository
@@ -123,7 +124,8 @@ jobs:
 
       - name: Prepare isolated durable documents directory & run migrations
         run: |
-          mkdir -p "$DOCUMENTS_DIR"
+          sudo mkdir -p "$DOCUMENTS_DIR"
+          sudo chown -R "$USER:$USER" "$DURABLE_STORAGE_ROOT"
           npm run db:migrate -- --apply
 
       - name: Install Playwright Chromium
@@ -148,6 +150,9 @@ jobs:
           curl -fsS http://127.0.0.1:3000/api/health
 
           JOURNEY_BASE=http://127.0.0.1:3000 npm run journey:insurance -- /tmp/insurance-e2e-artifacts
+
+      - name: Execute live built-app HTTP permission matrix (all roles & endpoints)
+        run: npx vitest run --config vitest.config.security.mts __tests__/security-http/http-permission-matrix.test.ts
 
       - name: Upload synthetic insurance E2E screenshots
         if: always()

@@ -160,6 +160,9 @@ export const RESET_KEEP_TABLES = [
   ...AGREEMENT_HISTORY_TABLES,
   ...COLLECTION_ATTEMPT_HISTORY_TABLES,
   "users",
+  "staff_owner_bindings",
+  "staff_access_profiles",
+  "staff_access_audit",
   // (HR-1) ملفات الطاقم وسجل تغييراته: بيانات فريقٍ حقيقية كالمستخدمين — لا بيانات تجريبية
   "hr_staff",
   "hr_staff_changes",
