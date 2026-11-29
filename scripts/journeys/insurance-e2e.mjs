@@ -58,7 +58,35 @@ const RECEPTION_PASS = "ReceptStagePass!123";
 const COMPANY_NAME = `شركة تأمين رحلة ${stamp}`;
 const COMPANY_CODE = `E2E-INS-${stamp}`;
 const APPROVAL_NO = `APR-E2E-${stamp}`;
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Aden",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
+
+async function browserFetch(page, path, { method = "GET", headers = {}, data } = {}) {
+  return page.evaluate(
+    async ({ url, method, headers, data }) => {
+      const reqHeaders = { ...headers };
+      let body;
+      if (data !== undefined) {
+        reqHeaders["Content-Type"] = "application/json";
+        body = JSON.stringify(data);
+      }
+      const res = await fetch(url, { method, headers: reqHeaders, body });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+      return { status: res.status, text, json };
+    },
+    { url: `${BASE}${path}`, method, headers, data },
+  );
+}
 
 async function seedTestAccounts() {
   const adminHash = await hashPassword(ADMIN_PASS);
@@ -156,33 +184,43 @@ try {
   console.log(`1) أُنشئت الشركة ${COMPANY_NAME} بنسبة 80% وحساب 1203 وتأكد حفظها بعد إعادة التحميل`);
 
   // ── 2) Admin: Create Patient + 100,000 YER Invoice + 80,000 Approval ─────
-  const patientRes = await adminPage.request.post(`${BASE}/api/patients`, {
-    headers: { Origin: BASE },
+  const patientRes = await browserFetch(adminPage, "/api/patients", {
+    method: "POST",
     data: {
       fullName: `مريض رحلة التأمين ${stamp}`,
-      phone: `77${stamp.padStart(7, "0")}`,
+      phone: `777${stamp}`,
       gender: "male",
       birthYear: 1990,
+      confirmDuplicate: true,
     },
   });
-  assert.equal(patientRes.status(), 201, "POST /api/patients must return 201");
-  const patient = await patientRes.json();
+  assert.equal(patientRes.status, 201, `POST /api/patients must return 201 (got ${patientRes.status}: ${patientRes.text})`);
+  const patient = patientRes.json;
 
-  const invoiceRes = await adminPage.request.post(`${BASE}/api/invoices`, {
-    headers: { Origin: BASE },
+  const invoiceRes = await browserFetch(adminPage, "/api/invoices", {
+    method: "POST",
     data: {
       patientId: patient.id,
-      baseCurrency: "YER",
-      discountMinor: 0,
+      currency: "YER",
+      discount: "0",
       note: "فاتورة رحلة التأمين E2E",
-      items: [{ description: "تركيبة زيركون E2E", quantity: 1, unitPriceMinor: 100_000 }],
+      idempotencyKey: `e2e-inv-${stamp}`,
+      items: [
+        {
+          description: "تركيبة زيركون E2E",
+          quantity: 1,
+          price: "100000",
+          priceReason: "سعر بند اختبار رحلة التأمين الموحدة",
+        },
+      ],
     },
   });
-  assert.equal(invoiceRes.status(), 201, "POST /api/invoices must return 201");
-  const invoice = await invoiceRes.json();
+  assert.equal(invoiceRes.status, 201, `POST /api/invoices must return 201 (got ${invoiceRes.status}: ${invoiceRes.text})`);
+  const invoice = invoiceRes.json;
 
-  const approvalRes = await adminPage.request.post(`${BASE}/api/insurance/approvals`, {
-    headers: { Origin: BASE },
+  const approvalRes = await browserFetch(adminPage, "/api/insurance/approvals", {
+    method: "POST",
+    headers: { "Idempotency-Key": `e2e-apr-${stamp}` },
     data: {
       insuranceCompanyId: company.id,
       invoiceId: invoice.id,
@@ -193,8 +231,8 @@ try {
       idempotencyKey: `e2e-apr-${stamp}`,
     },
   });
-  assert.equal(approvalRes.status(), 201, "POST /api/insurance/approvals must return 201");
-  const approvalBody = await approvalRes.json();
+  assert.equal(approvalRes.status, 201, `POST /api/insurance/approvals must return 201 (got ${approvalRes.status}: ${approvalRes.text})`);
+  const approvalBody = approvalRes.json;
   assert.equal(approvalBody.approval.approvedMinor, 80_000);
   console.log(`2) صدرت فاتورة 100,000 YER وسُجّلت موافقة ${APPROVAL_NO} بمبلغ 80,000 YER`);
 
@@ -202,22 +240,23 @@ try {
   await loginAs(receptionPage, RECEPTION_USER, RECEPTION_PASS);
 
   // Reception collects 5,000 YER from patient
-  const patPayRes = await receptionPage.request.post(`${BASE}/api/payments`, {
-    headers: { Origin: BASE },
+  const patPayRes = await browserFetch(receptionPage, "/api/payments", {
+    method: "POST",
+    headers: {
+      "Idempotency-Key": `e2e-pat-pay-${stamp}`,
+      "x-collection-similarity-review": "none",
+    },
     data: {
       patientId: patient.id,
       invoiceId: invoice.id,
       kind: "payment",
-      amountMinor: 5_000,
+      amount: "5000",
       currency: "YER",
-      baseCurrency: "YER",
-      exchangeRate: 1,
       method: "cash",
       note: "دفعة استقبال E2E",
-      idempotencyKey: `e2e-pat-pay-${stamp}`,
     },
   });
-  assert.equal(patPayRes.status(), 201, "Reception must be allowed to collect patient payment");
+  assert.equal(patPayRes.status, 201, `Reception must be allowed to collect patient payment (got ${patPayRes.status}: ${patPayRes.text})`);
 
   // Verify Reception sees patient ledger with 15,000 YER remaining
   await receptionPage.goto(`${BASE}/patients/${patient.id}?tab=account`, { waitUntil: "networkidle" });
@@ -226,11 +265,11 @@ try {
   assert.match(ledgerBodyText, /15[,٬]?000/, "Reception must see 15,000 YER remaining on patient");
 
   // Reception RBAC denial checks on finance/insurance APIs
-  const denyReceivables = await receptionPage.request.get(`${BASE}/api/insurance/receivables`);
-  assert.equal(denyReceivables.status(), 403, "Reception must get 403 on GET /api/insurance/receivables");
+  const denyReceivables = await browserFetch(receptionPage, "/api/insurance/receivables");
+  assert.equal(denyReceivables.status, 403, "Reception must get 403 on GET /api/insurance/receivables");
 
-  const denyInsPayment = await receptionPage.request.post(`${BASE}/api/insurance/payments`, {
-    headers: { Origin: BASE },
+  const denyInsPayment = await browserFetch(receptionPage, "/api/insurance/payments", {
+    method: "POST",
     data: {
       approvalId: approvalBody.approval.id,
       kind: "payment",
@@ -240,19 +279,19 @@ try {
       paymentDate: TODAY,
     },
   });
-  assert.equal(denyInsPayment.status(), 403, "Reception must get 403 on POST /api/insurance/payments");
+  assert.equal(denyInsPayment.status, 403, "Reception must get 403 on POST /api/insurance/payments");
 
-  const denyCompanyCreate = await receptionPage.request.post(`${BASE}/api/insurance/companies`, {
-    headers: { Origin: BASE },
+  const denyCompanyCreate = await browserFetch(receptionPage, "/api/insurance/companies", {
+    method: "POST",
     data: { name: "شركة ممنوعة على الاستقبال", defaultCurrency: "YER" },
   });
-  assert.equal(denyCompanyCreate.status(), 403, "Reception must get 403 on POST /api/insurance/companies");
+  assert.equal(denyCompanyCreate.status, 403, "Reception must get 403 on POST /api/insurance/companies");
 
-  const denyCompanyPatch = await receptionPage.request.patch(`${BASE}/api/insurance/companies/${company.id}`, {
-    headers: { Origin: BASE },
+  const denyCompanyPatch = await browserFetch(receptionPage, `/api/insurance/companies/${company.id}`, {
+    method: "PATCH",
     data: { defaultCoveragePercent: 50 },
   });
-  assert.equal(denyCompanyPatch.status(), 403, "Reception must get 403 on PATCH /api/insurance/companies/:id");
+  assert.equal(denyCompanyPatch.status, 403, "Reception must get 403 on PATCH /api/insurance/companies/:id");
 
   // Reception UI access to /finance/insurance/settings must not expose settings workspace
   await receptionPage.goto(`${BASE}/finance/insurance/settings`, { waitUntil: "networkidle" });
@@ -268,8 +307,9 @@ try {
   await adminPage.goto(`${BASE}/finance/insurance`, { waitUntil: "networkidle" });
   await adminPage.getByTestId(`insurer-statement-${company.id}`).waitFor({ timeout: 15_000 });
 
-  const insPayRes = await adminPage.request.post(`${BASE}/api/insurance/payments`, {
-    headers: { Origin: BASE },
+  const insPayRes = await browserFetch(adminPage, "/api/insurance/payments", {
+    method: "POST",
+    headers: { "Idempotency-Key": `e2e-ins-pay-${stamp}` },
     data: {
       approvalId: approvalBody.approval.id,
       kind: "payment",
@@ -281,8 +321,8 @@ try {
       idempotencyKey: `e2e-ins-pay-${stamp}`,
     },
   });
-  assert.equal(insPayRes.status(), 201, "Admin POST /api/insurance/payments must return 201");
-  const insPayBody = await insPayRes.json();
+  assert.equal(insPayRes.status, 201, `Admin POST /api/insurance/payments must return 201 (got ${insPayRes.status}: ${insPayRes.text})`);
+  const insPayBody = insPayRes.json;
   assert.equal(insPayBody.approval.insurerRemainingMinor, 50_000);
 
   await adminPage.reload({ waitUntil: "networkidle" });
@@ -291,9 +331,9 @@ try {
   await adminPage.screenshot({ path: `${OUT}/4-admin-insurer-receivables.png`, fullPage: true });
 
   // Verify accounting report equilibrium & GL 1203 = 50,000 YER via API
-  const accRes = await adminPage.request.get(`${BASE}/api/accounting?from=${TODAY}&to=${TODAY}`);
-  assert.equal(accRes.status(), 200, "Admin GET /api/accounting must return 200");
-  const acc = await accRes.json();
+  const accRes = await browserFetch(adminPage, `/api/accounting?from=${TODAY}&to=${TODAY}`);
+  assert.equal(accRes.status, 200, `Admin GET /api/accounting must return 200 (got ${accRes.status}: ${accRes.text})`);
+  const acc = accRes.json;
   const tb = Array.isArray(acc.cumulativeBalances) ? acc.cumulativeBalances : [];
   const yer1203 = tb.find((r) => r.code === "1203" && r.currency === "YER");
   assert.ok(yer1203 && (yer1203.debitMinor - yer1203.creditMinor) >= 50_000, "Trial balance must reflect 50,000 YER in GL 1203");
