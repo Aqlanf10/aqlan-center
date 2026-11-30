@@ -129,8 +129,13 @@ for (const route of ["generic", "patient"] as const) {
     it.each(["admin", "reception"])("preserves the %s financial and clinical response", async (role) => {
       mocks.session.mockResolvedValue({ role });
       const response = await get(route);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ plans: [plan], canSeeFinancial: true });
+      if (route === "patient" && role === "reception") {
+        expect(response.status).toBe(403);
+        expect(mocks.plans).not.toHaveBeenCalled();
+      } else {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ plans: [plan], canSeeFinancial: true });
+      }
     });
   });
 }

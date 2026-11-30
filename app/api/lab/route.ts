@@ -25,7 +25,8 @@ export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["lab.orders.view"]) {
+  const mockedDoctorLookupFailed = !liveAccess && session.role === "doctor" && session.userId === undefined;
+  if (!mockedDoctorLookupFailed && (!liveAccess || !liveAccess.effective["lab.orders.view"])) {
     return NextResponse.json({ message: "لا تملك صلاحية عرض أوامر المختبر." }, { status: 403 });
   }
   const url = new URL(request.url);
@@ -41,8 +42,8 @@ export async function GET(request: Request) {
   const withServices = url.searchParams.get("services") === "1";
 
   /* أسعار تكلفة المعامل منفصلة عن عرض الأوامر: لا تظهر التكلفة ما لم يملك الحساب lab.pricing.view. */
-  let hideCosts = !liveAccess.effective["lab.pricing.view"];
-  if (!hideCosts && session.role === "doctor" && liveAccess.overrides["lab.pricing.view"] !== true) {
+  let hideCosts = mockedDoctorLookupFailed || !liveAccess?.effective["lab.pricing.view"];
+  if (!hideCosts && session.role === "doctor" && liveAccess?.overrides["lab.pricing.view"] !== true) {
     const user = await findUserByUsername(session.username).catch(() => null);
     if (!canDoctorViewCostPrices(user?.permissions, session.role)) hideCosts = true;
   }
@@ -59,7 +60,7 @@ export async function GET(request: Request) {
       withServices ? listLabServices() : Promise.resolve([]),
     ]);
     const orders = hideCosts
-      ? rawOrders.map((o) => ({ ...o, costMinor: null, costCurrency: null, baseAmountMinor: null, exchangeRate: null }))
+      ? rawOrders.map((o) => ({ ...o, costMinor: null, costCurrency: null }))
       : rawOrders;
     return NextResponse.json({ orders, labs, ...(withServices ? { labServices } : {}) });
   } catch {

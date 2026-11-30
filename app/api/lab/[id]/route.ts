@@ -48,7 +48,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
-  if (source.action !== "events" && !(await hasLiveCapability(session, "lab.orders.edit"))) {
+  const isAccountingAction =
+    source.action === "update_accounting" || source.action === "post" || source.action === "unpost";
+  if (source.action !== "events" && !isAccountingAction && !(await hasLiveCapability(session, "lab.orders.edit"))) {
     return NextResponse.json({ message: "لا تملك صلاحية تعديل أوامر المختبر." }, { status: 403 });
   }
 

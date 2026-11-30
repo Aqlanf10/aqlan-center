@@ -14208,9 +14208,14 @@ async function computeDebtRowsInSnapshot(scope: number[] | null, includeNonPosit
         `SELECT id, full_name, phone FROM patients WHERE ($1::int[] IS NULL OR id = ANY($1::int[])) ORDER BY id`,
         [scope],
       ),
-      await client.query<{ id: number; patient_id: number; net_minor: string; base_currency: string; created_at: Date }>(
+      await client.query<{ id: number; patient_id: number; net_minor: string; base_currency: string; created_at: Date; insurance_approved_minor: string }>(
         `SELECT id, patient_id, GREATEST(0, total_minor - discount_minor) AS net_minor,
-                base_currency, created_at
+                base_currency, created_at,
+                (SELECT COALESCE(SUM(ia.approved_minor), 0)::text
+                   FROM insurance_approvals ia
+                  WHERE ia.invoice_id = invoices.id
+                    AND ia.status = 'active'
+                    AND ia.currency = invoices.base_currency) AS insurance_approved_minor
            FROM invoices WHERE status <> 'cancelled' AND ($1::int[] IS NULL OR patient_id = ANY($1::int[]))
           ORDER BY created_at, id`,
         [scope],
@@ -14249,7 +14254,6 @@ async function computeDebtRowsInSnapshot(scope: number[] | null, includeNonPosit
 
   const allocations=new Map<number,import("./invoice-currency-evidence").SettlementReclassification>();
   for(const row of await readCurrencyReclassificationEvidence(client,patientsRes.rows.map(patient=>patient.id)))allocations.set(row.paymentId,row);
-  const approvedByInvoice = await readActiveInsuranceApprovedByInvoice(client, invoicesRes.rows.map((row) => row.id));
   const patientNameById = new Map(patientsRes.rows.map((row) => [row.id, row.full_name]));
   const patientPhoneById = new Map(patientsRes.rows.map((row) => [row.id, row.phone]));
   // (P-01 owner review — تصحيح ٣) كل عملة تُتحقَّق قبل الدخول — fail-closed:
@@ -14290,12 +14294,18 @@ async function computeDebtRowsInSnapshot(scope: number[] | null, includeNonPosit
 
   // فواتير كل مريض بعملاتها + دفعاته بأهداف تسويتها.
   const invoicesByPatient = new Map<number, {
-    id: number; date: Date; netMinor: number; currency: Currency;
+    id: number; date: Date; netMinor: number; currency: Currency; insuranceApprovedMinor: number;
   }[]>();
   for (const row of invoicesRes.rows) {
     const currency = requireCurrency(row.base_currency, "فاتورة", row.id);
     const list = invoicesByPatient.get(row.patient_id) ?? [];
-    list.push({ id: row.id, date: row.created_at, netMinor: toMinor(row.net_minor), currency });
+    list.push({
+      id: row.id,
+      date: row.created_at,
+      netMinor: toMinor(row.net_minor),
+      currency,
+      insuranceApprovedMinor: toMinor(row.insurance_approved_minor),
+    });
     invoicesByPatient.set(row.patient_id, list);
   }
   const paymentLikesByPatient = new Map<number, (PaymentLike & {
@@ -14334,13 +14344,13 @@ async function computeDebtRowsInSnapshot(scope: number[] | null, includeNonPosit
     // المرجع الكانوني وحده يحسب الأرصدة — أهداف التسوية بعملة الفاتورة أو الخطة
     // أو الرصيد السابق أو الأساس، والمكافئ المسجَّل للدفعات العابرة، والافتتاحي بدلو عملته.
     const balances = patientBalancesByCurrency(
-      invoices.map((invoice) => {
-        const ins = approvedByInvoice.get(invoice.id);
-        return {
-          totalMinor: invoice.netMinor, discountMinor: 0, status: "open" as const, baseCurrency: invoice.currency,
-          ...(ins && ins.currency === invoice.currency ? { insuranceApprovedMinor: ins.approvedMinor } : {}),
-        };
-      }),
+      invoices.map((invoice) => ({
+        totalMinor: invoice.netMinor,
+        discountMinor: 0,
+        status: "open" as const,
+        baseCurrency: invoice.currency,
+        ...(invoice.insuranceApprovedMinor > 0 ? { insuranceApprovedMinor: invoice.insuranceApprovedMinor } : {}),
+      })),
       toCurrencyPaymentLikes(patientId, payments, invoiceCurrencyById, planCurrencyById),
       openingMinors,
     );
@@ -17487,9 +17497,7 @@ async function unlinkedPlanSessionConflicts(
   }>(
     `SELECT i.id, work_identity.service_id, i.tooth_code, work_identity.service_name, i.status, i.session_count, i.billing_status, c.site AS case_site, ${PLAN_ITEM_FINANCIAL_REVIEW_SQL} AS financial_review,
             ${PLAN_FUNDED_BY_AGREEMENT_SQL} AS funded_by_agreement,
-            (i.billed_invoice_id IS NOT NULL OR i.origin_invoice_id IS NOT NULL OR EXISTS (
-              SELECT 1 FROM invoice_items ii WHERE ii.plan_item_id = i.id
-                OR (ii.source_type = 'plan_item' AND ii.source_id = i.id))) AS has_invoice_lineage,
+            ${PLAN_ITEM_INVOICE_LINEAGE_SQL} AS has_invoice_lineage,
             ${PLAN_ITEM_LEGACY_LINEAGE_SQL} AS has_legacy_lineage, ${PLAN_ITEM_LEGACY_CONTEXT_SQL} AS legacy_context,
             (SELECT COUNT(*) FROM treatment_sessions s WHERE s.plan_item_id = i.id AND s.status = 'done')::text AS done_sessions
        FROM plan_items i JOIN treatment_plans t ON t.id = i.plan_id LEFT JOIN clinical_cases c ON c.id = i.case_id
@@ -18095,8 +18103,9 @@ export const PLAN_ITEM_INVOICE_LINEAGE_SQL =
   `((i.billed_invoice_id IS NOT NULL AND NOT (
       i.billing_status = 'included_in_package' AND EXISTS (
         SELECT 1 FROM approved_agreement_principals ap
+        JOIN treatment_plans tp_ap ON tp_ap.id = i.plan_id
         JOIN invoices apv ON apv.id = ap.invoice_id
-        WHERE ap.plan_id = i.plan_id AND ap.patient_id = t.patient_id
+        WHERE ap.plan_id = i.plan_id AND ap.patient_id = tp_ap.patient_id
           AND ap.invoice_id = i.billed_invoice_id AND apv.status <> 'cancelled'
       )
     )) OR i.origin_invoice_id IS NOT NULL OR EXISTS (

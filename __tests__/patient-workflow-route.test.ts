@@ -53,7 +53,7 @@ describe("workflow GET case projection authorization", () => {
     expect(visit.rebookReferralReceiverId).toBe(71);
   });
 
-  it.each(["admin", "reception", "doctor"])("allows owned case projections for %s", async (role) => {
+  it.each(["admin", "doctor"])("allows owned case projections for %s", async (role) => {
     const session = { username: `synthetic-${role}`, role };
     boundary.requireSession.mockResolvedValue(session);
     const response = await GET(request(), context());
@@ -65,6 +65,13 @@ describe("workflow GET case projection authorization", () => {
     expect(boundary.patientWorkflow).toHaveBeenCalledExactlyOnceWith(7, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
     expect(body.canSeeFinancial).toBe(role !== "doctor");
     expect(body.financial).toEqual(role === "doctor" ? null : summary.financial);
+  });
+
+  it("denies clinical workflow summary to reception (directed to bounded reception projection)", async () => {
+    boundary.requireSession.mockResolvedValue({ username: "synthetic-reception", role: "reception" });
+    const response = await GET(request(), context());
+    expect(response.status).toBe(403);
+    expect(boundary.patientWorkflow).not.toHaveBeenCalled();
   });
 
   it("keeps both clinical case arrays empty for an assistant while retaining permitted context", async () => {

@@ -43,11 +43,18 @@ const summary = (): WorkflowSummary => ({ today: "2026-10-22", timeZone: "Asia/A
     status: "scheduled", appointmentId: 101, appointmentStatus: "no_show", appointmentDate: "2026-10-20", appointmentTime: "16:00",
     canRebook: true, rebookBlockedReason: null, rebookGeneration: "a".repeat(32), note: null }],
 });
+function expand(node: ReactNode): ReactNode {
+  if (Array.isArray(node)) return node.map(expand);
+  if (!node || typeof node !== "object" || !("props" in node)) return node;
+  const e = node as Element;
+  if (typeof e.type === "function") return expand((e.type as (p: Record<string, unknown>) => ReactNode)(e.props));
+  return { ...e, props: { ...e.props, children: expand(e.props.children as ReactNode) } };
+}
 function mount(timeZone = "Asia/Aden") {
   const frame: Frame = { slots: [], cursor: 0, effects: [] };
   const props = { summary: { ...summary(), timeZone }, patientId: 7, patientName: "اصطناعي", patientNumber: "SYNTH-7", patientPhone: null,
     base: "YER" as const, onVisitStarted: vi.fn(), onChanged: vi.fn(), onGoToTab: vi.fn(), workflowIsCurrent: () => true };
-  const render = () => { runtime.frame = frame; frame.cursor = 0; const tree = SummaryTab(props);
+  const render = () => { runtime.frame = frame; frame.cursor = 0; const tree = expand(SummaryTab(props));
     frame.effects.splice(0).forEach(fn => fn()); return tree; };
   const find = (type: string, text?: string) => elements(render()).find(e => e.type === type && (!text || words(e.props.children as ReactNode) === text))!;
   const field = (name: string) => elements(render()).find(e => name === "reason" ? e.type === "textarea" : e.type === "input" && e.props.type === name)!;

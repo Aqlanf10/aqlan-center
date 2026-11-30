@@ -29,8 +29,16 @@ export function SettingsProvider({ value, serverToday, children }: {
   );
 }
 
+function readContextSafe<T>(ctx: React.Context<T>, reader: (c: React.Context<T>) => T): T | null {
+  try {
+    return reader(ctx);
+  } catch {
+    return null;
+  }
+}
+
 export function useClinicToday(): string {
-  const fromServer = useContext(ClinicTodayContext);
+  const fromServer = readContextSafe(ClinicTodayContext, useContext);
   return fromServer ?? clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
 }
 

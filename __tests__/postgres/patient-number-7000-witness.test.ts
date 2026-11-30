@@ -47,7 +47,7 @@ describe('new-only patient numbering: numeric 7000 is displayed P-07000', () => 
     expect((await db.createPatient(input('FRESH'))).patientNumber).toBe('P-07000');
   });
   it('the demo reset sequence plan does not reset the patient high-water counter', () => {
-    expect(RESET_SEQUENCES).toEqual(['invoice_number_seq','receipt_number_seq','voucher_number_seq']);
+    expect(RESET_SEQUENCES).toEqual(['invoice_number_seq','receipt_number_seq','voucher_number_seq','insurance_receipt_number_seq']);
   });
   it('ordinary creation after startup yields P-07000 then P-07001 and keeps the historical file', async () => {
     await restart();

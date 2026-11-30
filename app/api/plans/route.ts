@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   if (session.role === "doctor" && !(Number.isInteger(patientId) && patientId > 0)) {
     return NextResponse.json({ message: "حدّد المريض أولًا — القائمة الشاملة للإدارة والاستقبال." }, { status: 403 });
   }
-  if (!financeBalancePlanRead && liveAccess.patientScope === "own") {
+  if (!financeBalancePlanRead && (liveAccess.patientScope === "own" || (session.role === "doctor" && !liveAccess.hasCustomOverrides))) {
     if (Number.isInteger(patientId) && patientId > 0) {
       const doctorPartyId = liveAccess.clinicianPartyId;
       if (doctorPartyId) {
@@ -60,7 +60,7 @@ export async function GET(request: Request) {
       : false;
     // Finance and reception roles need receivables and installments, not treatment items,
     // tooth codes, clinical notes or patient consent details.
-    const financialOnly = !liveAccess.effective["clinical.record.view"] && (session.role === "reception" || isRestrictedRole(session.role));
+    const financialOnly = !liveAccess.effective["clinical.record.view"] && isRestrictedRole(session.role);
     const result = financialOnly ? plans.map((plan) => ({
       id: plan.id,
       patientId: plan.patientId,

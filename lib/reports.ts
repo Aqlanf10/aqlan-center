@@ -610,10 +610,16 @@ async function loadMovementsInSnapshot(opts:Parameters<typeof loadMovements>[0],
     WHERE d.patient_id=ANY($2::int[]) AND (d.created_at AT TIME ZONE $1)::date<=$3::date`,[CLINIC_TIME_ZONE,ids,opts.asOf??clinicTodayISO()]);
   for(const row of currencyCorrections){const patient=byId.get(row.patient_id);if(patient)(patient.currencyCorrections??=[]).push({invoiceId:row.invoice_id,invoiceNumber:row.invoice_number,issuedDate:row.issued_date,date:row.date,minor:num(row.minor),currency:row.currency});}
 
-  const { rows: insTableCheck } = await pool.query<{ present: boolean }>(
-    "SELECT to_regclass('public.insurance_approvals') IS NOT NULL AS present",
-  );
-  const { rows: insuranceApprovalRows } = insTableCheck[0]?.present
+  let hasInsuranceTables = false;
+  try {
+    const { rows: insTableCheck } = await pool.query<{ present: boolean }>(
+      "SELECT to_regclass('insurance_approvals') IS NOT NULL AND to_regclass('insurance_companies') IS NOT NULL AS present",
+    );
+    hasInsuranceTables = Boolean(insTableCheck[0]?.present);
+  } catch {
+    hasInsuranceTables = false;
+  }
+  const { rows: insuranceApprovalRows } = hasInsuranceTables
     ? await pool.query<{
         id: number;
         patient_id: number;

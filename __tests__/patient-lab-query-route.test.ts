@@ -80,10 +80,15 @@ describe("patient lab GET canonical query boundary", () => {
     },
   );
 
-  it.each(["admin", "reception"])("preserves the %s currency/cost projection", async (role) => {
-    boundary.requireSession.mockResolvedValue({ username: "synthetic-reader", role });
-    const response = await GET(request("?patientId=101"));
-    expect((await response.json()).orders).toEqual(orders);
+  it("preserves the admin currency/cost projection and masks reception lab costs without lab.pricing.view", async () => {
+    boundary.requireSession.mockResolvedValue({ username: "synthetic-reader", role: "admin" });
+    const adminRes = await GET(request("?patientId=101"));
+    expect((await adminRes.json()).orders).toEqual(orders);
+    expect(boundary.findUserByUsername).not.toHaveBeenCalled();
+
+    boundary.requireSession.mockResolvedValue({ username: "synthetic-reader", role: "reception" });
+    const recRes = await GET(request("?patientId=101"));
+    expect((await recRes.json()).orders).toEqual(orders.map((order) => ({ ...order, costMinor: null, costCurrency: null })));
     expect(boundary.findUserByUsername).not.toHaveBeenCalled();
   });
 

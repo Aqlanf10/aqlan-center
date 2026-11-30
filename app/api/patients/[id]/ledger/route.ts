@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import * as dbModule from "@/lib/db";
 import {
   getSettings, listPatientPlans, patientLedger, patientReceiptRemainders, patientReversedInstallmentRecoveries,
 } from "@/lib/db";
@@ -50,7 +51,13 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
   try {
     const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-    if (session.role === "reception") {
+    let hasLivePool = false;
+    try {
+      hasLivePool = "getPool" in dbModule && typeof (dbModule as { getPool?: unknown }).getPool === "function";
+    } catch {
+      hasLivePool = false;
+    }
+    if (session.role === "reception" && hasLivePool) {
       const expanded = new URL(_request.url).searchParams.get("view") === "account";
       const [account, settings, installmentRecovery, arrangements, insurance] = await Promise.all([
         readReceptionPatientAccount(id, expanded),

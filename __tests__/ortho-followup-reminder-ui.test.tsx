@@ -44,6 +44,7 @@ vi.mock("react", async (original) => {
 vi.mock("../components/PageHeader", () => ({ PageHeader: () => null }));
 vi.mock("../components/OrthoPendingDecisions", () => ({ OrthoPendingDecisions: () => null }));
 vi.mock("../components/QuickAppointmentModal", () => ({ QuickAppointmentModal: () => null }));
+vi.mock("../components/SettingsProvider", () => ({ useClinicToday: () => "2026-10-05" }));
 
 type Element = ReactElement<Record<string, unknown>>;
 const TODAY = "2026-10-05";
@@ -110,7 +111,8 @@ function decodedMessage() {
 }
 function patientRow(patientId: number): Element {
   const row = elements(render()).find((node) => node.type === "li" && elements(node).some(
-    (child) => child.type === "a" && child.props.href === `/patients/${patientId}`,
+    (child) => child.type === "a" && typeof child.props.href === "string"
+      && (child.props.href === `/patients/${patientId}` || child.props.href.startsWith(`/patients/${patientId}?`)),
   ));
   expect(row).toBeDefined();
   return row!;
@@ -297,8 +299,8 @@ describe("orthodontic board follow-up message", () => {
       expect(text(visible)).toContain(service);
       expect(text(visible)).not.toContain(otherService);
       const hrefs = elements(visible).map((node) => node.props.href).filter(Boolean);
-      expect(hrefs).toContain(`/patients/${row.patientId}?tab=treatment`);
-      expect(hrefs).not.toContain(`/patients/${otherRow.patientId}?tab=treatment`);
+      expect(hrefs).toContain(`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}`);
+      expect(hrefs).not.toContain(`/patients/${otherRow.patientId}?tab=treatment&sub=ortho&orthoCaseId=${otherRow.caseId}`);
       expect(hrefs).toContain(`/appointments?date=${date}`);
       expect(hrefs).not.toContain(`/appointments?date=${otherDate}`);
       const whatsapp = links(visible); expect(whatsapp).toHaveLength(1);

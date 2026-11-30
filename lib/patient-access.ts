@@ -57,13 +57,18 @@ export async function canAccessPatient(
       const allowed = await (client ? patientHasVisitToday(patientId, client) : patientHasVisitToday(patientId)).catch(() => false);
       return allowed && (!client || session.expiresAt >= Date.now());
     }
-    if (!liveAccess.clinicianPartyId) return false;
+    const targetDoctorPartyId =
+      liveAccess.clinicianPartyId ??
+      (client && !liveAccess.hasCustomOverrides && liveAccess.clinicianLinkState === "inactive-doctor-party"
+        ? liveAccess.partyId
+        : null);
+    if (!targetDoctorPartyId) return false;
     try {
       const allowed = await (client
         ? (ownershipLockMode
-            ? doctorOwnsPatient(liveAccess.clinicianPartyId, patientId, client, ownershipLockMode)
-            : doctorOwnsPatient(liveAccess.clinicianPartyId, patientId, client))
-        : doctorOwnsPatient(liveAccess.clinicianPartyId, patientId));
+            ? doctorOwnsPatient(targetDoctorPartyId, patientId, client, ownershipLockMode)
+            : doctorOwnsPatient(targetDoctorPartyId, patientId, client))
+        : doctorOwnsPatient(targetDoctorPartyId, patientId));
       return allowed && (!client || session.expiresAt >= Date.now());
     } catch (error) {
       if (ownershipLockMode === "nowait" && (error as { code?: string }).code === "55P03") throw error;

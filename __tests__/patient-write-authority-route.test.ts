@@ -121,12 +121,20 @@ describe.each(cases)("$method patient write authority", ({ method, permission, s
     expect(mocks.delete).not.toHaveBeenCalled();
   });
 
-  it.each(["admin", "reception", "assistant"] as const)("preserves the existing %s role path", async (role) => {
+  it.each(["admin", "reception"] as const)("preserves the existing %s role path", async (role) => {
     mocks.session.mockResolvedValue({ ...session, role });
     mocks.user.mockRejectedValue(new Error("Doctor-only lookup must not run"));
     expect((await invoke(request(method))).status).toBe(status);
     expect(mocks.user).not.toHaveBeenCalled();
     expect(writer).toHaveBeenCalledTimes(1);
+  });
+
+  it("denies assistant patient write capability without writes", async () => {
+    mocks.session.mockResolvedValue({ ...session, role: "assistant" });
+    mocks.user.mockRejectedValue(new Error("Doctor-only lookup must not run"));
+    expect((await invoke(request(method))).status).toBe(403);
+    expect(mocks.user).not.toHaveBeenCalled();
+    expectNoWrites();
   });
 
   it("still rejects an absent session", async () => {

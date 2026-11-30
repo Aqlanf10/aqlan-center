@@ -659,4 +659,21 @@ for documented insurer approvals, patient/insurer receivable reclassification
 with strict per-currency isolation and idempotency keys. Neither this listing
 nor CI authorizes a Production rollout.
 
+### 0099_insurance_company_settings.sql
+
+Adds optional default coverage policy columns on `insurance_companies`
+(`default_coverage_percent`, `max_coverage_minor`, `default_currency`, `notes`)
+with non-negative/percentage CHECK constraints to prefill insurer approval drafts
+without altering historical invoices or posted approvals. Neither this listing
+nor CI authorizes a Production rollout.
+
+### 0100_staff_capability_grants.sql
+
+Adds additive, backward-compatible staff capability governance tables
+(`staff_owner_bindings`, `staff_access_profiles`, `staff_access_audit`) with
+singleton verified-owner binding, optimistic version concurrency, and append-only
+permission change audit records while preserving Zero-Drift role baselines for
+accounts without a custom profile row. Neither this listing nor CI authorizes a
+Production rollout.
+
 

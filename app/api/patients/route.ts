@@ -10,7 +10,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { duplicateWarning } from "@/lib/duplicates";
 import { isRestrictedRole } from "@/lib/role-routes";
-import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -88,7 +88,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "patients.create"))) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) return denied();
+  if (!liveAccess.isOwner && !liveAccess.effective["patients.create"]) {
     return NextResponse.json(
       { message: "إضافة المرضى غير مصرّح بها بحسب صلاحياتك." },
       { status: 403 },

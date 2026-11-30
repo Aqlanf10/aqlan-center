@@ -66,7 +66,7 @@ vi.mock("react", async (original) => {
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ role: "doctor", username: hooks.username, permissions: { canEditPlans: hooks.canEditPlans } }) }));
-vi.mock("../components/SettingsProvider", () => ({ useSetting: () => "" }));
+vi.mock("../components/SettingsProvider", () => ({ useClinicToday: () => "2026-10-22", useSetting: () => "" }));
 vi.mock("../components/PatientLedger", () => ({ PatientLedger: () => null }));
 vi.mock("../components/LegacyHistory", () => ({ LegacyHistory: () => null }));
 vi.mock("../components/PatientPlans", () => ({ PatientPlans: () => null }));
@@ -115,6 +115,9 @@ function render() {
     hooks.cursor = 0; hooks.changed = false;
     const root = PatientFilePage({ params: Promise.resolve({ id: hooks.patientId }) });
     tree = (root.type as (props: { id: string }) => ReactNode)(root.props);
+    if (tree && typeof tree === "object" && "type" in tree && typeof (tree as Element).type === "function") {
+      tree = ((tree as Element).type as (props: Record<string, unknown>) => ReactNode)((tree as Element).props);
+    }
     hooks.pending.splice(0).forEach((effect) => effect());
   } while (hooks.changed);
   return nodes(tree);

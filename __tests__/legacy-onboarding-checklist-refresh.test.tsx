@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PatientOrtho, type AdjustmentForm } from "../components/PatientOrtho";
+import { PatientOrtho, type AdjustmentForm } from "../components/PatientOrthoLegacyRoot";
 import { LegacyOnboardingChecklist, LEGACY_ONBOARDING_READ_TIMEOUT_MS } from "../components/LegacyOnboardingChecklist";
 import { OrthoPackageLink } from "../components/OrthoPackageLink";
 import type { SessionInfo } from "../components/SessionProvider";

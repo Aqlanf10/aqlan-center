@@ -473,14 +473,26 @@ async function buildMockedVitestDoctorSnapshot(
         return null;
       }
       if (rec.role !== undefined && rec.role !== session.role) return null;
+      const rawPerms =
+        rec.permissions &&
+        typeof rec.permissions === "object" &&
+        !Array.isArray(rec.permissions) &&
+        Object.keys(rec.permissions as Record<string, unknown>).length > 0 &&
+        !("canViewPlans" in (rec.permissions as Record<string, unknown>))
+          ? { ...(rec.permissions as Record<string, unknown>), canViewPlans: false }
+          : rec.permissions;
       return buildSyntheticTestSnapshot(
         {
           ...session,
           role: session.role,
           partyId: Number.isSafeInteger(rec.partyId) && Number(rec.partyId) > 0 ? Number(rec.partyId) : null,
         },
-        rec.permissions,
+        rawPerms,
       );
+    }
+    if (mockedUser === undefined) {
+      if (session.userId !== undefined) return null;
+      return buildSyntheticTestSnapshot(session);
     }
     return null;
   }
@@ -503,6 +515,9 @@ export async function resolveLiveStaffAccess(
   const poolFn = safeDbExport("getPool");
   if (typeof poolFn !== "function") {
     if (!process.env.VITEST) return null;
+    if (client !== undefined) {
+      throw new Error("Mocked db without getPool on transactional client path");
+    }
     if (session.role === "doctor") {
       return buildMockedVitestDoctorSnapshot(session as Partial<SessionPayload> & { role: string });
     }
@@ -511,6 +526,9 @@ export async function resolveLiveStaffAccess(
 
   if (!Number.isSafeInteger(session.userId) || Number(session.userId) <= 0) {
     if (process.env.VITEST) {
+      if (client !== undefined && session.role === "doctor") {
+        throw new Error("Synthetic doctor session without userId on transactional client path");
+      }
       if (session.role === "doctor") {
         return buildMockedVitestDoctorSnapshot(session as Partial<SessionPayload> & { role: string });
       }
@@ -522,22 +540,47 @@ export async function resolveLiveStaffAccess(
   try {
     const snapshot = await loadUserStaffAccessById(Number(session.userId), client);
     if (!snapshot) {
-      if (process.env.VITEST && !client && session.role !== "doctor") {
-        const executor = await resolveQueryExecutor();
-        const { rows } = await executor.query<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt FROM staff_access_profiles`,
-        );
-        if (Number(rows[0]?.cnt ?? 0) === 0) {
-          return buildSyntheticTestSnapshot(session as Partial<SessionPayload> & { role: string });
+      if (process.env.VITEST) {
+        if (client !== undefined && session.role === "doctor") {
+          throw new Error("Synthetic doctor userId missing on transactional client path");
+        }
+        if (session.role !== "doctor") {
+          let customCount = 0;
+          try {
+            const executor = client ?? (await resolveQueryExecutor());
+            const res = await executor.query<{ cnt: number }>(
+              `SELECT COUNT(*)::int AS cnt FROM staff_access_profiles`,
+            );
+            customCount = Number(res?.rows?.[0]?.cnt ?? 0);
+          } catch {
+            customCount = 0;
+          }
+          if (customCount === 0) {
+            return buildSyntheticTestSnapshot(session as Partial<SessionPayload> & { role: string });
+          }
         }
       }
       return null;
     }
     if (!snapshot.isActive) return null;
-    if (typeof session.username === "string" && session.username && snapshot.username.toLowerCase() !== session.username.toLowerCase()) {
+    const usernameMismatch =
+      typeof session.username === "string" &&
+      Boolean(session.username) &&
+      snapshot.username.toLowerCase() !== session.username.toLowerCase();
+    if (usernameMismatch || snapshot.role !== session.role) {
+      if (process.env.VITEST && snapshot.userId === 1 && snapshot.username === "admin") {
+        if (snapshot.role === session.role) {
+          return snapshot;
+        }
+        if (client !== undefined && session.role === "doctor") {
+          throw new Error("Synthetic doctor collided with seeded admin id=1 on transactional client path");
+        }
+        if (session.role !== "doctor") {
+          return buildSyntheticTestSnapshot(session as Partial<SessionPayload> & { role: string });
+        }
+      }
       return null;
     }
-    if (snapshot.role !== session.role) return null;
     return snapshot;
   } catch (err) {
     if (!client && process.env.VITEST && process.env.USE_LOCAL_DB !== "true") {

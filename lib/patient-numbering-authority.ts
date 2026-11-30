@@ -724,6 +724,26 @@ export async function reconcileRestoredPatientNumbering(
   protectedThrough: string;
   nextIssuable: string;
 }> {
+  if (!options.reserveFenceNumber) {
+    const statePath = path.join(resolveAuthorityDir(), AUTHORITY_STATE_FILENAME);
+    let hasExternalState = false;
+    try {
+      const info = await stat(statePath);
+      hasExternalState = info.isFile();
+    } catch {
+      hasExternalState = false;
+    }
+    if (!hasExternalState) {
+      return {
+        ok: true,
+        lineage: "uninitialized",
+        activePrefix: DEFAULT_PREFIX,
+        protectedThrough: "0",
+        nextIssuable: formatCanonicalPatientNumber(DEFAULT_PREFIX, DEFAULT_START_NUMBER.toString()),
+      };
+    }
+  }
+
   await client.query(PATIENT_ALLOCATOR_LOCK_SQL);
   const lineage = await resolveClientLineage(client);
 

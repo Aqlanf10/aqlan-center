@@ -1,4 +1,6 @@
 import { ORTHO_PRIVACY_PERMISSIONS_SQL, ORTHO_ADJUSTMENT_PHOTOS_SQL, ORTHO_ADVANCED_WORKSPACE_AI_SQL } from "../../lib/ortho-phase2-schema";
+import { INSURANCE_BILLING_AUTOMATION_SQL, INSURANCE_COMPANY_SETTINGS_SQL } from "../../lib/insurance-schema";
+import { STAFF_CAPABILITY_GRANTS_SQL } from "../../lib/staff-grants-schema";
 import { LAB_SHADE_SPECIFICATION_SQL } from "../../lib/lab-shade-schema";
 import { AGREEMENT_REMINDER_GUARD_SQL } from "../../lib/agreement-reminder-guard-schema";
 import { AGREEMENT_RECONCILIATION_SQL } from "../../lib/agreement-reconciliation-schema";
@@ -50,6 +52,9 @@ it('runtime registers exact additive contracts without fabricating facts, receip
     { version: "0095", name: "ortho_privacy_permissions", checksum: createHash("sha256").update(ORTHO_PRIVACY_PERMISSIONS_SQL).digest("hex") },
     { version: "0096", name: "ortho_adjustment_photos", checksum: createHash("sha256").update(ORTHO_ADJUSTMENT_PHOTOS_SQL).digest("hex") },
     { version: "0097", name: "ortho_advanced_workspace_ai", checksum: createHash("sha256").update(ORTHO_ADVANCED_WORKSPACE_AI_SQL).digest("hex") },
+    { version: "0098", name: "insurance_billing_automation", checksum: createHash("sha256").update(INSURANCE_BILLING_AUTOMATION_SQL).digest("hex") },
+    { version: "0099", name: "insurance_company_settings", checksum: createHash("sha256").update(INSURANCE_COMPANY_SETTINGS_SQL).digest("hex") },
+    { version: "0100", name: "staff_capability_grants", checksum: createHash("sha256").update(STAFF_CAPABILITY_GRANTS_SQL).digest("hex") },
   ].map(file => ({ version: file.version, name: file.name, checksum: file.checksum, adopted: false })));
   for (const table of ['hr_effective_streams', 'hr_effective_revisions', 'hr_temporal_write_receipts', 'hr_staff', 'hr_settings', 'inventory_purchase_receipts']) {
     expect((await fixture.source.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0);

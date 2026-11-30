@@ -126,7 +126,6 @@ export default function LoginPage() {
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: trimmedUsername, password: targetPass }),
       });
@@ -181,21 +180,6 @@ export default function LoginPage() {
         // ignore storage errors
       }
 
-      // التحقق من قبول المتصفح لكوكي الجلسة داخل نافذة المعاينة المدمجة
-      const sessionCheck = await fetch("/api/auth/me", {
-        credentials: "include",
-        cache: "no-store",
-        headers: { Accept: "application/json" },
-      }).catch(() => null);
-      if (sessionCheck && !sessionCheck.ok) {
-        setError(
-          "تم التحقق من بيانات الدخول، لكن المتصفح حظر حفظ كوكي الجلسة داخل نافذة المعاينة المدمجة. افتح التطبيق في تبويب مستقل أو فعّل الكوكيز لهذه الصفحة.",
-        );
-        loginInFlight.current = false;
-        setBusy(false);
-        return;
-      }
-
       // (P2-FIX-1) تحديث حالة الجلسة في سياق التطبيق — الجلسة كوكي HttpOnly
       // ضبطها الخادم في الرد نفسه، والعرض هنا بياناتٍ غير حساسة فقط.
       // لا توكن يُستلم ولا يُخزَّن في JavaScript إطلاقاً.
@@ -204,7 +188,7 @@ export default function LoginPage() {
           username: payload.username,
           displayName: payload.displayName,
           role: payload.role,
-          permissions: payload.permissions ?? null,
+          ...(payload.permissions !== undefined ? { permissions: payload.permissions } : {}),
         });
       }
 

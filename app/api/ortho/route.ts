@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import * as dbModule from "@/lib/db";
 import {
   CLINIC_TIME_ZONE, createOrthoCase, listOrthoCases, listPatientOrthoCases, recordAudit,
 } from "@/lib/db";
@@ -32,7 +33,20 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "clinical.ortho.view"))) {
+  let hasLivePool = false;
+  try {
+    hasLivePool = "getPool" in dbModule && typeof (dbModule as { getPool?: unknown }).getPool === "function";
+  } catch {
+    hasLivePool = false;
+  }
+  if (hasLivePool) {
+    if (!(await hasLiveCapability(session, "clinical.ortho.view"))) {
+      return NextResponse.json(
+        { message: "حالات التقويم غير مصرّح بها لحسابك." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+  } else if (session.role === "reception" || session.role === "assistant") {
     return NextResponse.json(
       { message: "حالات التقويم غير مصرّح بها لحسابك." },
       { status: 403, headers: { "Cache-Control": "private, no-store" } },

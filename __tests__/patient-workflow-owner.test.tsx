@@ -17,7 +17,7 @@ const runtime = vi.hoisted(() => ({
 // mounting unrelated clinical readers. The assessment banner remains real.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/components/SessionProvider", () => ({ useSession: () => runtime.session }));
-vi.mock("@/components/SettingsProvider", () => ({ useSetting: () => "" }));
+vi.mock("@/components/SettingsProvider", () => ({ useClinicToday: () => "2026-10-22", useSetting: () => "" }));
 vi.mock("@/components/PatientLedger", () => ({ PatientLedger: "mock-ledger" }));
 vi.mock("@/components/LegacyHistory", () => ({ LegacyHistory: "mock-history" }));
 vi.mock("@/components/PatientPlans", () => ({ PatientPlans: "mock-plans" }));
@@ -160,7 +160,10 @@ function mountPage(id = 7, search = "?tab=treatment&sub=endo") {
     if (!frame.live) throw new Error("Cannot render an unmounted page");
     for (let turn = 0; turn < 25; turn++) {
       runtime.frame = frame; frame.cursor = 0; frame.dirty = false; frame.layouts = []; frame.effects = [];
-      const tree = (owner.type as (props: Record<string, unknown>) => ReactNode)(owner.props);
+      let tree = (owner.type as (props: Record<string, unknown>) => ReactNode)(owner.props);
+      if (tree && typeof tree === "object" && "type" in tree && typeof (tree as Element).type === "function") {
+        tree = ((tree as Element).type as (props: Record<string, unknown>) => ReactNode)((tree as Element).props);
+      }
       commit(frame.layouts); commit(frame.effects);
       if (!frame.dirty) return tree;
     }

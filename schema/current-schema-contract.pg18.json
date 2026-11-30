@@ -2,12 +2,12 @@
   "format": "aqlan-current-schema-contract",
   "formatVersion": 1,
   "generatedBy": "ensureSchema()",
-  "generatedOnServerVersion": "18.6",
+  "generatedOnServerVersion": "18.7",
   "counts": {
-    "tables": 133,
-    "columns": 1693,
-    "constraints": 1956,
-    "indexes": 413,
+    "tables": 146,
+    "columns": 1873,
+    "constraints": 2147,
+    "indexes": 450,
     "triggers": 100
   },
   "tables": {
@@ -7044,6 +7044,483 @@
       },
       "triggers": {}
     },
+    "insurance_approvals": {
+      "columns": {
+        "approval_date": {
+          "type": "date",
+          "nullable": false
+        },
+        "approval_number": {
+          "type": "text",
+          "nullable": false
+        },
+        "approved_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "insurance_company_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "insurer_name_snapshot": {
+          "type": "text",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "note": {
+          "type": "text",
+          "nullable": true
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "recorded_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": true
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "void_reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "voided_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "voided_by": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key"
+        ]
+      ],
+      "checks": [
+        "insurance_approvals_approved_minor_check",
+        "insurance_approvals_check",
+        "insurance_approvals_currency_check",
+        "insurance_approvals_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "insurance_company_id"
+          ],
+          "refTable": "insurance_companies",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "plan_id"
+          ],
+          "refTable": "treatment_plans",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_insurance_approvals_active_unique": {
+          "columns": [
+            "insurance_company_id",
+            "invoice_id"
+          ],
+          "unique": true
+        },
+        "idx_insurance_approvals_company_currency": {
+          "columns": [
+            "insurance_company_id",
+            "currency",
+            "status",
+            "approval_date"
+          ],
+          "unique": false
+        },
+        "idx_insurance_approvals_invoice_status": {
+          "columns": [
+            "invoice_id",
+            "status",
+            "currency"
+          ],
+          "unique": false
+        },
+        "idx_insurance_approvals_patient_status": {
+          "columns": [
+            "patient_id",
+            "status",
+            "currency"
+          ],
+          "unique": false
+        },
+        "insurance_approvals_idempotency_key_key": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "insurance_approvals_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "insurance_companies": {
+      "columns": {
+        "code": {
+          "type": "text",
+          "nullable": true
+        },
+        "contact_person": {
+          "type": "text",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "default_coverage_percent": {
+          "type": "int2",
+          "nullable": false
+        },
+        "default_currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "email": {
+          "type": "text",
+          "nullable": true
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "is_active": {
+          "type": "bool",
+          "nullable": false
+        },
+        "max_coverage_minor": {
+          "type": "int8",
+          "nullable": true
+        },
+        "name": {
+          "type": "text",
+          "nullable": false
+        },
+        "note": {
+          "type": "text",
+          "nullable": true
+        },
+        "phone": {
+          "type": "text",
+          "nullable": true
+        },
+        "receivable_account_code": {
+          "type": "text",
+          "nullable": false
+        },
+        "settlement_asset_account_code": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "code"
+        ]
+      ],
+      "checks": [
+        "insurance_companies_default_coverage_percent_check",
+        "insurance_companies_default_currency_check",
+        "insurance_companies_max_coverage_minor_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "idx_insurance_companies_active_name": {
+          "columns": [
+            "is_active",
+            "name"
+          ],
+          "unique": false
+        },
+        "insurance_companies_code_key": {
+          "columns": [
+            "code"
+          ],
+          "unique": true
+        },
+        "insurance_companies_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "insurance_payments": {
+      "columns": {
+        "amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "approval_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "insurance_company_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "method": {
+          "type": "text",
+          "nullable": false
+        },
+        "note": {
+          "type": "text",
+          "nullable": true
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "payment_date": {
+          "type": "date",
+          "nullable": false
+        },
+        "receipt_number": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "reference_number": {
+          "type": "text",
+          "nullable": true
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": true
+        },
+        "reversal_of_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "shift_id": {
+          "type": "int4",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key"
+        ],
+        [
+          "receipt_number"
+        ]
+      ],
+      "checks": [
+        "insurance_payments_amount_minor_check",
+        "insurance_payments_check",
+        "insurance_payments_currency_check",
+        "insurance_payments_kind_check",
+        "insurance_payments_method_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "shift_id"
+          ],
+          "refTable": "cashier_shifts",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "approval_id"
+          ],
+          "refTable": "insurance_approvals",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "insurance_company_id"
+          ],
+          "refTable": "insurance_companies",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "reversal_of_id"
+          ],
+          "refTable": "insurance_payments",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_insurance_payments_approval_kind": {
+          "columns": [
+            "approval_id",
+            "kind",
+            "currency"
+          ],
+          "unique": false
+        },
+        "idx_insurance_payments_company_currency": {
+          "columns": [
+            "insurance_company_id",
+            "currency",
+            "payment_date"
+          ],
+          "unique": false
+        },
+        "idx_insurance_payments_invoice": {
+          "columns": [
+            "invoice_id",
+            "currency"
+          ],
+          "unique": false
+        },
+        "insurance_payments_idempotency_key_key": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "insurance_payments_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "insurance_payments_receipt_number_key": {
+          "columns": [
+            "receipt_number"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "inventory_items": {
       "columns": {
         "category": {
@@ -10367,6 +10844,217 @@
       },
       "triggers": {}
     },
+    "ortho_adjustment_locks": {
+      "columns": {
+        "adjustment_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "approved_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "approved_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "locked": {
+          "type": "bool",
+          "nullable": false
+        },
+        "reopen_reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "reopened_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "reopened_by": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "adjustment_id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "adjustment_id"
+          ],
+          "refTable": "ortho_adjustments",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "ortho_adjustment_locks_pkey": {
+          "columns": [
+            "adjustment_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "ortho_adjustment_photos": {
+      "columns": {
+        "adjustment_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "caption": {
+          "type": "text",
+          "nullable": false
+        },
+        "capture_phase": {
+          "type": "text",
+          "nullable": false
+        },
+        "case_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "client_upload_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "document_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "is_derived": {
+          "type": "bool",
+          "nullable": false
+        },
+        "parent_photo_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "performing_doctor": {
+          "type": "text",
+          "nullable": true
+        },
+        "photo_stage": {
+          "type": "text",
+          "nullable": false
+        },
+        "photo_view": {
+          "type": "text",
+          "nullable": false
+        },
+        "taken_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "uploaded_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "visit_id": {
+          "type": "int4",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "ortho_adjustment_photos_capture_phase_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "parent_photo_id"
+          ],
+          "refTable": "ortho_adjustment_photos",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "adjustment_id"
+          ],
+          "refTable": "ortho_adjustments",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "case_id"
+          ],
+          "refTable": "ortho_cases",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "document_id"
+          ],
+          "refTable": "patient_documents",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "visit_id"
+          ],
+          "refTable": "visits",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_ortho_adj_photos_adj": {
+          "columns": [
+            "adjustment_id",
+            "taken_at"
+          ],
+          "unique": false
+        },
+        "idx_ortho_adj_photos_idempotent": {
+          "columns": [
+            "adjustment_id",
+            "client_upload_key"
+          ],
+          "unique": true
+        },
+        "ortho_adjustment_photos_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "ortho_adjustments": {
       "columns": {
         "billing_class": {
@@ -10397,6 +11085,10 @@
           "type": "int4",
           "nullable": false
         },
+        "client_request_key": {
+          "type": "text",
+          "nullable": true
+        },
         "done": {
           "type": "text",
           "nullable": true
@@ -10417,6 +11109,10 @@
           "type": "int4",
           "nullable": false
         },
+        "is_draft": {
+          "type": "bool",
+          "nullable": false
+        },
         "lower_wire": {
           "type": "text",
           "nullable": true
@@ -10426,6 +11122,10 @@
           "nullable": false
         },
         "note": {
+          "type": "text",
+          "nullable": true
+        },
+        "performing_doctor": {
           "type": "text",
           "nullable": true
         },
@@ -10487,6 +11187,13 @@
         }
       ],
       "indexes": {
+        "idx_ortho_adjustments_client_req_key": {
+          "columns": [
+            "case_id",
+            "client_request_key"
+          ],
+          "unique": true
+        },
         "ortho_adjustments_case_idx": {
           "columns": [
             "case_id",
@@ -10506,6 +11213,112 @@
             "visit_id"
           ],
           "unique": false
+        }
+      },
+      "triggers": {}
+    },
+    "ortho_ai_usage_logs": {
+      "columns": {
+        "action": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_role": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "billed_cost_usd": {
+          "type": "numeric",
+          "nullable": true
+        },
+        "case_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "completion_tokens": {
+          "type": "int4",
+          "nullable": true
+        },
+        "estimated_cost_usd": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "estimated_tokens": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "mode": {
+          "type": "text",
+          "nullable": false
+        },
+        "model_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "phi_blocked": {
+          "type": "bool",
+          "nullable": false
+        },
+        "prompt_tokens": {
+          "type": "int4",
+          "nullable": true
+        },
+        "provider_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "summary": {
+          "type": "text",
+          "nullable": false
+        },
+        "timestamp": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "ortho_ai_usage_logs_mode_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "idx_ortho_ai_usage_actor_ts": {
+          "columns": [
+            "actor_username",
+            "timestamp"
+          ],
+          "unique": false
+        },
+        "idx_ortho_ai_usage_ts": {
+          "columns": [
+            "timestamp"
+          ],
+          "unique": false
+        },
+        "ortho_ai_usage_logs_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
         }
       },
       "triggers": {}
@@ -10726,6 +11539,116 @@
         }
       }
     },
+    "ortho_case_workspaces": {
+      "columns": {
+        "case_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "ceph_approved_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "ceph_approved_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "ceph_calibrated": {
+          "type": "bool",
+          "nullable": false
+        },
+        "ceph_clinician_approved": {
+          "type": "bool",
+          "nullable": false
+        },
+        "ceph_landmark_count": {
+          "type": "int4",
+          "nullable": false
+        },
+        "ceph_second_approved_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "ceph_second_approved_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "diagnosis_approved": {
+          "type": "bool",
+          "nullable": false
+        },
+        "educational_photo_consent": {
+          "type": "bool",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_approved": {
+          "type": "bool",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        },
+        "workspace_json": {
+          "type": "jsonb",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "case_id"
+      ],
+      "unique": [],
+      "checks": [
+        "ortho_case_workspaces_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "case_id"
+          ],
+          "refTable": "ortho_cases",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_ortho_case_workspaces_patient": {
+          "columns": [
+            "patient_id"
+          ],
+          "unique": false
+        },
+        "ortho_case_workspaces_pkey": {
+          "columns": [
+            "case_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "ortho_cases": {
       "columns": {
         "appliance": {
@@ -10899,6 +11822,252 @@
             "status"
           ],
           "unique": false
+        }
+      },
+      "triggers": {}
+    },
+    "ortho_permission_audit_logs": {
+      "columns": {
+        "action": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_role": {
+          "type": "text",
+          "nullable": false
+        },
+        "details": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "permission_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope_type": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope_value": {
+          "type": "text",
+          "nullable": true
+        },
+        "subject_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_type": {
+          "type": "text",
+          "nullable": false
+        },
+        "timestamp": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [],
+      "indexes": {
+        "idx_ortho_perm_audit_ts": {
+          "columns": [
+            "timestamp"
+          ],
+          "unique": false
+        },
+        "ortho_permission_audit_logs_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "ortho_permission_delegations": {
+      "columns": {
+        "allowed_branches_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "allowed_cases_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "allowed_doctors_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "allowed_permission_keys_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_by_is_owner": {
+          "type": "bool",
+          "nullable": false
+        },
+        "delegate_user_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "expires_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "granted_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "granted_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "revoked_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "revoked_by": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [],
+      "indexes": {
+        "idx_ortho_perm_delegations_delegate": {
+          "columns": [
+            "delegate_user_id"
+          ],
+          "unique": false
+        },
+        "ortho_permission_delegations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "ortho_permission_rules": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "effect": {
+          "type": "text",
+          "nullable": false
+        },
+        "expires_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "granted_by_is_owner": {
+          "type": "bool",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "permission_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "revoked_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "revoked_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "scope_type": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope_value": {
+          "type": "text",
+          "nullable": true
+        },
+        "subject_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_type": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "ortho_permission_rules_effect_check",
+        "ortho_permission_rules_scope_type_check",
+        "ortho_permission_rules_subject_type_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "idx_ortho_perm_rules_perm": {
+          "columns": [
+            "permission_key"
+          ],
+          "unique": false
+        },
+        "idx_ortho_perm_rules_subject": {
+          "columns": [
+            "subject_type",
+            "subject_key"
+          ],
+          "unique": false
+        },
+        "ortho_permission_rules_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
         }
       },
       "triggers": {}
@@ -14214,6 +15383,183 @@
       },
       "triggers": {}
     },
+    "staff_access_audit": {
+      "columns": {
+        "actor_role": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "actor_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "added_grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "removed_grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope_changes_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "target_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "target_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "version_after": {
+          "type": "int4",
+          "nullable": false
+        },
+        "version_before": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "target_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_staff_access_audit_created": {
+          "columns": [
+            "created_at"
+          ],
+          "unique": false
+        },
+        "idx_staff_access_audit_target": {
+          "columns": [
+            "target_user_id",
+            "created_at"
+          ],
+          "unique": false
+        },
+        "staff_access_audit_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "staff_access_profiles": {
+      "columns": {
+        "appointment_scope": {
+          "type": "text",
+          "nullable": true
+        },
+        "grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "patient_scope": {
+          "type": "text",
+          "nullable": true
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "updated_by_username": {
+          "type": "text",
+          "nullable": true
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "user_id"
+      ],
+      "unique": [],
+      "checks": [
+        "staff_access_profiles_appointment_scope_check",
+        "staff_access_profiles_patient_scope_check",
+        "staff_access_profiles_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "updated_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "staff_access_profiles_pkey": {
+          "columns": [
+            "user_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "staff_login_limits": {
       "columns": {
         "account_key": {
@@ -14239,6 +15585,57 @@
         "staff_login_limits_pkey": {
           "columns": [
             "account_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "staff_owner_bindings": {
+      "columns": {
+        "binding_version": {
+          "type": "text",
+          "nullable": false
+        },
+        "owner_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "singleton_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "verified_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "verified_by": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "singleton_id"
+      ],
+      "unique": [],
+      "checks": [
+        "staff_owner_bindings_singleton_id_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "owner_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "staff_owner_bindings_pkey": {
+          "columns": [
+            "singleton_id"
           ],
           "unique": true
         }
@@ -14610,6 +16007,10 @@
           "nullable": false
         },
         "is_active": {
+          "type": "bool",
+          "nullable": false
+        },
+        "is_owner": {
           "type": "bool",
           "nullable": false
         },

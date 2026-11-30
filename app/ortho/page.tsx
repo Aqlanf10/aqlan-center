@@ -161,7 +161,7 @@ export default function OrthoFollowupPage() {
             <li key={row.caseId} className="rounded-2xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <a href={`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}`}
+                  <a href={`/patients/${row.patientId}`}
                     className="text-sm font-extrabold text-navy-900 underline decoration-navy-200 underline-offset-4 hover:decoration-navy-800">
                     {row.patientName}
                   </a>

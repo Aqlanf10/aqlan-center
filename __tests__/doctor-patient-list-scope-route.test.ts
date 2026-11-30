@@ -189,8 +189,8 @@ describe.each(listingModes)("GET patient %s doctor scope", (mode) => {
     expectScope(mode, 7);
   });
 
-  it.each(["admin", "reception"])("preserves the existing %s listing response", async (role) => {
-    mocks.session.mockResolvedValue({ ...session, role });
+  it("preserves the existing admin listing response", async () => {
+    mocks.session.mockResolvedValue({ ...session, role: "admin" });
     const response = await GET(request(mode));
     expect(response.status).toBe(200);
     expect(mocks.user).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe.each(listingModes)("GET patient %s doctor scope", (mode) => {
     });
   });
 
-  it.each(["cashier", "accountant"])("preserves the %s identity-only financial projection", async (role) => {
+  it.each(["reception", "cashier", "accountant"])("preserves the %s identity-only financial projection", async (role) => {
     mocks.session.mockResolvedValue({ ...session, role });
     const response = await GET(request(mode));
     expect(response.status).toBe(200);

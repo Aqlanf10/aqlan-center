@@ -124,7 +124,7 @@ function validateCandidate(candidate: Awaited<ReturnType<typeof generatePrefligh
   }
 }
 
-const database = `aqlan_schema_ownership_drilldown_${randomUUID().replace(/-/g, "")}`;
+const database = `aqlan_schema_drilldown_${randomUUID().replace(/-/g, "")}`;
 let client: Client;
 let maintenance: string;
 let url: string;

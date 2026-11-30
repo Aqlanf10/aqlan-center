@@ -155,8 +155,9 @@ function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
   checkoutVisitRequest: CheckoutVisitRequest;
 }) {
   const session = useSession();
+  const effectiveSearch = initialSearch || (typeof window !== "undefined" ? window.location.search : "");
   if (session?.role === "reception") {
-    const loc = readPatientLocation(initialSearch);
+    const loc = readPatientLocation(effectiveSearch);
     return (
       <ReceptionWorkspace
         id={Number(id)}
@@ -169,7 +170,7 @@ function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
   return (
     <PatientFileWorkspace
       id={id}
-      initialSearch={initialSearch}
+      initialSearch={effectiveSearch}
       checkoutVisitRequest={checkoutVisitRequest}
     />
   );

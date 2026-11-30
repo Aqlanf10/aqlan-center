@@ -23,6 +23,9 @@ describe("patient appointment history index provenance", () => {
       "0095_ortho_privacy_permissions.sql",
       "0096_ortho_adjustment_photos.sql",
       "0097_ortho_advanced_workspace_ai.sql",
+      "0098_insurance_billing_automation.sql",
+      "0099_insurance_company_settings.sql",
+      "0100_staff_capability_grants.sql",
     ]);
   });
 

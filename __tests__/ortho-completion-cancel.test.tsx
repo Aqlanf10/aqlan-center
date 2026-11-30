@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PatientOrtho, type AdjustmentForm } from "../components/PatientOrtho";
+import { PatientOrtho, type AdjustmentForm } from "../components/PatientOrthoLegacyRoot";
 import { RETAINER_LABEL } from "../lib/ortho";
 
 // Exercise PatientOrtho's real rendered button handlers with synthetic hook storage.

@@ -32,13 +32,21 @@ function readId(raw: string): number | null {
 
 /** عزل الطبيب (§٣٩): طبيبٌ مربوطٌ لا يفتح ملفًا ليس من مرضاه — والفحص في الخادم.
  * يقرأ نطاق الملفات الحي (patientScope) وجهة الطبيب النشطة (clinicianPartyId) مباشرة. */
-async function doctorBlocked(patientId: number, skipAllGrant = false): Promise<string | null> {
-  const session = await requireSession();
-  if (!session) return "انتهت الجلسة. سجّل الدخول من جديد.";
-  const liveAccess = await resolveLiveStaffAccess(session);
+async function doctorBlocked(
+  patientId: number,
+  skipAllGrant = false,
+  resolvedAccess?: Awaited<ReturnType<typeof resolveLiveStaffAccess>>,
+  forProjection = false,
+): Promise<string | null> {
+  let liveAccess = resolvedAccess;
+  if (liveAccess === undefined) {
+    const session = await requireSession();
+    if (!session) return "انتهت الجلسة. سجّل الدخول من جديد.";
+    liveAccess = await resolveLiveStaffAccess(session);
+  }
   if (!liveAccess) return "الحساب غير نشط أو غير مخوّل.";
   if (liveAccess.isOwner) return null;
-  if (liveAccess.patientScope === "none") return "نطاق الوصول إلى ملفات المرضى مغلق لحسابك.";
+  if (!forProjection && liveAccess.patientScope === "none") return "نطاق الوصول إلى ملفات المرضى مغلق لحسابك.";
   /* (P0-F) المساعد السريري: ملفات مرضى زيارات اليوم وحدها ما لم يُمنح نطاق الكل. */
   if (liveAccess.role === "assistant" && liveAccess.patientScope !== "all") {
     return (await patientHasVisitToday(patientId).catch(() => false)) ? null : "المساعد السريري يرى مرضى زيارات اليوم وحدهم.";
@@ -62,7 +70,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401, headers: privateHeaders });
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess) return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403, headers: privateHeaders });
+  if (!liveAccess) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401, headers: privateHeaders });
 
   const { id: rawId } = await context.params;
   const query = new URL(_request.url).searchParams;
@@ -97,11 +105,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       { status: 403, headers: privateHeaders },
     );
   }
-  if (projectionRequested && !liveAccess.effective["patients.view"] && !liveAccess.effective["appointments.view"]) {
-    return NextResponse.json({ message: "لا تملك صلاحية عرض مواعيد المريض." }, { status: 403, headers: privateHeaders });
-  }
 
-  const blocked = await doctorBlocked(id);
+  const blocked = await doctorBlocked(id, false, liveAccess, projectionRequested);
   if (blocked) {
     return NextResponse.json({ message: blocked }, { status: blocked.includes("جلسة") ? 401 : 403, headers: privateHeaders });
   }
@@ -126,14 +131,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const id = readId(rawId);
   if (id === null) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
 
-  if (!(await hasLiveCapability(session, "patients.edit"))) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) return denied();
+  if (!liveAccess.isOwner && !liveAccess.effective["patients.edit"]) {
     return NextResponse.json(
       { message: "تعديل بيانات المرضى غير مصرّح به بحسب صلاحياتك." },
       { status: 403 },
     );
   }
 
-  const blocked = await doctorBlocked(id, true);
+  const blocked = await doctorBlocked(id, true, liveAccess, false);
   if (blocked) {
     return NextResponse.json({ message: blocked }, { status: blocked.includes("جلسة") ? 401 : 403 });
   }
