@@ -17497,7 +17497,10 @@ async function unlinkedPlanSessionConflicts(
   }>(
     `SELECT i.id, work_identity.service_id, i.tooth_code, work_identity.service_name, i.status, i.session_count, i.billing_status, c.site AS case_site, ${PLAN_ITEM_FINANCIAL_REVIEW_SQL} AS financial_review,
             ${PLAN_FUNDED_BY_AGREEMENT_SQL} AS funded_by_agreement,
-            ${PLAN_ITEM_INVOICE_LINEAGE_SQL} AS has_invoice_lineage,
+            (i.billed_invoice_id IS NOT NULL OR i.origin_invoice_id IS NOT NULL OR EXISTS (
+              SELECT 1 FROM invoice_items ii
+              WHERE (ii.plan_item_id = i.id AND COALESCE(ii.source_type, '') <> 'visit_procedure')
+                OR (ii.source_type = 'plan_item' AND ii.source_id = i.id))) AS has_invoice_lineage,
             ${PLAN_ITEM_LEGACY_LINEAGE_SQL} AS has_legacy_lineage, ${PLAN_ITEM_LEGACY_CONTEXT_SQL} AS legacy_context,
             (SELECT COUNT(*) FROM treatment_sessions s WHERE s.plan_item_id = i.id AND s.status = 'done')::text AS done_sessions
        FROM plan_items i JOIN treatment_plans t ON t.id = i.plan_id LEFT JOIN clinical_cases c ON c.id = i.case_id

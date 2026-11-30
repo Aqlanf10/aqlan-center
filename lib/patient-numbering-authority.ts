@@ -792,13 +792,15 @@ export async function reconcileRestoredPatientNumbering(
       throw new Error(`Post-restore numbering floor check failed: ${floorPlan.reason}`);
     }
 
-    // Re-mirror sovereign owner prefix/start into restored DB settings so restored older snapshot doesn't revert active prefix!
-    await client.query(
-      `INSERT INTO settings (key, value, updated_at)
-       VALUES ($1, $2, NOW())
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-      [OWNER_SETTING_KEY, JSON.stringify({ prefix, startNumber: configuredStart.toString() })],
-    );
+    if (prefix !== DEFAULT_PREFIX || configuredStart !== DEFAULT_START_NUMBER || history.storedOwnerPolicy !== null) {
+      // Re-mirror sovereign owner prefix/start into restored DB settings so restored older snapshot doesn't revert active prefix!
+      await client.query(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES ($1, $2, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [OWNER_SETTING_KEY, JSON.stringify({ prefix, startNumber: configuredStart.toString() })],
+      );
+    }
 
     const nextFloor = BigInt(floorPlan.next);
     await client.query(

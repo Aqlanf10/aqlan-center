@@ -51,10 +51,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess) {
-    return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403 });
-  }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -66,6 +62,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const allowed = await authorizeAppointment(session, id);
   if (!allowed.ok) {
     return NextResponse.json({ message: allowed.message }, { status: allowed.status });
+  }
+
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) {
+    return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403 });
   }
 
   let body: unknown;
