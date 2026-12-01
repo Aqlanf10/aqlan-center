@@ -17,13 +17,13 @@ describe("scoped minimatch fix without a lint toolchain migration", () => {
     const copies = Object.keys(lock.packages).filter((path) => path.endsWith("/minimatch"));
     expect(copies.sort()).toEqual([fixedPath, "node_modules/minimatch"]);
     expect(lock.packages[fixedPath]).toMatchObject({
-      version: "11.0.3",
-      resolved: "https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz",
-      integrity: "sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw==",
+      version: "11.0.10",
+      resolved: "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
+      integrity: "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
       dev: true,
-      engines: { node: "18 || 20 || >=22" },
+      engines: { node: "20 || >=22" },
     });
-    expect(fromEstree("minimatch/package.json").version).toBe("11.0.3");
+    expect(fromEstree("minimatch/package.json").version).toBe("11.0.10");
     expect(lock.packages["node_modules/minimatch"]).toMatchObject({ version: "3.1.5", dev: true });
     expect(lock.packages["node_modules/@isaacs/nonrecursive-glob-match"].dev).toBe(true);
     expect(lock.packages["node_modules/eslint"].version).toBe("9.39.5");
