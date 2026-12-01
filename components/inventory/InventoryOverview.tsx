@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -1988,13 +1987,13 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               {integrationEnabled ? (
-                <Link
+                <a
                   href="/inventory/procurement"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-navy-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-navy-900 whitespace-nowrap shrink-0"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   فتح دورة طلبات الشراء المعتمدة
-                </Link>
+                </a>
               ) : null}
               <button
                 type="button"
@@ -2117,13 +2116,13 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Link
+              <a
                 href="/finance"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-navy-900 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <Building2 className="h-3.5 w-3.5" />
                 الذهاب للصندوق لسداد مورّد
-              </Link>
+              </a>
               {isAdmin ? (
                 <button
                   type="button"

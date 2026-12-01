@@ -253,12 +253,15 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     }
   }, [adminRole]);
 
+  // يقتصر الفحص على غرفة القيادة حيث يُعرض ميزان المراجعة أصلًا؛ بقية الصفحات
+  // لا تطرق مسارًا ماليًا إضافيًا في الخلفية (الفحص اليومي الفعلي مجدول على الخادم).
+  const trialBalanceSurface = pathname === "/executive";
   useEffect(() => {
-    if (bare || !session || !adminRole) return;
+    if (bare || !session || !adminRole || !trialBalanceSurface) return;
     void loadTrialBalanceAlert();
     const timer = setInterval(() => { void loadTrialBalanceAlert(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, session, adminRole, loadTrialBalanceAlert]);
+  }, [bare, session, adminRole, trialBalanceSurface, loadTrialBalanceAlert]);
 
   // عودة سلاح البانر: نزول العاجلة إلى الصفر يعني أن أحدهم فتحها وقرأها.
   useEffect(() => {
@@ -267,6 +270,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const showUrgentBanner = badges.urgentMessages > 0 && !urgentDismissed;
   const showTrialBalanceBanner = adminRole
+    && trialBalanceSurface
     && trialAlert !== null
     && trialAlert.anomalyFingerprint !== dismissedTrialFingerprint;
 
@@ -585,7 +589,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           </button>
         </div>
 
-        <div className="flex-1">{children}</div>
+        <main className="flex-1">{children}</main>
       </div>
 
       {/* النوافذ العائمة العالمية */}

@@ -186,12 +186,12 @@ export function ReceptionWorkspace({ id, checkout, accountTab, todayTab }: { tod
   const [appointmentsVersion, setAppointmentsVersion] = useState(0);
   const response = useReceptionRead<Card>(id, "reception", version);
   const patient = response?.data;
-  if (!patient) return <main className={panel}>{response?.error ? <>
+  if (!patient) return <div className={panel}>{response?.error ? <>
     <p role="alert">تعذّر فتح ملف الاستقبال.</p>
     <button className={action} onClick={() => setVersion(value => value + 1)}>إعادة المحاولة</button>
     <a href="/patients">دليل المرضى</a>
-  </> : "جارٍ تحميل ملف الاستقبال…"}</main>;
-  return <main data-testid="patient-workspace" dir="rtl" className="mx-auto max-w-4xl space-y-4 p-4">
+  </> : "جارٍ تحميل ملف الاستقبال…"}</div>;
+  return <div data-testid="patient-workspace" dir="rtl" className="mx-auto max-w-4xl space-y-4 p-4">
     <header className={panel}>
       <a className="text-sm underline" href="/patients">دليل المرضى والتسجيل</a>
       <h1 className="text-xl font-bold">{patient.fullName}</h1>
@@ -213,5 +213,5 @@ export function ReceptionWorkspace({ id, checkout, accountTab, todayTab }: { tod
     <ExternalUpload id={id} />
     {booking && <QuickAppointmentModal patientId={id} patientName={patient.fullName} isOpen onClose={() => setBooking(false)}
       onSuccess={() => { setBooking(false); setAppointmentsVersion(value => value + 1); }} />}
-  </main>;
+  </div>;
 }
