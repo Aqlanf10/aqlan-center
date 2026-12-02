@@ -1,6 +1,5 @@
 /** Read-only owner attestation. The historical users.is_owner flag has no provenance.
  * Never create, repair or replace a binding from a session, role or account ordering. */
-import { allowLocalDemoData } from "./database-scope";
 
 interface OwnerReader {
   query<T>(sql: string): Promise<{ rows: T[] }>;
@@ -20,8 +19,6 @@ export async function readExplicitOwner(client: OwnerReader): Promise<{ ownerUse
       typeof row.binding_version !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(row.binding_version)) return null;
   const verifier = row.verified_by ?? "";
   // Positive provenance only. Old heuristic, unknown, or empty markers require operator review.
-  // The insurance journey explicitly inserts its disposable test fixture; never trust it in Railway.
-  if (!/^(?:operator|owner-proof|verified):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(verifier) &&
-      !(verifier === "insurance-e2e" && allowLocalDemoData())) return null;
+  if (!/^(?:operator|owner-proof|verified):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(verifier)) return null;
   return { ownerUserId: row.owner_user_id, bindingVersion: row.binding_version };
 }

@@ -42,7 +42,7 @@ it("no existing admin (including the earliest) is elevated; legacy provenance st
   await db.query("INSERT INTO staff_owner_bindings (singleton_id,owner_user_id,verified_by) VALUES (1,$1,'bootstrap:earliest_admin')", [ids[0]]);
   const before = (await db.query("SELECT to_jsonb(s)::text AS snapshot FROM staff_owner_bindings s")).rows;
   await assertState(false,false);
-  for (const marker of [null, "unknown", "manual", " ", "bootstrap:earliest_admin"]) {
+  for (const marker of [null, "unknown", "manual", "insurance-e2e", " ", "bootstrap:earliest_admin"]) {
     await db.query("UPDATE staff_owner_bindings SET verified_by=$1", [marker]);
     expect(await readExplicitOwner(db)).toBeNull();
   }
@@ -53,7 +53,7 @@ it("no existing admin (including the earliest) is elevated; legacy provenance st
   await db.query("UPDATE schema_migrations SET checksum=repeat('1', 64) WHERE version='0095'");
   await expect(applyRuntimeMigrationFiles(db, [file])).rejects.toThrow("REGISTRY_MISMATCH");
   await db.query("UPDATE schema_migrations SET checksum=$1 WHERE version='0095'", [file.checksum]);
-  await db.query("UPDATE staff_owner_bindings SET owner_user_id=$1, verified_by='operator:verified-fixture' WHERE singleton_id=1", [ids[1]]);
+  await db.query("UPDATE staff_owner_bindings SET owner_user_id=$1, verified_by='operator:isolated-insurance-e2e' WHERE singleton_id=1", [ids[1]]);
   await assertState(false,true);
   expect(await verifySovereignOwnerOnClient(db, {...session(0),username:session(1).username})).toBe(false);
   expect(await isSessionTrueOwner({...session(1),username:session(0).username})).toBe(false);
