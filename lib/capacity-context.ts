@@ -9,8 +9,8 @@
  * للمحرّك. ولا يبني أيُّ مسارٍ حكمَه بنفسه.
  */
 import {
-  CLINIC_TIME_ZONE, getSettings, getSettingsWith, listAppointmentServices, listProviderBlocks,
-  resolveServiceByLegacyType, type DbClient,
+  CLINIC_TIME_ZONE, getSettings, getSettingsWith, listAppointmentServices, listAppointmentServicesWith, listProviderBlocks,
+  resolveServiceByLegacyType, resolveServiceByLegacyTypeWith, type DbClient,
 } from "./db";
 import { clinicDayStart } from "./clinicZone";
 import { chairCount, type SettingsMap } from "./settings";
@@ -79,6 +79,18 @@ export async function resolveService(input: {
   return null;
 }
 
+export async function resolveServiceWith(
+  q: Pick<DbClient, "query">,
+  input: { serviceId?: number | null; appointmentType?: string | null },
+): Promise<AppointmentService | null> {
+  if (input.serviceId) {
+    const all = await listAppointmentServicesWith(q, { includeInactive: true });
+    return all.find((service) => service.id === input.serviceId) ?? null;
+  }
+  if (input.appointmentType) return await resolveServiceByLegacyTypeWith(q, input.appointmentType);
+  return null;
+}
+
 /** الخدمة الافتراضية حين لا تُحدَّد — لا تُعطّل الحجز ولا تفرض متطلّباتٍ وهمية. */
 export const FALLBACK_SERVICE = {
   requiresProvider: false,
@@ -91,9 +103,9 @@ export const FALLBACK_SERVICE = {
 
 /** نوافذ حجب الطبيب بالدقائق من بداية يوم المركز؛ تُقرأ مرة واحدة عند عرض اليوم. */
 export async function loadProviderBlockWindows(
-  providerId: number, date: string, client?: DbClient,
+  providerId: number, date: string, client?: Pick<DbClient, "query">,
 ): Promise<ProviderBlockWindow[]> {
-  const raw = await listProviderBlocks(providerId, date, client);
+  const raw = await listProviderBlocks(providerId, date, client as DbClient | undefined);
   const dayStart = clinicDayStart(date, CLINIC_TIME_ZONE);
   if (Number.isNaN(dayStart.getTime())) throw new Error("Invalid clinic day");
   return raw.map((block) => ({

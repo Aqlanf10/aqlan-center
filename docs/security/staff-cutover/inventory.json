@@ -4,7 +4,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "cb0ddc83ef6ca37194a2af9ea4c47759dc80cb088e8723335e4bdb8755687295",
+  "sourceDigest": "bea76916f3ba03252bce419d9c627b9fd312b6415d72c2fdd4e96970ca86d69e",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -101,7 +101,13 @@
     "hr.schedules.manage",
     "hr.payroll.manage",
     "hr.reports.view",
-    "hr.settings.edit"
+    "hr.settings.edit",
+    "clinical.prescriptions.write",
+    "messages.use",
+    "audit.view",
+    "finance.profits.view",
+    "reports.operational.view",
+    "staff.accounts.create"
   ],
   "summary": {
     "routeMethods": 420,
@@ -595,19 +601,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "findUserByUsername",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 41
+          "line": 44
         }
       ]
     },
@@ -666,7 +672,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 31
         }
       ]
     },
@@ -940,11 +946,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 22
         }
       ]
     },
@@ -957,11 +963,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 21
         }
       ]
     },
@@ -974,7 +980,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 26
+          "line": 36
         },
         {
           "symbol": "findUserByUsername",
@@ -982,7 +988,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 29
+          "line": 39
         }
       ]
     },
@@ -1608,11 +1614,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 30
+          "line": 33
         }
       ]
     },
@@ -1621,15 +1627,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -1638,19 +1644,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "findUserByUsername",
-          "line": 2
+          "line": 3
         },
         {
           "symbol": "findUserByUsername",
-          "line": 37
+          "line": 40
         }
       ]
     },
@@ -1676,15 +1682,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 40
         }
       ]
     },
@@ -1693,11 +1699,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },
@@ -2008,15 +2014,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -2025,23 +2031,23 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 111
         },
         {
           "symbol": "requireSession",
-          "line": 181
+          "line": 193
         },
         {
           "symbol": "requireSession",
-          "line": 214
+          "line": 228
         }
       ]
     },
@@ -2127,15 +2133,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 42
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 104
         },
         {
           "symbol": "requireSession",
-          "line": 192
+          "line": 195
         },
         {
           "symbol": "findUserByUsername",
@@ -2143,7 +2149,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 126
+          "line": 129
         }
       ]
     },
@@ -2178,11 +2184,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         }
       ]
     },
@@ -2229,11 +2235,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 43
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -2695,11 +2701,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },
@@ -3200,19 +3206,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 37
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 71
+          "line": 74
         }
       ]
     },
@@ -3221,19 +3227,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 50
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 53
+          "line": 56
         }
       ]
     },
@@ -3361,7 +3367,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 30
         }
       ]
     },
@@ -3374,7 +3380,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 51
         }
       ]
     },
@@ -3387,7 +3393,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 27
         }
       ]
     },
@@ -3400,19 +3406,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 69
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 137
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 188
         }
       ]
     },
@@ -3600,7 +3606,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 31
         }
       ]
     },
@@ -3613,11 +3619,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 61
         }
       ]
     },
@@ -3630,11 +3636,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 41
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 99
         }
       ]
     },
@@ -3647,7 +3653,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 33
         }
       ]
     },
@@ -3660,11 +3666,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 63
         }
       ]
     },
@@ -3677,7 +3683,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 26
         }
       ]
     },
@@ -3703,11 +3709,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 56
         }
       ]
     },
@@ -3746,11 +3752,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 29
         }
       ]
     },
@@ -3763,7 +3769,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 32
         }
       ]
     },
@@ -3928,7 +3934,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 24
         }
       ]
     },
@@ -3941,11 +3947,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 48
         },
         {
           "symbol": "findUserByUsername",
@@ -3953,7 +3959,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 80
+          "line": 97
         }
       ]
     },
@@ -4052,11 +4058,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 3
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },
@@ -4923,19 +4929,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "findUserByUsername",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "findUserByUsername",
-          "line": 41
+          "line": 44
         }
       ]
     },
@@ -4984,7 +4990,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 31
         }
       ]
     },
@@ -5650,7 +5656,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 26
+          "line": 36
         },
         {
           "symbol": "findUserByUsername",
@@ -5658,7 +5664,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 29
+          "line": 39
         }
       ]
     },
@@ -5680,11 +5686,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 22
         }
       ]
     },
@@ -5706,11 +5712,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 21
         }
       ]
     },
@@ -7686,15 +7692,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 40
         }
       ]
     },
@@ -7713,15 +7719,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 40
         }
       ]
     },
@@ -7741,15 +7747,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -7768,15 +7774,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -7796,11 +7802,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 30
+          "line": 33
         }
       ]
     },
@@ -7820,19 +7826,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "findUserByUsername",
-          "line": 2
+          "line": 3
         },
         {
           "symbol": "findUserByUsername",
-          "line": 37
+          "line": 40
         }
       ]
     },
@@ -7906,11 +7912,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },
@@ -8828,23 +8834,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 111
         },
         {
           "symbol": "requireSession",
-          "line": 181
+          "line": 193
         },
         {
           "symbol": "requireSession",
-          "line": 214
+          "line": 228
         }
       ]
     },
@@ -8864,23 +8870,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 111
         },
         {
           "symbol": "requireSession",
-          "line": 181
+          "line": 193
         },
         {
           "symbol": "requireSession",
-          "line": 214
+          "line": 228
         }
       ]
     },
@@ -8900,23 +8906,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 111
         },
         {
           "symbol": "requireSession",
-          "line": 181
+          "line": 193
         },
         {
           "symbol": "requireSession",
-          "line": 214
+          "line": 228
         }
       ]
     },
@@ -8936,23 +8942,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 48
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 111
         },
         {
           "symbol": "requireSession",
-          "line": 181
+          "line": 193
         },
         {
           "symbol": "requireSession",
-          "line": 214
+          "line": 228
         }
       ]
     },
@@ -8991,15 +8997,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -9018,15 +9024,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -9186,11 +9192,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 43
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -9214,11 +9220,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 43
         },
         {
           "symbol": "requireSession",
-          "line": 88
+          "line": 91
         }
       ]
     },
@@ -9242,15 +9248,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 42
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 104
         },
         {
           "symbol": "requireSession",
-          "line": 192
+          "line": 195
         },
         {
           "symbol": "findUserByUsername",
@@ -9258,7 +9264,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 126
+          "line": 129
         }
       ]
     },
@@ -9282,15 +9288,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 42
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 104
         },
         {
           "symbol": "requireSession",
-          "line": 192
+          "line": 195
         },
         {
           "symbol": "findUserByUsername",
@@ -9298,7 +9304,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 126
+          "line": 129
         }
       ]
     },
@@ -9322,15 +9328,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 42
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 104
         },
         {
           "symbol": "requireSession",
-          "line": 192
+          "line": 195
         },
         {
           "symbol": "findUserByUsername",
@@ -9338,7 +9344,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 126
+          "line": 129
         }
       ]
     },
@@ -9541,11 +9547,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         }
       ]
     },
@@ -11216,11 +11222,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },
@@ -12575,19 +12581,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 50
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 53
+          "line": 56
         }
       ]
     },
@@ -12606,19 +12612,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 37
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 71
+          "line": 74
         }
       ]
     },
@@ -12901,7 +12907,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 30
         }
       ]
     },
@@ -12924,7 +12930,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 27
         }
       ]
     },
@@ -12946,7 +12952,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 51
         }
       ]
     },
@@ -12970,19 +12976,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 69
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 137
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 188
         }
       ]
     },
@@ -13007,19 +13013,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 69
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 137
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 188
         }
       ]
     },
@@ -13043,19 +13049,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 69
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 137
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 188
         }
       ]
     },
@@ -13079,19 +13085,19 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 46
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 69
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 137
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 188
         }
       ]
     },
@@ -13664,11 +13670,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 61
         }
       ]
     },
@@ -13690,11 +13696,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 61
         }
       ]
     },
@@ -13716,7 +13722,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 31
         }
       ]
     },
@@ -13850,11 +13856,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 63
         }
       ]
     },
@@ -13876,11 +13882,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 40
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 63
         }
       ]
     },
@@ -13902,11 +13908,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 41
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 99
         }
       ]
     },
@@ -13928,11 +13934,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 41
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 99
         }
       ]
     },
@@ -13954,7 +13960,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 33
         }
       ]
     },
@@ -13976,7 +13982,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 26
         }
       ]
     },
@@ -14066,11 +14072,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 56
         }
       ]
     },
@@ -14092,11 +14098,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 56
         }
       ]
     },
@@ -14184,11 +14190,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 29
         }
       ]
     },
@@ -14210,11 +14216,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 29
         }
       ]
     },
@@ -14249,7 +14255,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 32
         }
       ]
     },
@@ -14732,11 +14738,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 48
         },
         {
           "symbol": "findUserByUsername",
@@ -14744,7 +14750,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 80
+          "line": 97
         }
       ]
     },
@@ -14766,11 +14772,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 48
         },
         {
           "symbol": "findUserByUsername",
@@ -14778,7 +14784,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 80
+          "line": 97
         }
       ]
     },
@@ -14800,7 +14806,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 24
         }
       ]
     },
@@ -15115,11 +15121,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 3
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         }
       ]
     },

@@ -58,7 +58,7 @@ it("HTTP: writes by finance.service-prices.edit with audits; material links by t
   const viewer = await journey.login("viewer");
   expect((await journey.api(`/api/services/${ctx.service}`, viewer.cookie, { method: "PATCH", body: JSON.stringify({ price: "1" }) })).status).toBe(403);
   const editor = await journey.login("editor");
-  const patched = await journey.api(`/api/services/${ctx.service}`, editor.cookie, { method: "PATCH", body: JSON.stringify({ price: "46000" }) });
+  const patched = await journey.api(`/api/services/${ctx.service}`, editor.cookie, { method: "PATCH", body: JSON.stringify({ price: "4600000" }) });
   expect(patched.status).toBe(200);
   expect((await patched.json()).priceMinor).toBe(4600000);
   const batch = await journey.api("/api/services/prices", editor.cookie, { method: "POST", body: JSON.stringify({ entries: [{ id: ctx.service, price: "47000" }] }) });

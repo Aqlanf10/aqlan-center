@@ -3,6 +3,9 @@ import { canAccessUnifiedReport, isKnownUnifiedReport } from "@/lib/report-acces
 import { requireSession } from "@/lib/session";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { ReportInputError, buildReport, dbTodayISO, parseFilters, reportOptions, validateAnnualReportRange } from "@/lib/reports";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalUnifiedReportsGet } from "@/lib/canonical-reports-audit-executive";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +17,13 @@ export const dynamic = "force-dynamic";
  * وهو عين ما تنص عليه وثيقة المتطلبات (البند ١١): تقرير الطبيب المالي للإدارة.
  */
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalUnifiedReportsGet(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

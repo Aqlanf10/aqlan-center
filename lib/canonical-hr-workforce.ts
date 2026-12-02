@@ -140,21 +140,21 @@ export async function canonicalHrStaffPost(request: Request): Promise<NextRespon
       if (fullName.length < 2 || fullName.length > 120) {
         throw new CanonicalHrRefusal("invalid_name", 400, "اكتب اسم الموظف الكامل (من حرفين إلى 120).");
       }
-      const jobTitle = cleanOptionalText(source.jobTitle, 80);
+      const jobTitle = source.jobTitle === undefined ? "" : cleanOptionalText(source.jobTitle, 80);
       if (jobTitle === undefined) throw new CanonicalHrRefusal("invalid_job_title", 400, "المسمى الوظيفي نصٌّ حتى 80 حرفًا.");
       if (!isHrDepartment(source.department)) throw new CanonicalHrRefusal("invalid_department", 400, "اختر قسم الموظف.");
       const department = source.department;
-      const hireDate = cleanDate(source.hireDate);
+      const hireDate = source.hireDate === undefined ? null : cleanDate(source.hireDate);
       if (hireDate === undefined) throw new CanonicalHrRefusal("invalid_hire_date", 400, "تاريخ الالتحاق بصيغة YYYY-MM-DD.");
       const workStatus = isHrWorkStatus(source.workStatus) ? source.workStatus : "active";
-      const endDate = cleanDate(source.endDate);
+      const endDate = source.endDate === undefined ? null : cleanDate(source.endDate);
       if (endDate === undefined) throw new CanonicalHrRefusal("invalid_end_date", 400, "تاريخ انتهاء الخدمة بصيغة YYYY-MM-DD.");
-      if (endDate !== null && endDate < (hireDate ?? "")) {
+      if (endDate !== null && hireDate !== null && endDate < hireDate) {
         throw new CanonicalHrRefusal("end_before_hire", 400, "تاريخ انتهاء الخدمة لا يسبق تاريخ الالتحاق.");
       }
-      const phone = cleanOptionalText(source.phone, 40);
+      const phone = source.phone === undefined ? null : cleanOptionalText(source.phone, 40);
       if (phone === undefined) throw new CanonicalHrRefusal("invalid_phone", 400, "الهاتف نصٌّ حتى 40 حرفًا.");
-      const note = cleanOptionalText(source.note, 2000);
+      const note = source.note === undefined ? null : cleanOptionalText(source.note, 2000);
       if (note === undefined) throw new CanonicalHrRefusal("invalid_note", 400, "الملاحظة نصٌّ حتى 2000 حرف.");
 
       return withStaffOperation(getPool(), handle, "hr.staff.manage", async (client, opHandle) => {

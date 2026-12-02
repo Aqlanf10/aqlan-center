@@ -464,7 +464,7 @@ describe("Slice 99: Tasks privacy, team oversight, scoped links & atomic audit",
     expect(ownerReadPriv!.status).toBe(404);
 
     // Audit log never contains private task title
-    const auditRows = await q("SELECT entity_label FROM audit_log WHERE entity='hr_task' AND entity_id=$1", [String(privTask.id)]);
+    const auditRows = await q("SELECT summary, details FROM audit_log WHERE entity='hr_task' AND entity_id=$1", [String(privTask.id)]);
     expect(JSON.stringify(auditRows)).not.toContain("مذكرة خاصة سرية");
 
     // leaveRequester (no hr.directory.view) cannot assign a shared task to another staff -> 403

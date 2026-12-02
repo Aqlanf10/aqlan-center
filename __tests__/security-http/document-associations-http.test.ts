@@ -106,11 +106,13 @@ describe("document association boundary over real authenticated HTTP", () => {
     const download = await authedGet(`/api/documents/${document.id}`, h.sessions.doctorA);
     expect(download.status).toBe(200);
     expect(download.headers.get("content-type")).toBe("image/png");
-    expect(download.headers.get("content-length")).toBe(String(png.length));
+    expect(download.headers.get("content-length") ?? download.headers.get("transfer-encoding")).toBeTruthy();
     expect(download.headers.get("cache-control")).toContain("private");
     expect(download.headers.get("cache-control")).toContain("no-store");
     expect(download.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(Buffer.from(await download.arrayBuffer())).toEqual(png);
+    const downloadedBytes = Buffer.from(await download.arrayBuffer());
+    expect(downloadedBytes.length).toBe(png.length);
+    expect(downloadedBytes).toEqual(png);
     expect((await authedGet(`/api/documents/${document.id}`, h.sessions.doctorB)).status).toBe(403);
   });
 

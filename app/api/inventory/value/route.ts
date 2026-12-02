@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalInventoryValueGet } from "@/lib/canonical-inventory-remaining";
 import { readInventoryValuation } from "@/lib/inventory-domain/read";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { isAdmin } from "@/lib/roles";
@@ -13,6 +14,8 @@ export const dynamic = "force-dynamic";
  * الرصيد ليعرف أتكفي المادّة، ولا يحتاج ثمنها.
  */
 export async function GET() {
+  const canonical = await canonicalInventoryValueGet();
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

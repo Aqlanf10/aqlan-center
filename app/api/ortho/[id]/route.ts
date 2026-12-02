@@ -15,6 +15,7 @@ import { canAccessPatient } from "@/lib/patient-access";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
 import { canonicalOrthoCaseId, readCanonicalOrthoCase } from "@/lib/canonical-ortho-reads";
+import { canonicalOrthoAdjustmentPost } from "@/lib/canonical-clinical-remaining";
 
 import { checkOrthoSessionDraft } from "@/lib/ortho-baseline";
 
@@ -36,6 +37,8 @@ const forbidden = (msg = "غير مصرّح لك بالوصول لهذه الح�
 
 /** تسجيل شدّة. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalOrthoAdjustmentPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const caseId = await idFrom(context);

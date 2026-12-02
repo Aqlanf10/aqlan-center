@@ -54,6 +54,40 @@ async function preview(client: DbClient): Promise<NumberingPreview> {
     sequenceCalled: row.is_called, maximumCurrent: row.maximum_current, maximumRetired: row.maximum_retired,
     nextNumber: exhausted ? null : parsePatientNumber(row.next_number), exhausted};
 }
+export function previewNumberingOn(client: DbClient): Promise<NumberingPreview> { return preview(client); }
+export async function changeNumberingFloorOn(
+  client: DbClient,
+  input: { minimumNext: unknown; expectedVersion: unknown; expectedNextNumber: unknown; reason: unknown },
+  actor: { username: string; role: string },
+  recheck: () => Promise<void>,
+): Promise<NumberingPreview> {
+  const floor = parseNumberingFloor(input.minimumNext), version = parseNumberingVersion(input.expectedVersion), reason = numberingReason(input.reason);
+  if (!floor || !version || !reason || typeof input.expectedNextNumber !== "string") {
+    throw new PatientNumberingError("invalid", "أدخل حدًا أدنى صحيحًا من 7000 وسبب التغيير ومعاينة حديثة.");
+  }
+  const before = await preview(client);
+  await recheck();
+  if (before.version !== version || before.nextNumber !== input.expectedNextNumber) {
+    throw new PatientNumberingError("stale", "تغيّر الترقيم منذ المعاينة؛ حدّثها قبل الحفظ.");
+  }
+  if (BigInt(floor) <= BigInt(before.minimumNext)) {
+    throw new PatientNumberingError("invalid", "الحد الأدنى الجديد يجب أن يزيد عن الحد الحالي؛ لا يمكن إرجاع العداد للخلف.");
+  }
+  await client.query(
+    "INSERT INTO patient_numbering_policy(singleton,minimum_next,version) VALUES(true,$1::bigint,2) ON CONFLICT(singleton) DO UPDATE SET minimum_next=EXCLUDED.minimum_next, version=patient_numbering_policy.version+1",
+    [floor],
+  );
+  const after = await preview(client);
+  await insertAuditRow(client, {
+    action: "patient.numbering.configure",
+    entity: "patient_numbering",
+    entityId: "policy",
+    actor: actor.username,
+    actorRole: actor.role,
+    details: { before, after, reason },
+  });
+  return after;
+}
 export function readNumberingPreview(session: SessionPayload) { return transaction(session, preview); }
 export async function changeNumberingFloor(session: SessionPayload, input: {
   minimumNext: unknown; expectedVersion: unknown; expectedNextNumber: unknown; reason: unknown;

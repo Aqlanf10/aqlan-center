@@ -121,8 +121,8 @@
   ],
   "anyOf": [],
   "scope": "appointment",
-  "status": "existing",
-  "note": "M2 slice 17: arrive, reminded, cancel, no_show, close_done and close_no_show are canonical (appointments.edit plus the branch capability; the appointment row locked then checked against the appointment scope, outside = missing 404; domain writers and status log on the admitted transaction; appointment.update audit atomic; the canonical response carries waiting: null). M2 slice 18: reschedule is canonical through the same cross-day capacity engine on the admitted transaction (reason required; own scope keeps its own party; reschedule and override audit atomic). Capacity override additionally requires appointments.override-capacity.",
+  "status": "canonical-done",
+  "note": "M2 slices 17–18 & 101: canonical envelope moves or reschedules the appointment in one admitted appointments.edit transaction (zero hidden ensureSchema DDL; appointmentScope enforced on locked row; overrideReason requires appointments.override-capacity).",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -187,8 +187,15 @@
   "need": [],
   "anyOf": [],
   "scope": "appointment",
-  "status": "existing",
-  "note": "Rows filtered by appointmentScope (own = linked clinician)."
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical RR snapshot via read:appointments.availability; own appointmentScope restricted to linked active clinician party.",
+  "projection": {
+   "legacy": "admin, reception and doctor read slot suggestions; a doctor may only query its own linked clinician party.",
+   "groups": {
+    "advisory": "read-only capacity/roster slot suggestions without patient names or HR records — non-none appointmentScope"
+   },
+   "rows": "appointmentScope all: any active clinician party; own: only the actor's linked clinician party (foreign clinician = 403)."
+  }
  },
  {
   "route": "/api/appointments/mine",
@@ -221,8 +228,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical audit.view RR snapshot projecting out monetary detail keys unless the matching financial view capability is held.",
+  "projection": {
+   "legacy": "admin reads all audit_log entries and distinct actors with full details JSON.",
+   "groups": {
+    "envelope": "audit row metadata (id, action, entity, actor, timestamp, non-monetary details) — audit.view",
+    "money": "monetary detail keys and finance setting before/after values — matching financial view capability (cost-prices, service-prices, invoices, payments/patient-ledger, expenses, suppliers, commissions, payroll, or reports.financial.view); omitted otherwise"
+   },
+   "rows": "all matching audit_log rows in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/auth/login",
@@ -657,8 +672,20 @@
    "finance.commissions.view-own"
   ],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical read:executive.kpis RR snapshot with per-domain financial projection (billing/cash/receivables, expenses, payables, own-commission) and CSV export gate.",
+  "projection": {
+   "legacy": "admin or doctor with canViewClinicProfits reads full clinic KPIs (billing, expenses, cash drawers, receivables, supplier payables, operational, occupancy) and CSV export.",
+   "groups": {
+    "operational": "from, to, baseCurrency, operational counts, chair occupancy — read:executive.kpis (reports.financial.view or finance.commissions.view-own)",
+    "ownCommission": "clinician's own commission summary — finance.commissions.view-own with linked active clinician party when reports.financial.view is absent",
+    "financialCore": "billingByCurrency, cashMovements, receivableByCurrency — reports.financial.view",
+    "expenses": "expensesByCurrency — reports.financial.view plus finance.expenses.view or finance.profits.view (omitted otherwise)",
+    "payables": "payableByCurrency, payableLedgerByCurrency, parties — reports.financial.view plus finance.suppliers.view or finance.profits.view (omitted otherwise)",
+    "export": "CSV attachment (?format=csv) — reports.export or finance.export together with full financial KPI grants"
+   },
+   "rows": "clinic-wide ledger/operational aggregates in one fenced RR READ ONLY snapshot; own-commission branch scoped strictly to scope.providerPartyId."
+  }
  },
  {
   "route": "/api/executive/operations",
@@ -671,8 +698,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical finance.profits.view RR snapshot over readOperationalOverview."
  },
  {
   "route": "/api/executive/pulse",
@@ -685,8 +712,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical finance.profits.view RR snapshot over readLeadershipPulse scoped to the actor's own private tasks."
  },
  {
   "route": "/api/expense-attachments/[id]",
@@ -1995,8 +2022,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical RR snapshot admitted by inventory.references.view returning zero-DDL items and alerts."
  },
  {
   "route": "/api/inventory",
@@ -2010,8 +2037,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Legacy foundation writer is guarded; canonical item writes go through reference setup."
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical inventory.items.create operation proving live authority then refusing legacy uncategorized item writer (409 canonical_use_inventory_reference_setup) in favor of /api/inventory/reference-data."
  },
  {
   "route": "/api/inventory/[id]",
@@ -2026,8 +2053,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical RR snapshot admitted by inventory.references.view; movement cost fields projected only with inventory.costs.view or finance.cost-prices.view.",
+  "projection": {
+   "legacy": "every session reads item detail, expiry batches and movements; unitCostMinor/totalCostMinor on movements shown only when isAdmin(role).",
+   "groups": {
+    "reference": "item definition, derived stock, batches and movement quantities — inventory.references.view",
+    "cost": "movement unit/total cost fields via inventoryMovementForRead — inventory.costs.view or finance.cost-prices.view (omitted otherwise)"
+   },
+   "rows": "single inventory item and its bounded movement/batch history in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/inventory/[id]",
@@ -2041,8 +2076,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Legacy foundation writer is guarded; canonical item writes go through reference setup."
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical inventory.items.create operation proving live authority then refusing legacy item writer (409 canonical_use_inventory_reference_setup)."
  },
  {
   "route": "/api/inventory/[id]/movements",
@@ -2057,8 +2092,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Live legacy movement writer is guarded; canonical movements are procurement/custody commands."
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical inventory.reconcile operation proving live authority then refusing legacy unledgered movement writer (409 canonical_use_procurement_or_custody_commands)."
  },
  {
   "route": "/api/inventory/patient-cost",
@@ -2073,8 +2108,16 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical RR snapshot via read:inventory.patient-cost (inventory.costs.view + patientScope).",
+  "projection": {
+   "legacy": "any session with canAccessPatient reads patient material movements; a doctor without canViewCostPrices receives quantities/dates with cost totals omitted.",
+   "groups": {
+    "quantities": "issuedCount and per-issue item/quantity/date — inventory.costs.view with patient in patientScope",
+    "cost": "totalCostMinor, baseCurrency and movement unit/total cost — inventory.costs.view (and finance.cost-prices.view when masking applies)"
+   },
+   "rows": "patient-scoped material movements in one fenced RR READ ONLY snapshot (out-of-scope or missing patient = 404)."
+  }
  },
  {
   "route": "/api/inventory/procurement",
@@ -2115,8 +2158,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 102: canonical RR snapshot admitted by inventory.costs.view returning readInventoryValuationWith + CLINIC_BASE_CURRENCY.",
+  "projection": {
+   "legacy": "admin reads clinic-wide inventory valuation in CLINIC_BASE_CURRENCY.",
+   "groups": {
+    "valuation": "per-item and total stock valuation with baseCurrency — inventory.costs.view"
+   },
+   "rows": "all active inventory valuation rows in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/invoices",
@@ -2841,8 +2891,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use operation soft-deleting only the sender's own message."
  },
  {
   "route": "/api/messages",
@@ -2857,8 +2907,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use RR snapshot (and bounded markConversationReadOn when opening a thread) scoped to canonical colleagues and patientScope."
  },
  {
   "route": "/api/messages",
@@ -2873,8 +2923,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use operation editing only the sender's own text message."
  },
  {
   "route": "/api/messages",
@@ -2889,8 +2939,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use operation enforcing canonical colleague target or in-scope patient target."
  },
  {
   "route": "/api/messages/outbound",
@@ -2904,8 +2954,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use RR snapshot scoped by patientScope (non-all scope requires an in-scope patientId)."
  },
  {
   "route": "/api/messages/outbound",
@@ -2919,8 +2969,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Outbound patient messaging additionally needs messages.send-external."
+  "status": "canonical-done",
+  "note": "M2 slice 103: canonical messages.use + messages.send-external operation enforcing patientScope, consent/inbound verification, external dispatch outside DB lock, and atomic delivery + audit recording."
  },
  {
   "route": "/api/opening-balances",
@@ -3016,8 +3066,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical clinical.ortho.edit operation with patientScope check, responsibleDoctorId bound to clinician when non-owner, and atomic ortho.create audit."
  },
  {
   "route": "/api/ortho/[id]",
@@ -3084,8 +3134,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical clinical.ortho.edit operation recording adjustment on locked case within patientScope and atomic ortho.adjust audit."
  },
  {
   "route": "/api/ortho/[id]/assessment",
@@ -3252,8 +3302,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical clinical.ortho.edit operation (plus clinical.plans.view when linking planId) via zero-DDL recordOrthoBaselineOn."
  },
  {
   "route": "/api/ortho/billing-decisions",
@@ -4455,8 +4505,15 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": "Read of prescriptions limited to prescribers (current behaviour: admin, doctor)."
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical RR snapshot via read:prescriptions.patient (clinical.prescriptions.write + patientScope).",
+  "projection": {
+   "legacy": "admin or doctor with canAccessPatient reads the patient's active/voided prescriptions and prior medication suggestions.",
+   "groups": {
+    "clinical": "prescriptions and prescribedBefore suggestions — clinical.prescriptions.write with patient in patientScope"
+   },
+   "rows": "patient-scoped prescriptions in one fenced RR READ ONLY snapshot (out-of-scope or missing patient = 404)."
+  }
  },
  {
   "route": "/api/patients/[id]/problems",
@@ -5321,8 +5378,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical clinical.prescriptions.write operation requiring active linked issuing clinician, server-side safety evaluation + HMAC acknowledgement token, and zero-DDL savePrescriptionOn."
  },
  {
   "route": "/api/prescriptions/[id]/void",
@@ -5336,8 +5393,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical clinical.prescriptions.write operation enforcing patientScope and issuing-clinician authorship (or protected owner) via zero-DDL voidPrescriptionOn."
  },
  {
   "route": "/api/print-log",
@@ -5525,8 +5582,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view RR snapshot with plannedToday scoped by patientScope.",
+  "projection": {
+   "legacy": "any session reads day operational summary, tomorrow load, lab workflow counts and plannedToday (scoped to session.partyId when role === 'doctor').",
+   "groups": {
+    "operational": "dayReport, tomorrowLoad, lab workflow counts and chairs — reports.operational.view",
+    "plannedToday": "todayPlannedVisits — all clinicians when patientScope is all, scope.providerPartyId when own, empty when none"
+   },
+   "rows": "selected clinic day operational rows in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/reports",
@@ -5540,8 +5605,19 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.financial.view RR snapshot executing zero-DDL buildReportWith with sub-report capability, clinician-commission, and patientScope enforcement.",
+  "projection": {
+   "legacy": "admin reads all unified reports; reception reads operational/patient-statement subset; accountant reads financial subset filtered by financeAccess (viewReports, viewCommissions).",
+   "groups": {
+    "financial": "collections, services, debt, aging, specialty, doctor, treatment-plans, plan-intelligence, plan-double-billing, pre-system-receipts — reports.financial.view",
+    "expensesAndProfits": "daily, monthly, annual, practice-overview, practice-trends — reports.financial.view plus finance.expenses.view or finance.profits.view",
+    "commissions": "doctor-commission, commission-detail — reports.financial.view plus finance.commissions.view-all (or view-own forced to scope.providerPartyId)",
+    "suppliersAndLab": "suppliers (finance.suppliers.view), lab/lab-intelligence (finance.suppliers.view or finance.cost-prices.view), inventory (inventory.costs.view)",
+    "operational": "visits, appointments, recall, chair/appointment/recall/new-patient/provider utilization, internal-referrals, chair-flow, ortho-duplicate-adjustments — reports.financial.view plus reports.operational.view and patientScope all"
+   },
+   "rows": "zero-DDL buildReportWith in one fenced RR READ ONLY snapshot; patient-statement checks patientInScope (404 outside scope)."
+  }
  },
  {
   "route": "/api/reports/daily-clinic",
@@ -5554,8 +5630,17 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view RR snapshot (requires patientScope all) projecting financial sections only with reports.financial.view and expenses only with finance.expenses.view.",
+  "projection": {
+   "legacy": "admin reads the combined clinical + financial + expense daily closing report.",
+   "groups": {
+    "operational": "attendees operational counts, signed clinical work descriptions/classifications and visit totals — reports.operational.view with patientScope all",
+    "financial": "agreements, currentAccounts, receipts, invoices, legacyAgreements, historicalDocuments and revenue/receivable totals — reports.financial.view (omitted otherwise)",
+    "expenses": "daily expense report section — reports.financial.view plus finance.expenses.view (omitted otherwise)"
+   },
+   "rows": "clinic-wide arrival/closing day cohort in one fenced RR READ ONLY snapshot; non-all patientScope refused 403."
+  }
  },
  {
   "route": "/api/reports/saved",
@@ -5570,8 +5655,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Saved reports belong to their author."
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view operation deleting only the author's own saved report."
  },
  {
   "route": "/api/reports/saved",
@@ -5587,8 +5672,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Saved reports belong to their author."
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view RR snapshot filtering saved reports and templates by live sub-report grants.",
+  "projection": {
+   "legacy": "any session reads its own saved reports plus shared reports and role templates filtered by canAccessUnifiedReport; canShare is true for admin.",
+   "groups": {
+    "saved": "author's own and shared saved report links filtered by the actor's live unified-report capabilities — reports.operational.view",
+    "templates": "built-in report templates filtered by the actor's live unified-report capabilities; canShare true only for protected owner"
+   },
+   "rows": "visible saved reports for scope.username in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/reports/saved",
@@ -5603,8 +5696,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Saved reports belong to their author."
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view operation enforcing author ownership, sub-report grants and owner-only isShared."
  },
  {
   "route": "/api/reports/saved",
@@ -5619,8 +5712,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Saved reports belong to their author."
+  "status": "canonical-done",
+  "note": "M2 slice 105: canonical reports.operational.view operation enforcing sub-report grants and owner-only isShared."
  },
  {
   "route": "/api/service-materials",
@@ -5930,8 +6023,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.view RR snapshot returning zero-DDL appointment services and chairCount."
  },
  {
   "route": "/api/settings/appointment-services",
@@ -5944,8 +6037,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via createAppointmentServiceOn with atomic audit."
  },
  {
   "route": "/api/settings/appointment-services/[id]",
@@ -5958,8 +6051,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via updateAppointmentServiceOn with atomic audit."
  },
  {
   "route": "/api/settings/backup",
@@ -6092,8 +6185,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.view pure RR snapshot without lazy migration writes.",
+  "projection": {
+   "legacy": "any session lists waiting-room announcements; admin also triggered lazy migration from legacy settings key.",
+   "groups": {
+    "announcements": "pure read-only listDisplayAnnouncementsWith without lazy write side-effects — settings.view"
+   },
+   "rows": "all display_announcements ordered by position in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/settings/display/announcements",
@@ -6106,8 +6206,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via createDisplayAnnouncementOn + atomic audit."
  },
  {
   "route": "/api/settings/display/announcements/[id]",
@@ -6120,8 +6220,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via deleteDisplayAnnouncementOn + atomic audit."
  },
  {
   "route": "/api/settings/display/announcements/[id]",
@@ -6134,8 +6234,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via updateDisplayAnnouncementOn + atomic audit."
  },
  {
   "route": "/api/settings/display/announcements/reorder",
@@ -6148,8 +6248,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via reorderDisplayAnnouncementsOn + atomic audit."
  },
  {
   "route": "/api/settings/history",
@@ -6162,8 +6262,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical audit.view RR snapshot omitting before/after values on finance-class setting keys unless reports.financial.view or settings.finance.edit is held."
  },
  {
   "route": "/api/settings/login-photo",
@@ -6220,8 +6320,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.view + finance.cost-prices.view RR snapshot (full 403 refusal without cost-prices grant)."
  },
  {
   "route": "/api/settings/material-rates",
@@ -6234,8 +6334,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation via setMaterialRateOn + atomic history/audit."
  },
  {
   "route": "/api/settings/messaging",
@@ -6290,8 +6390,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation under numberingLocks + re-assert returning previewNumberingOn.",
+  "projection": {
+   "legacy": "admin reads patient numbering sequence/policy preview under numbering advisory locks.",
+   "groups": {
+    "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — settings.operational.edit under numberingLocks + re-assert"
+   },
+   "rows": "singleton patient numbering policy preview."
+  }
  },
  {
   "route": "/api/settings/patient-numbering",
@@ -6304,8 +6411,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical settings.operational.edit operation under numberingLocks + CAS + re-assert via changeNumberingFloorOn."
  },
  {
   "route": "/api/settings/production-backup",
@@ -6332,8 +6439,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical audit.view RR snapshot (storage probe outside DB lock) omitting literal FX rate figures unless financial/settings/fx grant is held.",
+  "projection": {
+   "legacy": "admin reads operational, clinical, security, storage and FX readiness checks with literal SAR/USD exchange rates.",
+   "groups": {
+    "readiness": "database, clinic identity/contacts, doctors, services pricing counts, active canonical users, chairs, backup, release sha and storage durability — audit.view",
+    "fxRates": "literal SAR/USD rate figures inside exchange_rates description — reports.financial.view, settings.view or finance.fx.manage (omitted from text while preserving pass/warn/fail status otherwise)"
+   },
+   "rows": "clinic readiness check array and summary counts in one fenced RR READ ONLY snapshot (storage probe executed outside DB transaction)."
+  }
  },
  {
   "route": "/api/settings/reset",
@@ -6594,8 +6709,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical staff.view RR snapshot over bound canonical accounts (never password_hash or legacy permissions; commissionConfig projected only with commission grants).",
+  "projection": {
+   "legacy": "admin lists all users with role, party link, parsed legacy permissions and commissionConfig (never password_hash).",
+   "groups": {
+    "identity": "canonical bound accounts (id, username, displayName, role, isActive, createdAt, partyId, partyName, specialty, branch, CAS version; never password_hash or legacy permissions) — staff.view",
+    "commission": "commissionConfig — finance.commissions.view-all, finance.commissions.manage-rates, or protected owner (omitted otherwise)"
+   },
+   "rows": "canonical accounts joined with staff_identity_current in one fenced RR READ ONLY snapshot."
+  }
  },
  {
   "route": "/api/users",
@@ -6608,8 +6731,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical staff.accounts.create operation proving live authority then refusing ready-state global registry mutation until B2 (409 ready_account_create_requires_b2)."
  },
  {
   "route": "/api/users/[id]",
@@ -6622,8 +6745,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Role, credential and clinician-link changes are owner-only (staff.role.change, staff.credentials.reset, staff.clinician-link.change); deactivation needs staff.accounts.disable.",
+  "status": "canonical-done",
+  "note": "M2 slice 104: canonical staff.profile.edit + per-field/owner gates delegating with expectedVersion CAS to exclusive-first updateStaffAccountIn.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -6980,8 +7103,8 @@
   ],
   "anyOf": [],
   "scope": "patient",
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 101: canonical visits.manage operation with patientScope check and zero-DDL completeReceptionHandoffOn."
  },
  {
   "route": "/api/visits/[id]/walkout",

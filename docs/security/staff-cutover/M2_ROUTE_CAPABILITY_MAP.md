@@ -30,23 +30,23 @@ The machine-checked source is [`M2_ROUTE_CAPABILITY_MAP.json`](M2_ROUTE_CAPABILI
 ### Unchanged business rules that still apply
 Cashier shift for money movements, treasury balance rule, signed-visit addenda, capacity override. They are listed in each entry's `note`.
 
-### Counts (386 mapped route/method entries, after local slice 64 on WORK)
+### Counts (386 mapped route/method entries, after Slices 101–105 — 0 `existing` remaining)
 
 | Status | Routes |
 |---|---|
-| existing | 263 |
+| existing | 0 |
 | owner-only | 23 |
 | excluded | 12 |
 | entry | 4 |
 | self | 3 |
-| canonical-done | 81 |
+| canonical-done | 344 |
 
 | Record scope | Routes |
 |---|---|
 | patient | 149 |
 | appointment | 13 |
 
-Counts are source conversion states, not an acceptance percentage. The broader inventory has 420 methods / 97 pages and remains NOT_READY. Published batch56–58 at `aa2388b0` has 77 canonical-done / 267 existing ordinary methods. Local59,61,62 add three methods, giving 80 / 264; UI60 and UI63 add no method. Full gates and review are tracked per slice, with no implication of whole-module readiness. Source pickers, bridge creation, image tracing, inventory and schema convergence remain separate.
+All 344 ordinary staff route/method entries in `M2_ROUTE_CAPABILITY_MAP.json` are now `canonical-done` (`0 existing` remaining), leaving only the explicit non-grant statuses (`23 owner-only`, `12 excluded`, `4 entry`, `3 self`). The broader cutover readiness remains `NOT_READY` until `D1`, `M3b`, `M4`, and `M5` complete.
 
 ## 2. Approved capability names (owner decision, Dot 6484846432)
 
@@ -939,3 +939,11 @@ Completes all 41 HR methods (`lib/canonical-hr-workforce.ts`, `lib/canonical-hr-
   - `GET`/`PATCH /api/hr/settings` and `GET /api/hr/settings/history` (`hr.settings.edit`, zero `FOR SHARE` on RR snapshots).
   - `GET`/`POST /api/hr/payroll/periods`, `GET`/`POST /api/hr/payroll/runs`, `GET`/`POST /api/hr/payroll/disburse`, `GET /api/hr/payroll/history-preview` (`hr.payroll.manage`, zero DDL via `getSettingsWith(client)`, open cashier shift + treasury rule + request-key idempotency, and delegated `calculator !== approver` SoD on `approvePayrollRunOn`).
 
+### Slices 101–105 — final 50 M2 routes (clinical remaining, inventory foundation, messages, settings/users, audit/executive/reports -> 344 `canonical-done`, 0 `existing`)
+
+Completes the final 50 ordinary staff route methods (`lib/canonical-clinical-remaining.ts`, `lib/canonical-inventory-remaining.ts`, `lib/canonical-messages.ts`, `lib/canonical-settings-users.ts`, `lib/canonical-reports-audit-executive.ts`):
+- **Slice 101 — clinical remaining (9 methods):** `PATCH /api/appointments/[id]` (`appointments.edit` + branch/override gates, zero hidden `ensureSchema` DDL via `options.client` in `bookAppointment`/`rescheduleAppointment`), `GET /api/appointments/availability` (`read:appointments.availability`), `POST /api/visits/[id]/reception-handoff` (`visits.manage` + `patientScope`), `POST /api/ortho`, `POST /api/ortho/[id]`, `POST /api/ortho/baseline` (`clinical.ortho.edit` + `patientScope`, plus `clinical.plans.view` when linking `planId`), `GET /api/patients/[id]/prescriptions` (`read:prescriptions.patient`), `POST /api/prescriptions` and `POST /api/prescriptions/[id]/void` (`clinical.prescriptions.write` + active linked issuing clinician + HMAC safety acknowledgement).
+- **Slice 102 — inventory foundation & valuation (7 methods):** `GET /api/inventory` (`inventory.references.view`), `GET /api/inventory/[id]` (`inventory.references.view`, projecting movement cost fields only with `inventory.costs.view` or `finance.cost-prices.view`), `GET /api/inventory/patient-cost` (`read:inventory.patient-cost`), `GET /api/inventory/value` (`inventory.costs.view`), and live authority proof + 409 guard on legacy unledgered writers `POST /api/inventory`, `PATCH /api/inventory/[id]` (`inventory.items.create`) and `POST /api/inventory/[id]/movements` (`inventory.reconcile`).
+- **Slice 103 — internal & outbound messaging (6 methods):** `GET`/`POST`/`PATCH`/`DELETE /api/messages` (`messages.use`, scoped to canonical colleagues and `patientScope`) and `GET`/`POST /api/messages/outbound` (`messages.use`, plus `messages.send-external` on `POST` with consent/inbound verification, external dispatch outside DB lock, and atomic delivery + audit recording).
+- **Slice 104 — settings sub-routes & staff users (17 methods):** `GET`/`POST /api/settings/appointment-services` and `PATCH /[id]` (`settings.view` / `settings.operational.edit`); `GET`/`POST /api/settings/display/announcements`, `PATCH`/`DELETE /[id]` and `PATCH /reorder` (`settings.view` pure RR snapshot without lazy migration writes; `settings.operational.edit` atomic writes); `GET /api/settings/history` (`audit.view`, omitting `before`/`after` on finance-class setting keys without financial grants); `GET`/`POST /api/settings/material-rates` (`settings.view` + `finance.cost-prices.view` full 403 refusal without cost-prices grant; `settings.operational.edit` on `POST`); `GET`/`PATCH /api/settings/patient-numbering` (`settings.operational.edit` under `numberingLocks` + CAS + re-assert); `GET /api/settings/readiness` (`audit.view` RR snapshot + external storage probe, omitting literal FX figures without financial/settings/fx grant); `GET`/`POST /api/users` and `PATCH /api/users/[id]` (`staff.view` projecting `commissionConfig` only with commission grants; `POST` -> `staff.accounts.create` + `409 ready_account_create_requires_b2`; `PATCH` -> `staff.profile.edit` + per-field/owner gates + `expectedVersion` CAS via `updateStaffAccountIn`).
+- **Slice 105 — audit, executive & unified reports (11 methods):** `GET /api/audit` (`audit.view` with monetary detail key projection); `GET /api/executive` (`read:executive.kpis` with per-domain financial projection and CSV export gate); `GET /api/executive/operations` and `GET /api/executive/pulse` (`finance.profits.view`); `GET /api/report` (`reports.operational.view` scoping `plannedToday` by `patientScope`); `GET /api/reports/daily-clinic` (`reports.operational.view` + `patientScope === "all"`, projecting financial sections only with `reports.financial.view` and expenses only with `finance.expenses.view`); `GET`/`POST`/`PATCH`/`DELETE /api/reports/saved` (`reports.operational.view`, author ownership, per-report capability filter, owner-only `isShared`); and `GET /api/reports` (`reports.financial.view` executing zero-DDL `buildReportWith` with sub-report capability, clinician-commission, and `patientScope` enforcement).

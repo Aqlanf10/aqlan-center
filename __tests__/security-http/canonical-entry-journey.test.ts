@@ -170,8 +170,8 @@ it("legacy and canonical envelopes never cross: legacy token refused on canonica
  expect(refused.status).toBe(403);
  expect((await refused.json()).message).toMatch(ARABIC);
  expect((await me(legacy)).status).toBe(401);
- // A route that is not canonical yet (M2 map order) refuses the canonical cookie.
- const legacyRoute = await api("/api/executive", owner.cookie);
+ // A route that is not canonical yet (M4/M5 owner-only backup) refuses the canonical cookie.
+ const legacyRoute = await api("/api/backup", owner.cookie);
  expect([401, 403]).toContain(legacyRoute.status);
  // A canonical cookie never falls through to a (valid-looking) Bearer. The tamper
  // always changes a full 6-bit signature character (replacing the final character

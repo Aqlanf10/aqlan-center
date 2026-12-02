@@ -138,6 +138,14 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   /** GET /api/finance/commissions: whole-clinic with finance.commissions.view-all, or the actor's
    * validated clinician party only with finance.commissions.view-own (M2 slice 98). */
   "read:finance.commissions": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.commissions.view-all", "finance.commissions.view-own"] as const) }),
+  /** GET /api/appointments/availability: doctor slot availability inside appointmentScope (M2 slice 101). */
+  "read:appointments.availability": Object.freeze({ record: "appointment", need: Object.freeze([]), anyOf: Object.freeze([]) }),
+  /** GET /api/patients/[id]/prescriptions: prescriber-only read inside patientScope (M2 slice 101). */
+  "read:prescriptions.patient": Object.freeze({ record: "patient", need: Object.freeze(["clinical.prescriptions.write"] as const), anyOf: Object.freeze([]) }),
+  /** GET /api/inventory/patient-cost: patient material cost under inventory.costs.view inside patientScope (M2 slice 102). */
+  "read:inventory.patient-cost": Object.freeze({ record: "patient", need: Object.freeze(["inventory.costs.view"] as const), anyOf: Object.freeze([]) }),
+  /** GET /api/executive: executive KPIs under reports.financial.view or finance.commissions.view-own (M2 slice 104). */
+  "read:executive.kpis": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.financial.view", "finance.commissions.view-own"] as const) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;

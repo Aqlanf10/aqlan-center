@@ -10,6 +10,7 @@ import { canAccessPatient } from "@/lib/patient-access";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
 import { canonicalOrthoPatientFilter, readCanonicalOrthoCases } from "@/lib/canonical-ortho-reads";
+import { canonicalOrthoCasePost } from "@/lib/canonical-clinical-remaining";
 
 export const dynamic = "force-dynamic";
 
@@ -85,6 +86,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalOrthoCasePost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 

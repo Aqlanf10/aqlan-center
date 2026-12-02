@@ -17,6 +17,14 @@ import {
   type ReportSectionId,
 } from "@/lib/saved-reports";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalSavedReportsDelete,
+  canonicalSavedReportsGet,
+  canonicalSavedReportsPatch,
+  canonicalSavedReportsPost,
+} from "@/lib/canonical-reports-audit-executive";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +36,13 @@ function positiveId(value: unknown): number | null {
 }
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSavedReportsGet(selected.handle);
+  }
   const session = await requireSession();
   if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
   try {
@@ -44,6 +59,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSavedReportsPost(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
 
@@ -105,6 +127,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSavedReportsPatch(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
 
@@ -149,6 +178,13 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSavedReportsDelete(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
   const id = positiveId(new URL(request.url).searchParams.get("id"));

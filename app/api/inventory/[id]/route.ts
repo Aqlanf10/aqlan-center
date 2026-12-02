@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalInventoryItemGet, canonicalInventoryItemPatch } from "@/lib/canonical-inventory-remaining";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { updateInventoryItem } from "@/lib/db";
@@ -19,6 +20,8 @@ const readId = (raw: string): number | null => {
 
 /** تفصيل بند: الرصيد المشتق، وسجل الحركات، ودفعات الصلاحية بما بقي فيها. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalInventoryItemGet((await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const { id: rawId } = await context.params;
@@ -38,6 +41,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
  * لا رصيدًا هنا ولا في أي مسار: الرصيد حصيلةُ حركاتٍ أو مرفوض الدستور (ZONE_D).
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalInventoryItemPatch(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageInventory(session.role)) {

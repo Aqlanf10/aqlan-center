@@ -5,8 +5,17 @@ import { readJsonBody, bodyErrorResponse } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { changeNumberingFloor, readNumberingPreview } from "@/lib/patient-numbering-db";
 import { patientNumberingErrorResponse } from "@/lib/patient-numbering-response";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalSettingsPatientNumberingGet,
+  canonicalSettingsPatientNumberingPatch,
+} from "@/lib/canonical-settings-users";
 export const dynamic = "force-dynamic";
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401, headers: NO_STORE});
+  if (selected.kind === "canonical") return canonicalSettingsPatientNumberingGet(selected.handle);
   const session = await requireSession();
   if (!session) return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401});
   if (!isAdmin(session.role)) return NextResponse.json({message: "لا توجد صلاحية لإعداد الترقيم."}, {status: 403});
@@ -14,6 +23,9 @@ export async function GET() {
   catch (error) { return patientNumberingErrorResponse(error); }
 }
 export async function PATCH(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401, headers: NO_STORE});
+  if (selected.kind === "canonical") return canonicalSettingsPatientNumberingPatch(request, selected.handle);
   const session = await requireSession();
   if (!session) return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401});
   if (!isAdmin(session.role)) return NextResponse.json({message: "لا توجد صلاحية لإعداد الترقيم."}, {status: 403});

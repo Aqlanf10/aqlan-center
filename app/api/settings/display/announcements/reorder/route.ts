@@ -5,6 +5,9 @@ import { listDisplayAnnouncements, recordAudit, reorderDisplayAnnouncements } fr
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { parseAnnouncementReorder } from "@/lib/waiting-room";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalDisplayAnnouncementsReorderPatch } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +23,13 @@ const denied = () =>
  * إلى الحقيقة — لا يُدفن إعلانٌ جديدٌ في ترتيبٍ لم يُسأل عنه.
  */
 export async function PATCH(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalDisplayAnnouncementsReorderPatch(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {

@@ -167,10 +167,22 @@ it.each([390, 1280])("browser: scoped read at %ipx mounts only the canonical fee
 it("HTTP: canonical sessions cannot turn the legacy print/export/report routes into a detail bypass", async () => {
   for (const key of ["own", "reader", "owner"] as const) {
     const login = await journey.login(key);
-    for (const path of [`/print/receipt/${outsidePayment}`, "/api/export?type=payments", "/api/reports", "/api/expenses"]) {
+    for (const path of [`/print/receipt/${outsidePayment}`, "/api/export?type=payments"]) {
       const response = await journey.api(path, login.cookie);
       expect([401, 403, 404, 307]).toContain(response.status);
       expect(await response.text()).not.toMatch(/SYN-HIDDEN|SYN-OWN-RECEIPT/);
+    }
+    // GET /api/expenses (M2 slice 97) and GET /api/reports (M2 slice 104) are reviewed canonical
+    // reads gated on finance.expenses.view and reports.financial.view respectively; shift grants never open them.
+    for (const path of ["/api/expenses", "/api/reports"]) {
+      const response = await journey.api(path, login.cookie);
+      expect(response.headers.get("cache-control") ?? "").toMatch(/no-store/);
+      if (key !== "owner") {
+        expect(response.status).toBe(403);
+        expect(await response.text()).not.toMatch(/SYN-HIDDEN|SYN-OWN-RECEIPT/);
+      } else {
+        expect(response.status).toBe(200);
+      }
     }
     // GET /api/payments is a reviewed canonical read since M2 slice 90a (owner decision G4-4):
     // finance.payments.view inside the patient scope, so it can never widen the shift feed.

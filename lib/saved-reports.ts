@@ -113,7 +113,14 @@ function uniqueViolation(error: unknown): never {
  */
 export async function listSavedReports(viewerUsername: string): Promise<SavedReport[]> {
   await ensureSchema();
-  const { rows } = await getPool().query<SavedRow>(
+  return listSavedReportsWith(getPool(), viewerUsername);
+}
+
+export async function listSavedReportsWith(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  viewerUsername: string,
+): Promise<SavedReport[]> {
+  const { rows } = await q.query<SavedRow>(
     `SELECT ${SAVED_COLUMNS}
        FROM saved_reports
       WHERE owner_username = $1 OR is_shared
@@ -126,7 +133,15 @@ export async function listSavedReports(viewerUsername: string): Promise<SavedRep
 /** تقريرٌ محفوظ يراه المستخدم: ملكه أو قالبٌ مشترك. */
 export async function getVisibleSavedReport(viewerUsername: string, id: number): Promise<SavedReport | null> {
   await ensureSchema();
-  const { rows } = await getPool().query<SavedRow>(
+  return getVisibleSavedReportWith(getPool(), viewerUsername, id);
+}
+
+export async function getVisibleSavedReportWith(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  viewerUsername: string,
+  id: number,
+): Promise<SavedReport | null> {
+  const { rows } = await q.query<SavedRow>(
     `SELECT ${SAVED_COLUMNS} FROM saved_reports WHERE id = $1 AND (owner_username = $2 OR is_shared)`,
     [id, viewerUsername],
   );
@@ -153,6 +168,36 @@ export async function createSavedReport(input: {
     );
     return mapRow(rows[0], input.ownerUsername);
   } catch (error) {
+    return uniqueViolation(error);
+  }
+}
+
+export async function createSavedReportOn(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  input: {
+    ownerUsername: string;
+    name: string;
+    reportId: UnifiedReportId;
+    sectionId: ReportSectionId;
+    queryString: string;
+    isFavorite?: boolean;
+    isShared?: boolean;
+  },
+): Promise<SavedReport> {
+  await q.query("SAVEPOINT canonical_saved_report_create");
+  try {
+    const { rows } = await q.query<SavedRow>(
+      `INSERT INTO saved_reports (owner_username, name, report_id, section_id, query_string, is_favorite, is_shared)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING ${SAVED_COLUMNS}`,
+      [input.ownerUsername, input.name, input.reportId, input.sectionId, input.queryString,
+        Boolean(input.isFavorite), Boolean(input.isShared)],
+    );
+    await q.query("RELEASE SAVEPOINT canonical_saved_report_create");
+    return mapRow(rows[0], input.ownerUsername);
+  } catch (error) {
+    await q.query("ROLLBACK TO SAVEPOINT canonical_saved_report_create").catch(() => {});
+    await q.query("RELEASE SAVEPOINT canonical_saved_report_create").catch(() => {});
     return uniqueViolation(error);
   }
 }
@@ -189,9 +234,54 @@ export async function updateSavedReport(input: {
   }
 }
 
+export async function updateSavedReportOn(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  input: {
+    ownerUsername: string;
+    id: number;
+    name?: string;
+    isFavorite?: boolean;
+    isShared?: boolean;
+    view?: { reportId: UnifiedReportId; sectionId: ReportSectionId; queryString: string };
+  },
+): Promise<SavedReport | null> {
+  const name = input.name === undefined ? null : normalizeSavedReportName(input.name);
+  await q.query("SAVEPOINT canonical_saved_report_update");
+  try {
+    const { rows } = await q.query<SavedRow>(
+      `UPDATE saved_reports
+          SET name = COALESCE($3::text, name),
+              is_favorite = COALESCE($4::boolean, is_favorite),
+              is_shared = COALESCE($5::boolean, is_shared),
+              report_id = COALESCE($6::text, report_id),
+              section_id = COALESCE($7::text, section_id),
+              query_string = COALESCE($8::text, query_string),
+              updated_at = NOW()
+        WHERE id = $1 AND owner_username = $2
+        RETURNING ${SAVED_COLUMNS}`,
+      [input.id, input.ownerUsername, name, input.isFavorite ?? null, input.isShared ?? null,
+        input.view?.reportId ?? null, input.view?.sectionId ?? null, input.view?.queryString ?? null],
+    );
+    await q.query("RELEASE SAVEPOINT canonical_saved_report_update");
+    return rows[0] ? mapRow(rows[0], input.ownerUsername) : null;
+  } catch (error) {
+    await q.query("ROLLBACK TO SAVEPOINT canonical_saved_report_update").catch(() => {});
+    await q.query("RELEASE SAVEPOINT canonical_saved_report_update").catch(() => {});
+    return uniqueViolation(error);
+  }
+}
+
 /** اسمٌ متاح للنسخة: «نسخة من X»، ثم «نسخة من X (2)»… ضمن حد الثمانين حرفًا. */
 export async function availableCopyName(ownerUsername: string, sourceName: string): Promise<string> {
-  const { rows } = await getPool().query<{ name: string }>(
+  return availableCopyNameWith(getPool(), ownerUsername, sourceName);
+}
+
+export async function availableCopyNameWith(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  ownerUsername: string,
+  sourceName: string,
+): Promise<string> {
+  const { rows } = await q.query<{ name: string }>(
     `SELECT lower(name) AS name FROM saved_reports WHERE owner_username = $1`,
     [ownerUsername],
   );
@@ -207,7 +297,15 @@ export async function availableCopyName(ownerUsername: string, sourceName: strin
 
 export async function deleteSavedReport(ownerUsername: string, id: number): Promise<boolean> {
   await ensureSchema();
-  const result = await getPool().query(
+  return deleteSavedReportOn(getPool(), ownerUsername, id);
+}
+
+export async function deleteSavedReportOn(
+  q: { query: ReturnType<typeof getPool>["query"] },
+  ownerUsername: string,
+  id: number,
+): Promise<boolean> {
+  const result = await q.query(
     "DELETE FROM saved_reports WHERE id = $1 AND owner_username = $2",
     [id, ownerUsername],
   );

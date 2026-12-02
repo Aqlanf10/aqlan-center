@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalInventoryPatientCostGet } from "@/lib/canonical-inventory-remaining";
 import { findUserByUsername, issuedCostForPatient } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { canDoctorViewCostPrices } from "@/lib/doctor-permissions";
@@ -19,6 +20,8 @@ export const dynamic = "force-dynamic";
  * العمل سريري.
  */
 export async function GET(request: Request) {
+  const canonical = await canonicalInventoryPatientCostGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
