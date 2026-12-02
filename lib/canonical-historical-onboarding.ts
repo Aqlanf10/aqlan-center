@@ -615,7 +615,19 @@ export async function commandCanonicalHistoricalDocumentCreate(
   });
 }
 
-/** `POST /api/patients/[id]/historical-documents/[documentId]/correct`: `patients.history.correct` inside patient scope. */
+const HISTORICAL_CORRECTION_PRICE = Object.freeze({
+  discount: "finance.discounts.apply",
+  discountOverride: "finance.discounts.override",
+  increase: "finance.price-increases.apply",
+} as const);
+const HISTORICAL_CORRECTION_CAPS = Object.freeze([
+  "patients.history.correct",
+  HISTORICAL_CORRECTION_PRICE.discount,
+  HISTORICAL_CORRECTION_PRICE.discountOverride,
+  HISTORICAL_CORRECTION_PRICE.increase,
+] as const);
+
+/** `POST /api/patients/[id]/historical-documents/[documentId]/correct`: `patients.history.correct` inside patient scope + G4-1 price grants for changed prices/discounts. */
 export async function commandCanonicalHistoricalDocumentCorrect(
   session: VerifiedDurableSession,
   rawPatientId: unknown,
@@ -629,12 +641,25 @@ export async function commandCanonicalHistoricalDocumentCorrect(
     if (patientId === null || documentId === null) throw new DebtRepaymentError("invalid", "هوية الاتفاق غير صالحة.");
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new DebtRepaymentError("invalid", "طلب غير صالح.");
     const identity = await staffOperationIdentity(client, handle, "patients.history.correct");
+    const held = await staffOperationCapabilities(client, handle, "patients.history.correct", HISTORICAL_CORRECTION_CAPS);
+    const grants = {
+      discount: held.has(HISTORICAL_CORRECTION_PRICE.discount),
+      discountOverride: held.has(HISTORICAL_CORRECTION_PRICE.discountOverride),
+      increase: held.has(HISTORICAL_CORRECTION_PRICE.increase),
+    };
+    let used: Array<keyof typeof HISTORICAL_CORRECTION_PRICE> = [];
     const afterPatientLock = await preparePatientWriteScope(client, handle, "patients.history.correct", patientId, {
       missing: () => new DebtRepaymentError("missing", "الاتفاق غير موجود لهذا المريض."),
       conflict: () => new CanonicalHistoricalOnboardingRefusal("patient_scope_conflict", 409, SCOPE_CONFLICT_MESSAGE),
     });
-    const actor = canonicalDebtActor(identity, async (current) => current === client
-      && (await staffOperationCapabilities(current, handle, "patients.history.correct", ["patients.history.correct"] as const)).has("patients.history.correct"));
-    return correctHistoricalDocumentOn(client, patientId, documentId, body as Record<string, unknown>, actor, afterPatientLock);
+    const actor = canonicalDebtActor(identity, async (current) => {
+      if (current !== client) return false;
+      const now = await staffOperationCapabilities(current, handle, "patients.history.correct", HISTORICAL_CORRECTION_CAPS);
+      return now.has("patients.history.correct") && used.every((grant) => now.has(HISTORICAL_CORRECTION_PRICE[grant]));
+    });
+    return correctHistoricalDocumentOn(client, patientId, documentId, body as Record<string, unknown>, actor, afterPatientLock, {
+      grants,
+      used: (list) => { used = list; },
+    });
   });
 }

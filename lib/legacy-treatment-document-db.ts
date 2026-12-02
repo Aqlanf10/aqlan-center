@@ -3,6 +3,7 @@ import { foreignRatesFromSettings } from "./service-pricing";
 import { invoicePricingAudit } from "./invoice-price-settings-db";
 import type {SessionPayload} from "./auth";
 import type {PriceGrants} from "./price-authority";
+import {checkCorrectionPriceAuthority,describeCorrectionPriceChanges,grantsUsedByCorrection} from "./correction-price-authority";
 import {CLINIC_TIME_ZONE,ensureSchema,getPool,getSettingsInTransaction,setPatientOpeningBalanceInTx,clearPatientOpeningBalanceInTx,insertAuditRow,type DbClient,type Service} from "./db";
 import {assertDebtSession,DebtRepaymentError,debtRequestHash,isCanonicalDebtActor,readDebtPosition,writeDebtRepaymentInTransaction,type DebtActorSource} from "./debt-installments-db";
 import {debtAccountDue,lockDebtAccountForSchedule} from "./debt-account-position";
@@ -229,6 +230,7 @@ export async function correctHistoricalDocumentOn(
   source:Record<string,unknown>,
   session:DebtActorSource,
   afterPatientLock?:(patientId:number)=>Promise<void>,
+  price?:{grants:PriceGrants;used?:(grants:Array<keyof PriceGrants>)=>void},
 ){
   if(!isCanonicalDebtActor(session)&&session.role!=="admin")bad("تصحيح الحقائق التاريخية للمدير وحده.","unauthorized");
   if(typeof source.idempotencyKey!=="string"||!/^[A-Za-z0-9._:-]{8,128}$/.test(source.idempotencyKey))bad("مفتاح التصحيح مطلوب.");
@@ -251,6 +253,25 @@ export async function correctHistoricalDocumentOn(
   await unallocatedPaidGuard(client,patientId,input.previouslyPaidMinor);
   await client.query("LOCK TABLE settings IN SHARE MODE");const settings=await getSettingsInTransaction(client,{requireStoredExchangeRates:true});
   verifyPeriod(settings,[current.historicalAsOf,input.historicalAsOf,...(prior.opening?[prior.opening.asOfDate]:[])]);
+  // Price changes of this correction, recorded on both paths (owner decision 2026-11-11, rule 5).
+  const {services}=await catalog(client,{items:current.lines.map(line=>({serviceId:line.serviceId}))},false);
+  const priceInput={
+    lines:current.lines.map((line,index)=>{
+      const service=services.get(line.serviceId);
+      if(!service)bad("خدمة البند غير موجودة في الدليل؛ لم يُحفظ التصحيح.","conflict");
+      return {description:line.description,service,quantity:1,storedUnitMinor:line.unitPriceMinor,requestedUnitMinor:input.prices[index],serviceChanged:false};
+    }),
+    storedTotalMinor:current.totalMinor,storedDiscountMinor:current.discountMinor,totalMinor:input.totalMinor,discountMinor:input.discountMinor,
+    discountReason:input.discountReason,reason:input.reason,currencyChanged:false,currency:current.currency};
+  const priceChanges=describeCorrectionPriceChanges(priceInput);
+  let priceAuthority:Record<string,unknown>|null=null;
+  if(price){
+    const decision=checkCorrectionPriceAuthority({...priceInput,rates:foreignRatesFromSettings(settings),
+      maxDiscountPercent:Number(settings["billing.max_discount_percent"]),grants:price.grants});
+    if(!decision.ok)bad(decision.message,"unauthorized");
+    price.used?.(grantsUsedByCorrection(decision,price.grants));
+    priceAuthority={changedLines:decision.changes.changedLines.filter(Boolean).length,discountChanged:decision.changes.discountChanged,overrides:decision.overrides,discount:decision.discount};
+  }
   const reason=`تصحيح الاتفاق التاريخي #${documentId}: ${input.reason}`.slice(0,300);
   // The opening is owned by the current positive historical facts. An old
   // revision date cannot remain authoritative after that fact is corrected.
@@ -269,7 +290,7 @@ export async function correctHistoricalDocumentOn(
   await insertRevision(client,{...input,documentId,version:current.version+1,lines,reason:input.reason,openingHistoryId,repayment,hash,session});
   await insertAuditRow(client,{action:"legacy_document.correct",entity:"patient",entityId:patientId,actor:session.username,actorRole:session.role,
     details:{documentId,version:current.version+1,reason:input.reason,before:current,after:{...input,lines},openingHistoryId,receiptsPreserved:true,clinicalIdentitiesPreserved:true,
-      accountCreditMinor:Math.max(0,-(await debtAccountDue(client,patientId,current.currency)).due),cashMovement:0}});
+      accountCreditMinor:Math.max(0,-(await debtAccountDue(client,patientId,current.currency)).due),cashMovement:0,priceChanges,...(priceAuthority?{priceAuthority}:{})}});
   await assertDebtSession(client,session);const receipt=await readHistoricalDocumentInTx(client,documentId,patientId,current.version+1);return {document:receipt!,replayed:false};
 }
 
