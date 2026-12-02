@@ -1060,7 +1060,7 @@ function toCurrencyAware(
 interface ExpenseEntry { date: string; minor: number; category: string; payee: string | null }
 
 interface ReportContext {
-  q: Pick<DbClient, "query">;
+  q?: Pick<DbClient, "query">;
   filters: ReportFilters;
   base: Currency;
   doctors: Map<number, string>;
@@ -1074,6 +1074,10 @@ interface ReportContext {
   commissionRows?: CommissionRow[];
   /** (RPT-SPEC) الإجراءات وتكاليف المختبر ونسب المواد — للتقرير حسب التخصص وحده. */
   specialty?: { procedures: SpecialtyProcedure[]; labCosts: SpecialtyLabCost[]; materialTimeline: MaterialRateTimeline };
+}
+
+interface DbReportContext extends ReportContext {
+  q: Pick<DbClient, "query">;
 }
 
 /**
@@ -1136,7 +1140,7 @@ async function loadContext(
   needMovements: boolean,
   expenseComparison: { from: string; to: string } | null = null,
   runner?: Pick<DbClient, "query">,
-): Promise<ReportContext> {
+): Promise<DbReportContext> {
   if (!runner) await ensureSchema();
   const pool = runner ?? getPool();
   const doctorParties = runner ? await listPartiesWith(runner, "doctor") : await listParties("doctor");
@@ -3435,7 +3439,7 @@ export const PRE_SYSTEM_NOTE_PATTERN =
  *    على الحساب (لا فاتورة ولا خطة) — نمط الإدخال عند نقل الملف.
  * لا يُعدَّل شيء: القرار في طريقة التصحيح للمالك. كل الفترات، وبعملة كل سند.
  */
-async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult> {
+async function preSystemReceiptsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     payment_id: number; patient_id: number; full_name: string; patient_number: string;
@@ -3919,7 +3923,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
  * يُعرض هنا سطرًا سطرًا ليراجعه المالك ويصحّحه بزر «تصحيح» الفاتورة (FIN-2) — لا تعديل تلقائي.
  * كل الفترات (المشكلة تاريخية)، وبعملة كل فاتورة، ولا جمع بين العملات.
  */
-async function planDoubleBillingReport(ctx: ReportContext): Promise<ReportResult> {
+async function planDoubleBillingReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const pool = ctx.q;
   const { rows } = await pool.query<{
@@ -4069,7 +4073,7 @@ async function planDoubleBillingReport(ctx: ReportContext): Promise<ReportResult
  * لـ(حالة، زيارة) واحدة. يُعرض كل زوجٍ بأرقام صفوفه ليسوّيه المالك — ولا فهرس فريد قبل أن يصير العدد صفرًا.
  * كل الفترات، ويحترم مرشّح المريض. لا حذف ولا دمج تلقائي.
  */
-async function orthoDuplicateAdjustmentsReport(ctx: ReportContext): Promise<ReportResult> {
+async function orthoDuplicateAdjustmentsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const duplicates = await listOrthoDuplicateAdjustmentsWith(ctx.q, filters.patientId ?? null);
   const patients = new Set(duplicates.map((row) => row.patientId));
@@ -4387,7 +4391,7 @@ const APPOINTMENT_STATUS_LABEL: Record<string, string> = {
   no_show: "لم يحضر",
 };
 
-async function appointmentsReport(ctx: ReportContext): Promise<ReportResult> {
+async function appointmentsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
@@ -4468,7 +4472,7 @@ async function appointmentsReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── خطط العلاج ───────────────────────────────────────────────────────────────
 
-async function treatmentPlansReport(ctx: ReportContext): Promise<ReportResult> {
+async function treatmentPlansReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
@@ -4554,7 +4558,7 @@ async function treatmentPlansReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المختبر ─────────────────────────────────────────────────────────────────
 
-async function labReport(ctx: ReportContext): Promise<ReportResult> {
+async function labReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
@@ -4645,7 +4649,7 @@ async function labReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المخزون ─────────────────────────────────────────────────────────────────
 
-async function inventoryReport(ctx: ReportContext): Promise<ReportResult> {
+async function inventoryReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; name: string; unit: string; category: string; min_level: string;
@@ -4726,7 +4730,7 @@ async function inventoryReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── الموردون والمختبرات الدائنة ─────────────────────────────────────────────
 
-async function suppliersReport(ctx: ReportContext): Promise<ReportResult> {
+async function suppliersReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; party_id: number; party_name: string; party_kind: string;
@@ -4804,7 +4808,7 @@ async function suppliersReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المتابعة والاستدعاء ─────────────────────────────────────────────────────
 
-async function recallReport(ctx: ReportContext): Promise<ReportResult> {
+async function recallReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const openPast = await listOpenPastAppointmentsWith(ctx.q, filters.doctorId ?? null);
   const missed = await listMissedAppointmentsWith(ctx.q, filters.doctorId ?? null);
@@ -4942,7 +4946,7 @@ async function openLabOverdueCount(q: Pick<DbClient, "query">, asOf: string, doc
 
 // ─── 1. ملخّص العيادة ───────────────────────────────────────────────────────
 
-async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult> {
+async function practiceOverviewReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   /* كل رقمٍ هنا من المُنشئ نفسه الذي يخدم تقريره التفصيلي — فالبطاقة وتقريرها لا يختلفان. */
@@ -5056,7 +5060,7 @@ async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 2. استغلال الأطباء ─────────────────────────────────────────────────────
 
-async function providerUtilizationReport(ctx: ReportContext): Promise<ReportResult> {
+async function providerUtilizationReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const { rows: appointmentRows } = await ctx.q.query<{
@@ -5191,7 +5195,7 @@ function minutesOfShift(start: string, end: string): number {
   return Number.isFinite(span) && span > 0 ? span : 0;
 }
 
-async function chairUtilizationReport(ctx: ReportContext): Promise<ReportResult> {
+async function chairUtilizationReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const capacity = await loadCapacityContextWith(ctx.q);
@@ -5298,7 +5302,7 @@ async function chairUtilizationReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 4. أداء المواعيد ───────────────────────────────────────────────────────
 
-async function appointmentPerformanceReport(ctx: ReportContext): Promise<ReportResult> {
+async function appointmentPerformanceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const { rows } = await ctx.q.query<{
@@ -5414,7 +5418,7 @@ interface PlanIntelligenceRow {
   doctorName: string; specialty: string;
 }
 
-async function loadPlanIntelligence(ctx: ReportContext): Promise<PlanIntelligenceRow[]> {
+async function loadPlanIntelligence(ctx: DbReportContext): Promise<PlanIntelligenceRow[]> {
   const { filters } = ctx;
   const { rows } = await ctx.q.query<{
     id: number; status: string; consent_at: Date | null; base_currency: string; total_minor: string;
@@ -5450,7 +5454,7 @@ async function loadPlanIntelligence(ctx: ReportContext): Promise<PlanIntelligenc
   }).filter((row) => filters.currency === "all" || row.currency === filters.currency);
 }
 
-async function planIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function planIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const plans = await loadPlanIntelligence(ctx);
   const unscheduled = await unscheduledTreatmentRows(ctx);
@@ -5540,7 +5544,7 @@ async function planIntelligenceReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 5ب. علاج غير مجدول (قائمة عمل) ─────────────────────────────────────────
 
-async function unscheduledTreatmentRows(ctx: ReportContext): Promise<ReportRow[]> {
+async function unscheduledTreatmentRows(ctx: DbReportContext): Promise<ReportRow[]> {
   const { filters } = ctx;
   const today = await dbTodayISO();
   const { rows } = await ctx.q.query<{
@@ -5585,7 +5589,7 @@ async function unscheduledTreatmentRows(ctx: ReportContext): Promise<ReportRow[]
   }));
 }
 
-async function unscheduledTreatmentReport(ctx: ReportContext): Promise<ReportResult> {
+async function unscheduledTreatmentReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const rows = await unscheduledTreatmentRows(ctx);
   const pending = emptyCurrencyRecord();
@@ -5629,7 +5633,7 @@ async function unscheduledTreatmentReport(ctx: ReportContext): Promise<ReportRes
 
 // ─── 6. ذكاء المختبر ───────────────────────────────────────────────────────
 
-async function labIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function labIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const { rows } = await ctx.q.query<{
@@ -5747,7 +5751,7 @@ async function labIntelligenceReport(ctx: ReportContext): Promise<ReportResult> 
 
 // ─── 7. ذكاء المرضى الجدد ──────────────────────────────────────────────────
 
-async function newPatientIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function newPatientIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const { rows } = await ctx.q.query<{
@@ -5823,7 +5827,7 @@ async function newPatientIntelligenceReport(ctx: ReportContext): Promise<ReportR
 
 // ─── 8. ذكاء المتابعة والاستدعاء ───────────────────────────────────────────
 
-async function recallIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function recallIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const recall = await recallReport(ctx);
@@ -5898,7 +5902,7 @@ async function recallIntelligenceReport(ctx: ReportContext): Promise<ReportResul
 
 // ─── 9. الاتجاهات ───────────────────────────────────────────────────────────
 
-async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
+async function practiceTrendsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const from = startOfMonth(filters.from);
   // حدٌّ أعلى ٢٤ شهرًا — لا تحميل لتاريخ المركز كله.
@@ -6179,7 +6183,7 @@ export function parseFilters(params: URLSearchParams, today?: string): ReportFil
  * تفصيل العمولات سطرًا سطرًا — من محرّك العمولات الواحد نفسه (`commissionDetailReport`) لا من صيغةٍ ثانية:
  * مجموع السطور = كشف العمولة. مرشّحات الطبيب والتخصص والعملة تسري.
  */
-async function commissionDetailCenterReport(ctx: ReportContext): Promise<ReportResult> {
+async function commissionDetailCenterReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const detail = await commissionDetailReportWith(ctx.q as DbClient, filters.from, filters.to, {
     doctorId: filters.doctorId,
@@ -6273,7 +6277,7 @@ export function commissionStatementHref(filters: Pick<ReportFilters, "doctorId" 
 }
 
 /** الإحالات الداخلية: إحالات الفترة وكل مفتوحةٍ منها أيًّا كان تاريخها — التراكم ظاهرٌ دائمًا. */
-async function internalReferralsReport(ctx: ReportContext): Promise<ReportResult> {
+async function internalReferralsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { rows, totals, historyCapped } = await loadInternalReferralsWith(ctx.q, filters);
   /* المجاميع من الاستعلام التجميعي بلا سقف — لا من صفوف التفصيل. */
@@ -6332,7 +6336,7 @@ async function internalReferralsReport(ctx: ReportContext): Promise<ReportResult
 }
 
 /** جريان الكرسي: جاهزية زيارات الفترة، وتجاوزات البوابة الطارئة بأسبابها، وتأجيلات الدفع — من سجل التدقيق. */
-async function chairFlowReport(ctx: ReportContext): Promise<ReportResult> {
+async function chairFlowReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const flow = await loadChairFlowWith(ctx.q, filters);
   const { bypasses, deferred } = flow;

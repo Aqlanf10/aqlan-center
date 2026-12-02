@@ -54,7 +54,7 @@ beforeAll(async () => {
     ownerKey: "owner",
     async seed(db) {
       await db.query(
-        `UPDATE users SET commission_config = '{"defaultRate":40}' WHERE username = 'canon-f50-doc'`,
+        `UPDATE users SET commission_config = '{"defaultPercent":40}' WHERE username = 'canon-f50-doc'`,
       );
     },
   });
@@ -80,7 +80,7 @@ it("HTTP: enforces money visibility (rule 6615124926) and capability gates acros
 
   const ownerUsers = await (await journey.api("/api/users", owner.cookie)).json();
   const docInOwner = ownerUsers.find((u: { username: string }) => u.username === "canon-f50-doc");
-  expect(docInOwner.commissionConfig).toMatchObject({ defaultRate: 40 });
+  expect(docInOwner.commissionConfig).toMatchObject({ defaultPercent: 40 });
 
   // 2) /api/settings/material-rates: opsCoord refused 403 on GET (missing finance.cost-prices.view), owner 200
   expect((await journey.api("/api/settings/material-rates", ops.cookie)).status).toBe(403);
@@ -112,7 +112,7 @@ it("HTTP: enforces money visibility (rule 6615124926) and capability gates acros
 
   const msgCreate = await journey.api("/api/messages", ops.cookie, {
     method: "POST",
-    body: JSON.stringify({ to: `user:${docInOps.id}`, body: "SYN تحية للطبيب" }),
+    body: JSON.stringify({ to: { type: "user", id: docInOps.id }, body: "SYN تحية للطبيب" }),
   });
   expect(msgCreate.status).toBe(201);
 

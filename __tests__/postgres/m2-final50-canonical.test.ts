@@ -106,7 +106,7 @@ beforeAll(async () => {
   );
   // Seed a synthetic commission_config on ownCommissionDoctor's user row
   await fx.pool.query(
-    `UPDATE users SET commission_config = '{"defaultRate":35}' WHERE username = 'SYN-F50-DOC'`,
+    `UPDATE users SET commission_config = '{"defaultPercent":35}' WHERE username = 'SYN-F50-DOC'`,
   );
 }, 180_000);
 
@@ -206,7 +206,7 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
 
     const ownerList = await (await settingsUsers.canonicalUsersGet(ownerHandle)).json();
     const docForOwner = ownerList.find((u: { username: string }) => u.username === "SYN-F50-DOC");
-    expect(docForOwner.commissionConfig).toMatchObject({ defaultRate: 35 });
+    expect(docForOwner.commissionConfig).toMatchObject({ defaultPercent: 35 });
 
     // POST /api/users: 403 without staff.accounts.create, 409 ready_account_create_requires_b2 for owner
     const postPayload = {
@@ -328,7 +328,7 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
         new Request("http://localhost/api/messages", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ to: `user:${docUser.id}`, body: "SYN رسالة داخلية" }),
+          body: JSON.stringify({ to: { type: "user", id: docUser.id }, body: "SYN رسالة داخلية" }),
         }),
       ),
     );

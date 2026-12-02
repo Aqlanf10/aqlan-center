@@ -740,7 +740,7 @@ export async function canonicalUnifiedReportsGet(
   try {
     const payload = await runCanonicalReadSnapshot(
       handle,
-      "reports.financial.view",
+      "read:reports.unified",
       async (q, scope) => {
         if (!isKnownUnifiedReport(report)) {
           throw new ReportRouteRefusal(400, "نوع تقرير غير معروف.", "unknown_report_type");
@@ -858,7 +858,7 @@ export async function canonicalSavedReportsGet(
   try {
     const payload = await runCanonicalReadSnapshot(
       handle,
-      "reports.operational.view",
+      "read:reports.saved",
       async (q, scope) => {
         const isOwner = scope.isProtectedOwner();
         const hasCap = (cap: StaffCapability) => isOwner || scope.granted(cap);

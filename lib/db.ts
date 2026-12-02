@@ -9132,24 +9132,9 @@ export async function listSettingHistory(filter: {
   limit?: number;
   beforeId?: string | null;
   action?: string | null;
-} = {}): Promise<SettingHistoryEntry[]> {
-  await ensureSchema();
-  return listSettingHistoryWith(getPool(), filter);
-}
-
-export async function listSettingHistoryWith(
-  q: Pick<DbClient, "query">,
-  filter: {
-    key?: string | null;
-    category?: string | null;
-    actor?: string | null;
-    from?: string | null;
-    to?: string | null;
-    limit?: number;
-    beforeId?: string | null;
-    action?: string | null;
-  } = {},
-): Promise<SettingHistoryEntry[]> {
+} = {}, runner?: Pick<DbClient, "query">): Promise<SettingHistoryEntry[]> {
+  if (!runner) await ensureSchema();
+  const q = runner ?? getPool();
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
   const { rows } = await q.query<{
     id: string; action: string; entity_id: string | null; details: Record<string, unknown> | null;
@@ -9192,6 +9177,13 @@ export async function listSettingHistoryWith(
       at: row.created_at.toISOString(),
     };
   });
+}
+
+export function listSettingHistoryWith(
+  q: Pick<DbClient, "query">,
+  filter: Parameters<typeof listSettingHistory>[0] = {},
+): Promise<SettingHistoryEntry[]> {
+  return listSettingHistory(filter, q);
 }
 
 // ─── إعلانات شاشة الصالة ─────────────────────────────────────────────────────

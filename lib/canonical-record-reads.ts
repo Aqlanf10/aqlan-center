@@ -146,6 +146,10 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   "read:inventory.patient-cost": Object.freeze({ record: "patient", need: Object.freeze(["inventory.costs.view"] as const), anyOf: Object.freeze([]) }),
   /** GET /api/executive: executive KPIs under reports.financial.view or finance.commissions.view-own (M2 slice 104). */
   "read:executive.kpis": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.financial.view", "finance.commissions.view-own"] as const) }),
+  /** GET /api/reports: unified report snapshot admitted under reports.financial.view, reports.operational.view, or finance.patient-ledger.view with per-subreport gating inside the callback (M2 slice 105). */
+  "read:reports.unified": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.financial.view", "reports.operational.view", "finance.patient-ledger.view"] as const) }),
+  /** GET /api/reports/saved: saved report views and templates admitted under reports.operational.view or reports.financial.view (M2 slice 105). */
+  "read:reports.saved": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.operational.view", "reports.financial.view"] as const) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;
