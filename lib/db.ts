@@ -23079,6 +23079,7 @@ export async function createOrthoCase(input: {
   plannedMonths: number;
   planId: number | null;
   note: string | null;
+  responsibleDoctorId?: number | null;
   createdBy: string;
 }): Promise<{ ok: true; id: number } | { ok: false; message: string }> {
   await ensureSchema();
@@ -23086,10 +23087,24 @@ export async function createOrthoCase(input: {
     const planProblem = await orthoPlanProblem(getPool(), input.planId, input.patientId);
     if (planProblem) return { ok: false, message: planProblem };
   }
+  const responsibleDoctorId =
+    input.responsibleDoctorId !== undefined && input.responsibleDoctorId !== null && Number.isInteger(input.responsibleDoctorId) && input.responsibleDoctorId > 0
+      ? input.responsibleDoctorId
+      : null;
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
     await client.query(`SELECT id FROM patients WHERE id = $1 FOR NO KEY UPDATE`, [input.patientId]);
+    if (responsibleDoctorId !== null) {
+      const { rows: docRows } = await client.query<{ id: number }>(
+        `SELECT id FROM parties WHERE id = $1 AND kind = 'doctor' AND is_active = TRUE`,
+        [responsibleDoctorId],
+      );
+      if (!docRows.length) {
+        await client.query("ROLLBACK");
+        return { ok: false, message: "الطبيب المسؤول غير متاح أو غير نشط." };
+      }
+    }
     if (input.planId !== null) {
       const problem = await orthoPlanProblem(client, input.planId, input.patientId);
       if (problem) { await client.query("ROLLBACK"); return { ok: false, message: problem }; }
@@ -23097,20 +23112,26 @@ export async function createOrthoCase(input: {
     const { rows } = await client.query<{ id: number }>(
       `INSERT INTO ortho_cases
          (patient_id, appliance, arches, slot, bracket_system, start_date,
-          planned_months, plan_id, note, created_by)
-       VALUES ($1, $2, $3, $4, $5::text, $6::date, $7, $8::int, $9::text, $10)
+          planned_months, plan_id, note, responsible_doctor_id, created_by)
+       VALUES ($1, $2, $3, $4, $5::text, $6::date, $7, $8::int, $9::text, $10::int, $11)
        RETURNING id`,
       [
         input.patientId, input.appliance, input.arches, input.slot,
         input.bracketSystem?.trim() || null, input.startDate,
         Math.max(1, Math.min(120, Math.round(input.plannedMonths))),
-        input.planId, input.note?.trim() || null, input.createdBy,
+        input.planId, input.note?.trim() || null, responsibleDoctorId, input.createdBy,
       ],
     );
     const bridge = await bridgeOrthoShell(client, {
       patientId: input.patientId, orthoCaseId: rows[0].id, arches: input.arches, actor: input.createdBy,
     });
     if (!bridge.ok) { await client.query("ROLLBACK"); return { ok: false, message: bridge.message }; }
+    if (responsibleDoctorId !== null) {
+      await client.query(
+        `UPDATE clinical_cases SET responsible_party_id = $2 WHERE ortho_case_id = $1 AND responsible_party_id IS NULL`,
+        [rows[0].id, responsibleDoctorId],
+      );
+    }
     await client.query("COMMIT");
     return { ok: true, id: rows[0].id };
   } catch (error) {

@@ -810,19 +810,23 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
   if (!orthoCase) return null;
   const patient = await dbMod.getPatient(orthoCase.patientId);
   if (!patient) return null;
-  const [docs, snapshot] = await Promise.all([
+  const [allDocs, snapshot] = await Promise.all([
     dbMod.listPatientDocuments(orthoCase.patientId),
     fetchConnectedClinicSnapshot(patient, caseId, today),
   ]);
+  // Strict per-case document isolation: never leak documents bound to another ortho_case_id!
+  const docs = allDocs.filter((d) => d.orthoCaseId == null || d.orthoCaseId === caseId);
 
   const pool = dbMod.getPool();
   const { rows } = await pool.query<{
-    workspace_json: Partial<PatientCase> | null;
+    workspace_json: (Partial<PatientCase> & { __lastClientRequestId?: string }) | null;
     version: number | null;
   }>(`SELECT workspace_json, COALESCE(version, 1) AS version FROM ortho_case_workspaces WHERE case_id = $1`, [caseId]);
 
   const currentVersion = Number(rows[0]?.version ?? 1);
   const baseline = buildBaselinePatientCase(patient, orthoCase, docs, snapshot, currentVersion);
+  baseline.caseNumericId = caseId;
+  baseline.patientNumericId = patient.id;
   const saved = rows[0]?.workspace_json;
 
   if (!saved || typeof saved !== "object" || Object.keys(saved).length === 0) {
@@ -1079,11 +1083,12 @@ export async function saveOrthoWorkspace(input: {
   actor: string;
   actorRole: string;
   expectedVersion?: number;
+  clientRequestId?: string | null;
   command?: WorkspaceWriteCommand;
   isOwner?: boolean;
   permissions?: Partial<Record<OrthoPermissionKey, boolean>>;
   blindEntryMode?: boolean;
-}): Promise<{ ok: true; workspace: PatientCase; version: number } | WorkspaceSaveValidationError> {
+}): Promise<{ ok: true; workspace: PatientCase; version: number; idempotentReplay?: boolean } | WorkspaceSaveValidationError> {
   await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
   const existingHydrated = await getHydratedOrthoWorkspace(input.caseId);
@@ -1098,17 +1103,39 @@ export async function saveOrthoWorkspace(input: {
     diagnosis_approved: boolean;
     plan_approved: boolean;
     ceph_clinician_approved: boolean;
+    last_client_request_id: string | null;
   }>(
     `SELECT COALESCE(version, 1) AS version,
             diagnosis_approved,
             plan_approved,
-            ceph_clinician_approved
+            ceph_clinician_approved,
+            workspace_json->>'__lastClientRequestId' AS last_client_request_id
      FROM ortho_case_workspaces
      WHERE case_id = $1`,
     [input.caseId],
   );
   const existingRow = existingRowRes.rows[0] ?? null;
   const currentVersion = existingRow ? Number(existingRow.version) : 1;
+  const normalizedClientRequestId =
+    typeof input.clientRequestId === "string" && input.clientRequestId.trim().length > 0
+      ? input.clientRequestId.trim().slice(0, 128)
+      : null;
+
+  // Idempotent replay: if a dropped network response caused the client to retry the EXACT same request,
+  // replay the committed workspace cleanly without 409 conflict or duplicate adjustments!
+  if (
+    existingRow &&
+    normalizedClientRequestId &&
+    existingRow.last_client_request_id &&
+    existingRow.last_client_request_id === normalizedClientRequestId
+  ) {
+    return {
+      ok: true,
+      workspace: prevWorkspace,
+      version: currentVersion,
+      idempotentReplay: true,
+    };
+  }
 
   // Optimistic Concurrency Control (OCC): prevent silent overwrite of another doctor's edits
   if (
@@ -1124,6 +1151,43 @@ export async function saveOrthoWorkspace(input: {
       currentVersion,
       message: `تعارض في نسخة الملف السريري (النسخة الحالية على الخادم #${currentVersion} بينما النسخة المرسلة #${input.expectedVersion}). يرجى تحديث الصفحة ومراجعة تعديلات الطبيب الآخر قبل الحفظ.`,
     };
+  }
+
+  // Cross-case media smuggling check: reject any patient_document belonging to another patient or another ortho_case_id
+  const referencedDocIds = new Set<number>();
+  for (const m of input.workspace.media ?? []) {
+    if (typeof m.documentId === "number" && Number.isInteger(m.documentId) && m.documentId > 0) {
+      referencedDocIds.add(m.documentId);
+    } else if (typeof m.id === "string" && /^doc-(\d+)$/.test(m.id)) {
+      referencedDocIds.add(Number(m.id.slice(4)));
+    }
+  }
+  if (referencedDocIds.size > 0) {
+    const docIdsArr = [...referencedDocIds];
+    const { rows: docCheckRows } = await pool.query<{
+      id: number;
+      patient_id: number;
+      ortho_case_id: number | null;
+    }>(
+      `SELECT id, patient_id, ortho_case_id FROM patient_documents WHERE id = ANY($1::int[])`,
+      [docIdsArr],
+    );
+    const byId = new Map(docCheckRows.map((r) => [Number(r.id), r]));
+    for (const docId of docIdsArr) {
+      const row = byId.get(docId);
+      if (
+        !row ||
+        Number(row.patient_id) !== orthoCase.patientId ||
+        (row.ortho_case_id !== null && Number(row.ortho_case_id) !== input.caseId)
+      ) {
+        return {
+          ok: false,
+          status: 400,
+          code: "MEDIA_DOCUMENT_MISMATCH",
+          message: "لا يجوز ربط صورة أو مستند يعود لحالة تقويم أو مريض آخر.",
+        };
+      }
+    }
   }
 
   // Effective RBAC permissions for per-domain write & approval enforcement
@@ -1525,16 +1589,17 @@ export async function saveOrthoWorkspace(input: {
         recordedBy: input.actor,
         actorRole: input.actorRole,
       });
+      const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
       if (created.ok) {
         await pool.query(
           `UPDATE ortho_adjustments
            SET performing_doctor = $2,
-               is_draft = FALSE,
-               client_request_key = COALESCE(client_request_key, $3)
+               is_draft = $3,
+               client_request_key = COALESCE(client_request_key, $4)
            WHERE id = $1`,
-          [created.id, performingDoctor, sess.clientRequestKey ?? null],
+          [created.id, performingDoctor, isSessionDraft, sess.clientRequestKey ?? null],
         );
-        if (sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
+        if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
           await setAdjustmentLock({ adjustmentId: created.id, locked: true, actor: input.actor });
         }
         syncedSessions.push({
@@ -1543,9 +1608,9 @@ export async function saveOrthoWorkspace(input: {
           clinician: performingDoctor,
           performingDoctor,
           visitId: resolvedVisitId,
-          isDraft: false,
-          approvedBy: sess.status === "approved" ? input.actor : undefined,
-          approvedAt: sess.status === "approved" ? nowIso : undefined,
+          isDraft: isSessionDraft,
+          approvedBy: !isSessionDraft && sess.status === "approved" ? input.actor : undefined,
+          approvedAt: !isSessionDraft && sess.status === "approved" ? nowIso : undefined,
         });
       } else {
         syncedSessions.push(sess);
@@ -1609,6 +1674,7 @@ export async function saveOrthoWorkspace(input: {
             ? sess.visitId
             : (prevSess?.visitId ?? (await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn)));
 
+        const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
         await pool.query(
           `UPDATE ortho_adjustments
            SET done_on = $2::date,
@@ -1622,8 +1688,8 @@ export async function saveOrthoWorkspace(input: {
                next_weeks = $10,
                note = $11,
                performing_doctor = $12,
-               is_draft = FALSE
-           WHERE id = $1 AND case_id = $13`,
+               is_draft = $13
+           WHERE id = $1 AND case_id = $14`,
           [
             adjId,
             doneOn,
@@ -1637,11 +1703,12 @@ export async function saveOrthoWorkspace(input: {
             nextWeeks,
             noteText,
             performingDoctor,
+            isSessionDraft,
             input.caseId,
           ],
         );
 
-        if (sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
+        if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
           await setAdjustmentLock({ adjustmentId: adjId, locked: true, actor: input.actor });
         }
 
@@ -1650,9 +1717,9 @@ export async function saveOrthoWorkspace(input: {
           clinician: performingDoctor,
           performingDoctor,
           visitId: resolvedVisitId,
-          isDraft: false,
-          approvedBy: sess.status === "approved" ? (prevSess?.approvedBy ?? input.actor) : undefined,
-          approvedAt: sess.status === "approved" ? (prevSess?.approvedAt ?? nowIso) : undefined,
+          isDraft: isSessionDraft,
+          approvedBy: !isSessionDraft && sess.status === "approved" ? (prevSess?.approvedBy ?? input.actor) : undefined,
+          approvedAt: !isSessionDraft && sess.status === "approved" ? (prevSess?.approvedAt ?? nowIso) : undefined,
         });
       } else {
         syncedSessions.push(sess);
@@ -1662,7 +1729,7 @@ export async function saveOrthoWorkspace(input: {
 
   // Sort sessions newest-first to mirror ortho_adjustments order and sync summary fields back to ortho_cases
   const sortedByDate = [...syncedSessions].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
-  const latestSession = sortedByDate[0] ?? null;
+  const latestFinalSession = sortedByDate.find((s) => !s.isDraft && s.status !== "draft") ?? null;
   const { phase: syncedPhase, status: syncedStatus } = mapStageToNativePhaseAndStatus(
     incoming.stage,
     sortedByDate,
@@ -1675,11 +1742,16 @@ export async function saveOrthoWorkspace(input: {
   const syncedBracketSystem = nextPlan?.mechanotherapy?.bracketPrescription?.trim()
     ? nextPlan.mechanotherapy.bracketPrescription.trim().slice(0, 80)
     : orthoCase.bracketSystem;
-  const syncedUpperWire = latestSession?.archwireUpper?.trim()
-    ? latestSession.archwireUpper.trim().slice(0, 40)
+  // Unapproved/notes-only drafts NEVER overwrite active case wires; finalized sessions preserve explicit empty or custom wires!
+  const syncedUpperWire = latestFinalSession
+    ? latestFinalSession.archwireUpper?.trim()
+      ? latestFinalSession.archwireUpper.trim().slice(0, 40)
+      : null
     : orthoCase.upperWire;
-  const syncedLowerWire = latestSession?.archwireLower?.trim()
-    ? latestSession.archwireLower.trim().slice(0, 40)
+  const syncedLowerWire = latestFinalSession
+    ? latestFinalSession.archwireLower?.trim()
+      ? latestFinalSession.archwireLower.trim().slice(0, 40)
+      : null
     : orthoCase.lowerWire;
   const mappedRetainer =
     mapRetainerStringToNative(incoming.retention?.upperRetainerType) ??
@@ -1731,6 +1803,8 @@ export async function saveOrthoWorkspace(input: {
   const nextWorkspace: PatientCase = {
     ...incoming,
     id: prevWorkspace.id,
+    caseNumericId: input.caseId,
+    patientNumericId: orthoCase.patientId,
     workspaceVersion: nextVersionTarget,
     caseNumber: prevWorkspace.caseNumber,
     fullName: prevWorkspace.fullName,
@@ -1743,6 +1817,10 @@ export async function saveOrthoWorkspace(input: {
     updatedAt: nowIso,
   };
   delete nextWorkspace.financialReference;
+
+  const persistedPayload = normalizedClientRequestId
+    ? { ...nextWorkspace, __lastClientRequestId: normalizedClientRequestId }
+    : nextWorkspace;
 
   let persistedVersion = nextVersionTarget;
   if (existingRow) {
@@ -1766,7 +1844,7 @@ export async function saveOrthoWorkspace(input: {
        RETURNING version`,
       [
         input.caseId,
-        JSON.stringify(nextWorkspace),
+        JSON.stringify(persistedPayload),
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
@@ -1804,7 +1882,7 @@ export async function saveOrthoWorkspace(input: {
       [
         input.caseId,
         orthoCase.patientId,
-        JSON.stringify(nextWorkspace),
+        JSON.stringify(persistedPayload),
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
@@ -1831,7 +1909,7 @@ export async function saveOrthoWorkspace(input: {
   }
 
   nextWorkspace.workspaceVersion = persistedVersion;
-  return { ok: true, workspace: nextWorkspace, version: persistedVersion };
+  return { ok: true, workspace: nextWorkspace, version: persistedVersion, idempotentReplay: false };
 }
 
 export async function countActorAiUsageWindow(actorUsername: string, windowMinutes = 60): Promise<{

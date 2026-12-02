@@ -43,7 +43,7 @@ interface PatientWorkspaceProps {
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   blindEntryMode?: boolean;
   onBack: () => void;
-  onSavePatient: (next: PatientCase) => Promise<void>;
+  onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<void>;
 }
 
 type TabId = WorkspaceTabId;
@@ -66,14 +66,23 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const [printState, setPrintState] = useState<{
     open: boolean;
     anonymize?: boolean;
+    approvedOnly?: boolean;
     excludeInternalNotes?: boolean;
     selectedMediaIds?: string[];
     customNarrativeTitle?: string;
     customNarrativeBody?: string;
   }>({ open: false });
 
-  const timerRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestRef = useRef<PatientCase>(patient);
+  const pendingReqIdRef = useRef<string | null>(null);
+
+  const ensurePendingReqId = () => {
+    if (!pendingReqIdRef.current) {
+      pendingReqIdRef.current = `ws-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    return pendingReqIdRef.current;
+  };
 
   const hasPerm = (key: OrthoPermissionKey, fallback: boolean): boolean => {
     if (!orthoPerms || !(key in orthoPerms)) return fallback;
@@ -81,8 +90,19 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   };
 
   useEffect(() => {
+    if (timerRef.current) {
+      globalThis.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setDraft(patient);
     latestRef.current = patient;
+    pendingReqIdRef.current = null;
+    return () => {
+      if (timerRef.current) {
+        globalThis.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [patient.id, patient.workspaceVersion]);
 
   useEffect(() => {
@@ -94,11 +114,14 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   }, [initialTab, patient.id, blindEntryMode]);
 
   const scheduleAutosave = (nextCase: PatientCase) => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
+    const reqId = ensurePendingReqId();
     setSavingState('saving');
-    timerRef.current = window.setTimeout(async () => {
+    timerRef.current = globalThis.setTimeout(async () => {
+      timerRef.current = null;
       try {
-        await onSavePatient(nextCase);
+        await onSavePatient(nextCase, { clientRequestId: reqId });
+        if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
         setSavingState('saved');
       } catch {
         setSavingState('error');
@@ -161,34 +184,49 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
 
   const handleUpdate = (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
     const enriched = enrichCaseUpdate(next, timelineMsg);
+    pendingReqIdRef.current = null;
     setDraft(enriched);
     latestRef.current = enriched;
     scheduleAutosave(enriched);
   };
 
   const handleCommitImmediate = async (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    if (timerRef.current) {
+      globalThis.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     const enriched = enrichCaseUpdate(next, timelineMsg);
     const previousSnapshot = latestRef.current;
+    pendingReqIdRef.current = null;
+    const reqId = ensurePendingReqId();
     setDraft(enriched);
     latestRef.current = enriched;
     setSavingState('saving');
     try {
-      await onSavePatient(enriched);
+      await onSavePatient(enriched, { clientRequestId: reqId });
+      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
       setSavingState('saved');
     } catch (err) {
-      setDraft(previousSnapshot);
-      latestRef.current = previousSnapshot;
+      const code = (err as { code?: string } | null)?.code;
+      if (code !== 'VERSION_CONFLICT') {
+        setDraft(previousSnapshot);
+        latestRef.current = previousSnapshot;
+      }
       setSavingState('error');
       throw err;
     }
   };
 
   const handleManualSave = async () => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    if (timerRef.current) {
+      globalThis.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const reqId = ensurePendingReqId();
     setSavingState('saving');
     try {
-      await onSavePatient(latestRef.current);
+      await onSavePatient(latestRef.current, { clientRequestId: reqId });
+      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
       setSavingState('saved');
     } catch {
       setSavingState('error');
@@ -233,7 +271,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const liveWires = getPatientCurrentWires(draft);
   const livePhase = ORTHO_PHASES.find((p) => p.id === inferOrthoPhase(draft));
   const canUseAi = hasPerm('ortho.ai.use', user.role === 'doctor' || user.role === 'assistant');
-  const canPrint = !blindEntryMode && hasPerm('ortho.report.print', user.role !== 'reception');
+  const canPrint = !blindEntryMode && hasPerm('ortho.report.print', false);
 
   return (
     <div className="space-y-5">
@@ -410,6 +448,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 lang={lang}
                 role={user.role}
                 actorName={actorName}
+                actorUserId={user.id}
                 orthoPerms={orthoPerms}
                 onChange={handleUpdate}
               />
@@ -459,6 +498,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
           settings={settings}
           lang={lang}
           initialAnonymize={printState.anonymize}
+          initialApprovedOnly={printState.approvedOnly ?? true}
           initialExcludeInternalNotes={printState.excludeInternalNotes}
           initialSelectedMediaIds={printState.selectedMediaIds}
           customNarrativeTitle={printState.customNarrativeTitle}

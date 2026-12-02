@@ -98,18 +98,10 @@ async function cleanPrivatePatient(withPlans = false): Promise<void> {
   await db.query(`DELETE FROM visits WHERE patient_id = $1`, [patientId]);
   if (!withPlans) return;
   await db.query(
-    `DELETE FROM plan_items
-      WHERE plan_id = ANY (SELECT id FROM treatment_plans WHERE patient_id = $1)
-        AND NOT EXISTS (SELECT 1 FROM invoice_items ii WHERE ii.plan_item_id = plan_items.id)`,
+    `DELETE FROM plan_items WHERE plan_id = ANY (SELECT id FROM treatment_plans WHERE patient_id = $1)`,
     [patientId],
   );
-  await db.query(
-    `DELETE FROM treatment_plans
-      WHERE patient_id = $1
-        AND NOT EXISTS (SELECT 1 FROM plan_items pi WHERE pi.plan_id = treatment_plans.id)
-        AND NOT EXISTS (SELECT 1 FROM invoices inv WHERE inv.plan_id = treatment_plans.id)`,
-    [patientId],
-  );
+  await db.query(`DELETE FROM treatment_plans WHERE patient_id = $1`, [patientId]);
 }
 
 function sessionCookie(raw: string): { name: string; value: string } {

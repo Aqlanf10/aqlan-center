@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -121,9 +121,17 @@ export function OrthoCoreStudioHost({
   const [loadingCases, setLoadingCases] = useState(true);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [versionConflict, setVersionConflict] = useState<{
+    currentVersion: number;
+    message: string;
+  } | null>(null);
   const [lang, setLang] = useState<Language>("ar");
   const [showNewCaseForm, setShowNewCaseForm] = useState(false);
   const [showBookingModal, setShowBookingModal] = useState(false);
+
+  const workspaceAbortRef = useRef<AbortController | null>(null);
+  const workspaceReqSeqRef = useRef(0);
+  const activeCaseIdRef = useRef<number | null>(context?.orthoCaseId ?? null);
 
   // New case form state
   const [appliance, setAppliance] = useState<Appliance>("fixed_metal");
@@ -183,33 +191,86 @@ export function OrthoCoreStudioHost({
     void loadLabOrders();
   }, [loadCases, loadLabOrders]);
 
-  const loadWorkspace = useCallback(async (caseId: number) => {
-    setLoadingWorkspace(true);
-    setError(null);
-    setActiveOrthoCaseId(caseId);
-    try {
-      const res = await fetch(`/api/ortho/${caseId}/workspace`, { cache: "no-store" });
-      const data = (await res.json().catch(() => ({}))) as WorkspacePayload & { message?: string };
-      if (!res.ok) {
-        throw new Error(data.message || "تعذّر تحميل مساحة التقويم المتقدمة.");
+  const loadWorkspace = useCallback(
+    async (caseId: number) => {
+      workspaceAbortRef.current?.abort();
+      const controller = new AbortController();
+      workspaceAbortRef.current = controller;
+      const seq = ++workspaceReqSeqRef.current;
+      activeCaseIdRef.current = caseId;
+      setLoadingWorkspace(true);
+      setError(null);
+      setVersionConflict(null);
+      setActiveOrthoCaseId(caseId);
+      try {
+        const res = await fetch(`/api/ortho/${caseId}/workspace`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = (await res.json().catch(() => ({}))) as WorkspacePayload & { message?: string };
+        if (
+          controller.signal.aborted ||
+          seq !== workspaceReqSeqRef.current ||
+          activeCaseIdRef.current !== caseId
+        ) {
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(data.message || "تعذّر تحميل مساحة التقويم المتقدمة.");
+        }
+        if (
+          (typeof data.caseId === "number" && data.caseId !== caseId) ||
+          (typeof data.patientId === "number" && data.patientId !== patientId)
+        ) {
+          return;
+        }
+        setWorkspaceData(data);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          seq !== workspaceReqSeqRef.current ||
+          activeCaseIdRef.current !== caseId
+        ) {
+          return;
+        }
+        setWorkspaceData(null);
+        setError(err instanceof Error ? err.message : "تعذّر تحميل مساحة التقويم المتقدمة.");
+      } finally {
+        if (seq === workspaceReqSeqRef.current && !controller.signal.aborted) {
+          setLoadingWorkspace(false);
+        }
       }
-      setWorkspaceData(data);
-    } catch (err) {
-      setWorkspaceData(null);
-      setError(err instanceof Error ? err.message : "تعذّر تحميل مساحة التقويم المتقدمة.");
-    } finally {
-      setLoadingWorkspace(false);
-    }
-  }, []);
+    },
+    [patientId],
+  );
+
+  const switchCase = useCallback(
+    (nextCaseId: number) => {
+      workspaceAbortRef.current?.abort();
+      workspaceAbortRef.current = null;
+      workspaceReqSeqRef.current += 1;
+      setVersionConflict(null);
+      setError(null);
+      activeCaseIdRef.current = nextCaseId;
+      setActiveCaseId(nextCaseId);
+      onContextChange?.({ patientId, orthoCaseId: nextCaseId });
+    },
+    [patientId, onContextChange],
+  );
 
   useEffect(() => {
+    activeCaseIdRef.current = activeCaseId;
     if (activeCaseId) {
       void loadWorkspace(activeCaseId);
     } else {
+      workspaceAbortRef.current?.abort();
+      workspaceAbortRef.current = null;
       setActiveOrthoCaseId(null);
       setWorkspaceData(null);
     }
     return () => {
+      workspaceAbortRef.current?.abort();
+      workspaceAbortRef.current = null;
       setActiveOrthoCaseId(null);
     };
   }, [activeCaseId, loadWorkspace]);
@@ -259,15 +320,39 @@ export function OrthoCoreStudioHost({
     [clinicName],
   );
 
-  const handleSavePatient = async (next: PatientCase) => {
-    if (!activeCaseId) return;
+  const handleSavePatient = async (next: PatientCase, opts?: { clientRequestId?: string }) => {
+    const targetCaseId = activeCaseIdRef.current ?? activeCaseId;
+    if (!targetCaseId) return;
+
+    const workspaceIdMismatch = workspaceData && next.id && next.id !== workspaceData.workspace.id;
+    const numericCaseMismatch =
+      typeof next.caseNumericId === "number" && next.caseNumericId !== targetCaseId;
+    const numericPatientMismatch =
+      typeof next.patientNumericId === "number" && next.patientNumericId !== patientId;
+    if (workspaceIdMismatch || numericCaseMismatch || numericPatientMismatch) {
+      const mismatchErr = Object.assign(
+        new Error("نموذج الحالة لا يطابق الحالة النشطة حاليًا؛ تم إيقاف الحفظ لحماية بيانات المريض."),
+        { code: "CASE_IDENTITY_MISMATCH" },
+      );
+      setError(mismatchErr.message);
+      throw mismatchErr;
+    }
+
     setError(null);
     const expectedVersion = next.workspaceVersion ?? workspaceData?.version ?? workspaceData?.workspace.workspaceVersion;
-    const res = await fetch(`/api/ortho/${activeCaseId}/workspace`, {
+    const clientRequestId =
+      opts?.clientRequestId?.trim() ||
+      `ws-${targetCaseId}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    const res = await fetch(`/api/ortho/${targetCaseId}/workspace`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-idempotency-key": clientRequestId,
+      },
       body: JSON.stringify({
         expectedVersion,
+        clientRequestId,
         workspace: next,
       }),
     });
@@ -284,10 +369,17 @@ export function OrthoCoreStudioHost({
       const msg = data.message || "تعذّر حفظ بيانات التقويم.";
       setError(msg);
       if (res.status === 409 && data.code === "VERSION_CONFLICT") {
-        await loadWorkspace(activeCaseId);
+        const currentVer = Number(data.currentVersion ?? 0);
+        setVersionConflict({ currentVersion: currentVer, message: msg });
+        throw Object.assign(new Error(msg), {
+          code: "VERSION_CONFLICT",
+          status: 409,
+          currentVersion: currentVer,
+        });
       }
       throw new Error(msg);
     }
+    setVersionConflict(null);
     if (data.blindEntrySaved) {
       setWorkspaceData((prev) =>
         prev
@@ -379,10 +471,7 @@ export function OrthoCoreStudioHost({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => {
-                    setActiveCaseId(c.id);
-                    onContextChange?.({ patientId, orthoCaseId: c.id });
-                  }}
+                  onClick={() => switchCase(c.id)}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
                     c.id === activeCaseId
                       ? "border-brand-orange bg-accent-50 text-navy-900"
@@ -540,7 +629,36 @@ export function OrthoCoreStudioHost({
         </div>
       )}
 
-      {error && (
+      {versionConflict && (
+        <div
+          role="alert"
+          data-testid="ortho-version-conflict-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="space-y-0.5">
+            <p className="font-black">
+              تعارض في إصدار الملف السريري (الإصدار الحالي على الخادم #{versionConflict.currentVersion})
+            </p>
+            <p className="font-medium text-amber-900">
+              {versionConflict.message} — تم الإبقاء على مسودتك الحالية دون مسحها أو إعادة الحفظ تلقائيًا.
+            </p>
+          </div>
+          {activeCaseId && (
+            <button
+              type="button"
+              onClick={() => {
+                setVersionConflict(null);
+                void loadWorkspace(activeCaseId);
+              }}
+              className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-bold text-amber-950 hover:bg-amber-100"
+            >
+              تحميل نسخة الخادم #{versionConflict.currentVersion}
+            </button>
+          )}
+        </div>
+      )}
+
+      {error && !versionConflict && (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
           {error}
         </div>
@@ -720,6 +838,7 @@ export function OrthoCoreStudioHost({
       {showBookingModal && (
         <QuickAppointmentModal
           bookingIntent="ortho_follow_up"
+          returnBookingSource={activeCaseId ? { kind: "ortho_case", id: activeCaseId } : undefined}
           patientId={patientId}
           patientName={workspaceData?.workspace.fullName || `مريض #${patientId}`}
           isOpen

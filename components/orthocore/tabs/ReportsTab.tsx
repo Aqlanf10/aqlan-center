@@ -22,7 +22,12 @@ import { STAGE_LABELS, tr } from "@/lib/orthocore/translations";
 import { DEFAULT_SLIDES, PresentationSlideConfig, exportCaseToPowerPoint } from "@/lib/orthocore/pptxExport";
 import { syncAutoProblems } from "@/lib/orthocore/problemExtractor";
 import { scrubCaseForAnonymizedExport } from "@/lib/orthocore/aqlanAiEngine";
-import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
+import {
+  evaluateDocumentFinality,
+  filterCaseToOfficiallyApprovedOnly,
+  isAnalysisOfficiallyApproved,
+  isSessionOfficiallyApproved,
+} from "@/lib/orthocore/approvalGovernance";
 import type { OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
 import { api } from "@/lib/orthocore/clientApi";
 
@@ -35,6 +40,7 @@ interface ReportsTabProps {
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
   onOpenPrintView?: (opts: {
     anonymize?: boolean;
+    approvedOnly?: boolean;
     excludeInternalNotes?: boolean;
     selectedMediaIds?: string[];
     customNarrativeTitle?: string;
@@ -45,59 +51,7 @@ interface ReportsTabProps {
 type ReportType = 'initial' | 'diagnosis_plan' | 'progress' | 'referral' | 'completion_retention';
 
 export function filterPatientToApprovedOnly(patient: PatientCase, lang: Language): PatientCase {
-  const unapprovedDiagNote = tr(
-    lang,
-    'غير معتمد بعد من الطبيب — لم يُدرج كنتيجة نهائية في التقرير الرسمي.',
-    'Pending clinician approval — excluded from official final report.',
-  );
-  const unapprovedPlanNote = tr(
-    lang,
-    'خطة العلاج ما تزال مسودة غير معتمدة بعد من الطبيب.',
-    'Treatment plan is still a draft and not yet clinician-approved.',
-  );
-
-  const approvedAnalyses = patient.analyses.filter((a) => Boolean(a.approvedBy));
-  const approvedSessions = patient.sessions.filter((s) => s.status === 'approved');
-  const diagApproved = Boolean(patient.diagnosis.approvedBy);
-  const planApproved = Boolean(patient.treatmentPlan.approvedBy);
-
-  return {
-    ...patient,
-    analyses: approvedAnalyses,
-    sessions: approvedSessions,
-    problems: diagApproved ? patient.problems : [],
-    diagnosis: diagApproved
-      ? patient.diagnosis
-      : {
-          ...patient.diagnosis,
-          objectiveFindingsSummary: unapprovedDiagNote,
-          clinicalInterpretation: unapprovedDiagNote,
-          skeletalClass: tr(lang, 'مسودة غير معتمدة', 'Unapproved Draft'),
-          dentalClass: tr(lang, 'مسودة غير معتمدة', 'Unapproved Draft'),
-          verticalPattern: tr(lang, 'مسودة غير معتمدة', 'Unapproved Draft'),
-          missingDataNotes: unapprovedDiagNote,
-        },
-    treatmentPlan: planApproved
-      ? patient.treatmentPlan
-      : {
-          ...patient.treatmentPlan,
-          goals: [],
-          alternatives: [],
-          phases: [],
-          estimatedDurationMonths: null,
-          cooperationRequirements: unapprovedPlanNote,
-          referrals: [],
-          mechanotherapy: {
-            ...patient.treatmentPlan.mechanotherapy,
-            bracketSlot: '—',
-            wireSequence: [],
-            anchoragePlan: '—',
-            auxiliaries: [],
-            elasticsProtocol: '—',
-            notes: unapprovedPlanNote,
-          },
-        },
-  };
+  return filterCaseToOfficiallyApprovedOnly(patient, lang);
 }
 
 function buildReportText(
@@ -186,11 +140,13 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     return Boolean(orthoPerms[key]);
   };
 
-  const canCreatePresentation = hasPerm('ortho.presentation.create', true);
-  const canAnonymize = hasPerm('ortho.presentation.anonymize', true);
-  const canExportIdentifiable = hasPerm('ortho.report.export', true);
-  const canPrint = hasPerm('ortho.report.print', true);
-  const canExport = hasPerm('ortho.report.export', true);
+  // Fail-closed RBAC: missing permissions matrix must NEVER grant export, print, presentation, or approval abilities.
+  const canCreatePresentation = hasPerm('ortho.presentation.create', false);
+  const canAnonymize = hasPerm('ortho.presentation.anonymize', false);
+  const canExportIdentifiable = hasPerm('ortho.report.export', false);
+  const canPrint = hasPerm('ortho.report.print', false);
+  const canExport = hasPerm('ortho.report.export', false);
+  const canApproveDiagnosis = hasPerm('ortho.diagnosis.approve', false);
 
   const [reportType, setReportType] = useState<ReportType>('diagnosis_plan');
   const [approvedOnly, setApprovedOnly] = useState(true);
@@ -201,30 +157,32 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   const [exportNotice, setExportNotice] = useState('');
 
   const [slides, setSlides] = useState<PresentationSlideConfig[]>(DEFAULT_SLIDES);
-  const [pptxLang, setPptxLang] = useState<Language>('en');
+  const [pptxLang, setPptxLang] = useState<Language>(lang);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>(() =>
     patient.media.filter((m) => m.mediaKind === 'photo' || m.mediaKind === 'radiograph').map((m) => m.id),
   );
   const [exportingPptx, setExportingPptx] = useState(false);
+
+  const effectiveExcludeInternalNotes = anonymize || excludeInternalNotes;
+
+  const finality = useMemo(
+    () => evaluateDocumentFinality(patient, approvedOnly, lang),
+    [patient, approvedOnly, lang],
+  );
 
   const effectivePatient = useMemo(() => {
     const approvedFiltered = approvedOnly ? filterPatientToApprovedOnly(patient, lang) : patient;
     return anonymize ? scrubCaseForAnonymizedExport(approvedFiltered).scrubbedPatient : approvedFiltered;
   }, [approvedOnly, anonymize, patient, lang]);
 
-  const approvedAnalysesCount = patient.analyses.filter((a) => Boolean(a.approvedBy)).length;
-  const approvedSessionsCount = patient.sessions.filter((s) => s.status === 'approved').length;
-  const educationalConsentSigned = Boolean(patient.consents.photoEducationalConsent);
+  const approvedAnalysesCount = patient.analyses.filter((a) => isAnalysisOfficiallyApproved(a)).length;
+  const approvedSessionsCount = patient.sessions.filter((s) => isSessionOfficiallyApproved(s)).length;
+
+  // Anonymized exports must strictly exclude all clinical photos/media (never rely on eyeMaskApplied flag alone).
   const effectiveMediaIds = useMemo(() => {
-    if (anonymize && !educationalConsentSigned) {
-      // Do not export patient photos for educational/anonymized presentations without signed educational consent
-      return selectedMediaIds.filter((id) => {
-        const m = patient.media.find((item) => item.id === id);
-        return m && m.mediaKind !== 'photo';
-      });
-    }
+    if (anonymize) return [];
     return selectedMediaIds;
-  }, [anonymize, educationalConsentSigned, selectedMediaIds, patient.media]);
+  }, [anonymize, selectedMediaIds]);
 
   useEffect(() => {
     setSelectedMediaIds(
@@ -276,26 +234,27 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         anonymized: anonymize,
         approvedOnly,
         selectedMediaIds: effectiveMediaIds,
-        eyeMaskApplied: true,
+        eyeMaskApplied: false,
       });
       await exportCaseToPowerPoint({
-        patient: effectivePatient,
+        patient,
         settings,
         lang: pptxLang,
         slides,
         selectedMediaIds: effectiveMediaIds,
         anonymize,
-        excludeInternalNotes,
+        approvedOnly,
+        excludeInternalNotes: effectiveExcludeInternalNotes,
       });
       setExportNotice(
         tr(
           lang,
           approvedOnly
             ? 'تم تصدير عرض الحالة (.pptx) بالسجلات المعتمدة فقط وتوثيق العملية في سجل التدقيق.'
-            : 'تم تصدير عرض الحالة (.pptx) وتوثيق العملية في سجل التدقيق.',
+            : 'تم تصدير مسودة عرض الحالة (.pptx) وتوثيق العملية في سجل التدقيق.',
           approvedOnly
             ? 'Exported Case Presentation (.pptx) with Approved Records Only and logged to audit trail.'
-            : 'Exported Case Presentation (.pptx) and logged to audit trail.',
+            : 'Exported Draft Case Presentation (.pptx) and logged to audit trail.',
         ),
       );
     } catch (err) {
@@ -315,7 +274,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         anonymized: anonymize,
         approvedOnly,
         selectedMediaIds: effectiveMediaIds,
-        eyeMaskApplied: true,
+        eyeMaskApplied: false,
       });
       if (onOpenPrintView) {
         const titles: Record<ReportType, { ar: string; en: string }> = {
@@ -327,7 +286,8 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         };
         onOpenPrintView({
           anonymize,
-          excludeInternalNotes,
+          approvedOnly,
+          excludeInternalNotes: effectiveExcludeInternalNotes,
           selectedMediaIds: effectiveMediaIds,
           customNarrativeTitle: lang === 'ar' ? titles[reportType].ar : titles[reportType].en,
           customNarrativeBody: reportText,
@@ -350,13 +310,16 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         anonymized: anonymize,
         approvedOnly,
         selectedMediaIds: effectiveMediaIds,
-        eyeMaskApplied: true,
+        eyeMaskApplied: false,
       });
-      const blob = new Blob([JSON.stringify(effectivePatient, null, 2)], { type: 'application/json' });
+      const exportPayload = anonymize
+        ? { ...effectivePatient, media: [] }
+        : effectivePatient;
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${effectivePatient.caseNumber}_${approvedOnly ? 'approved' : 'full'}${anonymize ? '_anonymized' : ''}_record.json`;
+      a.download = `${effectivePatient.caseNumber}_${approvedOnly ? 'approved' : 'draft'}${anonymize ? '_anonymized' : ''}_record.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -401,6 +364,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <input
                 type="checkbox"
                 checked={approvedOnly}
+                disabled={!canApproveDiagnosis && approvedOnly}
                 onChange={(e) => setApprovedOnly(e.target.checked)}
                 className="accent-teal-700"
               />
@@ -428,7 +392,8 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-slate-800">
               <input
                 type="checkbox"
-                checked={excludeInternalNotes}
+                checked={effectiveExcludeInternalNotes}
+                disabled={anonymize}
                 onChange={(e) => setExcludeInternalNotes(e.target.checked)}
                 className="accent-teal-700"
               />
@@ -475,14 +440,31 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           </div>
         </div>
 
-        {anonymize && !educationalConsentSigned && (
+        {/* Document Finality Status Banner (Draft vs Official Final) */}
+        <div
+          className={`p-2.5 rounded-lg border text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2 ${
+            finality.isOfficialFinal
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <span>{lang === 'ar' ? finality.bannerAr : finality.bannerEn}</span>
+          {!canCreatePresentation && !canPrint && !canExport && (
+            <span className="inline-flex items-center gap-1 text-red-700">
+              <ShieldOff className="w-3.5 h-3.5" />
+              {tr(lang, 'صلاحيات التصدير والطباعة غير مفعّلة لهذا الحساب', 'Export & print permissions are not granted')}
+            </span>
+          )}
+        </div>
+
+        {anonymize && (
           <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
             <span>
               {tr(
                 lang,
-                'تنبيه موافقة تعليمية: لم يوقّع المريض على «موافقة استخدام الصور للتعليم» في تبويب البيانات؛ لذا سيتم استبعاد الصور الفوتوغرافية تلقائيًا من العرض التعليمي المجهّل الهوية.',
-                'Educational Consent Notice: Patient has not signed Educational Photo Consent in Overview; clinical photos will be excluded from anonymized educational export.',
+                'سياسة العرض المجهّل الصارمة: يتم استبعاد جميع الصور الفوتوغرافية والأشعة والملاحظات الداخلية ومعرّفات المريض بالكامل من ملف التصدير النهائي (لا يُكتفى بوسم إخفاء الوجه).',
+                'Strict Anonymized Export Policy: All clinical photos, radiographs, internal notes, and patient identifiers are completely excluded from the exported file.',
               )}
             </span>
           </div>
@@ -733,15 +715,6 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 <div key={m.id} className="border border-slate-200 rounded-lg p-2">
                   <div className="relative w-full h-28 bg-slate-900 rounded mb-1.5 overflow-hidden">
                     <img src={m.originalUrl} alt={m.title} className="w-full h-full object-contain" />
-                    {anonymize && isExtraoralView(m.viewType) && (
-                      <div
-                        className="absolute inset-x-[15%] bg-slate-950"
-                        style={{
-                          top: `${m.editorState?.anonymizeBar?.yPct ?? 28}%`,
-                          height: `${m.editorState?.anonymizeBar?.hPct ?? 12}%`,
-                        }}
-                      />
-                    )}
                   </div>
                   <p className="text-[11px] text-slate-700 truncate">{m.title}</p>
                 </div>

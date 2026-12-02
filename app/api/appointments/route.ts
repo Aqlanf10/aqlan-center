@@ -106,6 +106,9 @@ export async function POST(request: Request) {
       chairNo: source.chairNo == null || source.chairNo === "" ? null : Number(source.chairNo),
       overrideReason: text("overrideReason", 300),
       isNewPatient: source.isNewPatient === true,
+      returnBookingSource: (source.returnBookingSource ?? null) as never,
+      returnBookingFingerprint: text("returnBookingFingerprint", 128),
+      returnBookingOrigin: (source.returnBookingOrigin ?? null) as never,
     }, {
       username: session.username,
       role: session.role,

@@ -26,6 +26,11 @@ import type { Appointment } from "./schedule";
 import {
   MAX_DURATION, MIN_DURATION, type AppointmentService,
 } from "./appointment-services";
+import {
+  parseReturnBookingSource,
+  readReturnBookingContext,
+  type ReturnBookingSource,
+} from "./return-booking-context";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
@@ -65,9 +70,14 @@ export interface BookAppointmentInput {
    * سقوطٍ في منتصف التحويل تجده فتربطه، ولا تكتب للمريض موعدًا ثانيًا.
    */
   waitingListId?: number | null;
+  /** مصدر حجز العودة (حالة تقويم / جلسة شدّ / حالة سريرية) — يفرض تقويم الطبيب المسؤول حاليًا. */
+  returnBookingSource?: ReturnBookingSource | null;
+  returnBookingFingerprint?: string | null;
+  returnBookingOrigin?: ReturnBookingSource | null;
 }
 
 export interface BookingConflict {
+  code?: string;
   message: string;
   state: CapacityVerdict["state"];
   reasons: string[];
@@ -356,8 +366,14 @@ export async function bookAppointment(
     };
   }
 
-  /* الطبيب يحجز لنفسه؛ وغيرُه يحدّد الطبيب صراحةً. */
-  const doctorId = actor.role === "doctor" && typeof actor.doctorPartyId === "number"
+  const parsedReturnSource = input.returnBookingSource ? parseReturnBookingSource(input.returnBookingSource) : null;
+  if (input.returnBookingSource && !parsedReturnSource) {
+    return { ok: false, status: 400, message: "مصدر حجز المراجعة غير صالح." };
+  }
+  const parsedReturnOrigin = input.returnBookingOrigin ? parseReturnBookingSource(input.returnBookingOrigin) : null;
+
+  /* الطبيب يحجز لنفسه؛ وغيرُه يحدّد الطبيب صراحةً — إلا عند وجود مصدر عودة فيُفرض تقويم الطبيب المسؤول عن الحالة. */
+  let doctorId = actor.role === "doctor" && typeof actor.doctorPartyId === "number"
     && actor.doctorPartyId > 0
     ? actor.doctorPartyId
     : (Number.isInteger(Number(input.doctorId)) && Number(input.doctorId) > 0
@@ -373,6 +389,48 @@ export async function bookAppointment(
   const result = await writeAppointmentInDay({
     date: input.date,
     judge: async (sameDay, client) => {
+      if (parsedReturnSource) {
+        const resolved = await readReturnBookingContext(client, patientId, parsedReturnSource, {
+          lock: true,
+          origin: parsedReturnOrigin ?? undefined,
+        });
+        if (!resolved.ok) {
+          return {
+            ok: false as const,
+            conflict: {
+              code: resolved.code,
+              message: resolved.message,
+              state: "OVER_CAPACITY" as const,
+              reasons: [resolved.message],
+              dayPercent: 0,
+              canOverride: false,
+              overrideHint: "تُضبط المسؤولية الحالية من إعدادات الحالة قبل الحجز.",
+              suggestion: null,
+              suggestionMessage: "",
+            },
+          };
+        }
+        const expectedFp = typeof input.returnBookingFingerprint === "string" ? input.returnBookingFingerprint.trim() : "";
+        if (!expectedFp || expectedFp !== resolved.fingerprint) {
+          const msg = "تغيّر الطبيب المسؤول عن الحالة أو سياقها؛ حدّث السياق وأعد تأكيد الحجز.";
+          return {
+            ok: false as const,
+            conflict: {
+              code: "return_booking_source_changed",
+              message: msg,
+              state: "OVER_CAPACITY" as const,
+              reasons: [msg],
+              dayPercent: 0,
+              canOverride: false,
+              overrideHint: "",
+              suggestion: null,
+              suggestionMessage: "",
+            },
+          };
+        }
+        // Strictly bind to the currently responsible doctor's calendar (never performing doctor or invoice doctor)
+        doctorId = resolved.doctorId;
+      }
       if (input.bookingIntent === "ortho_follow_up") {
         // Existing order: day advisory lock, then this service row. The row lock
         // lasts through capacity, insertion and owner commit/rollback, so a

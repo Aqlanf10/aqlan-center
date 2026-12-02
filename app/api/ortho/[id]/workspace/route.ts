@@ -152,6 +152,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   let body: {
     command?: WorkspaceWriteCommand;
     expectedVersion?: number;
+    clientRequestId?: string;
     workspace?: PatientCase;
     sessionEntry?: PatientCase["sessions"][number];
   };
@@ -268,12 +269,18 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     };
   }
 
+  const clientRequestId =
+    (typeof body.clientRequestId === "string" && body.clientRequestId.trim()) ||
+    request.headers.get("x-idempotency-key")?.trim() ||
+    null;
+
   const saved = await saveOrthoWorkspace({
     caseId,
     workspace: targetWorkspace,
     actor: session.username,
     actorRole: session.role,
     expectedVersion,
+    clientRequestId,
     command: body.command,
     isOwner: perms.isOwner,
     permissions: perms.permissions,
@@ -330,6 +337,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   return NextResponse.json({
     ok: true,
     version: saved.version,
+    idempotentReplay: Boolean(saved.idempotentReplay),
     workspace: filteredSaved,
   });
 }

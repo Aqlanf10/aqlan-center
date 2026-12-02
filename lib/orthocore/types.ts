@@ -210,7 +210,12 @@ export interface MediaRecord {
   documentId?: number;
   adjustmentPhotoId?: number;
   visitId?: number | null;
+  caseId?: string;
 }
+
+export type DentitionStage = 'primary' | 'mixed' | 'permanent';
+
+export type AnalysisApprovalStatus = 'draft' | 'pending_second_approval' | 'approved';
 
 export interface AnalysisMetric {
   key: string;
@@ -222,6 +227,10 @@ export interface AnalysisMetric {
   formulaDesc: string;
   interpretation: string;
   requiresCalibration: boolean;
+  source?: string;
+  referenceCitation?: string;
+  formulaVersion?: string;
+  limitationsAr?: string;
 }
 
 export interface MeasurementAnalysis {
@@ -230,7 +239,7 @@ export interface MeasurementAnalysis {
   version: number;
   stage: RecordStage;
   analysisType: 'cephalometric' | 'photo_analysis' | 'cast_bolton' | 'mixed_dentition' | 'model3d_mesh' | 'cbct_3d';
-  dentitionType?: 'permanent' | 'mixed';
+  dentitionType?: DentitionStage;
   analysisSystem?: string;
   photoViewMode?:
     | 'frontal'
@@ -246,11 +255,17 @@ export interface MeasurementAnalysis {
   linkedMediaId?: string;
   calibrationValid: boolean;
   calibrationSource: string;
+  pixelsPerMm?: number | null;
+  measurementSource?: string;
+  unitSystem?: string;
+  formulaVersion?: string;
+  isManualEntry?: boolean;
+  isExamplePreview?: boolean;
   landmarks: Record<string, { x: number; y: number }>;
   toothWidths?: Record<string, number>;
   spaceAvailableUpper?: number;
   spaceAvailableLower?: number;
-  mixedDentitionData?: Record<string, number | string>;
+  mixedDentitionData?: Record<string, number | string | null>;
   scannerMetrics?: Array<{
     key: string;
     labelAr: string;
@@ -277,9 +292,13 @@ export interface MeasurementAnalysis {
   metrics: AnalysisMetric[];
   examiner: string;
   createdAt: string;
+  approvalStatus?: AnalysisApprovalStatus;
+  approvedVersion?: number;
   approvedBy?: string;
+  approvedByUserId?: string;
   approvedAt?: string;
   secondaryApprovedBy?: string;
+  secondaryApprovedByUserId?: string;
   secondaryApprovedAt?: string;
   landmarkCount?: number;
   scientificSource?: string;
@@ -530,6 +549,8 @@ export interface PatientCase {
     createdBy: string;
   }>;
   workspaceVersion?: number;
+  caseNumericId?: number;
+  patientNumericId?: number;
   branchId?: string;
   internalStaffNotes?: string;
   financialReference?: import("../ortho-financial-reference").OrthoFinancialReference;

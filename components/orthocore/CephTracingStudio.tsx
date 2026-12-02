@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,10 +22,13 @@ import {
 import { Language, MeasurementAnalysis, PatientCase, RecordStage, UserRole } from "@/lib/orthocore/types";
 import { tr } from "@/lib/orthocore/translations";
 import type { OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
+import { getAnalysisApprovalStatus } from "@/lib/orthocore/approvalGovernance";
 import {
   CEPH_LANDMARKS_CATALOG,
   CEPH_NORM_BANDS,
+  CLINICAL_ANALYSIS_REFERENCES,
   CephSystemId,
+  ORTHO_FORMULA_VERSION,
   Point2D,
   computeCephalometricMetrics,
   validateAndRecomputeCephAnalysis,
@@ -33,7 +36,7 @@ import {
 
 const MIN_CEPH_LANDMARKS_FOR_APPROVAL = 24;
 const CEPH_SCIENTIFIC_SOURCE =
-  'Proffit WR, Fields HW, Larson BE, Sarver DM. Contemporary Orthodontics, 7th Ed. (Elsevier, 2024); Steiner (1953), Tweed (1954), Downs (1948), Ricketts (1960), McNamara (1984), Jarabak (1972), Kim (1974–1979)';
+  'Proffit WR, Fields HW, Larson BE, Sarver DM. Contemporary Orthodontics, 7th Ed. (Elsevier, 2024); Steiner (1953), Tweed (1954), Downs (1948), Ricketts (1960), McNamara (1984), Jarabak (1972), Kim (1994)';
 
 interface CephTracingStudioProps {
   patient: PatientCase;
@@ -41,6 +44,7 @@ interface CephTracingStudioProps {
   lang: Language;
   role: UserRole;
   actorName: string;
+  actorUserId?: string;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
@@ -95,6 +99,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   lang,
   role,
   actorName,
+  actorUserId,
   orthoPerms,
   onChange,
 }) => {
@@ -109,14 +114,31 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   const selectedMedia = patient.media.find((m) => m.id === selectedMediaId) || defaultCephMedia;
 
   const cephHistory = useMemo(
-    () => patient.analyses.filter((a) => a.analysisType === 'cephalometric'),
+    () => patient.analyses.filter((a) => a.analysisType === 'cephalometric' && !a.isManualEntry && a.analysisSystem !== 'manual'),
     [patient.analyses],
   );
-  const existingCeph = cephHistory.find((a) => a.stage === stage) || cephHistory[0] || null;
+  const existingCeph = cephHistory.find((a) => a.stage === stage) || null;
 
   const [landmarks, setLandmarks] = useState<Record<string, Point2D>>(existingCeph?.landmarks || {});
   const [activeLandmark, setActiveLandmark] = useState<string>('S');
   const [system, setSystem] = useState<CephSystemId>('all');
+  const [saveError, setSaveError] = useState<string>('');
+
+  useEffect(() => {
+    const matchForStage =
+      cephMediaOptions.find((m) => m.viewType === 'lateral_ceph' && m.stage === stage) ||
+      cephMediaOptions.find((m) => m.mediaKind === 'radiograph' && m.stage === stage) ||
+      cephMediaOptions.find((m) => m.viewType === 'lateral_ceph') ||
+      cephMediaOptions[0] ||
+      null;
+    setSelectedMediaId(matchForStage?.id || '');
+    const stageAnalysis = patient.analyses.find(
+      (a) => a.analysisType === 'cephalometric' && !a.isManualEntry && a.analysisSystem !== 'manual' && a.stage === stage,
+    );
+    setLandmarks(stageAnalysis?.landmarks || {});
+    setSaveError('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patient.id, stage]);
 
   // Viewport & Radiography Filters
   const [zoom, setZoom] = useState(1);
@@ -293,6 +315,10 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
 
   const placedCount = Object.keys(landmarks).length;
   const isCalibrated = Boolean(selectedMedia?.calibration.isCalibrated && selectedMedia.calibration.pixelsPerMm && selectedMedia.calibration.pixelsPerMm > 0);
+  const isValidCephImage = Boolean(
+    selectedMedia && (selectedMedia.mediaKind === 'radiograph' || selectedMedia.viewType === 'lateral_ceph'),
+  );
+  const stageMatchesMedia = Boolean(selectedMedia && selectedMedia.stage === stage);
   const canApproveMeasurements = orthoPerms ? Boolean(orthoPerms['ortho.measurement.approve']) : role === 'doctor';
   const cephValidation = validateAndRecomputeCephAnalysis({
     landmarks,
@@ -303,19 +329,57 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     imgH: 1000,
     minLandmarksForApproval: MIN_CEPH_LANDMARKS_FOR_APPROVAL,
   });
-  const meetsApprovalGate = cephValidation.validForApproval;
+  const meetsApprovalGate = cephValidation.validForApproval && isValidCephImage && stageMatchesMedia;
   const isSameDoctorAsPrimary = Boolean(
-    existingCeph?.approvedBy &&
-      existingCeph.approvedBy.trim().toLowerCase() === actorName.trim().toLowerCase(),
+    existingCeph &&
+      ((existingCeph.approvedByUserId &&
+        actorUserId &&
+        existingCeph.approvedByUserId === actorUserId) ||
+        (existingCeph.approvedBy &&
+          existingCeph.approvedBy.trim().toLowerCase() === actorName.trim().toLowerCase())),
   );
 
   const handleSaveCeph = (approveOfficial: boolean) => {
-    if (approveOfficial && (!canApproveMeasurements || !meetsApprovalGate)) {
+    const validMetricsCount = allComputedMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
+    if (cephValidation.validLandmarkCount === 0 || validMetricsCount === 0) {
+      setSaveError(
+        tr(
+          lang,
+          'لا يمكن حفظ تحليل سيفالومتري فارغ أو بلا قياسات صالحة؛ حدد المعالم التشريحية المطلوبة أولاً.',
+          'Cannot save an empty cephalometric analysis without valid computed measurements.',
+        ),
+      );
       return;
     }
+    if (approveOfficial && (!canApproveMeasurements || !meetsApprovalGate)) {
+      setSaveError(
+        !isValidCephImage || !stageMatchesMedia
+          ? tr(
+              lang,
+              `يشترط اختيار أشعة سيفالومترية جانبية مطابقة للمرحلة الحالية (${stage}) قبل الاعتماد.`,
+              `Select a lateral cephalogram matching the active stage (${stage}) before approval.`,
+            )
+          : cephValidation.reasonAr ||
+            tr(
+              lang,
+              'استكمل المعايرة و24 معلماً تشريحياً وجميع نقاط المدرسة المختارة قبل الاعتماد.',
+              'Complete linear calibration, >= 24 landmarks, and all school-required landmarks before approval.',
+            ),
+      );
+      return;
+    }
+    setSaveError('');
     const version = cephHistory.length + 1;
     const sysLabel = SYSTEMS.find((s) => s.id === system)?.en || 'Comprehensive';
     const nowIso = new Date().toISOString();
+    const cephRef = CLINICAL_ANALYSIS_REFERENCES.cephalometrics_multi_school;
+    const enrichedMetrics = allComputedMetrics.map((m) => ({
+      ...m,
+      source: 'ceph_tracing_landmarks' as const,
+      referenceCitation: cephRef.citation,
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      limitationsAr: cephRef.limitationsAr,
+    }));
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-ceph-${crypto.randomUUID()}`,
       version,
@@ -323,27 +387,35 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       analysisType: 'cephalometric',
       analysisSystem: system,
       templateName: `Aqlan Ceph Studio — ${sysLabel}`,
-      normSource: 'Steiner (1953) / Tweed (1954) / Downs (1948) / Ricketts (1960) / McNamara (1984) / Jarabak (1972) / Kim (1979)',
+      normSource: 'Steiner (1953) / Tweed (1954) / Downs (1948) / Ricketts (1960) / McNamara (1984) / Jarabak (1972) / Kim (1994)',
       scientificSource: CEPH_SCIENTIFIC_SOURCE,
       linkedMediaId: selectedMedia?.id,
       calibrationValid: isCalibrated,
       calibrationSource: selectedMedia?.calibration.source || tr(lang, 'غير معاير', 'Uncalibrated'),
+      pixelsPerMm: pixelsPerMm ?? undefined,
+      measurementSource: 'ceph_tracing_landmarks',
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      isManualEntry: false,
       landmarkCount: cephValidation.validLandmarkCount,
       landmarks,
-      metrics: allComputedMetrics,
+      metrics: enrichedMetrics,
       examiner: actorName,
       createdAt: nowIso,
+      approvalStatus: approveOfficial ? 'pending_second_approval' : 'draft',
+      approvedVersion: approveOfficial ? version : undefined,
       approvedBy: approveOfficial ? actorName : undefined,
+      approvedByUserId: approveOfficial ? actorUserId : undefined,
       approvedAt: approveOfficial ? nowIso : undefined,
     };
     onChange(
       { ...patient, analyses: [newAnalysis, ...patient.analyses] },
       {
         ar: approveOfficial
-          ? `اعتماد الطبيب الأول للتحليل السيفالومتري ${stage} (${cephValidation.validLandmarkCount} معلم مؤكد — نسخة ${version} — يتطلب توقيع طبيب ثانٍ مستقل للاكتمال النهائي)`
+          ? `اعتماد الطبيب الأول للتحليل السيفالومتري ${stage} (${cephValidation.validLandmarkCount} معلم مؤكد — نسخة ${version} — بانتظار الموافقة الثانية)`
           : `حفظ مسودة رسم وتحليل سيفالومتري ${stage} (${cephValidation.validLandmarkCount} معلم — نسخة ${version})`,
         en: approveOfficial
-          ? `1st Clinician Approval on ${stage} Cephalometric Tracing (${cephValidation.validLandmarkCount} landmarks, v${version} — awaits 2nd independent doctor)`
+          ? `1st Clinician Approval on ${stage} Cephalometric Tracing (${cephValidation.validLandmarkCount} landmarks, v${version} — awaiting 2nd independent doctor)`
           : `Saved ${stage} Cephalometric Draft (${cephValidation.validLandmarkCount} landmarks, v${version})`,
       },
     );
@@ -352,6 +424,8 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   const handleSecondaryApprove = () => {
     if (
       !existingCeph ||
+      existingCeph.isManualEntry ||
+      existingCeph.analysisSystem === 'manual' ||
       !existingCeph.approvedBy ||
       existingCeph.secondaryApprovedBy ||
       !canApproveMeasurements ||
@@ -362,7 +436,14 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     const nowIso = new Date().toISOString();
     const nextAnalyses = patient.analyses.map((a) =>
       a.id === existingCeph.id
-        ? { ...a, secondaryApprovedBy: actorName, secondaryApprovedAt: nowIso }
+        ? {
+            ...a,
+            approvalStatus: 'approved' as const,
+            approvedVersion: a.approvedVersion ?? a.version,
+            secondaryApprovedBy: actorName,
+            secondaryApprovedByUserId: actorUserId,
+            secondaryApprovedAt: nowIso,
+          }
         : a,
     );
     onChange(
@@ -1323,6 +1404,12 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
             </div>
           </div>
 
+          {saveError && (
+            <div role="alert" className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900">
+              {saveError}
+            </div>
+          )}
+
           {/* Scientific Verification Gate Checklist */}
           <div
             className={`px-3 py-2 rounded-lg border text-[11px] space-y-1 ${
@@ -1338,6 +1425,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[10px]">
+              <span className={isValidCephImage && stageMatchesMedia ? 'text-emerald-700 font-semibold' : 'text-amber-800'}>
+                {isValidCephImage && stageMatchesMedia ? '✓' : '✕'}{' '}
+                {tr(lang, `أشعة مطابقة للمرحلة (${stage})`, `Stage-Matched Radiograph (${stage})`)}
+              </span>
+              <span>·</span>
               <span className={isCalibrated ? 'text-emerald-700 font-semibold' : 'text-amber-800'}>
                 {isCalibrated ? '✓' : '✕'} {tr(lang, 'معايرة خطية (mm/px)', 'Linear Calibration (mm/px)')}
               </span>
@@ -1352,6 +1444,15 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                 {tr(lang, 'نقاط المدرسة مكتملة', 'School Landmarks Complete')}
               </span>
             </div>
+            {selectedMedia && !stageMatchesMedia && (
+              <p className="text-[10px] text-amber-900 font-medium">
+                {tr(
+                  lang,
+                  `تنبيه: الصورة المختارة تتبع المرحلة (${selectedMedia.stage}) بينما مرحلة التحليل الحالية (${stage}).`,
+                  `Selected image belongs to stage (${selectedMedia.stage}) while active analysis stage is (${stage}).`,
+                )}
+              </p>
+            )}
             {cephValidation.missingRequiredLandmarks.length > 0 && (
               <p className="text-[10px] text-amber-800 font-mono">
                 {tr(lang, 'نقاط مطلوبة ناقصة:', 'Missing required:')} {cephValidation.missingRequiredLandmarks.join(', ')}
@@ -1361,24 +1462,28 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
 
           {/* Dual-Clinician Approval Status Banner (Mandatory 2 Distinct Doctors for Final Sign-Off) */}
           {existingCeph?.approvedBy && (
-            <div className="px-3 py-2 rounded-lg bg-navy-50 border border-navy-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+            <div
+              data-testid="ceph-dual-approval-banner"
+              className="px-3 py-2 rounded-lg bg-navy-50 border border-navy-200 text-[11px] flex flex-wrap items-center justify-between gap-2"
+            >
               <div className="text-navy-800 space-y-0.5">
                 <p className="font-semibold">
-                  {tr(lang, 'الاعتماد الأول:', '1st Clinician:')} {existingCeph.approvedBy}
+                  {tr(lang, 'الاعتماد الأول:', '1st Clinician:')} {existingCeph.approvedBy} (v{existingCeph.approvedVersion ?? existingCeph.version})
                 </p>
-                {existingCeph.secondaryApprovedBy ? (
+                {getAnalysisApprovalStatus(existingCeph) === 'approved' && existingCeph.secondaryApprovedBy ? (
                   <p className="text-emerald-700 font-semibold">
                     ✓ {tr(lang, 'الاعتماد النهائي المزدوج (الطبيب الثاني المستقل):', 'Final Dual Sign-Off (2nd Doctor):')} {existingCeph.secondaryApprovedBy}
                   </p>
                 ) : (
-                  <p className="text-amber-800 font-medium">
+                  <p className="text-amber-800 font-semibold">
+                    {tr(lang, 'بانتظار الموافقة الثانية', 'Awaiting 2nd Approval')} —{' '}
                     {isSameDoctorAsPrimary
-                      ? tr(lang, 'يتطلب طبيباً ثانياً مستقلاً مختلفاً عن الطبيب الأول لإتمام الاعتماد النهائي', 'Requires a 2nd independent doctor distinct from the 1st approver')
-                      : tr(lang, 'بانتظار توقيع الطبيب الثاني المستقل لإتمام الاعتماد السيفالومتري النهائي', 'Awaiting 2nd independent clinician signature for final approval')}
+                      ? tr(lang, 'يتطلب طبيباً ثانياً مستقلاً مختلفاً عن الطبيب الأول لإتمام الاعتماد الرسمي', 'Requires a 2nd independent doctor distinct from the 1st approver')
+                      : tr(lang, 'لا يكفي لتقرير رسمي قبل توقيع الطبيب الثاني المستقل على نفس الإصدار', 'Not valid for official report until 2nd independent clinician signs the same version')}
                   </p>
                 )}
               </div>
-              {canApproveMeasurements && !existingCeph.secondaryApprovedBy && (
+              {canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
                 <button
                   type="button"
                   disabled={isSameDoctorAsPrimary}

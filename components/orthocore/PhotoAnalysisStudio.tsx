@@ -17,7 +17,10 @@ import {
 } from 'lucide-react';
 import { Language, MeasurementAnalysis, PatientCase, RecordStage, UserRole } from "@/lib/orthocore/types";
 import { tr } from "@/lib/orthocore/translations";
+import type { OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
 import {
+  CLINICAL_ANALYSIS_REFERENCES,
+  ORTHO_FORMULA_VERSION,
   PHOTO_LANDMARKS_CATALOG,
   PhotoModeId,
   Point2D,
@@ -30,6 +33,7 @@ interface PhotoAnalysisStudioProps {
   lang: Language;
   role: UserRole;
   actorName: string;
+  orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
 
@@ -164,9 +168,11 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
   lang,
   role,
   actorName,
+  orthoPerms,
   onChange,
 }) => {
   const [mode, setMode] = useState<PhotoModeId>('smile');
+  const [saveError, setSaveError] = useState<string>('');
   const photoOptions = useMemo(
     () => patient.media.filter((m) => m.mediaKind === 'photo' || m.mediaKind === 'radiograph'),
     [patient.media],
@@ -281,6 +287,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
       return;
     }
 
+    setSaveError('');
     setLandmarksByMode((prev) => {
       const cur = { ...prev[mode], [activeKey]: pt };
       const idx = catalog.findIndex((c) => c.key === activeKey);
@@ -295,6 +302,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
     if (!draggingKey) return;
     const pt = toNorm(e.clientX, e.clientY);
     if (!pt) return;
+    setSaveError('');
     setLandmarksByMode((prev) => ({
       ...prev,
       [mode]: { ...prev[mode], [draggingKey]: pt },
@@ -302,9 +310,31 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
   };
 
   const handleSavePhotoAnalysis = () => {
+    const validMetricsCount = liveMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
+    if (validMetricsCount === 0) {
+      setSaveError(
+        tr(
+          lang,
+          'لا يمكن حفظ تحليل صور فارغ أو ناقص القياسات؛ حدد المعالم التشريحية المطلوبة (وعاير الصورة للقياسات الخطية) أولاً.',
+          'Cannot save an empty or incomplete photo analysis; place required landmarks (and calibrate for linear metrics) first.',
+        ),
+      );
+      return;
+    }
+    setSaveError('');
     const count = patient.analyses.filter((a) => a.analysisType === 'photo_analysis').length + 1;
     const modeLabel = PHOTO_MODES.find((m) => m.id === mode);
     const isIntraoral = modeLabel?.group === 'intraoral';
+    const canApprove = orthoPerms ? Boolean(orthoPerms['ortho.measurement.approve']) : role === 'doctor';
+    const nowIso = new Date().toISOString();
+    const refMeta = CLINICAL_ANALYSIS_REFERENCES.facial_photogrammetry;
+    const enrichedMetrics = liveMetrics.map((m) => ({
+      ...m,
+      source: 'photo_landmarks' as const,
+      referenceCitation: refMeta.citation,
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      limitationsAr: refMeta.limitationsAr,
+    }));
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-photo-${Date.now()}`,
       version: count,
@@ -315,15 +345,22 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
       normSource: isIntraoral
         ? 'Intraoral Occlusal, Sagittal & Arch Form Photogrammetry'
         : 'Arnett / Sarver / Ricketts Facial & Smile Aesthetics',
+      scientificSource: refMeta.citation,
       linkedMediaId: selectedMedia?.id,
       calibrationValid: Boolean(selectedMedia?.calibration.isCalibrated),
       calibrationSource: selectedMedia?.calibration.source || tr(lang, 'غير معاير', 'Uncalibrated'),
+      pixelsPerMm: pixelsPerMm ?? undefined,
+      measurementSource: 'photo_landmarks',
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
       landmarks,
-      metrics: liveMetrics,
+      metrics: enrichedMetrics,
       examiner: actorName,
-      createdAt: new Date().toISOString(),
-      approvedBy: role === 'doctor' ? actorName : undefined,
-      approvedAt: role === 'doctor' ? new Date().toISOString() : undefined,
+      createdAt: nowIso,
+      approvalStatus: canApprove ? 'approved' : 'draft',
+      approvedVersion: canApprove ? count : undefined,
+      approvedBy: canApprove ? actorName : undefined,
+      approvedAt: canApprove ? nowIso : undefined,
     };
 
     onChange(
@@ -1020,6 +1057,12 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
               <span>{tr(lang, 'حفظ التحليل', 'Save')}</span>
             </button>
           </div>
+
+          {saveError && (
+            <div role="alert" className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              {saveError}
+            </div>
+          )}
 
           <div className="divide-y divide-navy-100">
             {liveMetrics.map((m) => (

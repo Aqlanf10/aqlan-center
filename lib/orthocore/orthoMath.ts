@@ -1,5 +1,75 @@
-import { AnalysisMetric, PatientCase } from "./types";
+import { AnalysisMetric, DentitionStage, PatientCase } from "./types";
 import { REQUIRED_T0_VIEWS } from "./translations";
+
+export const ORTHO_FORMULA_VERSION = "2026.12.1";
+
+export interface ClinicalAnalysisReference {
+  citation: string;
+  limitationsAr: string;
+  limitationsEn: string;
+}
+
+export const CLINICAL_ANALYSIS_REFERENCES = {
+  bolton_1958: {
+    citation: "Bolton WA. Disharmony in tooth size and its relation to the analysis and treatment of malocclusion. Angle Orthod. 1958;28(3):113–130.",
+    limitationsAr: "يُطبّق على الإطباق الدائم المكتمل فقط مع قياس جميع الأسنان المطلوبة (12 سناً أمامية أو 24 سناً كلية)؛ يتأثر بسمك الحواف القاطعة وزاوية الميل.",
+    limitationsEn: "Applies strictly to permanent dentition with all required teeth measured (12 anterior or 24 overall); influenced by incisal edge thickness and inclination.",
+  },
+  carey_arch_perimeter_1949: {
+    citation: "Carey CW. Linear arch dimension and tooth size. Am J Orthod. 1949;35(10):762–775; Nance HN. Am J Orthod Oral Surg. 1947.",
+    limitationsAr: "يعتمد على دقة قياس محيط القوس السني (6M–6M) وتقييم قوس سبي (Curve of Spee)؛ الفارق المساحي لا يحدد وحده قرار الخلع دون تقييم البروفايل والانحدار القاطعي.",
+    limitationsEn: "Depends on accurate arch perimeter (6M–6M) and Curve of Spee measurement; space discrepancy alone does not dictate extraction without profile & incisor inclination assessment.",
+  },
+  pont_1909_contextual: {
+    citation: "Pont A. Der Zahn-Index in der Orthodontie. Z Zahnärztl Orthop. 1909;3:306–321; Linder-Harth (1931); Korkhaus (1939).",
+    limitationsAr: "مؤشر سياقي واسترشادي فقط (Contextual Only): لا توجد له صلاحية تنبؤية مطلقة عبر المجموعات العرقية المختلفة ولا يُعتمد وحده كهدف للتوسيع.",
+    limitationsEn: "Contextual reference only: lacks universal predictive accuracy across ethnic groups and must not be used in isolation to prescribe arch expansion.",
+  },
+  ashley_howe_1947: {
+    citation: "Howes AE. Case analysis and treatment planning based upon the relationship of the tooth material to its supporting bone. Am J Orthod Oral Surg. 1947;33(8):499–533.",
+    limitationsAr: "يقارن عرض القاعدة الذروية الضاحكية (PMBAW) بمجموع عرض الـ12 سناً العلوية؛ يتطلب دقة تحسس الحفرة النابية على النموذج السني.",
+    limitationsEn: "Relates premolar basal arch width (PMBAW) to total 12-tooth maxillary material; sensitive to canine fossa palpation accuracy on study casts.",
+  },
+  little_1975_peck_1972: {
+    citation: "Little RM. The Irregularity Index. Am J Orthod. 1975;68(5):554–563; Peck H, Peck S. Am J Orthod. 1972;61(4):384–401.",
+    limitationsAr: "مؤشر ليتل يقيس الإزاحة الأفقية لنقاط التماس الأمامية السفلية فقط؛ نسبة بيك وبيك استرشادية قبل البرد الجانبي (IPR).",
+    limitationsEn: "Little's Index captures linear contact displacements of lower anterior teeth only; Peck & Peck MD/FL ratio is adjunctive for IPR assessment.",
+  },
+  moyers_1988: {
+    citation: "Moyers RE. Handbook of Orthodontics, 4th ed. Year Book Medical Publishers; 1988 (Table 11-4, Northern European probability tables).",
+    limitationsAr: "جداول احتمالية مشتقة من عينة أورو-أمريكية؛ النطاق الجدولي المعتمد لمجموع القواطع السفلية الأربع هو 19.5–25.5 مم، وتقل الدقة خارجه.",
+    limitationsEn: "Probability tables derived from North American/European cohort; validated tabulated lower incisor sum range is 19.5–25.5 mm.",
+  },
+  tanaka_johnston_1974: {
+    citation: "Tanaka MM, Johnston LE. The prediction of the size of unerupted canines and premolars in a contemporary orthodontic population. JADA. 1974;88(4):798–801.",
+    limitationsAr: "معادلة انحدار خطية سريعة للإطباق المختلط (L4/2 + 11.0 علوي و+ 10.5 سفلي) قد تبالغ قليلاً في التقدير لدى بعض المجموعات السكانية مقارنة بالجداول الخاصة.",
+    limitationsEn: "Rapid mixed-dentition regression (L4/2 + 11.0 upper, + 10.5 lower); may slightly overestimate widths in certain non-European populations.",
+  },
+  nance_1947_huckaba_1964: {
+    citation: "Nance HN. Limitations of orthodontic treatment I & II. Am J Orthod Oral Surg. 1947;33:177–223; Huckaba GW. Dent Clin North Am. 1964:431–440; Hixon & Oldfather (1958); Staley & Kerber (1980).",
+    limitationsAr: "تحليل هاكابا يتطلب معايرة تكبير أشعة فعلية عبر سن مرجعي (نموذج مقابل أشعة) أو معامل تكبير موثق؛ لا يُقبل الافتراض الصامت لمعامل 1.0.",
+    limitationsEn: "Huckaba correction requires explicit radiographic magnification calibration (cast vs radiograph reference tooth or verified factor); silent 1.0x fallback is prohibited.",
+  },
+  cephalometrics_multi_school: {
+    citation: "Steiner (1953), Tweed (1954), Downs (1948), Ricketts (1961), McNamara (1984), Jarabak (1972), Kim ODI/APDI (1974/1978).",
+    limitationsAr: "تتطلب القياسات الخطية معايرة مسطرة أشعة فعلية (pixels/mm) ووضع >= 24 علامة تشريحية على صورة السيفالومتري للمرحلة المطابقة واعتماد طبيبين مستقلين.",
+    limitationsEn: "Linear metrics require verified ruler calibration (pixels/mm), >= 24 anatomical landmarks on the stage-matched lateral cephalogram, and dual independent clinician sign-off.",
+  },
+  facial_photogrammetry: {
+    citation: "Arnett GW, Bergman RT. Facial keys to orthodontic diagnosis and treatment planning. Am J Orthod Dentofacial Orthop. 1993;103:299–312; Farkas LG. Anthropometry of the Head and Face.",
+    limitationsAr: "القياسات الزاوية والنسبية تتطلب وضع الرأس الطبيعي (NHP)؛ القياسات الخطية غير صالحة ما لم تُعاير الصورة بمقياس معروف.",
+    limitationsEn: "Angular and proportional measurements require Natural Head Position (NHP); linear values are invalid unless the photograph is physically calibrated.",
+  },
+} as const satisfies Record<string, ClinicalAnalysisReference>;
+
+export const EDUCATIONAL_EXAMPLE_TOOTH_WIDTHS: Record<string, number> = {
+  "16": 10.2, "15": 6.8, "14": 7.0, "13": 7.8, "12": 6.6, "11": 8.6,
+  "21": 8.6, "22": 6.6, "23": 7.8, "24": 7.0, "25": 6.8, "26": 10.2,
+  "46": 11.0, "45": 7.1, "44": 7.0, "43": 6.8, "42": 5.9, "41": 5.4,
+  "31": 5.4, "32": 5.9, "33": 6.8, "34": 7.0, "35": 7.1, "36": 11.0,
+};
+
+export const EDUCATIONAL_EXAMPLE_SPACE_AVAILABLE = { upper: 70.5, lower: 62.5 } as const;
 
 export interface Point2D {
   x: number;
@@ -1983,24 +2053,35 @@ export function computePhotoMetrics(
   ];
 }
 
+function isValidPos(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0;
+}
+
+function isValidNonNeg(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
 /**
  * Bolton Tooth-Size & Arch Space Discrepancy Analysis
- * - Bolton Anterior Ratio = L6 / U6 * 100 (Norm: 77.2% ± 1.65%)
- * - Bolton Overall Ratio  = L12 / U12 * 100 (Norm: 91.3% ± 1.91%)
- * - Upper Arch Perimeter / Lower Carey Space Required = 10 teeth mesial to 1st permanent molars (54321 | 12345)
+ * - Empty is NEVER 0: missing any required tooth width or space input yields null.
+ * - Strict 3-stage dentition guard ('primary' | 'mixed' | 'permanent'): valid ONLY in permanent dentition.
  */
 export function computeBoltonAndSpace(
   toothWidths: Record<string, number>,
-  spaceAvailableUpper: number,
-  spaceAvailableLower: number,
-  dentitionType: 'permanent' | 'mixed' = 'permanent',
+  spaceAvailableUpper: number | null,
+  spaceAvailableLower: number | null,
+  dentitionType: DentitionStage = 'permanent',
 ) {
   const dentitionGuardValid = dentitionType === 'permanent';
   const dentitionGuardWarningAr = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'تحذير مرحلة الإطباق: الإطباق اللبني (Primary) لا يخضع لتحليل بولتون أو معادلات الإطباق الدائم؛ يرجى التوثيق السريري دون تطبيق نسب الأسنان الدائمة.'
     : 'تحذير علمي: تحليل بولتون (77.2% للأمامية و91.3% للكلية) مخصص للإطباق الدائم المكتمل فقط ولا يطبّق على الإطباق المختلط قبل بزوغ الأنياب والضواحك الدائمة.';
   const dentitionGuardWarningEn = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'Dentition-stage guard: Primary dentition is incompatible with permanent Bolton and arch space ratios.'
     : 'Scientific guard: Bolton ratios (77.2% anterior / 91.3% overall) apply strictly to permanent dentition and must not be used in mixed dentition.';
 
   const upper6 = ['13', '12', '11', '21', '22', '23'];
@@ -2010,55 +2091,73 @@ export function computeBoltonAndSpace(
   const upper12 = ['16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26'];
   const lower12 = ['46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36'];
 
-  const sum = (keys: string[]) => keys.reduce((acc, k) => acc + (Number(toothWidths[k]) || 0), 0);
+  const safeWidths = toothWidths ?? {};
+  const sumStrict = (keys: string[]): number | null => {
+    let acc = 0;
+    for (const k of keys) {
+      const v = safeWidths[k];
+      if (!isValidPos(v)) return null;
+      acc += v;
+    }
+    return Number(acc.toFixed(1));
+  };
 
-  const u6 = sum(upper6);
-  const l6 = sum(lower6);
-  const u10 = sum(upper10);
-  const l10 = sum(lower10);
-  const u12 = sum(upper12);
-  const l12 = sum(lower12);
+  const u6 = sumStrict(upper6);
+  const l6 = sumStrict(lower6);
+  const u10 = sumStrict(upper10);
+  const l10 = sumStrict(lower10);
+  const u12 = sumStrict(upper12);
+  const l12 = sumStrict(lower12);
 
-  const anteriorRatio = dentitionGuardValid && u6 > 0 ? Number(((l6 / u6) * 100).toFixed(1)) : null;
-  const overallRatio = dentitionGuardValid && u12 > 0 ? Number(((l12 / u12) * 100).toFixed(1)) : null;
+  const anteriorRatio =
+    dentitionGuardValid && u6 !== null && l6 !== null && u6 > 0
+      ? Number(((l6 / u6) * 100).toFixed(1))
+      : null;
+  const overallRatio =
+    dentitionGuardValid && u12 !== null && l12 !== null && u12 > 0
+      ? Number(((l12 / u12) * 100).toFixed(1))
+      : null;
 
-  // Bolton Anterior Excess (mm): norm 77.2%
   const anteriorExcess =
-    anteriorRatio !== null
+    anteriorRatio !== null && u6 !== null && l6 !== null
       ? anteriorRatio > 77.2
         ? Number((l6 - (u6 * 77.2) / 100).toFixed(1))
         : Number((u6 - (l6 * 100) / 77.2).toFixed(1))
       : null;
 
-  // Bolton Overall Excess (mm): norm 91.3%
   const overallExcess =
-    overallRatio !== null
+    overallRatio !== null && u12 !== null && l12 !== null
       ? overallRatio > 91.3
         ? Number((l12 - (u12 * 91.3) / 100).toFixed(1))
         : Number((u12 - (l12 * 100) / 91.3).toFixed(1))
       : null;
 
-  // Arch Perimeter (Upper 15..25) & Carey's (Lower 45..35): Space Available (6M-6M) - Sum10
-  const upperDiscrepancy = Number((spaceAvailableUpper - u10).toFixed(1));
-  const lowerDiscrepancy = Number((spaceAvailableLower - l10).toFixed(1));
+  const upperDiscrepancy =
+    dentitionGuardValid && isValidPos(spaceAvailableUpper) && u10 !== null
+      ? Number((spaceAvailableUpper - u10).toFixed(1))
+      : null;
+  const lowerDiscrepancy =
+    dentitionGuardValid && isValidPos(spaceAvailableLower) && l10 !== null
+      ? Number((spaceAvailableLower - l10).toFixed(1))
+      : null;
 
   return {
     dentitionType,
     dentitionGuardValid,
     dentitionGuardWarningAr,
     dentitionGuardWarningEn,
-    u6: Number(u6.toFixed(1)),
-    l6: Number(l6.toFixed(1)),
-    u10: Number(u10.toFixed(1)),
-    l10: Number(l10.toFixed(1)),
-    u12: Number(u12.toFixed(1)),
-    l12: Number(l12.toFixed(1)),
+    u6,
+    l6,
+    u10,
+    l10,
+    u12,
+    l12,
     anteriorRatio,
     overallRatio,
     anteriorExcess,
-    anteriorExcessArch: anteriorRatio !== null ? (anteriorRatio > 77.2 ? 'lower' : 'upper') : null,
+    anteriorExcessArch: anteriorRatio !== null ? (anteriorRatio > 77.2 ? ('lower' as const) : ('upper' as const)) : null,
     overallExcess,
-    overallExcessArch: overallRatio !== null ? (overallRatio > 91.3 ? 'lower' : 'upper') : null,
+    overallExcessArch: overallRatio !== null ? (overallRatio > 91.3 ? ('lower' as const) : ('upper' as const)) : null,
     upperDiscrepancy,
     lowerDiscrepancy,
   };
@@ -2066,28 +2165,61 @@ export function computeBoltonAndSpace(
 
 /**
  * Permanent Dentition Comprehensive Model Analyses Suite:
- * Bolton, Upper Arch Perimeter, Carey's Lower Discrepancy, Pont's Index,
+ * Bolton, Upper Arch Perimeter, Carey's Lower Discrepancy, Pont's Index (Contextual),
  * Linder-Harth, Korkhaus, Ashley-Howe (Inference I & II), Little's Index, Peck & Peck
  */
 export interface PermanentCastInputs {
-  intercanineU: number;
-  intercanineL: number;
-  interpremolarU: number; // Pont's MPV: Distal pit 14 to Distal pit 24
-  premolarDiameterPmdU: number; // Ashley-Howe PMD: Buccal cusp tip 14 to Buccal cusp tip 24
-  intermolarU: number; // Pont's MMV: Mesial pit 16 to Mesial pit 26
-  intermolarL: number;
-  anteriorArchLenU: number; // Korkhaus Lu (labial of 11/21 perpendicular to 4-4 line)
-  premolarBasalWidthU: number; // Ashley-Howe PMBAW (canine fossa to opposite canine fossa)
-  curveOfSpee: number;
-  overjet: number;
-  overbite: number;
-  // Little's Irregularity Index (5 mandibular contact point displacements in mm)
-  littleContacts: [number, number, number, number, number];
-  // Peck & Peck Faciolingual widths of lower incisors (42, 41, 31, 32)
-  flWidths: Record<'42' | '41' | '31' | '32', number>;
+  intercanineU: number | null;
+  intercanineL: number | null;
+  interpremolarU: number | null;
+  premolarDiameterPmdU: number | null;
+  intermolarU: number | null;
+  intermolarL: number | null;
+  anteriorArchLenU: number | null;
+  premolarBasalWidthU: number | null;
+  curveOfSpee: number | null;
+  overjet: number | null;
+  overbite: number | null;
+  littleContacts: [number | null, number | null, number | null, number | null, number | null];
+  flWidths: Record<'42' | '41' | '31' | '32', number | null>;
 }
 
-function classifyArchLengthDiscrepancy(disc: number): string {
+export function createEmptyPermanentCastInputs(): PermanentCastInputs {
+  return {
+    intercanineU: null,
+    intercanineL: null,
+    interpremolarU: null,
+    premolarDiameterPmdU: null,
+    intermolarU: null,
+    intermolarL: null,
+    anteriorArchLenU: null,
+    premolarBasalWidthU: null,
+    curveOfSpee: null,
+    overjet: null,
+    overbite: null,
+    littleContacts: [null, null, null, null, null],
+    flWidths: { '42': null, '41': null, '31': null, '32': null },
+  };
+}
+
+export const EDUCATIONAL_EXAMPLE_PERMANENT_CAST: PermanentCastInputs = {
+  intercanineU: 34.0,
+  intercanineL: 26.0,
+  interpremolarU: 36.5,
+  premolarDiameterPmdU: 41.0,
+  intermolarU: 46.5,
+  intermolarL: 43.0,
+  anteriorArchLenU: 18.5,
+  premolarBasalWidthU: 42.5,
+  curveOfSpee: 2.0,
+  overjet: 3.5,
+  overbite: 2.5,
+  littleContacts: [1.0, 1.5, 1.0, 1.5, 0.5],
+  flWidths: { '42': 6.3, '41': 6.0, '31': 6.0, '32': 6.3 },
+};
+
+function classifyArchLengthDiscrepancy(disc: number | null): string | null {
+  if (disc === null) return null;
   if (disc >= 0) return 'مسافة كافية / فراغات — بدون خلع';
   const deficit = Math.abs(disc);
   if (deficit <= 2.5) return 'عجز بسيط (0–2.5 مم) — برد جانبي (IPR / Stripping)';
@@ -2097,55 +2229,79 @@ function classifyArchLengthDiscrepancy(disc: number): string {
 
 export function computePermanentModelSuite(
   toothWidths: Record<string, number>,
-  spaceAvailableUpper: number,
-  spaceAvailableLower: number,
+  spaceAvailableUpper: number | null,
+  spaceAvailableLower: number | null,
   cast: PermanentCastInputs,
-  dentitionType: 'permanent' | 'mixed' = 'permanent',
+  dentitionType: DentitionStage = 'permanent',
 ) {
   const bolton = computeBoltonAndSpace(toothWidths, spaceAvailableUpper, spaceAvailableLower, dentitionType);
   const dentitionGuardValid = dentitionType === 'permanent';
   const dentitionGuardWarningAr = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'تحذير مرحلة الإطباق: الإطباق اللبني (Primary) لا يخضع لمؤشرات الإطباق الدائم (بولتون / بونت / آشلي هاو / كاري).'
     : 'تحذير مرحلة الإطباق: مؤشرات بولتون وبونت وآشلي هاو مخصصة للإطباق الدائم فقط؛ استعمل تبويب التحليل المختلط (Moyers / Tanaka & Johnston / Nance) لحالات الإطباق المختلط.';
   const dentitionGuardWarningEn = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'Dentition-stage guard: Permanent dentition model indices (Bolton, Pont, Ashley-Howe, Carey) are not applicable to primary dentition.'
     : 'Dentition-stage guard: Bolton, Pont, and Ashley-Howe indices apply strictly to permanent dentition; use Mixed Dentition analyses (Moyers / Tanaka & Johnston / Nance) for mixed dentition.';
 
-  // Sum of Upper 4 Incisors (SI = 12 + 11 + 21 + 22)
-  const siUpper = Number(
-    (['12', '11', '21', '22'].reduce((s, k) => s + (Number(toothWidths[k]) || 0), 0)).toFixed(1),
-  );
+  const safeWidths = toothWidths ?? {};
+  const upperIncKeys = ['12', '11', '21', '22'] as const;
+  const siUpper =
+    dentitionGuardValid && upperIncKeys.every((k) => isValidPos(safeWidths[k]))
+      ? Number(upperIncKeys.reduce((s, k) => s + safeWidths[k], 0).toFixed(1))
+      : null;
 
-  // 1. Pont's Index (CPV 4-4 = SI * 100 / 80, CMV 6-6 = SI * 100 / 64; +1–2 mm overexpansion advised for relapse)
-  const pontPremolarIdeal = siUpper > 0 ? Number(((siUpper * 100) / 80).toFixed(1)) : 0;
-  const pontMolarIdeal = siUpper > 0 ? Number(((siUpper * 100) / 64).toFixed(1)) : 0;
-  const pontPremolarDiff = Number((cast.interpremolarU - pontPremolarIdeal).toFixed(1));
-  const pontMolarDiff = Number((cast.intermolarU - pontMolarIdeal).toFixed(1));
+  // 1. Pont's Index (Contextual only)
+  const pontPremolarIdeal = siUpper !== null ? Number(((siUpper * 100) / 80).toFixed(1)) : null;
+  const pontMolarIdeal = siUpper !== null ? Number(((siUpper * 100) / 64).toFixed(1)) : null;
+  const pontPremolarDiff =
+    pontPremolarIdeal !== null && isValidPos(cast.interpremolarU)
+      ? Number((cast.interpremolarU - pontPremolarIdeal).toFixed(1))
+      : null;
+  const pontMolarDiff =
+    pontMolarIdeal !== null && isValidPos(cast.intermolarU)
+      ? Number((cast.intermolarU - pontMolarIdeal).toFixed(1))
+      : null;
 
-  // 2. Linder-Harth Index (CPV = SI * 100 / 85, CMV = SI * 100 / 65)
-  const linderPremolarIdeal = siUpper > 0 ? Number(((siUpper * 100) / 85).toFixed(1)) : 0;
-  const linderMolarIdeal = siUpper > 0 ? Number(((siUpper * 100) / 65).toFixed(1)) : 0;
-  const linderPremolarDiff = Number((cast.interpremolarU - linderPremolarIdeal).toFixed(1));
-  const linderMolarDiff = Number((cast.intermolarU - linderMolarIdeal).toFixed(1));
+  // 2. Linder-Harth Index
+  const linderPremolarIdeal = siUpper !== null ? Number(((siUpper * 100) / 85).toFixed(1)) : null;
+  const linderMolarIdeal = siUpper !== null ? Number(((siUpper * 100) / 65).toFixed(1)) : null;
+  const linderPremolarDiff =
+    linderPremolarIdeal !== null && isValidPos(cast.interpremolarU)
+      ? Number((cast.interpremolarU - linderPremolarIdeal).toFixed(1))
+      : null;
+  const linderMolarDiff =
+    linderMolarIdeal !== null && isValidPos(cast.intermolarU)
+      ? Number((cast.intermolarU - linderMolarIdeal).toFixed(1))
+      : null;
 
-  // 3. Korkhaus Analysis (Anterior Arch Length Lu = SI * 100 / 160)
-  const korkhausIdealLu = siUpper > 0 ? Number(((siUpper * 100) / 160).toFixed(1)) : 0;
-  const korkhausDiff = Number((cast.anteriorArchLenU - korkhausIdealLu).toFixed(1));
+  // 3. Korkhaus Analysis
+  const korkhausIdealLu = siUpper !== null ? Number(((siUpper * 100) / 160).toFixed(1)) : null;
+  const korkhausDiff =
+    korkhausIdealLu !== null && isValidPos(cast.anteriorArchLenU)
+      ? Number((cast.anteriorArchLenU - korkhausIdealLu).toFixed(1))
+      : null;
 
   // 4. Ashley-Howe Analysis
-  // Inference I: Compare PMBAW vs PMD (buccal cusp tips 14-24)
-  const ashleyExpansionDiff = Number((cast.premolarBasalWidthU - cast.premolarDiameterPmdU).toFixed(1));
-  const ashleyExpansionPossible = cast.premolarBasalWidthU > cast.premolarDiameterPmdU;
+  const ashleyExpansionDiff =
+    dentitionGuardValid && isValidPos(cast.premolarBasalWidthU) && isValidPos(cast.premolarDiameterPmdU)
+      ? Number((cast.premolarBasalWidthU - cast.premolarDiameterPmdU).toFixed(1))
+      : null;
+  const ashleyExpansionPossible = ashleyExpansionDiff !== null ? ashleyExpansionDiff > 0 : null;
   const ashleyInferenceI =
-    cast.premolarBasalWidthU > 0 && cast.premolarDiameterPmdU > 0
-      ? ashleyExpansionPossible
-        ? `توسيع القوس ممكن (PMBAW ${cast.premolarBasalWidthU} > PMD ${cast.premolarDiameterPmdU})`
-        : `توسيع القوس غير ممكن (PMBAW ${cast.premolarBasalWidthU} ≤ PMD ${cast.premolarDiameterPmdU})`
-      : '—';
+    ashleyExpansionPossible === null
+      ? '—'
+      : ashleyExpansionPossible
+      ? `توسيع القوس ممكن (PMBAW ${cast.premolarBasalWidthU} > PMD ${cast.premolarDiameterPmdU})`
+      : `توسيع القوس غير ممكن (PMBAW ${cast.premolarBasalWidthU} ≤ PMD ${cast.premolarDiameterPmdU})`;
 
-  // Inference II: PMBAW% = (PMBAW * 100) / TTM (TTM = u12)
   const ashleyHowePct =
-    bolton.u12 > 0 ? Number(((cast.premolarBasalWidthU / bolton.u12) * 100).toFixed(1)) : null;
+    dentitionGuardValid && bolton.u12 !== null && bolton.u12 > 0 && isValidPos(cast.premolarBasalWidthU)
+      ? Number(((cast.premolarBasalWidthU / bolton.u12) * 100).toFixed(1))
+      : null;
   const ashleyHoweCategory =
     ashleyHowePct === null
       ? '—'
@@ -2155,10 +2311,16 @@ export function computePermanentModelSuite(
       ? 'حدّي (37–44%) — Borderline'
       : 'قاعدة ذروية كافية (>44%) — بدون خلع غالباً';
 
-  // 5. Little's Irregularity Index (Sum of 5 lower anterior contact displacements)
-  const littleSum = Number(cast.littleContacts.reduce((acc, v) => acc + (Number(v) || 0), 0).toFixed(1));
+  // 5. Little's Irregularity Index (requires all 5 contact points entered; 0 is valid if explicitly entered)
+  const littleAllEntered =
+    dentitionGuardValid && cast.littleContacts.every((v) => isValidNonNeg(v));
+  const littleSum = littleAllEntered
+    ? Number((cast.littleContacts as number[]).reduce((acc, v) => acc + v, 0).toFixed(1))
+    : null;
   const littleSeverity =
-    littleSum === 0
+    littleSum === null
+      ? '—'
+      : littleSum === 0
       ? 'اصطفاف مثالي (0)'
       : littleSum <= 3
       ? 'عدم انتظام بسيط (1–3)'
@@ -2168,11 +2330,12 @@ export function computePermanentModelSuite(
       ? 'عدم انتظام شديد (7–9)'
       : 'عدم انتظام شديد جداً (>10)';
 
-  // 6. Peck & Peck Ratio (MD / FL * 100) — Centrals ideal 88–92%, Laterals ideal 90–95%
+  // 6. Peck & Peck Ratio (MD / FL * 100)
   const peckRatio = (fdi: '42' | '41' | '31' | '32') => {
-    const md = Number(toothWidths[fdi]) || 0;
-    const fl = Number(cast.flWidths[fdi]) || 0;
-    return fl > 0 ? Number(((md / fl) * 100).toFixed(1)) : null;
+    if (!dentitionGuardValid) return null;
+    const md = safeWidths[fdi];
+    const fl = cast.flWidths[fdi];
+    return isValidPos(md) && isValidPos(fl) ? Number(((md / fl) * 100).toFixed(1)) : null;
   };
   const peck41 = peckRatio('41');
   const peck31 = peckRatio('31');
@@ -2180,16 +2343,42 @@ export function computePermanentModelSuite(
   const peck32 = peckRatio('32');
 
   // 7. Upper Arch Perimeter (u10) & Lower Carey's Analysis (l10 + Curve of Spee compensation)
-  const speeSpaceNeeded = cast.curveOfSpee > 1 ? Number(((cast.curveOfSpee - 1) * 0.5 + 0.5).toFixed(1)) : 0;
-  const careyNetLower = Number((bolton.lowerDiscrepancy - speeSpaceNeeded).toFixed(1));
+  const speeSpaceNeeded =
+    dentitionGuardValid && isValidNonNeg(cast.curveOfSpee)
+      ? cast.curveOfSpee > 1
+        ? Number(((cast.curveOfSpee - 1) * 0.5 + 0.5).toFixed(1))
+        : 0
+      : null;
+  const careyNetLower =
+    bolton.lowerDiscrepancy !== null
+      ? Number((bolton.lowerDiscrepancy - (speeSpaceNeeded ?? 0)).toFixed(1))
+      : null;
   const upperArchPlan = classifyArchLengthDiscrepancy(bolton.upperDiscrepancy);
   const careyPlan = classifyArchLengthDiscrepancy(careyNetLower);
+
+  const hasAnyCalculableResult =
+    dentitionGuardValid &&
+    [
+      bolton.anteriorRatio,
+      bolton.overallRatio,
+      bolton.upperDiscrepancy,
+      bolton.lowerDiscrepancy,
+      pontPremolarIdeal,
+      ashleyHowePct,
+      littleSum,
+      peck41,
+      peck31,
+      peck42,
+      peck32,
+      careyNetLower,
+    ].some((v) => v !== null);
 
   return {
     dentitionType,
     dentitionGuardValid,
     dentitionGuardWarningAr,
     dentitionGuardWarningEn,
+    hasAnyCalculableResult,
     bolton,
     siUpper,
     pontPremolarIdeal,
@@ -2228,10 +2417,8 @@ export function computePermanentModelSuite(
  */
 export type MoyersConfidence = 50 | 75 | 85 | 95;
 
-// Keys: Sum of Lower 4 Permanent Incisors (19.5 .. 25.5 step 0.5 mm)
 const MOYERS_INCISOR_SUMS = [19.5, 20.0, 20.5, 21.0, 21.5, 22.0, 22.5, 23.0, 23.5, 24.0, 24.5, 25.0, 25.5];
 
-// Exact Moyers (1988) Probability Table values (Proffit Table 11-4 / Dr. Aqlan Slides 50 & 56)
 const MOYERS_TABLES: Record<'male' | 'female', Record<'upper' | 'lower', Record<MoyersConfidence, number[]>>> = {
   male: {
     upper: {
@@ -2290,7 +2477,6 @@ function interpolateMoyers(
   return arr[last];
 }
 
-// Hixon & Oldfather (1958) Original Lower Quadrant Table: Measured = Cast(I1+I2) + Radiographic(4+5)
 const HIXON_MEASURED_KEYS = [23, 24, 25, 26, 27, 28, 29, 30];
 const HIXON_ESTIMATED_345 = [18.4, 19.0, 19.7, 20.3, 21.0, 21.6, 22.3, 22.9];
 
@@ -2316,214 +2502,341 @@ function interpolateHixonOldfather(measuredVal: number): number {
 }
 
 export interface MixedDentitionInputs {
-  dentitionType?: 'mixed' | 'permanent';
+  dentitionType?: DentitionStage;
   sex: 'male' | 'female';
   moyersConfidence: MoyersConfidence;
-  // Space Available input method: direct per-quadrant (distal of 2 to mesial of 6) vs full arch perimeter (6M to 6M)
   spaceMode: 'quadrant' | 'arch_perimeter';
-  archPerimeterU: number;
-  archPerimeterL: number;
-  // Unerupted Canine (3) source for Huckaba total 3+4+5: radiograph measurement vs regression prediction from L4
+  archPerimeterU: number | null;
+  archPerimeterL: number | null;
   canineSource: 'radiographic' | 'predicted';
-  // Permanent incisors mesiodistal (mm)
-  w12: number;
-  w11: number;
-  w21: number;
-  w22: number;
-  w42: number;
-  w41: number;
-  w31: number;
-  w32: number;
-  // Primary incisors sum (for Incisor Liability)
-  primaryUpperIncisorsSum: number;
-  primaryLowerIncisorsSum: number;
-  // Available quadrant space (distal of 2 to mesial of 6) in mm
-  spaceUR: number;
-  spaceUL: number;
-  spaceLR: number;
-  spaceLL: number;
-  // Primary c+d+e widths per quadrant (for Nance Leeway Space)
-  primaryCdeUR: number;
-  primaryCdeUL: number;
-  primaryCdeLR: number;
-  primaryCdeLL: number;
-  // Huckaba (1964) Reference Primary Tooth (d or e) true width on cast (M_true) & apparent width on X-ray (M_xray)
-  castRefToothUR: number;
-  castRefToothUL: number;
-  castRefToothLR: number;
-  castRefToothLL: number;
-  xrayRefToothUR: number;
-  xrayRefToothUL: number;
-  xrayRefToothLR: number;
-  xrayRefToothLL: number;
-  // Radiographic width of unerupted canine (3) per quadrant (mm)
-  xrayCanineUR: number;
-  xrayCanineUL: number;
-  xrayCanineLR: number;
-  xrayCanineLL: number;
-  // Radiographic width of unerupted premolars (4+5) per quadrant (mm)
-  xrayPmUR: number;
-  xrayPmUL: number;
-  xrayPmLR: number;
-  xrayPmLL: number;
-  // Fallback magnification factor when Huckaba reference tooth widths are omitted
-  xrayMagFactor: number;
-  // Cast transverse/occlusal measurements in mixed dentition
-  intercanineU: number;
-  intercanineL: number;
-  intermolarU: number;
-  intermolarL: number;
-  overjet: number;
-  overbite: number;
+  w12: number | null;
+  w11: number | null;
+  w21: number | null;
+  w22: number | null;
+  w42: number | null;
+  w41: number | null;
+  w31: number | null;
+  w32: number | null;
+  primaryUpperIncisorsSum: number | null;
+  primaryLowerIncisorsSum: number | null;
+  spaceUR: number | null;
+  spaceUL: number | null;
+  spaceLR: number | null;
+  spaceLL: number | null;
+  primaryCdeUR: number | null;
+  primaryCdeUL: number | null;
+  primaryCdeLR: number | null;
+  primaryCdeLL: number | null;
+  castRefToothUR: number | null;
+  castRefToothUL: number | null;
+  castRefToothLR: number | null;
+  castRefToothLL: number | null;
+  xrayRefToothUR: number | null;
+  xrayRefToothUL: number | null;
+  xrayRefToothLR: number | null;
+  xrayRefToothLL: number | null;
+  xrayCanineUR: number | null;
+  xrayCanineUL: number | null;
+  xrayCanineLR: number | null;
+  xrayCanineLL: number | null;
+  xrayPmUR: number | null;
+  xrayPmUL: number | null;
+  xrayPmLR: number | null;
+  xrayPmLL: number | null;
+  xrayMagFactor: number | null;
+  intercanineU: number | null;
+  intercanineL: number | null;
+  intermolarU: number | null;
+  intermolarL: number | null;
+  overjet: number | null;
+  overbite: number | null;
+}
+
+export function createEmptyMixedDentitionInputs(dentitionType: DentitionStage = 'mixed'): MixedDentitionInputs {
+  return {
+    dentitionType,
+    sex: 'male',
+    moyersConfidence: 75,
+    spaceMode: 'quadrant',
+    archPerimeterU: null,
+    archPerimeterL: null,
+    canineSource: 'predicted',
+    w12: null, w11: null, w21: null, w22: null,
+    w42: null, w41: null, w31: null, w32: null,
+    primaryUpperIncisorsSum: null,
+    primaryLowerIncisorsSum: null,
+    spaceUR: null, spaceUL: null, spaceLR: null, spaceLL: null,
+    primaryCdeUR: null, primaryCdeUL: null, primaryCdeLR: null, primaryCdeLL: null,
+    castRefToothUR: null, castRefToothUL: null, castRefToothLR: null, castRefToothLL: null,
+    xrayRefToothUR: null, xrayRefToothUL: null, xrayRefToothLR: null, xrayRefToothLL: null,
+    xrayCanineUR: null, xrayCanineUL: null, xrayCanineLR: null, xrayCanineLL: null,
+    xrayPmUR: null, xrayPmUL: null, xrayPmLR: null, xrayPmLL: null,
+    xrayMagFactor: null,
+    intercanineU: null, intercanineL: null, intermolarU: null, intermolarL: null,
+    overjet: null, overbite: null,
+  };
+}
+
+export const EDUCATIONAL_EXAMPLE_MIXED_INPUTS: MixedDentitionInputs = {
+  dentitionType: 'mixed',
+  sex: 'male',
+  moyersConfidence: 75,
+  spaceMode: 'quadrant',
+  archPerimeterU: 72.0,
+  archPerimeterL: 64.0,
+  canineSource: 'predicted',
+  w12: 6.5, w11: 8.5, w21: 8.5, w22: 6.5,
+  w42: 5.8, w41: 5.2, w31: 5.2, w32: 5.8,
+  primaryUpperIncisorsSum: 23.0,
+  primaryLowerIncisorsSum: 17.5,
+  spaceUR: 22.0, spaceUL: 22.0, spaceLR: 21.5, spaceLL: 21.5,
+  primaryCdeUR: 23.2, primaryCdeUL: 23.2, primaryCdeLR: 23.8, primaryCdeLL: 23.8,
+  castRefToothUR: 7.0, castRefToothUL: 7.0, castRefToothLR: 7.5, castRefToothLL: 7.5,
+  xrayRefToothUR: 7.7, xrayRefToothUL: 7.7, xrayRefToothLR: 8.2, xrayRefToothLL: 8.2,
+  xrayCanineUR: 8.4, xrayCanineUL: 8.4, xrayCanineLR: 7.6, xrayCanineLL: 7.6,
+  xrayPmUR: 15.2, xrayPmUL: 15.2, xrayPmLR: 15.4, xrayPmLL: 15.4,
+  xrayMagFactor: 0.91,
+  intercanineU: 31.0, intercanineL: 24.0, intermolarU: 45.0, intermolarL: 41.0,
+  overjet: 3.0, overbite: 2.0,
+};
+
+function subNull(a: number | null, b: number | null): number | null {
+  return a !== null && b !== null ? Number((a - b).toFixed(1)) : null;
+}
+
+function addNull(a: number | null, b: number | null): number | null {
+  return a !== null && b !== null ? Number((a + b).toFixed(1)) : null;
 }
 
 export function computeMixedDentitionSuite(inp: MixedDentitionInputs) {
-  const dentitionType = inp.dentitionType ?? 'mixed';
+  const dentitionType: DentitionStage = inp.dentitionType ?? 'mixed';
   const dentitionGuardValid = dentitionType === 'mixed';
   const dentitionGuardWarningAr = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'تحذير مرحلة الإطباق: الإطباق اللبني (Primary) قبل بزوغ القواطع السفلية الدائمة لا يخضع لجداول Moyers أو Tanaka & Johnston أو Nance.'
     : 'تحذير مرحلة الإطباق: جداول Moyers ومعادلات Tanaka & Johnston وNance التنبؤية مخصصة للإطباق المختلط فقط قبل بزوغ الأنياب والضواحك الدائمة.';
   const dentitionGuardWarningEn = dentitionGuardValid
     ? null
+    : dentitionType === 'primary'
+    ? 'Dentition-stage guard: Primary dentition (prior to permanent lower incisors eruption) cannot use Moyers, Tanaka & Johnston, or Nance mixed-dentition predictors.'
     : 'Dentition-stage guard: Moyers, Tanaka & Johnston, and Nance prediction equations apply strictly to mixed dentition before eruption of permanent canines and premolars.';
 
-  const sumUpperIncisors = Number((inp.w12 + inp.w11 + inp.w21 + inp.w22).toFixed(1));
-  const sumLowerIncisors = Number((inp.w42 + inp.w41 + inp.w31 + inp.w32).toFixed(1));
-  const incisorRangeValid = sumLowerIncisors >= 19.5 && sumLowerIncisors <= 25.5;
-  const incisorRangeWarningAr = incisorRangeValid
-    ? null
-    : `تنبيه مدى جدول Moyers: مجموع القواطع السفلية الأربع (${sumLowerIncisors} مم) خارج النطاق الجدولي المعتمد (19.5 – 25.5 مم)؛ تم الحساب بالاستكمال الخطي بحذر.`;
-  const incisorRangeWarningEn = incisorRangeValid
-    ? null
-    : `Moyers table range notice: Sum of 4 lower incisors (${sumLowerIncisors} mm) is outside standard tabulated range (19.5 – 25.5 mm); linear extrapolation used.`;
-  const lowerRightInc = Number((inp.w42 + inp.w41).toFixed(1));
-  const lowerLeftInc = Number((inp.w31 + inp.w32).toFixed(1));
+  const sumUpperIncisors =
+    isValidPos(inp.w12) && isValidPos(inp.w11) && isValidPos(inp.w21) && isValidPos(inp.w22)
+      ? Number((inp.w12 + inp.w11 + inp.w21 + inp.w22).toFixed(1))
+      : null;
+  const sumLowerIncisors =
+    isValidPos(inp.w42) && isValidPos(inp.w41) && isValidPos(inp.w31) && isValidPos(inp.w32)
+      ? Number((inp.w42 + inp.w41 + inp.w31 + inp.w32).toFixed(1))
+      : null;
+
+  const incisorRangeValid =
+    sumLowerIncisors !== null ? sumLowerIncisors >= 19.5 && sumLowerIncisors <= 25.5 : true;
+  const incisorRangeWarningAr =
+    sumLowerIncisors !== null && !incisorRangeValid
+      ? `تنبيه مدى جدول Moyers: مجموع القواطع السفلية الأربع (${sumLowerIncisors} مم) خارج النطاق الجدولي المعتمد (19.5 – 25.5 مم)؛ تم الحساب بالاستكمال الخطي بحذر.`
+      : null;
+  const incisorRangeWarningEn =
+    sumLowerIncisors !== null && !incisorRangeValid
+      ? `Moyers table range notice: Sum of 4 lower incisors (${sumLowerIncisors} mm) is outside standard tabulated range (19.5 – 25.5 mm); linear extrapolation used.`
+      : null;
+
+  const lowerRightInc =
+    isValidPos(inp.w42) && isValidPos(inp.w41) ? Number((inp.w42 + inp.w41).toFixed(1)) : null;
+  const lowerLeftInc =
+    isValidPos(inp.w31) && isValidPos(inp.w32) ? Number((inp.w31 + inp.w32).toFixed(1)) : null;
 
   // 0. Effective Space Available per quadrant & full arch
-  const derivedPostU = Number(Math.max(0, (inp.archPerimeterU - sumUpperIncisors) / 2).toFixed(1));
-  const derivedPostL = Number(Math.max(0, (inp.archPerimeterL - sumLowerIncisors) / 2).toFixed(1));
-  const effectiveSpaceUR = inp.spaceMode === 'arch_perimeter' ? derivedPostU : inp.spaceUR;
-  const effectiveSpaceUL = inp.spaceMode === 'arch_perimeter' ? derivedPostU : inp.spaceUL;
-  const effectiveSpaceLR = inp.spaceMode === 'arch_perimeter' ? derivedPostL : inp.spaceLR;
-  const effectiveSpaceLL = inp.spaceMode === 'arch_perimeter' ? derivedPostL : inp.spaceLL;
+  const derivedPostU =
+    isValidPos(inp.archPerimeterU) && sumUpperIncisors !== null
+      ? Number(Math.max(0, (inp.archPerimeterU - sumUpperIncisors) / 2).toFixed(1))
+      : null;
+  const derivedPostL =
+    isValidPos(inp.archPerimeterL) && sumLowerIncisors !== null
+      ? Number(Math.max(0, (inp.archPerimeterL - sumLowerIncisors) / 2).toFixed(1))
+      : null;
 
+  const effectiveSpaceUR = inp.spaceMode === 'arch_perimeter' ? derivedPostU : isValidPos(inp.spaceUR) ? inp.spaceUR : null;
+  const effectiveSpaceUL = inp.spaceMode === 'arch_perimeter' ? derivedPostU : isValidPos(inp.spaceUL) ? inp.spaceUL : null;
+  const effectiveSpaceLR = inp.spaceMode === 'arch_perimeter' ? derivedPostL : isValidPos(inp.spaceLR) ? inp.spaceLR : null;
+  const effectiveSpaceLL = inp.spaceMode === 'arch_perimeter' ? derivedPostL : isValidPos(inp.spaceLL) ? inp.spaceLL : null;
+
+  const totalPostSpaceUpper = addNull(effectiveSpaceUR, effectiveSpaceUL);
+  const totalPostSpaceLower = addNull(effectiveSpaceLR, effectiveSpaceLL);
   const totalSpaceAvailUpper =
     inp.spaceMode === 'arch_perimeter'
-      ? Number(inp.archPerimeterU.toFixed(1))
-      : Number((sumUpperIncisors + effectiveSpaceUR + effectiveSpaceUL).toFixed(1));
+      ? isValidPos(inp.archPerimeterU)
+        ? Number(inp.archPerimeterU.toFixed(1))
+        : null
+      : addNull(sumUpperIncisors, totalPostSpaceUpper);
   const totalSpaceAvailLower =
     inp.spaceMode === 'arch_perimeter'
-      ? Number(inp.archPerimeterL.toFixed(1))
-      : Number((sumLowerIncisors + effectiveSpaceLR + effectiveSpaceLL).toFixed(1));
-  const totalPostSpaceUpper = Number((effectiveSpaceUR + effectiveSpaceUL).toFixed(1));
-  const totalPostSpaceLower = Number((effectiveSpaceLR + effectiveSpaceLL).toFixed(1));
+      ? isValidPos(inp.archPerimeterL)
+        ? Number(inp.archPerimeterL.toFixed(1))
+        : null
+      : addNull(sumLowerIncisors, totalPostSpaceLower);
 
-  // Predicted Unerupted Canine (3) from Sum of Lower 4 Permanent Incisors (sex & arch adjusted)
-  const predictedCanineU = Number(
-    (inp.sex === 'male' ? 0.26 * sumLowerIncisors + 1.9 : 0.25 * sumLowerIncisors + 1.8).toFixed(1),
-  );
-  const predictedCanineL = Number(
-    (inp.sex === 'male' ? 0.25 * sumLowerIncisors + 1.2 : 0.24 * sumLowerIncisors + 1.1).toFixed(1),
-  );
+  const predictedCanineU =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? Number((inp.sex === 'male' ? 0.26 * sumLowerIncisors + 1.9 : 0.25 * sumLowerIncisors + 1.8).toFixed(1))
+      : null;
+  const predictedCanineL =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? Number((inp.sex === 'male' ? 0.25 * sumLowerIncisors + 1.2 : 0.24 * sumLowerIncisors + 1.1).toFixed(1))
+      : null;
 
-  // 1. Moyers Probability Prediction (per quadrant)
-  const moyersUpperQuad = interpolateMoyers(sumLowerIncisors, inp.sex, 'upper', inp.moyersConfidence);
-  const moyersLowerQuad = interpolateMoyers(sumLowerIncisors, inp.sex, 'lower', inp.moyersConfidence);
-  const moyersDiscUR = Number((effectiveSpaceUR - moyersUpperQuad).toFixed(1));
-  const moyersDiscUL = Number((effectiveSpaceUL - moyersUpperQuad).toFixed(1));
-  const moyersDiscLR = Number((effectiveSpaceLR - moyersLowerQuad).toFixed(1));
-  const moyersDiscLL = Number((effectiveSpaceLL - moyersLowerQuad).toFixed(1));
-  const moyersTotalUpperDisc = Number((moyersDiscUR + moyersDiscUL).toFixed(1));
-  const moyersTotalLowerDisc = Number((moyersDiscLR + moyersDiscLL).toFixed(1));
+  // 1. Moyers Probability Prediction
+  const moyersUpperQuad =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? interpolateMoyers(sumLowerIncisors, inp.sex, 'upper', inp.moyersConfidence)
+      : null;
+  const moyersLowerQuad =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? interpolateMoyers(sumLowerIncisors, inp.sex, 'lower', inp.moyersConfidence)
+      : null;
+  const moyersDiscUR = subNull(effectiveSpaceUR, moyersUpperQuad);
+  const moyersDiscUL = subNull(effectiveSpaceUL, moyersUpperQuad);
+  const moyersDiscLR = subNull(effectiveSpaceLR, moyersLowerQuad);
+  const moyersDiscLL = subNull(effectiveSpaceLL, moyersLowerQuad);
+  const moyersTotalUpperDisc = addNull(moyersDiscUR, moyersDiscUL);
+  const moyersTotalLowerDisc = addNull(moyersDiscLR, moyersDiscLL);
 
-  // 2. Tanaka & Johnston (1974) Prediction (per quadrant)
-  const tjUpperQuad = Number((sumLowerIncisors / 2 + 11.0).toFixed(1));
-  const tjLowerQuad = Number((sumLowerIncisors / 2 + 10.5).toFixed(1));
-  const tjDiscUR = Number((effectiveSpaceUR - tjUpperQuad).toFixed(1));
-  const tjDiscUL = Number((effectiveSpaceUL - tjUpperQuad).toFixed(1));
-  const tjDiscLR = Number((effectiveSpaceLR - tjLowerQuad).toFixed(1));
-  const tjDiscLL = Number((effectiveSpaceLL - tjLowerQuad).toFixed(1));
-  const tjTotalUpperDisc = Number((tjDiscUR + tjDiscUL).toFixed(1));
-  const tjTotalLowerDisc = Number((tjDiscLR + tjDiscLL).toFixed(1));
+  // 2. Tanaka & Johnston (1974)
+  const tjUpperQuad =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? Number((sumLowerIncisors / 2 + 11.0).toFixed(1))
+      : null;
+  const tjLowerQuad =
+    dentitionGuardValid && sumLowerIncisors !== null
+      ? Number((sumLowerIncisors / 2 + 10.5).toFixed(1))
+      : null;
+  const tjDiscUR = subNull(effectiveSpaceUR, tjUpperQuad);
+  const tjDiscUL = subNull(effectiveSpaceUL, tjUpperQuad);
+  const tjDiscLR = subNull(effectiveSpaceLR, tjLowerQuad);
+  const tjDiscLL = subNull(effectiveSpaceLL, tjLowerQuad);
+  const tjTotalUpperDisc = addNull(tjDiscUR, tjDiscUL);
+  const tjTotalLowerDisc = addNull(tjDiscLR, tjDiscLL);
 
-  // 3A. Nance Mixed Dentition Radiographic Method (1947): raw X-ray width (3+4+5) vs available space
-  const nanceRadPredUR = Number(((inp.canineSource === 'predicted' ? predictedCanineU : inp.xrayCanineUR) + inp.xrayPmUR).toFixed(1));
-  const nanceRadPredUL = Number(((inp.canineSource === 'predicted' ? predictedCanineU : inp.xrayCanineUL) + inp.xrayPmUL).toFixed(1));
-  const nanceRadPredLR = Number(((inp.canineSource === 'predicted' ? predictedCanineL : inp.xrayCanineLR) + inp.xrayPmLR).toFixed(1));
-  const nanceRadPredLL = Number(((inp.canineSource === 'predicted' ? predictedCanineL : inp.xrayCanineLL) + inp.xrayPmLL).toFixed(1));
-  const nanceRadDiscUR = Number((effectiveSpaceUR - nanceRadPredUR).toFixed(1));
-  const nanceRadDiscUL = Number((effectiveSpaceUL - nanceRadPredUL).toFixed(1));
-  const nanceRadDiscLR = Number((effectiveSpaceLR - nanceRadPredLR).toFixed(1));
-  const nanceRadDiscLL = Number((effectiveSpaceLL - nanceRadPredLL).toFixed(1));
-  const nanceRadTotalUpperDisc = Number((nanceRadDiscUR + nanceRadDiscUL).toFixed(1));
-  const nanceRadTotalLowerDisc = Number((nanceRadDiscLR + nanceRadDiscLL).toFixed(1));
+  // 3A. Nance Mixed Dentition Radiographic Method (1947)
+  const rawCanineUR = inp.canineSource === 'predicted' ? predictedCanineU : isValidPos(inp.xrayCanineUR) ? inp.xrayCanineUR : null;
+  const rawCanineUL = inp.canineSource === 'predicted' ? predictedCanineU : isValidPos(inp.xrayCanineUL) ? inp.xrayCanineUL : null;
+  const rawCanineLR = inp.canineSource === 'predicted' ? predictedCanineL : isValidPos(inp.xrayCanineLR) ? inp.xrayCanineLR : null;
+  const rawCanineLL = inp.canineSource === 'predicted' ? predictedCanineL : isValidPos(inp.xrayCanineLL) ? inp.xrayCanineLL : null;
 
-  // 3B. Huckaba (1964) Magnification-Corrected Radiographic Method: Y1 = (X1 * Y2) / X2
-  const fallbackMag = inp.xrayMagFactor > 0 ? inp.xrayMagFactor : 1;
-  const calcHuckabaMag = (mTrue: number, mXray: number) =>
-    mTrue > 0 && mXray > 0 ? Number((mTrue / mXray).toFixed(3)) : fallbackMag;
+  const nanceRadPredUR = dentitionGuardValid && rawCanineUR !== null && isValidPos(inp.xrayPmUR) ? Number((rawCanineUR + inp.xrayPmUR).toFixed(1)) : null;
+  const nanceRadPredUL = dentitionGuardValid && rawCanineUL !== null && isValidPos(inp.xrayPmUL) ? Number((rawCanineUL + inp.xrayPmUL).toFixed(1)) : null;
+  const nanceRadPredLR = dentitionGuardValid && rawCanineLR !== null && isValidPos(inp.xrayPmLR) ? Number((rawCanineLR + inp.xrayPmLR).toFixed(1)) : null;
+  const nanceRadPredLL = dentitionGuardValid && rawCanineLL !== null && isValidPos(inp.xrayPmLL) ? Number((rawCanineLL + inp.xrayPmLL).toFixed(1)) : null;
+  const nanceRadDiscUR = subNull(effectiveSpaceUR, nanceRadPredUR);
+  const nanceRadDiscUL = subNull(effectiveSpaceUL, nanceRadPredUL);
+  const nanceRadDiscLR = subNull(effectiveSpaceLR, nanceRadPredLR);
+  const nanceRadDiscLL = subNull(effectiveSpaceLL, nanceRadPredLL);
+  const nanceRadTotalUpperDisc = addNull(nanceRadDiscUR, nanceRadDiscUL);
+  const nanceRadTotalLowerDisc = addNull(nanceRadDiscLR, nanceRadDiscLL);
 
-  const huckabaMagUR = calcHuckabaMag(inp.castRefToothUR, inp.xrayRefToothUR);
-  const huckabaMagUL = calcHuckabaMag(inp.castRefToothUL, inp.xrayRefToothUL);
-  const huckabaMagLR = calcHuckabaMag(inp.castRefToothLR, inp.xrayRefToothLR);
-  const huckabaMagLL = calcHuckabaMag(inp.castRefToothLL, inp.xrayRefToothLL);
+  // 3B. Huckaba (1964) Magnification-Corrected Radiographic Method — NEVER silently defaults to 1.0x
+  const explicitMag = isValidPos(inp.xrayMagFactor) ? inp.xrayMagFactor : null;
+  const calcHuckabaMag = (mTrue: number | null, mXray: number | null): number | null =>
+    isValidPos(mTrue) && isValidPos(mXray) ? Number((mTrue / mXray).toFixed(3)) : explicitMag;
 
-  const huckabaTrueCanineUR = Number((inp.xrayCanineUR * huckabaMagUR).toFixed(1));
-  const huckabaTrueCanineUL = Number((inp.xrayCanineUL * huckabaMagUL).toFixed(1));
-  const huckabaTrueCanineLR = Number((inp.xrayCanineLR * huckabaMagLR).toFixed(1));
-  const huckabaTrueCanineLL = Number((inp.xrayCanineLL * huckabaMagLL).toFixed(1));
+  const huckabaMagUR = dentitionGuardValid ? calcHuckabaMag(inp.castRefToothUR, inp.xrayRefToothUR) : null;
+  const huckabaMagUL = dentitionGuardValid ? calcHuckabaMag(inp.castRefToothUL, inp.xrayRefToothUL) : null;
+  const huckabaMagLR = dentitionGuardValid ? calcHuckabaMag(inp.castRefToothLR, inp.xrayRefToothLR) : null;
+  const huckabaMagLL = dentitionGuardValid ? calcHuckabaMag(inp.castRefToothLL, inp.xrayRefToothLL) : null;
+
+  const huckabaTrueCanineUR = huckabaMagUR !== null && isValidPos(inp.xrayCanineUR) ? Number((inp.xrayCanineUR * huckabaMagUR).toFixed(1)) : null;
+  const huckabaTrueCanineUL = huckabaMagUL !== null && isValidPos(inp.xrayCanineUL) ? Number((inp.xrayCanineUL * huckabaMagUL).toFixed(1)) : null;
+  const huckabaTrueCanineLR = huckabaMagLR !== null && isValidPos(inp.xrayCanineLR) ? Number((inp.xrayCanineLR * huckabaMagLR).toFixed(1)) : null;
+  const huckabaTrueCanineLL = huckabaMagLL !== null && isValidPos(inp.xrayCanineLL) ? Number((inp.xrayCanineLL * huckabaMagLL).toFixed(1)) : null;
 
   const effCanineUR = inp.canineSource === 'predicted' ? predictedCanineU : huckabaTrueCanineUR;
   const effCanineUL = inp.canineSource === 'predicted' ? predictedCanineU : huckabaTrueCanineUL;
   const effCanineLR = inp.canineSource === 'predicted' ? predictedCanineL : huckabaTrueCanineLR;
   const effCanineLL = inp.canineSource === 'predicted' ? predictedCanineL : huckabaTrueCanineLL;
 
-  const corrPmUR = Number((inp.xrayPmUR * huckabaMagUR).toFixed(1));
-  const corrPmUL = Number((inp.xrayPmUL * huckabaMagUL).toFixed(1));
-  const corrPmLR = Number((inp.xrayPmLR * huckabaMagLR).toFixed(1));
-  const corrPmLL = Number((inp.xrayPmLL * huckabaMagLL).toFixed(1));
+  const corrPmUR = huckabaMagUR !== null && isValidPos(inp.xrayPmUR) ? Number((inp.xrayPmUR * huckabaMagUR).toFixed(1)) : null;
+  const corrPmUL = huckabaMagUL !== null && isValidPos(inp.xrayPmUL) ? Number((inp.xrayPmUL * huckabaMagUL).toFixed(1)) : null;
+  const corrPmLR = huckabaMagLR !== null && isValidPos(inp.xrayPmLR) ? Number((inp.xrayPmLR * huckabaMagLR).toFixed(1)) : null;
+  const corrPmLL = huckabaMagLL !== null && isValidPos(inp.xrayPmLL) ? Number((inp.xrayPmLL * huckabaMagLL).toFixed(1)) : null;
 
-  const huckabaPredUR = Number((effCanineUR + corrPmUR).toFixed(1));
-  const huckabaPredUL = Number((effCanineUL + corrPmUL).toFixed(1));
-  const huckabaPredLR = Number((effCanineLR + corrPmLR).toFixed(1));
-  const huckabaPredLL = Number((effCanineLL + corrPmLL).toFixed(1));
+  const huckabaPredUR = addNull(effCanineUR, corrPmUR);
+  const huckabaPredUL = addNull(effCanineUL, corrPmUL);
+  const huckabaPredLR = addNull(effCanineLR, corrPmLR);
+  const huckabaPredLL = addNull(effCanineLL, corrPmLL);
 
-  const huckabaDiscUR = Number((effectiveSpaceUR - huckabaPredUR).toFixed(1));
-  const huckabaDiscUL = Number((effectiveSpaceUL - huckabaPredUL).toFixed(1));
-  const huckabaDiscLR = Number((effectiveSpaceLR - huckabaPredLR).toFixed(1));
-  const huckabaDiscLL = Number((effectiveSpaceLL - huckabaPredLL).toFixed(1));
-  const huckabaTotalUpperDisc = Number((huckabaDiscUR + huckabaDiscUL).toFixed(1));
-  const huckabaTotalLowerDisc = Number((huckabaDiscLR + huckabaDiscLL).toFixed(1));
+  const huckabaDiscUR = subNull(effectiveSpaceUR, huckabaPredUR);
+  const huckabaDiscUL = subNull(effectiveSpaceUL, huckabaPredUL);
+  const huckabaDiscLR = subNull(effectiveSpaceLR, huckabaPredLR);
+  const huckabaDiscLL = subNull(effectiveSpaceLL, huckabaPredLL);
+  const huckabaTotalUpperDisc = addNull(huckabaDiscUR, huckabaDiscUL);
+  const huckabaTotalLowerDisc = addNull(huckabaDiscLR, huckabaDiscLL);
 
-  // 4. Hixon & Oldfather (1958) Original Chart Interpolation (Cast I1+I2 + Radiographic 4+5)
-  const hixonPredLR = interpolateHixonOldfather(lowerRightInc + inp.xrayPmLR);
-  const hixonPredLL = interpolateHixonOldfather(lowerLeftInc + inp.xrayPmLL);
-  const hixonDiscLR = Number((effectiveSpaceLR - hixonPredLR).toFixed(1));
-  const hixonDiscLL = Number((effectiveSpaceLL - hixonPredLL).toFixed(1));
+  // 4. Hixon & Oldfather (1958)
+  const hixonPredLR =
+    dentitionGuardValid && lowerRightInc !== null && isValidPos(inp.xrayPmLR)
+      ? interpolateHixonOldfather(lowerRightInc + inp.xrayPmLR)
+      : null;
+  const hixonPredLL =
+    dentitionGuardValid && lowerLeftInc !== null && isValidPos(inp.xrayPmLL)
+      ? interpolateHixonOldfather(lowerLeftInc + inp.xrayPmLL)
+      : null;
+  const hixonDiscLR = subNull(effectiveSpaceLR, hixonPredLR);
+  const hixonDiscLL = subNull(effectiveSpaceLL, hixonPredLL);
 
-  // 5. Staley & Kerber (1980) Revised Hixon-Oldfather Equation: 0.7158 * (I1+I2 + Xray4+5) + 2.1267
-  const staleyPredLR = Number((0.7158 * (lowerRightInc + inp.xrayPmLR) + 2.1267).toFixed(1));
-  const staleyPredLL = Number((0.7158 * (lowerLeftInc + inp.xrayPmLL) + 2.1267).toFixed(1));
-  const staleyDiscLR = Number((effectiveSpaceLR - staleyPredLR).toFixed(1));
-  const staleyDiscLL = Number((effectiveSpaceLL - staleyPredLL).toFixed(1));
+  // 5. Staley & Kerber (1980)
+  const staleyPredLR =
+    dentitionGuardValid && lowerRightInc !== null && isValidPos(inp.xrayPmLR)
+      ? Number((0.7158 * (lowerRightInc + inp.xrayPmLR) + 2.1267).toFixed(1))
+      : null;
+  const staleyPredLL =
+    dentitionGuardValid && lowerLeftInc !== null && isValidPos(inp.xrayPmLL)
+      ? Number((0.7158 * (lowerLeftInc + inp.xrayPmLL) + 2.1267).toFixed(1))
+      : null;
+  const staleyDiscLR = subNull(effectiveSpaceLR, staleyPredLR);
+  const staleyDiscLL = subNull(effectiveSpaceLL, staleyPredLL);
 
-  // 6. Nance Leeway Space Analysis (Primary c+d+e minus true/predicted 3+4+5)
-  const leewayUR = Number((inp.primaryCdeUR - huckabaPredUR).toFixed(1));
-  const leewayUL = Number((inp.primaryCdeUL - huckabaPredUL).toFixed(1));
-  const leewayLR = Number((inp.primaryCdeLR - huckabaPredLR).toFixed(1));
-  const leewayLL = Number((inp.primaryCdeLL - huckabaPredLL).toFixed(1));
-  const totalUpperLeeway = Number((leewayUR + leewayUL).toFixed(1));
-  const totalLowerLeeway = Number((leewayLR + leewayLL).toFixed(1));
+  // 6. Nance Leeway Space Analysis
+  const leewayUR = isValidPos(inp.primaryCdeUR) ? subNull(inp.primaryCdeUR, huckabaPredUR) : null;
+  const leewayUL = isValidPos(inp.primaryCdeUL) ? subNull(inp.primaryCdeUL, huckabaPredUL) : null;
+  const leewayLR = isValidPos(inp.primaryCdeLR) ? subNull(inp.primaryCdeLR, huckabaPredLR) : null;
+  const leewayLL = isValidPos(inp.primaryCdeLL) ? subNull(inp.primaryCdeLL, huckabaPredLL) : null;
+  const totalUpperLeeway = addNull(leewayUR, leewayUL);
+  const totalLowerLeeway = addNull(leewayLR, leewayLL);
 
-  // 7. Incisor Liability (Permanent 4 incisors minus Primary 4 incisors)
-  const upperIncisorLiability = Number((sumUpperIncisors - inp.primaryUpperIncisorsSum).toFixed(1));
-  const lowerIncisorLiability = Number((sumLowerIncisors - inp.primaryLowerIncisorsSum).toFixed(1));
+  // 7. Incisor Liability
+  const upperIncisorLiability =
+    sumUpperIncisors !== null && isValidPos(inp.primaryUpperIncisorsSum)
+      ? Number((sumUpperIncisors - inp.primaryUpperIncisorsSum).toFixed(1))
+      : null;
+  const lowerIncisorLiability =
+    sumLowerIncisors !== null && isValidPos(inp.primaryLowerIncisorsSum)
+      ? Number((sumLowerIncisors - inp.primaryLowerIncisorsSum).toFixed(1))
+      : null;
+
+  const hasAnyCalculableResult =
+    dentitionGuardValid &&
+    [
+      moyersUpperQuad,
+      moyersLowerQuad,
+      tjUpperQuad,
+      tjLowerQuad,
+      nanceRadPredUR,
+      huckabaPredUR,
+      hixonPredLR,
+      staleyPredLR,
+      totalUpperLeeway,
+      totalLowerLeeway,
+      upperIncisorLiability,
+      lowerIncisorLiability,
+    ].some((v) => v !== null);
 
   return {
     dentitionType,
     dentitionGuardValid,
     dentitionGuardWarningAr,
     dentitionGuardWarningEn,
+    hasAnyCalculableResult,
     incisorRangeValid,
     incisorRangeWarningAr,
     incisorRangeWarningEn,

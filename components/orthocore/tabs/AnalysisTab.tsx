@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Camera,
   ClipboardEdit,
   Crosshair,
@@ -11,12 +12,27 @@ import {
   Scan,
   Table,
 } from 'lucide-react';
-import { AnalysisMetric, Language, MeasurementAnalysis, PatientCase, RecordStage, UserRole } from "@/lib/orthocore/types";
+import {
+  AnalysisMetric,
+  DentitionStage,
+  Language,
+  MeasurementAnalysis,
+  PatientCase,
+  RecordStage,
+  UserRole,
+} from "@/lib/orthocore/types";
 import { tr } from "@/lib/orthocore/translations";
 import type { OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
+import { getAnalysisApprovalBadgeLabel, getAnalysisApprovalStatus } from "@/lib/orthocore/approvalGovernance";
 import {
+  CLINICAL_ANALYSIS_REFERENCES,
+  EDUCATIONAL_EXAMPLE_MIXED_INPUTS,
+  EDUCATIONAL_EXAMPLE_PERMANENT_CAST,
+  EDUCATIONAL_EXAMPLE_SPACE_AVAILABLE,
+  EDUCATIONAL_EXAMPLE_TOOTH_WIDTHS,
   MixedDentitionInputs,
   MoyersConfidence,
+  ORTHO_FORMULA_VERSION,
   computeBoltonAndSpace,
   computeMixedDentitionSuite,
   computePermanentModelSuite,
@@ -31,6 +47,7 @@ interface AnalysisTabProps {
   lang: Language;
   role: UserRole;
   actorName: string;
+  actorUserId?: string;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
@@ -81,164 +98,299 @@ const MANUAL_CEPH_DOMAIN_GROUPS: Array<{ id: ManualCephDomain; code: string; ar:
   { id: 'soft', code: '05', ar: 'تحليل الأنسجة الرخوة والشفاه (Soft Tissue)', en: '05. Soft Tissue Profile' },
 ];
 
+type ManualCastFormState = {
+  intercanineU: string;
+  intercanineL: string;
+  interpremolarU: string;
+  premolarDiameterPmdU: string;
+  intermolarU: string;
+  intermolarL: string;
+  anteriorArchLenU: string;
+  premolarBasalWidthU: string;
+  curveOfSpee: string;
+  overjet: string;
+  overbite: string;
+  little1: string;
+  little2: string;
+  little3: string;
+  little4: string;
+  little5: string;
+  fl42: string;
+  fl41: string;
+  fl31: string;
+  fl32: string;
+};
 
-export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, actorName, orthoPerms, onChange }) => {
+function parsePositiveNum(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function parseNonNegativeNum(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'string' && val.trim() === '') return null;
+  const n = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function inferInitialDentitionStage(patient: PatientCase): DentitionStage {
+  const examStageVal = (patient.clinicalExam?.intraoral?.dentitionStage?.value || '').toLowerCase();
+  if (examStageVal.includes('لبن') || examStageVal.includes('مؤقت') || examStageVal.includes('primary') || examStageVal.includes('deciduous')) {
+    return 'primary';
+  }
+  if (examStageVal.includes('مختلط') || examStageVal.includes('mixed')) {
+    return 'mixed';
+  }
+  const hasMixed = patient.analyses.some((a) => a.analysisType === 'mixed_dentition' && !a.isExamplePreview);
+  const hasBolton = patient.analyses.some((a) => a.analysisType === 'cast_bolton' && !a.isExamplePreview);
+  if (hasMixed && !hasBolton) return 'mixed';
+  return 'permanent';
+}
+
+function hydrateCastStateFromPatient(patient: PatientCase): {
+  toothWidths: Record<string, number>;
+  spaceUStr: string;
+  spaceLStr: string;
+  manualCast: ManualCastFormState;
+} {
+  const existingBolton = patient.analyses.find((a) => a.analysisType === 'cast_bolton' && !a.isExamplePreview);
+  const tw: Record<string, number> = {};
+  if (existingBolton?.toothWidths) {
+    for (const [k, v] of Object.entries(existingBolton.toothWidths)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        tw[k] = v;
+      }
+    }
+  }
+  const getSavedMetricStr = (key: string) => {
+    const m = existingBolton?.metrics.find((x) => x.key === key);
+    return m && m.value !== null && m.value !== undefined && Number.isFinite(m.value) ? String(m.value) : '';
+  };
+  return {
+    toothWidths: tw,
+    spaceUStr:
+      existingBolton?.spaceAvailableUpper !== undefined &&
+      existingBolton?.spaceAvailableUpper !== null &&
+      existingBolton.spaceAvailableUpper > 0
+        ? String(existingBolton.spaceAvailableUpper)
+        : '',
+    spaceLStr:
+      existingBolton?.spaceAvailableLower !== undefined &&
+      existingBolton?.spaceAvailableLower !== null &&
+      existingBolton.spaceAvailableLower > 0
+        ? String(existingBolton.spaceAvailableLower)
+        : '',
+    manualCast: {
+      intercanineU: getSavedMetricStr('CAST_ICW_U'),
+      intercanineL: getSavedMetricStr('CAST_ICW_L'),
+      interpremolarU: getSavedMetricStr('CAST_IPW_U'),
+      premolarDiameterPmdU: getSavedMetricStr('ASHLEY_PMD'),
+      intermolarU: getSavedMetricStr('CAST_IMW_U'),
+      intermolarL: getSavedMetricStr('CAST_IMW_L'),
+      anteriorArchLenU: getSavedMetricStr('KORKHAUS_LU'),
+      premolarBasalWidthU: getSavedMetricStr('ASHLEY_PMBAW'),
+      curveOfSpee: getSavedMetricStr('CAST_SPEE'),
+      overjet: getSavedMetricStr('CAST_OJ'),
+      overbite: getSavedMetricStr('CAST_OB'),
+      little1: '',
+      little2: '',
+      little3: '',
+      little4: '',
+      little5: '',
+      fl42: '',
+      fl41: '',
+      fl31: '',
+      fl32: '',
+    },
+  };
+}
+
+function hydrateMixedStateFromPatient(patient: PatientCase): MixedDentitionInputs {
+  const existingMixed = patient.analyses.find((a) => a.analysisType === 'mixed_dentition' && !a.isExamplePreview);
+  const saved = existingMixed?.mixedDentitionData;
+  const optNum = (k: string): number | null => {
+    const v = saved?.[k];
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+  };
+  return {
+    sex: saved?.sex === 'male' || saved?.sex === 'female' ? saved.sex : patient.gender,
+    moyersConfidence: ([50, 75, 85, 95].includes(Number(saved?.moyersConfidence))
+      ? Number(saved?.moyersConfidence)
+      : 75) as MoyersConfidence,
+    spaceMode: saved?.spaceMode === 'arch_perimeter' ? 'arch_perimeter' : 'quadrant',
+    archPerimeterU: optNum('archPerimeterU'),
+    archPerimeterL: optNum('archPerimeterL'),
+    canineSource: saved?.canineSource === 'predicted' ? 'predicted' : 'radiographic',
+    w12: optNum('w12'),
+    w11: optNum('w11'),
+    w21: optNum('w21'),
+    w22: optNum('w22'),
+    w42: optNum('w42'),
+    w41: optNum('w41'),
+    w31: optNum('w31'),
+    w32: optNum('w32'),
+    primaryUpperIncisorsSum: optNum('primaryUpperIncisorsSum'),
+    primaryLowerIncisorsSum: optNum('primaryLowerIncisorsSum'),
+    spaceUR: optNum('spaceUR'),
+    spaceUL: optNum('spaceUL'),
+    spaceLR: optNum('spaceLR'),
+    spaceLL: optNum('spaceLL'),
+    primaryCdeUR: optNum('primaryCdeUR'),
+    primaryCdeUL: optNum('primaryCdeUL'),
+    primaryCdeLR: optNum('primaryCdeLR'),
+    primaryCdeLL: optNum('primaryCdeLL'),
+    castRefToothUR: optNum('castRefToothUR'),
+    castRefToothUL: optNum('castRefToothUL'),
+    castRefToothLR: optNum('castRefToothLR'),
+    castRefToothLL: optNum('castRefToothLL'),
+    xrayRefToothUR: optNum('xrayRefToothUR'),
+    xrayRefToothUL: optNum('xrayRefToothUL'),
+    xrayRefToothLR: optNum('xrayRefToothLR'),
+    xrayRefToothLL: optNum('xrayRefToothLL'),
+    xrayCanineUR: optNum('xrayCanineUR'),
+    xrayCanineUL: optNum('xrayCanineUL'),
+    xrayCanineLR: optNum('xrayCanineLR'),
+    xrayCanineLL: optNum('xrayCanineLL'),
+    xrayPmUR: optNum('xrayPmUR'),
+    xrayPmUL: optNum('xrayPmUL'),
+    xrayPmLR: optNum('xrayPmLR'),
+    xrayPmLL: optNum('xrayPmLL'),
+    xrayMagFactor: optNum('xrayMagFactor'),
+    intercanineU: optNum('intercanineU'),
+    intercanineL: optNum('intercanineL'),
+    intermolarU: optNum('intermolarU'),
+    intermolarL: optNum('intermolarL'),
+    overjet: saved && typeof saved.overjet === 'number' && Number.isFinite(saved.overjet) ? saved.overjet : null,
+    overbite: saved && typeof saved.overbite === 'number' && Number.isFinite(saved.overbite) ? saved.overbite : null,
+  };
+}
+
+function hydrateManualCephFromPatient(patient: PatientCase): Record<string, string> {
+  const existingCeph = patient.analyses.find((a) => a.analysisType === 'cephalometric' && !a.isExamplePreview);
+  const init: Record<string, string> = {};
+  for (const f of MANUAL_CEPH_FIELDS) {
+    const m = existingCeph?.metrics.find((x) => x.key === f.key);
+    if (m && m.value !== null && m.value !== undefined && Number.isFinite(m.value)) {
+      init[f.key] = String(m.value);
+    }
+  }
+  return init;
+}
+
+export const AnalysisTab: React.FC<AnalysisTabProps> = ({
+  patient,
+  lang,
+  role,
+  actorName,
+  actorUserId,
+  orthoPerms,
+  onChange,
+}) => {
   const [subMode, setSubMode] = useState<AnalysisSubMode>('ceph');
   const [stage, setStage] = useState<RecordStage>('T0');
+  const [isExampleMode, setIsExampleMode] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const hasPerm = (key: OrthoPermissionKey, fallback: boolean): boolean => {
     if (!orthoPerms || !(key in orthoPerms)) return fallback;
     return Boolean(orthoPerms[key]);
   };
-  const canApproveMeasurements = hasPerm('ortho.measurement.approve', role === 'doctor');
+  const canApproveMeasurements = hasPerm('ortho.measurement.approve', false);
 
-  // Bolton & 3D Scanner integrated state
-  const existingBolton = patient.analyses.find((a) => a.analysisType === 'cast_bolton');
-  const [toothWidths, setToothWidths] = useState<Record<string, number>>(
-    existingBolton?.toothWidths || {
-      '16': 10.0, '15': 6.8, '14': 7.0, '13': 7.8, '12': 6.6, '11': 8.7,
-      '21': 8.7, '22': 6.7, '23': 7.8, '24': 7.0, '25': 6.8, '26': 10.0,
-      '46': 11.0, '45': 7.1, '44': 7.0, '43': 6.8, '42': 5.9, '41': 5.4,
-      '31': 5.4, '32': 5.9, '33': 6.8, '34': 7.0, '35': 7.1, '36': 11.0,
-    },
-  );
-  const [spaceU, setSpaceU] = useState<number>(existingBolton?.spaceAvailableUpper ?? 70.5);
-  const [spaceL, setSpaceL] = useState<number>(existingBolton?.spaceAvailableLower ?? 62.5);
+  const initialCast = useMemo(() => hydrateCastStateFromPatient(patient), [patient]);
+  const [toothWidths, setToothWidths] = useState<Record<string, number>>(() => initialCast.toothWidths);
+  const [spaceUStr, setSpaceUStr] = useState<string>(() => initialCast.spaceUStr);
+  const [spaceLStr, setSpaceLStr] = useState<string>(() => initialCast.spaceLStr);
+  const [manualCast, setManualCast] = useState<ManualCastFormState>(() => initialCast.manualCast);
   const [lastSyncedTooth, setLastSyncedTooth] = useState<{ fdi: string; mm: number } | null>(null);
 
-  // Dentition Stage & Scientific Lab Section in Manual Measurements
-  const existingMixed = patient.analyses.find((a) => a.analysisType === 'mixed_dentition');
-  const [dentitionStage, setDentitionStage] = useState<'permanent' | 'mixed'>(() => {
-    const examStageVal = patient.clinicalExam.intraoral.dentitionStage.value.toLowerCase();
-    if (examStageVal.includes('مختلط') || examStageVal.includes('mixed')) return 'mixed';
-    if (existingMixed && !existingBolton) return 'mixed';
-    return 'permanent';
-  });
+  const [dentitionStage, setDentitionStage] = useState<DentitionStage>(() => inferInitialDentitionStage(patient));
   const [manualLabView, setManualLabView] = useState<'permanent' | 'mixed' | 'ceph'>(() => {
-    const examStageVal = patient.clinicalExam.intraoral.dentitionStage.value.toLowerCase();
-    if (existingMixed && !existingBolton) return 'mixed';
-    if (examStageVal.includes('مختلط') || examStageVal.includes('mixed')) return 'mixed';
-    return 'permanent';
+    const st = inferInitialDentitionStage(patient);
+    return st === 'mixed' ? 'mixed' : 'permanent';
   });
 
-  // Manual Cast Caliper Measurements (for Permanent Dentition comprehensive analyses)
-  const getSavedMetricVal = (key: string, fallback: string) => {
-    const m = existingBolton?.metrics.find((x) => x.key === key);
-    return m && m.value !== null && m.value !== undefined ? String(m.value) : fallback;
-  };
-  const [manualCast, setManualCast] = useState<{
-    intercanineU: string;
-    intercanineL: string;
-    interpremolarU: string;
-    premolarDiameterPmdU: string;
-    intermolarU: string;
-    intermolarL: string;
-    anteriorArchLenU: string;
-    premolarBasalWidthU: string;
-    curveOfSpee: string;
-    overjet: string;
-    overbite: string;
-    little1: string;
-    little2: string;
-    little3: string;
-    little4: string;
-    little5: string;
-    fl42: string;
-    fl41: string;
-    fl31: string;
-    fl32: string;
-  }>(() => ({
-    intercanineU: getSavedMetricVal('CAST_ICW_U', '34.0'),
-    intercanineL: getSavedMetricVal('CAST_ICW_L', '26.0'),
-    interpremolarU: getSavedMetricVal('CAST_IPW_U', '36.5'),
-    premolarDiameterPmdU: getSavedMetricVal('ASHLEY_PMD', '41.0'),
-    intermolarU: getSavedMetricVal('CAST_IMW_U', '47.5'),
-    intermolarL: getSavedMetricVal('CAST_IMW_L', '41.5'),
-    anteriorArchLenU: getSavedMetricVal('KORKHAUS_LU', '18.5'),
-    premolarBasalWidthU: getSavedMetricVal('ASHLEY_PMBAW', '43.0'),
-    curveOfSpee: getSavedMetricVal('CAST_SPEE', '2.0'),
-    overjet: getSavedMetricVal('CAST_OJ', '3.0'),
-    overbite: getSavedMetricVal('CAST_OB', '2.5'),
-    little1: '1.0',
-    little2: '1.2',
-    little3: '1.5',
-    little4: '1.0',
-    little5: '0.8',
-    fl42: '6.3',
-    fl41: '6.0',
-    fl31: '6.0',
-    fl32: '6.3',
-  }));
+  const [mixedInput, setMixedInput] = useState<MixedDentitionInputs>(() => hydrateMixedStateFromPatient(patient));
+  const [manualCephValues, setManualCephValues] = useState<Record<string, string>>(() => hydrateManualCephFromPatient(patient));
 
-  // Mixed Dentition Comprehensive Inputs
-  const [mixedInput, setMixedInput] = useState<MixedDentitionInputs>(() => {
-    const saved = existingMixed?.mixedDentitionData;
-    const num = (k: string, def: number) => (saved && typeof saved[k] === 'number' ? (saved[k] as number) : def);
-    return {
-      sex: saved?.sex === 'male' || saved?.sex === 'female' ? saved.sex : patient.gender,
-      moyersConfidence: ([50, 75, 85, 95].includes(Number(saved?.moyersConfidence))
-        ? Number(saved?.moyersConfidence)
-        : 75) as MoyersConfidence,
-      spaceMode: saved?.spaceMode === 'arch_perimeter' ? 'arch_perimeter' : 'quadrant',
-      archPerimeterU: num('archPerimeterU', 73.4),
-      archPerimeterL: num('archPerimeterL', 64.6),
-      canineSource: saved?.canineSource === 'predicted' ? 'predicted' : 'radiographic',
-      w12: num('w12', 6.6),
-      w11: num('w11', 8.6),
-      w21: num('w21', 8.6),
-      w22: num('w22', 6.6),
-      w42: num('w42', 5.9),
-      w41: num('w41', 5.4),
-      w31: num('w31', 5.4),
-      w32: num('w32', 5.9),
-      primaryUpperIncisorsSum: num('primaryUpperIncisorsSum', 23.0),
-      primaryLowerIncisorsSum: num('primaryLowerIncisorsSum', 16.5),
-      spaceUR: num('spaceUR', 21.5),
-      spaceUL: num('spaceUL', 21.5),
-      spaceLR: num('spaceLR', 21.0),
-      spaceLL: num('spaceLL', 21.0),
-      primaryCdeUR: num('primaryCdeUR', 23.5),
-      primaryCdeUL: num('primaryCdeUL', 23.5),
-      primaryCdeLR: num('primaryCdeLR', 24.5),
-      primaryCdeLL: num('primaryCdeLL', 24.5),
-      castRefToothUR: num('castRefToothUR', 8.8),
-      castRefToothUL: num('castRefToothUL', 8.8),
-      castRefToothLR: num('castRefToothLR', 9.8),
-      castRefToothLL: num('castRefToothLL', 9.8),
-      xrayRefToothUR: num('xrayRefToothUR', 9.3),
-      xrayRefToothUL: num('xrayRefToothUL', 9.3),
-      xrayRefToothLR: num('xrayRefToothLR', 10.3),
-      xrayRefToothLL: num('xrayRefToothLL', 10.3),
-      xrayCanineUR: num('xrayCanineUR', 8.2),
-      xrayCanineUL: num('xrayCanineUL', 8.2),
-      xrayCanineLR: num('xrayCanineLR', 7.2),
-      xrayCanineLL: num('xrayCanineLL', 7.2),
-      xrayPmUR: num('xrayPmUR', 14.4),
-      xrayPmUL: num('xrayPmUL', 14.4),
-      xrayPmLR: num('xrayPmLR', 14.6),
-      xrayPmLL: num('xrayPmLL', 14.6),
-      xrayMagFactor: num('xrayMagFactor', 0.95),
-      intercanineU: num('intercanineU', 31.0),
-      intercanineL: num('intercanineL', 25.0),
-      intermolarU: num('intermolarU', 45.0),
-      intermolarL: num('intermolarL', 40.0),
-      overjet: num('overjet', 3.0),
-      overbite: num('overbite', 2.5),
-    };
-  });
+  // Re-hydrate cleanly on patient switch and always cancel Educational Example preview
+  useEffect(() => {
+    setIsExampleMode(false);
+    setSaveError('');
+    setLastSyncedTooth(null);
+    const hydratedCast = hydrateCastStateFromPatient(patient);
+    setToothWidths(hydratedCast.toothWidths);
+    setSpaceUStr(hydratedCast.spaceUStr);
+    setSpaceLStr(hydratedCast.spaceLStr);
+    setManualCast(hydratedCast.manualCast);
+    setMixedInput(hydrateMixedStateFromPatient(patient));
+    setManualCephValues(hydrateManualCephFromPatient(patient));
+    const inferredStage = inferInitialDentitionStage(patient);
+    setDentitionStage(inferredStage);
+    setManualLabView(inferredStage === 'mixed' ? 'mixed' : 'permanent');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patient.id]);
 
-  // Manual Cephalometric Numeric Entry (for pre-measured radiology printouts)
-  const existingCeph = patient.analyses.find((a) => a.analysisType === 'cephalometric');
-  const [manualCephValues, setManualCephValues] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    for (const f of MANUAL_CEPH_FIELDS) {
-      const m = existingCeph?.metrics.find((x) => x.key === f.key);
-      if (m && m.value !== null && m.value !== undefined) {
-        init[f.key] = String(m.value);
-      }
+  const handleToggleExampleMode = () => {
+    setSaveError('');
+    if (!isExampleMode) {
+      setIsExampleMode(true);
+      setToothWidths({ ...EDUCATIONAL_EXAMPLE_TOOTH_WIDTHS });
+      setSpaceUStr(String(EDUCATIONAL_EXAMPLE_SPACE_AVAILABLE.upper));
+      setSpaceLStr(String(EDUCATIONAL_EXAMPLE_SPACE_AVAILABLE.lower));
+      const exCast = EDUCATIONAL_EXAMPLE_PERMANENT_CAST;
+      const lc = exCast.littleContacts || [1.0, 1.5, 1.0, 1.5, 0.5];
+      setManualCast({
+        intercanineU: String(exCast.intercanineU ?? ''),
+        intercanineL: String(exCast.intercanineL ?? ''),
+        interpremolarU: String(exCast.interpremolarU ?? ''),
+        premolarDiameterPmdU: String(exCast.premolarDiameterPmdU ?? ''),
+        intermolarU: String(exCast.intermolarU ?? ''),
+        intermolarL: String(exCast.intermolarL ?? ''),
+        anteriorArchLenU: String(exCast.anteriorArchLenU ?? ''),
+        premolarBasalWidthU: String(exCast.premolarBasalWidthU ?? ''),
+        curveOfSpee: String(exCast.curveOfSpee ?? ''),
+        overjet: String(exCast.overjet ?? ''),
+        overbite: String(exCast.overbite ?? ''),
+        little1: String(lc[0] ?? ''),
+        little2: String(lc[1] ?? ''),
+        little3: String(lc[2] ?? ''),
+        little4: String(lc[3] ?? ''),
+        little5: String(lc[4] ?? ''),
+        fl42: String(exCast.flWidths?.['42'] ?? ''),
+        fl41: String(exCast.flWidths?.['41'] ?? ''),
+        fl31: String(exCast.flWidths?.['31'] ?? ''),
+        fl32: String(exCast.flWidths?.['32'] ?? ''),
+      });
+      setMixedInput({ ...EDUCATIONAL_EXAMPLE_MIXED_INPUTS, sex: patient.gender });
+    } else {
+      setIsExampleMode(false);
+      const hydratedCast = hydrateCastStateFromPatient(patient);
+      setToothWidths(hydratedCast.toothWidths);
+      setSpaceUStr(hydratedCast.spaceUStr);
+      setSpaceLStr(hydratedCast.spaceLStr);
+      setManualCast(hydratedCast.manualCast);
+      setMixedInput(hydrateMixedStateFromPatient(patient));
     }
-    return init;
-  });
+  };
+
+  const spaceU = useMemo(() => parsePositiveNum(spaceUStr), [spaceUStr]);
+  const spaceL = useMemo(() => parsePositiveNum(spaceLStr), [spaceLStr]);
+
+  const setToothWidthFromInput = (fdi: string, raw: string) => {
+    const parsed = parsePositiveNum(raw);
+    setToothWidths((prev) => {
+      const next = { ...prev };
+      if (parsed === null) {
+        delete next[fdi];
+      } else {
+        next[fdi] = parsed;
+      }
+      return next;
+    });
+  };
 
   const boltonStats = useMemo(
     () => computeBoltonAndSpace(toothWidths, spaceU, spaceL, dentitionStage),
@@ -252,29 +404,29 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
         spaceU,
         spaceL,
         {
-          intercanineU: Number(manualCast.intercanineU) || 0,
-          intercanineL: Number(manualCast.intercanineL) || 0,
-          interpremolarU: Number(manualCast.interpremolarU) || 0,
-          premolarDiameterPmdU: Number(manualCast.premolarDiameterPmdU) || 0,
-          intermolarU: Number(manualCast.intermolarU) || 0,
-          intermolarL: Number(manualCast.intermolarL) || 0,
-          anteriorArchLenU: Number(manualCast.anteriorArchLenU) || 0,
-          premolarBasalWidthU: Number(manualCast.premolarBasalWidthU) || 0,
-          curveOfSpee: Number(manualCast.curveOfSpee) || 0,
-          overjet: Number(manualCast.overjet) || 0,
-          overbite: Number(manualCast.overbite) || 0,
+          intercanineU: parsePositiveNum(manualCast.intercanineU),
+          intercanineL: parsePositiveNum(manualCast.intercanineL),
+          interpremolarU: parsePositiveNum(manualCast.interpremolarU),
+          premolarDiameterPmdU: parsePositiveNum(manualCast.premolarDiameterPmdU),
+          intermolarU: parsePositiveNum(manualCast.intermolarU),
+          intermolarL: parsePositiveNum(manualCast.intermolarL),
+          anteriorArchLenU: parsePositiveNum(manualCast.anteriorArchLenU),
+          premolarBasalWidthU: parsePositiveNum(manualCast.premolarBasalWidthU),
+          curveOfSpee: parseNonNegativeNum(manualCast.curveOfSpee),
+          overjet: manualCast.overjet.trim() === '' ? null : Number(manualCast.overjet),
+          overbite: manualCast.overbite.trim() === '' ? null : Number(manualCast.overbite),
           littleContacts: [
-            Number(manualCast.little1) || 0,
-            Number(manualCast.little2) || 0,
-            Number(manualCast.little3) || 0,
-            Number(manualCast.little4) || 0,
-            Number(manualCast.little5) || 0,
+            parseNonNegativeNum(manualCast.little1),
+            parseNonNegativeNum(manualCast.little2),
+            parseNonNegativeNum(manualCast.little3),
+            parseNonNegativeNum(manualCast.little4),
+            parseNonNegativeNum(manualCast.little5),
           ],
           flWidths: {
-            '42': Number(manualCast.fl42) || 0,
-            '41': Number(manualCast.fl41) || 0,
-            '31': Number(manualCast.fl31) || 0,
-            '32': Number(manualCast.fl32) || 0,
+            '42': parsePositiveNum(manualCast.fl42),
+            '41': parsePositiveNum(manualCast.fl41),
+            '31': parsePositiveNum(manualCast.fl31),
+            '32': parsePositiveNum(manualCast.fl32),
           },
         },
         dentitionStage,
@@ -301,261 +453,502 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
     [patient.media, stage],
   );
 
+  const fmtNum = (val: number | null | undefined, fallback = '—'): string =>
+    val === null || val === undefined || !Number.isFinite(val) ? fallback : String(val);
+
+  const fmtSigned = (val: number | null | undefined, fallback = '—'): string => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return fallback;
+    return val > 0 ? `+${val}` : String(val);
+  };
+
+  const discTone = (val: number | null | undefined, warnBelow = 0, dangerBelow = -2.5): string => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return 'text-navy-400';
+    if (val < dangerBelow) return 'text-rose-700';
+    if (val < warnBelow) return 'text-amber-700';
+    return 'text-emerald-700';
+  };
+
   const handleSaveBolton = (includeManualCast = false) => {
-    const version = patient.analyses.filter((a) => a.analysisType === 'cast_bolton').length + 1;
+    if (isExampleMode) {
+      setSaveError(
+        tr(
+          lang,
+          'وضع المثال التعليمي مفعّل حاليًا — أوقف المثال التعليمي أولًا وأدخل قياسات المريض الحقيقية قبل الحفظ.',
+          'Educational Example preview is active — turn off the example mode and enter real patient measurements before saving.',
+        ),
+      );
+      return;
+    }
+    if (!boltonStats.dentitionGuardValid) {
+      setSaveError(
+        (lang === 'ar' ? boltonStats.dentitionGuardWarningAr : boltonStats.dentitionGuardWarningEn) ||
+          tr(lang, 'تحاليل النماذج الدائمة تتطلب مرحلة إطباق دائم.', 'Permanent cast analyses require permanent dentition.'),
+      );
+      return;
+    }
+
+    const boltonRef = CLINICAL_ANALYSIS_REFERENCES.bolton_1958;
+    const careyRef = CLINICAL_ANALYSIS_REFERENCES.carey_arch_perimeter_1949;
+    const pontRef = CLINICAL_ANALYSIS_REFERENCES.pont_1909_contextual;
+    const ashleyRef = CLINICAL_ANALYSIS_REFERENCES.ashley_howe_1947;
+    const littleRef = CLINICAL_ANALYSIS_REFERENCES.little_1975_peck_1972;
+    const srcKind = includeManualCast ? ('manual_caliper_cast' as const) : ('scanner_3d_mesh' as const);
+
+    const icwU = parsePositiveNum(manualCast.intercanineU);
+    const icwL = parsePositiveNum(manualCast.intercanineL);
+    const ipwU = parsePositiveNum(manualCast.interpremolarU);
+    const pmdU = parsePositiveNum(manualCast.premolarDiameterPmdU);
+    const imwU = parsePositiveNum(manualCast.intermolarU);
+    const imwL = parsePositiveNum(manualCast.intermolarL);
+    const luU = parsePositiveNum(manualCast.anteriorArchLenU);
+    const pmbawU = parsePositiveNum(manualCast.premolarBasalWidthU);
+    const speeVal = parseNonNegativeNum(manualCast.curveOfSpee);
+    const ojVal = manualCast.overjet.trim() === '' || Number.isNaN(Number(manualCast.overjet)) ? null : Number(manualCast.overjet);
+    const obVal = manualCast.overbite.trim() === '' || Number.isNaN(Number(manualCast.overbite)) ? null : Number(manualCast.overbite);
+
     const rawCastMetrics: Array<AnalysisMetric | null> = includeManualCast
       ? [
-          manualCast.intercanineU
+          icwU !== null
             ? {
                 key: 'CAST_ICW_U',
                 labelAr: 'العرض بين الأنياب العلوي (3-3 U)',
                 labelEn: 'Upper Intercanine Width',
-                value: Number(manualCast.intercanineU),
+                value: icwU,
                 unit: 'mm',
                 normRange: '34 ± 2 mm',
                 formulaDesc: 'قياس بالفرجار اليدوي على القالب',
-                interpretation: `${manualCast.intercanineU} mm`,
+                interpretation: `${icwU} mm`,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: careyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
-          manualCast.intercanineL
+          icwL !== null
             ? {
                 key: 'CAST_ICW_L',
                 labelAr: 'العرض بين الأنياب السفلي (3-3 L)',
                 labelEn: 'Lower Intercanine Width',
-                value: Number(manualCast.intercanineL),
+                value: icwL,
                 unit: 'mm',
                 normRange: '26 ± 1.5 mm',
                 formulaDesc: 'قياس بالفرجار اليدوي على القالب',
-                interpretation: `${manualCast.intercanineL} mm`,
+                interpretation: `${icwL} mm`,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: careyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
-          manualCast.interpremolarU
+          ipwU !== null
             ? {
                 key: 'CAST_IPW_U',
                 labelAr: 'العرض بين الضواحك العلوي (4-4 U)',
                 labelEn: 'Upper Interpremolar Width (4-4)',
-                value: Number(manualCast.interpremolarU),
+                value: ipwU,
                 unit: 'mm',
-                normRange: `Pont: ${permSuite.pontPremolarIdeal} mm`,
+                normRange: `Pont: ${fmtNum(permSuite.pontPremolarIdeal)} mm`,
                 formulaDesc: 'الحفرة الوحشية للضاحكين الأولين (Distal pits 14–24)',
-                interpretation: `فرق بونت: ${permSuite.pontPremolarDiff > 0 ? '+' : ''}${permSuite.pontPremolarDiff} مم`,
+                interpretation: `فرق بونت (سياقي): ${fmtSigned(permSuite.pontPremolarDiff)} مم`,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: pontRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: pontRef.limitationsAr,
               }
             : null,
-          manualCast.intermolarU
+          imwU !== null
             ? {
                 key: 'CAST_IMW_U',
                 labelAr: 'العرض بين الأضراس العلوي (6-6 U)',
                 labelEn: 'Upper Intermolar Width (6-6)',
-                value: Number(manualCast.intermolarU),
+                value: imwU,
                 unit: 'mm',
-                normRange: `Pont: ${permSuite.pontMolarIdeal} mm`,
+                normRange: `Pont: ${fmtNum(permSuite.pontMolarIdeal)} mm`,
                 formulaDesc: 'الحفرة الأنسية للضرسين الأولين (Mesial pits 16–26)',
-                interpretation: `فرق بونت: ${permSuite.pontMolarDiff > 0 ? '+' : ''}${permSuite.pontMolarDiff} مم`,
+                interpretation: `فرق بونت (سياقي): ${fmtSigned(permSuite.pontMolarDiff)} مم`,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: pontRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: pontRef.limitationsAr,
               }
             : null,
-          manualCast.intermolarL
+          imwL !== null
             ? {
                 key: 'CAST_IMW_L',
                 labelAr: 'العرض بين الأضراس السفلي (6-6 L)',
                 labelEn: 'Lower Intermolar Width',
-                value: Number(manualCast.intermolarL),
+                value: imwL,
                 unit: 'mm',
                 normRange: '41 ± 2.5 mm',
                 formulaDesc: 'قياس بالفرجار اليدوي على القالب',
-                interpretation: `${manualCast.intermolarL} mm`,
+                interpretation: `${imwL} mm`,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: careyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
-          {
-            key: 'PONT_44_IDEAL',
-            labelAr: 'بونت المتوقع 4-4 (Pont Premolar)',
-            labelEn: "Pont's Ideal 4-4 Width",
-            value: permSuite.pontPremolarIdeal,
-            unit: 'mm',
-            normRange: 'SI × 100 / 80 (+1–2 mm relapse)',
-            formulaDesc: `SI=${permSuite.siUpper} mm · Linder-Harth: ${permSuite.linderPremolarIdeal} mm`,
-            interpretation: permSuite.pontPremolarDiff < -1 ? 'توسعة أمامية مطلوبة (+1–2 مم وقاية للارتداد)' : 'عرض ضاحكي مناسب',
-            requiresCalibration: true,
-          },
-          {
-            key: 'PONT_66_IDEAL',
-            labelAr: 'بونت المتوقع 6-6 (Pont Molar)',
-            labelEn: "Pont's Ideal 6-6 Width",
-            value: permSuite.pontMolarIdeal,
-            unit: 'mm',
-            normRange: 'SI × 100 / 64 (+1–2 mm relapse)',
-            formulaDesc: `Linder-Harth: ${permSuite.linderMolarIdeal} mm`,
-            interpretation: permSuite.pontMolarDiff < -1 ? 'توسعة خلفية مطلوبة (+1–2 مم وقاية للارتداد)' : 'عرض ضرس مناسب',
-            requiresCalibration: true,
-          },
-          {
-            key: 'KORKHAUS_LU',
-            labelAr: 'طول القوس الأمامي كوركهاوس (Korkhaus Lu)',
-            labelEn: 'Korkhaus Anterior Arch Length',
-            value: Number(manualCast.anteriorArchLenU) || null,
-            unit: 'mm',
-            normRange: `Ideal: ${permSuite.korkhausIdealLu} mm`,
-            formulaDesc: 'SI × 100 / 160',
-            interpretation:
-              permSuite.korkhausDiff > 1.5
-                ? 'بروز أمامي علوي (+)'
-                : permSuite.korkhausDiff < -1.5
-                ? 'تراجع/انكفاء أمامي (-)'
-                : 'طول قوس أمامي متزن',
-            requiresCalibration: true,
-          },
-          manualCast.premolarDiameterPmdU
+          permSuite.pontPremolarIdeal !== null
+            ? {
+                key: 'PONT_44_IDEAL',
+                labelAr: 'بونت السياقي 4-4 (Pont Premolar — استرشادي فقط)',
+                labelEn: "Pont's Contextual 4-4 Reference",
+                value: permSuite.pontPremolarIdeal,
+                unit: 'mm',
+                normRange: 'SI × 100 / 80 (Contextual)',
+                formulaDesc: `SI=${fmtNum(permSuite.siUpper)} mm · Linder-Harth: ${fmtNum(permSuite.linderPremolarIdeal)} mm`,
+                interpretation:
+                  permSuite.pontPremolarDiff === null
+                    ? 'سياقي فقط — أدخل عرض 4-4 الفعلي للمقارنة'
+                    : permSuite.pontPremolarDiff < -1
+                    ? 'سياقي استرشادي فقط: أضيق من مرجع بونت (لا يبنى عليه قرار منفرد)'
+                    : 'سياقي استرشادي فقط: ضمن نطاق مرجع بونت',
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: pontRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: pontRef.limitationsAr,
+              }
+            : null,
+          permSuite.pontMolarIdeal !== null
+            ? {
+                key: 'PONT_66_IDEAL',
+                labelAr: 'بونت السياقي 6-6 (Pont Molar — استرشادي فقط)',
+                labelEn: "Pont's Contextual 6-6 Reference",
+                value: permSuite.pontMolarIdeal,
+                unit: 'mm',
+                normRange: 'SI × 100 / 64 (Contextual)',
+                formulaDesc: `Linder-Harth: ${fmtNum(permSuite.linderMolarIdeal)} mm`,
+                interpretation:
+                  permSuite.pontMolarDiff === null
+                    ? 'سياقي فقط — أدخل عرض 6-6 الفعلي للمقارنة'
+                    : permSuite.pontMolarDiff < -1
+                    ? 'سياقي استرشادي فقط: أضيق من مرجع بونت'
+                    : 'سياقي استرشادي فقط: ضمن نطاق مرجع بونت',
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: pontRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: pontRef.limitationsAr,
+              }
+            : null,
+          luU !== null
+            ? {
+                key: 'KORKHAUS_LU',
+                labelAr: 'طول القوس الأمامي كوركهاوس (Korkhaus Lu — سياقي)',
+                labelEn: 'Korkhaus Anterior Arch Length',
+                value: luU,
+                unit: 'mm',
+                normRange: `Ideal: ${fmtNum(permSuite.korkhausIdealLu)} mm`,
+                formulaDesc: 'SI × 100 / 160',
+                interpretation:
+                  permSuite.korkhausDiff === null
+                    ? `${luU} mm`
+                    : permSuite.korkhausDiff > 1.5
+                    ? 'بروز أمامي علوي (+)'
+                    : permSuite.korkhausDiff < -1.5
+                    ? 'تراجع/انكفاء أمامي (-)'
+                    : 'طول قوس أمامي متزن',
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: pontRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: pontRef.limitationsAr,
+              }
+            : null,
+          pmdU !== null
             ? {
                 key: 'ASHLEY_PMD',
                 labelAr: 'عرض الضواحك آشلي-هاو (PMD 14–24)',
                 labelEn: 'Ashley-Howe Premolar Diameter (PMD)',
-                value: Number(manualCast.premolarDiameterPmdU),
+                value: pmdU,
                 unit: 'mm',
-                normRange: `PMBAW > PMD (Δ ${permSuite.ashleyExpansionDiff > 0 ? '+' : ''}${permSuite.ashleyExpansionDiff} mm)`,
+                normRange: `PMBAW > PMD (Δ ${fmtSigned(permSuite.ashleyExpansionDiff)} mm)`,
                 formulaDesc: 'رؤوس الحدبات الدهليزية للضواحك الأولى (Buccal cusps 14–24)',
                 interpretation: permSuite.ashleyInferenceI,
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: ashleyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: ashleyRef.limitationsAr,
               }
             : null,
-          {
-            key: 'ASHLEY_PMBAW',
-            labelAr: 'عرض القاعدة الذروية (Ashley-Howe PMBAW)',
-            labelEn: 'Ashley-Howe Basal Arch Width',
-            value: Number(manualCast.premolarBasalWidthU) || null,
-            unit: 'mm',
-            normRange: 'PMBAW% > 44%',
-            formulaDesc: 'الحفرة النابية فوق الضاحك الأول (Canine fossa 14–24)',
-            interpretation: permSuite.ashleyInferenceI,
-            requiresCalibration: true,
-          },
-          {
-            key: 'ASHLEY_HOWE_PCT',
-            labelAr: 'نسبة آشلي-هاو (Ashley-Howe %)',
-            labelEn: 'Ashley-Howe Basal Ratio',
-            value: permSuite.ashleyHowePct,
-            unit: '%',
-            normRange: '> 44% (Non-Ex)',
-            formulaDesc: 'PMBAW / TTM (Sum 16..26) × 100',
-            interpretation: `${permSuite.ashleyHoweCategory} · ${permSuite.ashleyInferenceI}`,
-            requiresCalibration: false,
-          },
-          {
-            key: 'LITTLE_IRREG',
-            labelAr: "مؤشر ليتل لعدم الانتظام (Little's Index)",
-            labelEn: "Little's Irregularity Index",
-            value: permSuite.littleSum,
-            unit: 'mm',
-            normRange: '0 – 3 mm (Minimal)',
-            formulaDesc: 'مجموع إزاحة نقاط التماس الخمس السفلية',
-            interpretation: permSuite.littleSeverity,
-            requiresCalibration: true,
-          },
-          {
-            key: 'PECK_41',
-            labelAr: 'مؤشر بيك وبيك #41 (Peck & Peck)',
-            labelEn: 'Peck & Peck Index #41',
-            value: permSuite.peck41,
-            unit: '%',
-            normRange: '88% – 92%',
-            formulaDesc: 'MD / FL × 100',
-            interpretation:
-              permSuite.peck41 === null ? '—' : permSuite.peck41 > 92 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
-            requiresCalibration: false,
-          },
-          {
-            key: 'PECK_31',
-            labelAr: 'مؤشر بيك وبيك #31 (Peck & Peck)',
-            labelEn: 'Peck & Peck Index #31',
-            value: permSuite.peck31,
-            unit: '%',
-            normRange: '88% – 92%',
-            formulaDesc: 'MD / FL × 100',
-            interpretation:
-              permSuite.peck31 === null ? '—' : permSuite.peck31 > 92 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
-            requiresCalibration: false,
-          },
-          {
-            key: 'PECK_42',
-            labelAr: 'مؤشر بيك وبيك #42 (Peck & Peck)',
-            labelEn: 'Peck & Peck Index #42',
-            value: permSuite.peck42,
-            unit: '%',
-            normRange: '90% – 95%',
-            formulaDesc: 'MD / FL × 100',
-            interpretation:
-              permSuite.peck42 === null ? '—' : permSuite.peck42 > 95 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
-            requiresCalibration: false,
-          },
-          {
-            key: 'PECK_32',
-            labelAr: 'مؤشر بيك وبيك #32 (Peck & Peck)',
-            labelEn: 'Peck & Peck Index #32',
-            value: permSuite.peck32,
-            unit: '%',
-            normRange: '90% – 95%',
-            formulaDesc: 'MD / FL × 100',
-            interpretation:
-              permSuite.peck32 === null ? '—' : permSuite.peck32 > 95 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
-            requiresCalibration: false,
-          },
-          {
-            key: 'CAREY_NET_L',
-            labelAr: 'تحليل كاري السفلي الصافي (Carey Net)',
-            labelEn: "Carey's Net Lower Discrepancy",
-            value: permSuite.careyNetLower,
-            unit: 'mm',
-            normRange: '0 ± 1 mm',
-            formulaDesc: 'Space Available (6M–6M) − Sum(45..35) − Spee Compensation',
-            interpretation: permSuite.careyPlan,
-            requiresCalibration: true,
-          },
-          manualCast.curveOfSpee
+          pmbawU !== null
+            ? {
+                key: 'ASHLEY_PMBAW',
+                labelAr: 'عرض القاعدة الذروية (Ashley-Howe PMBAW)',
+                labelEn: 'Ashley-Howe Basal Arch Width',
+                value: pmbawU,
+                unit: 'mm',
+                normRange: 'PMBAW% ≥ 44%',
+                formulaDesc: 'الحفرة النابية فوق الضاحك الأول (Canine fossa 14–24)',
+                interpretation: permSuite.ashleyInferenceI,
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: ashleyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: ashleyRef.limitationsAr,
+              }
+            : null,
+          permSuite.ashleyHowePct !== null
+            ? {
+                key: 'ASHLEY_HOWE_PCT',
+                labelAr: 'نسبة آشلي-هاو (Ashley-Howe %)',
+                labelEn: 'Ashley-Howe Basal Ratio',
+                value: permSuite.ashleyHowePct,
+                unit: '%',
+                normRange: '≥ 44% (Non-Ex)',
+                formulaDesc: 'PMBAW / TTM (Sum 16..26) × 100',
+                interpretation: `${permSuite.ashleyHoweCategory} · ${permSuite.ashleyInferenceI}`,
+                requiresCalibration: false,
+                source: srcKind,
+                referenceCitation: ashleyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: ashleyRef.limitationsAr,
+              }
+            : null,
+          permSuite.littleSum !== null
+            ? {
+                key: 'LITTLE_IRREG',
+                labelAr: "مؤشر ليتل لعدم الانتظام (Little's Index)",
+                labelEn: "Little's Irregularity Index",
+                value: permSuite.littleSum,
+                unit: 'mm',
+                normRange: '0 – 3 mm (Minimal)',
+                formulaDesc: 'مجموع إزاحة نقاط التماس الخمس السفلية',
+                interpretation: permSuite.littleSeverity ?? '',
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: littleRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: littleRef.limitationsAr,
+              }
+            : null,
+          permSuite.peck41 !== null
+            ? {
+                key: 'PECK_41',
+                labelAr: 'مؤشر بيك وبيك #41 (Peck & Peck)',
+                labelEn: 'Peck & Peck Index #41',
+                value: permSuite.peck41,
+                unit: '%',
+                normRange: '88% – 92%',
+                formulaDesc: 'MD / FL × 100',
+                interpretation: permSuite.peck41 > 92 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
+                requiresCalibration: false,
+                source: srcKind,
+                referenceCitation: littleRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+              }
+            : null,
+          permSuite.peck31 !== null
+            ? {
+                key: 'PECK_31',
+                labelAr: 'مؤشر بيك وبيك #31 (Peck & Peck)',
+                labelEn: 'Peck & Peck Index #31',
+                value: permSuite.peck31,
+                unit: '%',
+                normRange: '88% – 92%',
+                formulaDesc: 'MD / FL × 100',
+                interpretation: permSuite.peck31 > 92 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
+                requiresCalibration: false,
+                source: srcKind,
+                referenceCitation: littleRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+              }
+            : null,
+          permSuite.peck42 !== null
+            ? {
+                key: 'PECK_42',
+                labelAr: 'مؤشر بيك وبيك #42 (Peck & Peck)',
+                labelEn: 'Peck & Peck Index #42',
+                value: permSuite.peck42,
+                unit: '%',
+                normRange: '90% – 95%',
+                formulaDesc: 'MD / FL × 100',
+                interpretation: permSuite.peck42 > 95 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
+                requiresCalibration: false,
+                source: srcKind,
+                referenceCitation: littleRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+              }
+            : null,
+          permSuite.peck32 !== null
+            ? {
+                key: 'PECK_32',
+                labelAr: 'مؤشر بيك وبيك #32 (Peck & Peck)',
+                labelEn: 'Peck & Peck Index #32',
+                value: permSuite.peck32,
+                unit: '%',
+                normRange: '90% – 95%',
+                formulaDesc: 'MD / FL × 100',
+                interpretation: permSuite.peck32 > 95 ? 'مناسب للبرد الجانبي (IPR)' : 'ضمن النسبة المثالية',
+                requiresCalibration: false,
+                source: srcKind,
+                referenceCitation: littleRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+              }
+            : null,
+          permSuite.careyNetLower !== null
+            ? {
+                key: 'CAREY_NET_L',
+                labelAr: 'تحليل كاري السفلي الصافي (Carey Net)',
+                labelEn: "Carey's Net Lower Discrepancy",
+                value: permSuite.careyNetLower,
+                unit: 'mm',
+                normRange: '0 ± 1 mm',
+                formulaDesc: 'Space Available (6M–6M) − Sum(45..35) − Spee Compensation',
+                interpretation: permSuite.careyPlan ?? '',
+                requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: careyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
+                limitationsAr: careyRef.limitationsAr,
+              }
+            : null,
+          speeVal !== null
             ? {
                 key: 'CAST_SPEE',
                 labelAr: 'عمق قوس سبي (Curve of Spee)',
                 labelEn: 'Curve of Spee Depth',
-                value: Number(manualCast.curveOfSpee),
+                value: speeVal,
                 unit: 'mm',
                 normRange: '0 – 2.0 mm',
                 formulaDesc: 'قياس يدوي على القالب السفلي',
-                interpretation: Number(manualCast.curveOfSpee) > 2 ? 'قوس سبي عميق' : 'ضمن الطبيعي',
+                interpretation: speeVal > 2 ? 'قوس سبي عميق' : 'ضمن الطبيعي',
                 requiresCalibration: true,
+                source: srcKind,
+                referenceCitation: careyRef.citation,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
-          manualCast.overjet
+          ojVal !== null
             ? {
                 key: 'CAST_OJ',
                 labelAr: 'التراكب الأفقي (Overjet)',
                 labelEn: 'Manual Overjet',
-                value: Number(manualCast.overjet),
+                value: ojVal,
                 unit: 'mm',
                 normRange: '2 – 3 mm',
                 formulaDesc: 'قياس يدوي بالمسطرة/الفرجار',
-                interpretation: `${manualCast.overjet} mm`,
+                interpretation: `${ojVal} mm`,
                 requiresCalibration: true,
+                source: srcKind,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
-          manualCast.overbite
+          obVal !== null
             ? {
                 key: 'CAST_OB',
                 labelAr: 'التراكب العمودي (Overbite)',
                 labelEn: 'Manual Overbite',
-                value: Number(manualCast.overbite),
+                value: obVal,
                 unit: 'mm',
                 normRange: '2 – 3 mm',
                 formulaDesc: 'قياس يدوي بالمسطرة/الفرجار',
-                interpretation: `${manualCast.overbite} mm`,
+                interpretation: `${obVal} mm`,
                 requiresCalibration: true,
+                source: srcKind,
+                formulaVersion: ORTHO_FORMULA_VERSION,
               }
             : null,
         ]
       : [];
-    const extraCastMetrics: AnalysisMetric[] = rawCastMetrics.filter((x): x is AnalysisMetric => x !== null);
 
+    const coreBoltonMetrics: Array<AnalysisMetric | null> = [
+      boltonStats.anteriorRatio !== null
+        ? {
+            key: 'BOLTON_ANT',
+            labelAr: 'نسبة بولتون الأمامية (6 أسنان)',
+            labelEn: 'Bolton Anterior Ratio',
+            value: boltonStats.anteriorRatio,
+            unit: '%',
+            normRange: '77.2% ± 1.65%',
+            formulaDesc: 'Lower 6 / Upper 6 × 100',
+            interpretation:
+              Math.abs(boltonStats.anteriorRatio - 77.2) <= 1.65
+                ? `ضمن النطاق الطبيعي (${boltonStats.anteriorExcess} مم)`
+                : `${boltonStats.anteriorExcessArch === 'lower' ? 'زيادة سفلية' : 'زيادة علوية'} (${boltonStats.anteriorExcess} مم)`,
+            requiresCalibration: false,
+            source: srcKind,
+            referenceCitation: boltonRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: boltonRef.limitationsAr,
+          }
+        : null,
+      boltonStats.overallRatio !== null
+        ? {
+            key: 'BOLTON_ALL',
+            labelAr: 'نسبة بولتون الكلية (12 سن)',
+            labelEn: 'Bolton Overall Ratio',
+            value: boltonStats.overallRatio,
+            unit: '%',
+            normRange: '91.3% ± 1.91%',
+            formulaDesc: 'Lower 12 / Upper 12 × 100',
+            interpretation:
+              Math.abs(boltonStats.overallRatio - 91.3) <= 1.91
+                ? `ضمن النطاق الطبيعي (${boltonStats.overallExcess} مم)`
+                : `${boltonStats.overallExcessArch === 'lower' ? 'زيادة سفلية كلية' : 'زيادة علوية كلية'} (${boltonStats.overallExcess} مم)`,
+            requiresCalibration: false,
+            source: srcKind,
+            referenceCitation: boltonRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: boltonRef.limitationsAr,
+          }
+        : null,
+      boltonStats.upperDiscrepancy !== null
+        ? {
+            key: 'SPACE_DISC_U',
+            labelAr: 'فرق المسافة العلوي (Arch Perimeter 5–5)',
+            labelEn: 'Upper Space Discrepancy (5–5)',
+            value: boltonStats.upperDiscrepancy,
+            unit: 'mm',
+            normRange: '0 mm ± 1 mm',
+            formulaDesc: 'Space Available (6M–6M) − Sum(15..25)',
+            interpretation: permSuite.upperArchPlan ?? '',
+            requiresCalibration: true,
+            source: srcKind,
+            referenceCitation: careyRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: careyRef.limitationsAr,
+          }
+        : null,
+      boltonStats.lowerDiscrepancy !== null
+        ? {
+            key: 'SPACE_DISC_L',
+            labelAr: 'فرق المسافة السفلي (Carey 5–5)',
+            labelEn: 'Lower Space Discrepancy (5–5)',
+            value: boltonStats.lowerDiscrepancy,
+            unit: 'mm',
+            normRange: '0 mm ± 1 mm',
+            formulaDesc: 'Space Available (6M–6M) − Sum(45..35)',
+            interpretation: permSuite.careyPlan ?? '',
+            requiresCalibration: true,
+            source: srcKind,
+            referenceCitation: careyRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: careyRef.limitationsAr,
+          }
+        : null,
+    ];
+
+    const finalMetrics = [...coreBoltonMetrics, ...rawCastMetrics].filter((x): x is AnalysisMetric => x !== null);
+    if (finalMetrics.length === 0) {
+      setSaveError(
+        tr(
+          lang,
+          'لا يمكن حفظ تحليل فارغ أو ناقص القياسات الضرورية — أدخل عروض الأسنان الكاملة المطلوبة للتحليل بالمليمتر أولاً (الفراغ لا يُحسب صفرًا).',
+          'Cannot save an incomplete or empty cast analysis — enter the required tooth widths / cast dimensions first (empty is never treated as 0).',
+        ),
+      );
+      return;
+    }
+
+    setSaveError('');
+    const version = patient.analyses.filter((a) => a.analysisType === 'cast_bolton').length + 1;
+    const nowIso = new Date().toISOString();
+    const shouldApprove = canApproveMeasurements && boltonStats.dentitionGuardValid;
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-bolton-${Date.now()}`,
       version,
@@ -565,81 +958,34 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
       templateName: includeManualCast
         ? tr(
             lang,
-            'تحاليل الأسنان الدائمة الكاملة (بولتون / بونت / ليندر-هارث / كوركهاوس / آشلي-هاو / ليتل / بيك / كاري)',
-            'Complete Permanent Dentition Analyses (Bolton, Pont, Linder-Harth, Korkhaus, Ashley-Howe, Little, Peck, Carey)',
+            'تحاليل الأسنان الدائمة الكاملة (بولتون / بونت السياقي / ليندر-هارث / كوركهاوس / آشلي-هاو / ليتل / بيك / كاري)',
+            'Complete Permanent Dentition Analyses (Bolton, Contextual Pont, Linder-Harth, Korkhaus, Ashley-Howe, Little, Peck, Carey)',
           )
         : 'Bolton & 3D Arch Space Discrepancy',
       normSource: includeManualCast
-        ? 'Bolton, Pont, Linder-Harth, Korkhaus, Ashley-Howe, Little, Peck & Peck, Carey'
+        ? 'Bolton (1958), Carey (1949), Ashley-Howe (1947), Little (1975), Peck & Peck (1972), Contextual Pont (1909)'
         : 'Bolton (1958) — Anterior 77.2%, Overall 91.3%',
       calibrationValid: true,
       calibrationSource: includeManualCast
-        ? tr(lang, 'إدخال يدوي شامل للأسنان الدائمة (mm)', 'Comprehensive Permanent Dentition Manual Entry (mm)')
+        ? tr(lang, 'إدخال يدوي معاير للأسنان الدائمة (mm)', 'Calibrated Permanent Dentition Cast Entry (mm)')
         : tr(lang, 'قياسات الأسنان (مم / مسح ثلاثي الأبعاد)', 'Direct mm / 3D Scanner Tooth Widths'),
+      measurementSource: srcKind,
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      isExamplePreview: false,
       landmarks: {},
       toothWidths,
-      spaceAvailableUpper: spaceU,
-      spaceAvailableLower: spaceL,
-      metrics: [
-        {
-          key: 'BOLTON_ANT',
-          labelAr: 'نسبة بولتون الأمامية (6 أسنان)',
-          labelEn: 'Bolton Anterior Ratio',
-          value: boltonStats.anteriorRatio,
-          unit: '%',
-          normRange: '77.2% ± 1.65%',
-          formulaDesc: 'Lower 6 / Upper 6 × 100',
-          interpretation:
-            boltonStats.anteriorRatio === null
-              ? '—'
-              : `${boltonStats.anteriorExcessArch === 'lower' ? 'زيادة سفلية' : 'زيادة علوية'} (${boltonStats.anteriorExcess} مم)`,
-          requiresCalibration: false,
-        },
-        {
-          key: 'BOLTON_ALL',
-          labelAr: 'نسبة بولتون الكلية (12 سن)',
-          labelEn: 'Bolton Overall Ratio',
-          value: boltonStats.overallRatio,
-          unit: '%',
-          normRange: '91.3% ± 1.91%',
-          formulaDesc: 'Lower 12 / Upper 12 × 100',
-          interpretation:
-            boltonStats.overallRatio === null
-              ? '—'
-              : Math.abs(boltonStats.overallRatio - 91.3) <= 1.91
-              ? `ضمن النطاق الطبيعي (${boltonStats.overallExcess} مم)`
-              : `${boltonStats.overallExcessArch === 'lower' ? 'زيادة سفلية كلية' : 'زيادة علوية كلية'} (${boltonStats.overallExcess} مم)`,
-          requiresCalibration: false,
-        },
-        {
-          key: 'SPACE_DISC_U',
-          labelAr: 'فرق المسافة العلوي (Arch Perimeter 5–5)',
-          labelEn: 'Upper Space Discrepancy (5–5)',
-          value: boltonStats.upperDiscrepancy,
-          unit: 'mm',
-          normRange: '0 mm ± 1 mm',
-          formulaDesc: 'Space Available (6M–6M) − Sum(15..25)',
-          interpretation: permSuite.upperArchPlan,
-          requiresCalibration: true,
-        },
-        {
-          key: 'SPACE_DISC_L',
-          labelAr: 'فرق المسافة السفلي (Carey 5–5)',
-          labelEn: 'Lower Space Discrepancy (5–5)',
-          value: boltonStats.lowerDiscrepancy,
-          unit: 'mm',
-          normRange: '0 mm ± 1 mm',
-          formulaDesc: 'Space Available (6M–6M) − Sum(45..35)',
-          interpretation: permSuite.careyPlan,
-          requiresCalibration: true,
-        },
-        ...extraCastMetrics,
-      ],
+      spaceAvailableUpper: spaceU ?? undefined,
+      spaceAvailableLower: spaceL ?? undefined,
+      metrics: finalMetrics,
       examiner: actorName,
-      createdAt: new Date().toISOString(),
-      scientificSource: 'Proffit WR et al. Contemporary Orthodontics, 7th Ed. (Elsevier, 2024); Bolton (1958), Pont (1909), Ashley-Howe (1947), Little (1975)',
-      approvedBy: canApproveMeasurements && boltonStats.dentitionGuardValid ? actorName : undefined,
-      approvedAt: canApproveMeasurements && boltonStats.dentitionGuardValid ? new Date().toISOString() : undefined,
+      createdAt: nowIso,
+      scientificSource: `${boltonRef.citation} | ${ashleyRef.citation} | ${littleRef.citation}`,
+      approvalStatus: shouldApprove ? 'approved' : 'draft',
+      approvedVersion: shouldApprove ? version : undefined,
+      approvedBy: shouldApprove ? actorName : undefined,
+      approvedByUserId: shouldApprove ? actorUserId : undefined,
+      approvedAt: shouldApprove ? nowIso : undefined,
     };
     onChange(
       { ...patient, analyses: [newAnalysis, ...patient.analyses] },
@@ -655,232 +1001,391 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
   };
 
   const handleSaveMixedDentition = () => {
-    const version = patient.analyses.filter((a) => a.analysisType === 'mixed_dentition').length + 1;
+    if (isExampleMode) {
+      setSaveError(
+        tr(
+          lang,
+          'وضع المثال التعليمي مفعّل حاليًا — أوقف المثال التعليمي أولًا وأدخل قياسات المريض الحقيقية قبل الحفظ.',
+          'Educational Example preview is active — turn off example mode and enter real patient measurements before saving.',
+        ),
+      );
+      return;
+    }
+    if (!mixedSuite.dentitionGuardValid) {
+      setSaveError(
+        (lang === 'ar' ? mixedSuite.dentitionGuardWarningAr : mixedSuite.dentitionGuardWarningEn) ||
+          tr(lang, 'تحاليل الإطباق المختلط تتطلب مرحلة إطباق مختلط.', 'Mixed dentition analyses require mixed dentition stage.'),
+      );
+      return;
+    }
+
+    const moyersRef = CLINICAL_ANALYSIS_REFERENCES.moyers_1988;
+    const tjRef = CLINICAL_ANALYSIS_REFERENCES.tanaka_johnston_1974;
+    const nanceHuckabaRef = CLINICAL_ANALYSIS_REFERENCES.nance_1947_huckaba_1964;
     const sexLabel = mixedInput.sex === 'male' ? 'ذكر Male' : 'أنثى Female';
-    const metrics: AnalysisMetric[] = [
-      {
-        key: 'SPACE_AVAIL_U',
-        labelAr: 'المساحة المتاحة الخلفية/الكلية علوي (Space Avail U)',
-        labelEn: 'Upper Space Available (Post / Arch)',
-        value: mixedSuite.totalPostSpaceUpper,
-        unit: 'mm',
-        normRange: `Arch: ${mixedSuite.totalSpaceAvailUpper} mm`,
-        formulaDesc: `UR (${mixedSuite.effectiveSpaceUR}) + UL (${mixedSuite.effectiveSpaceUL})`,
-        interpretation: `محيط القوس الكلي: ${mixedSuite.totalSpaceAvailUpper} مم`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'SPACE_AVAIL_L',
-        labelAr: 'المساحة المتاحة الخلفية/الكلية سفلي (Space Avail L)',
-        labelEn: 'Lower Space Available (Post / Arch)',
-        value: mixedSuite.totalPostSpaceLower,
-        unit: 'mm',
-        normRange: `Arch: ${mixedSuite.totalSpaceAvailLower} mm`,
-        formulaDesc: `LR (${mixedSuite.effectiveSpaceLR}) + LL (${mixedSuite.effectiveSpaceLL})`,
-        interpretation: `محيط القوس الكلي: ${mixedSuite.totalSpaceAvailLower} مم`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'UNERUPTED_CANINE_U',
-        labelAr: 'عرض الناب العلوي غير البازغ (3) — المعتمد',
-        labelEn: 'Unerupted Upper Canine (3) Width',
-        value: Number(((mixedSuite.effCanineUR + mixedSuite.effCanineUL) / 2).toFixed(1)),
-        unit: 'mm',
-        normRange: `Pred: ${mixedSuite.predictedCanineU} mm`,
-        formulaDesc: mixedInput.canineSource === 'predicted' ? 'Incisor-based Prediction' : 'Huckaba True X-Ray (3)',
-        interpretation: `X-ray UR/UL: ${mixedSuite.huckabaTrueCanineUR}/${mixedSuite.huckabaTrueCanineUL} مم`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'UNERUPTED_CANINE_L',
-        labelAr: 'عرض الناب السفلي غير البازغ (3) — المعتمد',
-        labelEn: 'Unerupted Lower Canine (3) Width',
-        value: Number(((mixedSuite.effCanineLR + mixedSuite.effCanineLL) / 2).toFixed(1)),
-        unit: 'mm',
-        normRange: `Pred: ${mixedSuite.predictedCanineL} mm`,
-        formulaDesc: mixedInput.canineSource === 'predicted' ? 'Incisor-based Prediction' : 'Huckaba True X-Ray (3)',
-        interpretation: `X-ray LR/LL: ${mixedSuite.huckabaTrueCanineLR}/${mixedSuite.huckabaTrueCanineLL} مم`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'MIXED_LOWER4_SUM',
-        labelAr: 'مجموع القواطع السفلية الأربعة (42–32)',
-        labelEn: 'Sum of Lower 4 Incisors',
-        value: mixedSuite.sumLowerIncisors,
-        unit: 'mm',
-        normRange: '21.0 – 24.0 mm',
-        formulaDesc: '42 + 41 + 31 + 32',
-        interpretation: `جنس: ${sexLabel}`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'MOYERS_DISC_U',
-        labelAr: `فرق المسافة العلوي بمويرز (${mixedInput.moyersConfidence}%)`,
-        labelEn: 'Moyers Total Upper Discrepancy',
-        value: mixedSuite.moyersTotalUpperDisc,
-        unit: 'mm',
-        normRange: `Pred/Quad: ${mixedSuite.moyersUpperQuad} mm`,
-        formulaDesc: `(UR ${mixedSuite.moyersDiscUR}) + (UL ${mixedSuite.moyersDiscUL})`,
-        interpretation: mixedSuite.moyersTotalUpperDisc < 0 ? 'عجز مساحة علوي متوقع' : 'مسافة علوية كافية',
-        requiresCalibration: true,
-      },
-      {
-        key: 'MOYERS_DISC_L',
-        labelAr: `فرق المسافة السفلي بمويرز (${mixedInput.moyersConfidence}%)`,
-        labelEn: 'Moyers Total Lower Discrepancy',
-        value: mixedSuite.moyersTotalLowerDisc,
-        unit: 'mm',
-        normRange: `Pred/Quad: ${mixedSuite.moyersLowerQuad} mm`,
-        formulaDesc: `(LR ${mixedSuite.moyersDiscLR}) + (LL ${mixedSuite.moyersDiscLL})`,
-        interpretation: mixedSuite.moyersTotalLowerDisc < 0 ? 'عجز مساحة سفلي متوقع' : 'مسافة سفلية كافية',
-        requiresCalibration: true,
-      },
-      {
-        key: 'TJ_DISC_U',
-        labelAr: 'تاناكا وجونستون — فرق العلوي',
-        labelEn: 'Tanaka-Johnston Upper Discrepancy',
-        value: mixedSuite.tjTotalUpperDisc,
-        unit: 'mm',
-        normRange: `Quad Pred: ${mixedSuite.tjUpperQuad} mm`,
-        formulaDesc: '(Sum Lower 4 / 2) + 11.0 per side',
-        interpretation: mixedSuite.tjTotalUpperDisc < 0 ? 'عجز علوي حسب تاناكا-جونستون' : 'مسافة كافية',
-        requiresCalibration: true,
-      },
-      {
-        key: 'TJ_DISC_L',
-        labelAr: 'تاناكا وجونستون — فرق السفلي',
-        labelEn: 'Tanaka-Johnston Lower Discrepancy',
-        value: mixedSuite.tjTotalLowerDisc,
-        unit: 'mm',
-        normRange: `Quad Pred: ${mixedSuite.tjLowerQuad} mm`,
-        formulaDesc: '(Sum Lower 4 / 2) + 10.5 per side',
-        interpretation: mixedSuite.tjTotalLowerDisc < 0 ? 'عجز سفلي حسب تاناكا-جونستون' : 'مسافة كافية',
-        requiresCalibration: true,
-      },
-      {
-        key: 'NANCE_RAD_U',
-        labelAr: 'نانس بالأشعة (1947) — فرق العلوي (UR+UL)',
-        labelEn: 'Nance Radiographic Upper Discrepancy (1947)',
-        value: mixedSuite.nanceRadTotalUpperDisc,
-        unit: 'mm',
-        normRange: `X-ray 3+4+5: ${mixedSuite.nanceRadPredUR}/${mixedSuite.nanceRadPredUL} mm`,
-        formulaDesc: 'Space Avail − Raw X-ray(3+4+5)',
-        interpretation: mixedSuite.nanceRadTotalUpperDisc < 0 ? 'عجز علوي بالأشعة المباشرة (نانس)' : 'مسافة علوية كافية (نانس)',
-        requiresCalibration: true,
-      },
-      {
-        key: 'NANCE_RAD_L',
-        labelAr: 'نانس بالأشعة (1947) — فرق السفلي (LR+LL)',
-        labelEn: 'Nance Radiographic Lower Discrepancy (1947)',
-        value: mixedSuite.nanceRadTotalLowerDisc,
-        unit: 'mm',
-        normRange: `X-ray 3+4+5: ${mixedSuite.nanceRadPredLR}/${mixedSuite.nanceRadPredLL} mm`,
-        formulaDesc: 'Space Avail − Raw X-ray(3+4+5)',
-        interpretation: mixedSuite.nanceRadTotalLowerDisc < 0 ? 'عجز سفلي بالأشعة المباشرة (نانس)' : 'مسافة سفلية كافية (نانس)',
-        requiresCalibration: true,
-      },
-      {
-        key: 'HUCKABA_DISC_U',
-        labelAr: 'تحليل هوكابا (Huckaba) — فرق العلوي (UR+UL)',
-        labelEn: 'Huckaba Upper Discrepancy (1964)',
-        value: mixedSuite.huckabaTotalUpperDisc,
-        unit: 'mm',
-        normRange: `True 3+4+5: ${mixedSuite.huckabaPredUR}/${mixedSuite.huckabaPredUL} mm`,
-        formulaDesc: 'X_true = (M_true × X_xray) / M_xray',
-        interpretation: mixedSuite.huckabaTotalUpperDisc < 0 ? 'عجز مساحة علوي شعاعياً (هوكابا)' : 'مسافة علوية كافية (هوكابا)',
-        requiresCalibration: true,
-      },
-      {
-        key: 'HUCKABA_DISC_L',
-        labelAr: 'تحليل هوكابا (Huckaba) — فرق السفلي (LR+LL)',
-        labelEn: 'Huckaba Lower Discrepancy (1964)',
-        value: mixedSuite.huckabaTotalLowerDisc,
-        unit: 'mm',
-        normRange: `True 3+4+5: ${mixedSuite.huckabaPredLR}/${mixedSuite.huckabaPredLL} mm`,
-        formulaDesc: 'X_true = (M_true × X_xray) / M_xray',
-        interpretation: mixedSuite.huckabaTotalLowerDisc < 0 ? 'عجز مساحة سفلي شعاعياً (هوكابا)' : 'مسافة سفلية كافية (هوكابا)',
-        requiresCalibration: true,
-      },
-      {
-        key: 'HIXON_LR',
-        labelAr: 'هيكسون وأولدفادر — سفلي يمين (LR)',
-        labelEn: 'Hixon & Oldfather Lower Right Disc',
-        value: mixedSuite.hixonDiscLR,
-        unit: 'mm',
-        normRange: `Pred: ${mixedSuite.hixonPredLR} mm`,
-        formulaDesc: 'Hixon-Oldfather Table (1958): Cast(I1+I2) + X-ray(4+5)',
-        interpretation: mixedSuite.hixonDiscLR < 0 ? 'عجز يمين سفلي شعاعياً' : 'كفاية مساحة يمين',
-        requiresCalibration: true,
-      },
-      {
-        key: 'HIXON_LL',
-        labelAr: 'هيكسون وأولدفادر — سفلي يسار (LL)',
-        labelEn: 'Hixon & Oldfather Lower Left Disc',
-        value: mixedSuite.hixonDiscLL,
-        unit: 'mm',
-        normRange: `Pred: ${mixedSuite.hixonPredLL} mm`,
-        formulaDesc: 'Hixon-Oldfather Table (1958): Cast(I1+I2) + X-ray(4+5)',
-        interpretation: mixedSuite.hixonDiscLL < 0 ? 'عجز يسار سفلي شعاعياً' : 'كفاية مساحة يسار',
-        requiresCalibration: true,
-      },
-      {
-        key: 'STALEY_KERBER_L',
-        labelAr: 'ستالي وكيربر — سفلي إجمالي (LR+LL)',
-        labelEn: 'Staley & Kerber Lower Total Disc',
-        value: Number((mixedSuite.staleyDiscLR + mixedSuite.staleyDiscLL).toFixed(1)),
-        unit: 'mm',
-        normRange: `Pred: ${mixedSuite.staleyPredLR}/${mixedSuite.staleyPredLL} mm`,
-        formulaDesc: '0.7158×(I1+I2 + X-ray 4+5) + 2.1267',
-        interpretation:
-          mixedSuite.staleyDiscLR + mixedSuite.staleyDiscLL < 0 ? 'عجز سفلي (Staley-Kerber)' : 'مسافة كافية',
-        requiresCalibration: true,
-      },
-      {
-        key: 'NANCE_LEEWAY_U',
-        labelAr: 'فضاء نانس الفائض العلوي (Leeway U)',
-        labelEn: 'Nance Upper Leeway Space (Both Sides)',
-        value: mixedSuite.totalUpperLeeway,
-        unit: 'mm',
-        normRange: '~ 1.8 mm (0.9/side)',
-        formulaDesc: '(c+d+e) − True(3+4+5)',
-        interpretation: mixedSuite.totalUpperLeeway > 0 ? 'فضاء فائض متاح بالعلوي' : 'انعدام فضاء فائض علوي',
-        requiresCalibration: true,
-      },
-      {
-        key: 'NANCE_LEEWAY_L',
-        labelAr: 'فضاء نانس الفائض السفلي (Leeway L)',
-        labelEn: 'Nance Lower Leeway Space (Both Sides)',
-        value: mixedSuite.totalLowerLeeway,
-        unit: 'mm',
-        normRange: '~ 3.4 mm (1.7/side)',
-        formulaDesc: '(c+d+e) − True(3+4+5)',
-        interpretation: mixedSuite.totalLowerLeeway > 0 ? 'فضاء فائض سفلي لحل الازدحام' : 'فضاء فائض منخفض',
-        requiresCalibration: true,
-      },
-      {
-        key: 'INCISOR_LIAB_U',
-        labelAr: 'عجز القواطع العلوي (Incisor Liability U)',
-        labelEn: 'Upper Incisor Liability',
-        value: mixedSuite.upperIncisorLiability,
-        unit: 'mm',
-        normRange: '~ 7.6 mm',
-        formulaDesc: 'Perm(12..22) − Primary(52..62)',
-        interpretation: `${mixedSuite.upperIncisorLiability} مم فرق حجم القواطع`,
-        requiresCalibration: true,
-      },
-      {
-        key: 'INCISOR_LIAB_L',
-        labelAr: 'عجز القواطع السفلي (Incisor Liability L)',
-        labelEn: 'Lower Incisor Liability',
-        value: mixedSuite.lowerIncisorLiability,
-        unit: 'mm',
-        normRange: '~ 6.0 mm',
-        formulaDesc: 'Perm(42..32) − Primary(82..72)',
-        interpretation: `${mixedSuite.lowerIncisorLiability} مم فرق حجم القواطع`,
-        requiresCalibration: true,
-      },
+
+    const avgCanineU =
+      mixedSuite.effCanineUR !== null && mixedSuite.effCanineUL !== null
+        ? Number(((mixedSuite.effCanineUR + mixedSuite.effCanineUL) / 2).toFixed(1))
+        : null;
+    const avgCanineL =
+      mixedSuite.effCanineLR !== null && mixedSuite.effCanineLL !== null
+        ? Number(((mixedSuite.effCanineLR + mixedSuite.effCanineLL) / 2).toFixed(1))
+        : null;
+    const staleyTotalL =
+      mixedSuite.staleyDiscLR !== null && mixedSuite.staleyDiscLL !== null
+        ? Number((mixedSuite.staleyDiscLR + mixedSuite.staleyDiscLL).toFixed(1))
+        : null;
+
+    const candidateMetrics: Array<AnalysisMetric | null> = [
+      mixedSuite.totalPostSpaceUpper !== null
+        ? {
+            key: 'SPACE_AVAIL_U',
+            labelAr: 'المساحة المتاحة الخلفية/الكلية علوي (Space Avail U)',
+            labelEn: 'Upper Space Available (Post / Arch)',
+            value: mixedSuite.totalPostSpaceUpper,
+            unit: 'mm',
+            normRange: `Arch: ${fmtNum(mixedSuite.totalSpaceAvailUpper)} mm`,
+            formulaDesc: `UR (${fmtNum(mixedSuite.effectiveSpaceUR)}) + UL (${fmtNum(mixedSuite.effectiveSpaceUL)})`,
+            interpretation: `محيط القوس الكلي: ${fmtNum(mixedSuite.totalSpaceAvailUpper)} مم`,
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: tjRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.totalPostSpaceLower !== null
+        ? {
+            key: 'SPACE_AVAIL_L',
+            labelAr: 'المساحة المتاحة الخلفية/الكلية سفلي (Space Avail L)',
+            labelEn: 'Lower Space Available (Post / Arch)',
+            value: mixedSuite.totalPostSpaceLower,
+            unit: 'mm',
+            normRange: `Arch: ${fmtNum(mixedSuite.totalSpaceAvailLower)} mm`,
+            formulaDesc: `LR (${fmtNum(mixedSuite.effectiveSpaceLR)}) + LL (${fmtNum(mixedSuite.effectiveSpaceLL)})`,
+            interpretation: `محيط القوس الكلي: ${fmtNum(mixedSuite.totalSpaceAvailLower)} مم`,
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: tjRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      avgCanineU !== null
+        ? {
+            key: 'UNERUPTED_CANINE_U',
+            labelAr: 'عرض الناب العلوي غير البازغ (3) — المعتمد',
+            labelEn: 'Unerupted Upper Canine (3) Width',
+            value: avgCanineU,
+            unit: 'mm',
+            normRange: `Pred: ${fmtNum(mixedSuite.predictedCanineU)} mm`,
+            formulaDesc: mixedInput.canineSource === 'predicted' ? 'Incisor-based Prediction' : 'Huckaba True X-Ray (3)',
+            interpretation: `X-ray UR/UL: ${fmtNum(mixedSuite.huckabaTrueCanineUR)}/${fmtNum(mixedSuite.huckabaTrueCanineUL)} مم`,
+            requiresCalibration: true,
+            source: mixedInput.canineSource === 'predicted' ? 'manual_caliper_cast' : 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      avgCanineL !== null
+        ? {
+            key: 'UNERUPTED_CANINE_L',
+            labelAr: 'عرض الناب السفلي غير البازغ (3) — المعتمد',
+            labelEn: 'Unerupted Lower Canine (3) Width',
+            value: avgCanineL,
+            unit: 'mm',
+            normRange: `Pred: ${fmtNum(mixedSuite.predictedCanineL)} mm`,
+            formulaDesc: mixedInput.canineSource === 'predicted' ? 'Incisor-based Prediction' : 'Huckaba True X-Ray (3)',
+            interpretation: `X-ray LR/LL: ${fmtNum(mixedSuite.huckabaTrueCanineLR)}/${fmtNum(mixedSuite.huckabaTrueCanineLL)} مم`,
+            requiresCalibration: true,
+            source: mixedInput.canineSource === 'predicted' ? 'manual_caliper_cast' : 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.sumLowerIncisors !== null
+        ? {
+            key: 'MIXED_LOWER4_SUM',
+            labelAr: 'مجموع القواطع السفلية الأربعة (42–32)',
+            labelEn: 'Sum of Lower 4 Incisors',
+            value: mixedSuite.sumLowerIncisors,
+            unit: 'mm',
+            normRange: '21.0 – 24.0 mm',
+            formulaDesc: '42 + 41 + 31 + 32',
+            interpretation: `جنس: ${sexLabel}`,
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: moyersRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.moyersTotalUpperDisc !== null
+        ? {
+            key: 'MOYERS_DISC_U',
+            labelAr: `فرق المسافة العلوي بمويرز (${mixedInput.moyersConfidence}%)`,
+            labelEn: 'Moyers Total Upper Discrepancy',
+            value: mixedSuite.moyersTotalUpperDisc,
+            unit: 'mm',
+            normRange: `Pred/Quad: ${fmtNum(mixedSuite.moyersUpperQuad)} mm`,
+            formulaDesc: `(UR ${fmtNum(mixedSuite.moyersDiscUR)}) + (UL ${fmtNum(mixedSuite.moyersDiscUL)})`,
+            interpretation: mixedSuite.moyersTotalUpperDisc < 0 ? 'عجز مساحة علوي متوقع' : 'مسافة علوية كافية',
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: moyersRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: moyersRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.moyersTotalLowerDisc !== null
+        ? {
+            key: 'MOYERS_DISC_L',
+            labelAr: `فرق المسافة السفلي بمويرز (${mixedInput.moyersConfidence}%)`,
+            labelEn: 'Moyers Total Lower Discrepancy',
+            value: mixedSuite.moyersTotalLowerDisc,
+            unit: 'mm',
+            normRange: `Pred/Quad: ${fmtNum(mixedSuite.moyersLowerQuad)} mm`,
+            formulaDesc: `(LR ${fmtNum(mixedSuite.moyersDiscLR)}) + (LL ${fmtNum(mixedSuite.moyersDiscLL)})`,
+            interpretation: mixedSuite.moyersTotalLowerDisc < 0 ? 'عجز مساحة سفلي متوقع' : 'مسافة سفلية كافية',
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: moyersRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: moyersRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.tjTotalUpperDisc !== null
+        ? {
+            key: 'TJ_DISC_U',
+            labelAr: 'تاناكا وجونستون — فرق العلوي',
+            labelEn: 'Tanaka-Johnston Upper Discrepancy',
+            value: mixedSuite.tjTotalUpperDisc,
+            unit: 'mm',
+            normRange: `Quad Pred: ${fmtNum(mixedSuite.tjUpperQuad)} mm`,
+            formulaDesc: '(Sum Lower 4 / 2) + 11.0 per side',
+            interpretation: mixedSuite.tjTotalUpperDisc < 0 ? 'عجز علوي حسب تاناكا-جونستون' : 'مسافة كافية',
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: tjRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: tjRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.tjTotalLowerDisc !== null
+        ? {
+            key: 'TJ_DISC_L',
+            labelAr: 'تاناكا وجونستون — فرق السفلي',
+            labelEn: 'Tanaka-Johnston Lower Discrepancy',
+            value: mixedSuite.tjTotalLowerDisc,
+            unit: 'mm',
+            normRange: `Quad Pred: ${fmtNum(mixedSuite.tjLowerQuad)} mm`,
+            formulaDesc: '(Sum Lower 4 / 2) + 10.5 per side',
+            interpretation: mixedSuite.tjTotalLowerDisc < 0 ? 'عجز سفلي حسب تاناكا-جونستون' : 'مسافة كافية',
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: tjRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: tjRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.nanceRadTotalUpperDisc !== null
+        ? {
+            key: 'NANCE_RAD_U',
+            labelAr: 'نانس بالأشعة (1947) — فرق العلوي (UR+UL)',
+            labelEn: 'Nance Radiographic Upper Discrepancy (1947)',
+            value: mixedSuite.nanceRadTotalUpperDisc,
+            unit: 'mm',
+            normRange: `X-ray 3+4+5: ${fmtNum(mixedSuite.nanceRadPredUR)}/${fmtNum(mixedSuite.nanceRadPredUL)} mm`,
+            formulaDesc: 'Space Avail − Raw X-ray(3+4+5)',
+            interpretation: mixedSuite.nanceRadTotalUpperDisc < 0 ? 'عجز علوي بالأشعة المباشرة (نانس)' : 'مسافة علوية كافية (نانس)',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.nanceRadTotalLowerDisc !== null
+        ? {
+            key: 'NANCE_RAD_L',
+            labelAr: 'نانس بالأشعة (1947) — فرق السفلي (LR+LL)',
+            labelEn: 'Nance Radiographic Lower Discrepancy (1947)',
+            value: mixedSuite.nanceRadTotalLowerDisc,
+            unit: 'mm',
+            normRange: `X-ray 3+4+5: ${fmtNum(mixedSuite.nanceRadPredLR)}/${fmtNum(mixedSuite.nanceRadPredLL)} mm`,
+            formulaDesc: 'Space Avail − Raw X-ray(3+4+5)',
+            interpretation: mixedSuite.nanceRadTotalLowerDisc < 0 ? 'عجز سفلي بالأشعة المباشرة (نانس)' : 'مسافة سفلية كافية (نانس)',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.huckabaTotalUpperDisc !== null
+        ? {
+            key: 'HUCKABA_DISC_U',
+            labelAr: 'تحليل هوكابا (Huckaba) — فرق العلوي (UR+UL)',
+            labelEn: 'Huckaba Upper Discrepancy (1964)',
+            value: mixedSuite.huckabaTotalUpperDisc,
+            unit: 'mm',
+            normRange: `True 3+4+5: ${fmtNum(mixedSuite.huckabaPredUR)}/${fmtNum(mixedSuite.huckabaPredUL)} mm`,
+            formulaDesc: 'X_true = (M_true × X_xray) / M_xray',
+            interpretation: mixedSuite.huckabaTotalUpperDisc < 0 ? 'عجز مساحة علوي شعاعياً (هوكابا)' : 'مسافة علوية كافية (هوكابا)',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.huckabaTotalLowerDisc !== null
+        ? {
+            key: 'HUCKABA_DISC_L',
+            labelAr: 'تحليل هوكابا (Huckaba) — فرق السفلي (LR+LL)',
+            labelEn: 'Huckaba Lower Discrepancy (1964)',
+            value: mixedSuite.huckabaTotalLowerDisc,
+            unit: 'mm',
+            normRange: `True 3+4+5: ${fmtNum(mixedSuite.huckabaPredLR)}/${fmtNum(mixedSuite.huckabaPredLL)} mm`,
+            formulaDesc: 'X_true = (M_true × X_xray) / M_xray',
+            interpretation: mixedSuite.huckabaTotalLowerDisc < 0 ? 'عجز مساحة سفلي شعاعياً (هوكابا)' : 'مسافة سفلية كافية (هوكابا)',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+            limitationsAr: nanceHuckabaRef.limitationsAr,
+          }
+        : null,
+      mixedSuite.hixonDiscLR !== null
+        ? {
+            key: 'HIXON_LR',
+            labelAr: 'هيكسون وأولدفادر — سفلي يمين (LR)',
+            labelEn: 'Hixon & Oldfather Lower Right Disc',
+            value: mixedSuite.hixonDiscLR,
+            unit: 'mm',
+            normRange: `Pred: ${fmtNum(mixedSuite.hixonPredLR)} mm`,
+            formulaDesc: 'Hixon-Oldfather Table (1958): Cast(I1+I2) + X-ray(4+5)',
+            interpretation: mixedSuite.hixonDiscLR < 0 ? 'عجز يمين سفلي شعاعياً' : 'كفاية مساحة يمين',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.hixonDiscLL !== null
+        ? {
+            key: 'HIXON_LL',
+            labelAr: 'هيكسون وأولدفادر — سفلي يسار (LL)',
+            labelEn: 'Hixon & Oldfather Lower Left Disc',
+            value: mixedSuite.hixonDiscLL,
+            unit: 'mm',
+            normRange: `Pred: ${fmtNum(mixedSuite.hixonPredLL)} mm`,
+            formulaDesc: 'Hixon-Oldfather Table (1958): Cast(I1+I2) + X-ray(4+5)',
+            interpretation: mixedSuite.hixonDiscLL < 0 ? 'عجز يسار سفلي شعاعياً' : 'كفاية مساحة يسار',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      staleyTotalL !== null
+        ? {
+            key: 'STALEY_KERBER_L',
+            labelAr: 'ستالي وكيربر — سفلي إجمالي (LR+LL)',
+            labelEn: 'Staley & Kerber Lower Total Disc',
+            value: staleyTotalL,
+            unit: 'mm',
+            normRange: `Pred: ${fmtNum(mixedSuite.staleyPredLR)}/${fmtNum(mixedSuite.staleyPredLL)} mm`,
+            formulaDesc: '0.7158×(I1+I2 + X-ray 4+5) + 2.1267',
+            interpretation: staleyTotalL < 0 ? 'عجز سفلي (Staley-Kerber)' : 'مسافة كافية',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.totalUpperLeeway !== null
+        ? {
+            key: 'NANCE_LEEWAY_U',
+            labelAr: 'فضاء نانس الفائض العلوي (Leeway U)',
+            labelEn: 'Nance Upper Leeway Space (Both Sides)',
+            value: mixedSuite.totalUpperLeeway,
+            unit: 'mm',
+            normRange: '~ 1.8 mm (0.9/side)',
+            formulaDesc: '(c+d+e) − True(3+4+5)',
+            interpretation: mixedSuite.totalUpperLeeway > 0 ? 'فضاء فائض متاح بالعلوي' : 'انعدام فضاء فائض علوي',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.totalLowerLeeway !== null
+        ? {
+            key: 'NANCE_LEEWAY_L',
+            labelAr: 'فضاء نانس الفائض السفلي (Leeway L)',
+            labelEn: 'Nance Lower Leeway Space (Both Sides)',
+            value: mixedSuite.totalLowerLeeway,
+            unit: 'mm',
+            normRange: '~ 3.4 mm (1.7/side)',
+            formulaDesc: '(c+d+e) − True(3+4+5)',
+            interpretation: mixedSuite.totalLowerLeeway > 0 ? 'فضاء فائض سفلي لحل الازدحام' : 'فضاء فائض منخفض',
+            requiresCalibration: true,
+            source: 'radiographic_calibrated',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.upperIncisorLiability !== null
+        ? {
+            key: 'INCISOR_LIAB_U',
+            labelAr: 'عجز القواطع العلوي (Incisor Liability U)',
+            labelEn: 'Upper Incisor Liability',
+            value: mixedSuite.upperIncisorLiability,
+            unit: 'mm',
+            normRange: '~ 7.6 mm',
+            formulaDesc: 'Perm(12..22) − Primary(52..62)',
+            interpretation: `${mixedSuite.upperIncisorLiability} مم فرق حجم القواطع`,
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
+      mixedSuite.lowerIncisorLiability !== null
+        ? {
+            key: 'INCISOR_LIAB_L',
+            labelAr: 'عجز القواطع السفلي (Incisor Liability L)',
+            labelEn: 'Lower Incisor Liability',
+            value: mixedSuite.lowerIncisorLiability,
+            unit: 'mm',
+            normRange: '~ 6.0 mm',
+            formulaDesc: 'Perm(42..32) − Primary(82..72)',
+            interpretation: `${mixedSuite.lowerIncisorLiability} مم فرق حجم القواطع`,
+            requiresCalibration: true,
+            source: 'manual_caliper_cast',
+            referenceCitation: nanceHuckabaRef.citation,
+            formulaVersion: ORTHO_FORMULA_VERSION,
+          }
+        : null,
     ];
 
+    const metrics = candidateMetrics.filter((x): x is AnalysisMetric => x !== null);
+    if (metrics.length === 0) {
+      setSaveError(
+        tr(
+          lang,
+          'لا يمكن حفظ تحليل إطباق مختلط فارغ أو ناقص المدخلات الأساسية — أدخل القواطع الأربع الدائمة والمسافة المتاحة أو قياسات هوكابا المعايرة أولاً.',
+          'Cannot save an empty or incomplete mixed-dentition analysis — enter the 4 permanent lower incisors and available space or calibrated Huckaba inputs first.',
+        ),
+      );
+      return;
+    }
+
+    setSaveError('');
+    const version = patient.analyses.filter((a) => a.analysisType === 'mixed_dentition').length + 1;
+    const nowIso = new Date().toISOString();
+    const shouldApprove = canApproveMeasurements && mixedSuite.dentitionGuardValid;
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-mixed-${Date.now()}`,
       version,
@@ -895,62 +1400,69 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
       normSource: `Moyers (1988, ${mixedInput.moyersConfidence}%), Tanaka & Johnston (1974), Huckaba (1964), Hixon & Oldfather, Staley & Kerber, Nance`,
       calibrationValid: true,
       calibrationSource: tr(lang, 'إدخال يدوي + تصحيح هوكابا للأشعة (mm)', 'Manual Cast & Huckaba Radiographic Correction (mm)'),
+      measurementSource: 'manual_caliper_cast',
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      isExamplePreview: false,
       landmarks: {},
       mixedDentitionData: {
         sex: mixedInput.sex,
         moyersConfidence: mixedInput.moyersConfidence,
         spaceMode: mixedInput.spaceMode,
-        archPerimeterU: mixedInput.archPerimeterU,
-        archPerimeterL: mixedInput.archPerimeterL,
+        archPerimeterU: mixedInput.archPerimeterU ?? null,
+        archPerimeterL: mixedInput.archPerimeterL ?? null,
         canineSource: mixedInput.canineSource,
-        w12: mixedInput.w12,
-        w11: mixedInput.w11,
-        w21: mixedInput.w21,
-        w22: mixedInput.w22,
-        w42: mixedInput.w42,
-        w41: mixedInput.w41,
-        w31: mixedInput.w31,
-        w32: mixedInput.w32,
-        primaryUpperIncisorsSum: mixedInput.primaryUpperIncisorsSum,
-        primaryLowerIncisorsSum: mixedInput.primaryLowerIncisorsSum,
-        spaceUR: mixedInput.spaceUR,
-        spaceUL: mixedInput.spaceUL,
-        spaceLR: mixedInput.spaceLR,
-        spaceLL: mixedInput.spaceLL,
-        primaryCdeUR: mixedInput.primaryCdeUR,
-        primaryCdeUL: mixedInput.primaryCdeUL,
-        primaryCdeLR: mixedInput.primaryCdeLR,
-        primaryCdeLL: mixedInput.primaryCdeLL,
-        castRefToothUR: mixedInput.castRefToothUR,
-        castRefToothUL: mixedInput.castRefToothUL,
-        castRefToothLR: mixedInput.castRefToothLR,
-        castRefToothLL: mixedInput.castRefToothLL,
-        xrayRefToothUR: mixedInput.xrayRefToothUR,
-        xrayRefToothUL: mixedInput.xrayRefToothUL,
-        xrayRefToothLR: mixedInput.xrayRefToothLR,
-        xrayRefToothLL: mixedInput.xrayRefToothLL,
-        xrayCanineUR: mixedInput.xrayCanineUR,
-        xrayCanineUL: mixedInput.xrayCanineUL,
-        xrayCanineLR: mixedInput.xrayCanineLR,
-        xrayCanineLL: mixedInput.xrayCanineLL,
-        xrayPmUR: mixedInput.xrayPmUR,
-        xrayPmUL: mixedInput.xrayPmUL,
-        xrayPmLR: mixedInput.xrayPmLR,
-        xrayPmLL: mixedInput.xrayPmLL,
-        xrayMagFactor: mixedInput.xrayMagFactor,
-        intercanineU: mixedInput.intercanineU,
-        intercanineL: mixedInput.intercanineL,
-        intermolarU: mixedInput.intermolarU,
-        intermolarL: mixedInput.intermolarL,
-        overjet: mixedInput.overjet,
-        overbite: mixedInput.overbite,
+        w12: mixedInput.w12 ?? null,
+        w11: mixedInput.w11 ?? null,
+        w21: mixedInput.w21 ?? null,
+        w22: mixedInput.w22 ?? null,
+        w42: mixedInput.w42 ?? null,
+        w41: mixedInput.w41 ?? null,
+        w31: mixedInput.w31 ?? null,
+        w32: mixedInput.w32 ?? null,
+        primaryUpperIncisorsSum: mixedInput.primaryUpperIncisorsSum ?? null,
+        primaryLowerIncisorsSum: mixedInput.primaryLowerIncisorsSum ?? null,
+        spaceUR: mixedInput.spaceUR ?? null,
+        spaceUL: mixedInput.spaceUL ?? null,
+        spaceLR: mixedInput.spaceLR ?? null,
+        spaceLL: mixedInput.spaceLL ?? null,
+        primaryCdeUR: mixedInput.primaryCdeUR ?? null,
+        primaryCdeUL: mixedInput.primaryCdeUL ?? null,
+        primaryCdeLR: mixedInput.primaryCdeLR ?? null,
+        primaryCdeLL: mixedInput.primaryCdeLL ?? null,
+        castRefToothUR: mixedInput.castRefToothUR ?? null,
+        castRefToothUL: mixedInput.castRefToothUL ?? null,
+        castRefToothLR: mixedInput.castRefToothLR ?? null,
+        castRefToothLL: mixedInput.castRefToothLL ?? null,
+        xrayRefToothUR: mixedInput.xrayRefToothUR ?? null,
+        xrayRefToothUL: mixedInput.xrayRefToothUL ?? null,
+        xrayRefToothLR: mixedInput.xrayRefToothLR ?? null,
+        xrayRefToothLL: mixedInput.xrayRefToothLL ?? null,
+        xrayCanineUR: mixedInput.xrayCanineUR ?? null,
+        xrayCanineUL: mixedInput.xrayCanineUL ?? null,
+        xrayCanineLR: mixedInput.xrayCanineLR ?? null,
+        xrayCanineLL: mixedInput.xrayCanineLL ?? null,
+        xrayPmUR: mixedInput.xrayPmUR ?? null,
+        xrayPmUL: mixedInput.xrayPmUL ?? null,
+        xrayPmLR: mixedInput.xrayPmLR ?? null,
+        xrayPmLL: mixedInput.xrayPmLL ?? null,
+        xrayMagFactor: mixedInput.xrayMagFactor ?? null,
+        intercanineU: mixedInput.intercanineU ?? null,
+        intercanineL: mixedInput.intercanineL ?? null,
+        intermolarU: mixedInput.intermolarU ?? null,
+        intermolarL: mixedInput.intermolarL ?? null,
+        overjet: mixedInput.overjet ?? null,
+        overbite: mixedInput.overbite ?? null,
       },
       metrics,
       examiner: actorName,
-      createdAt: new Date().toISOString(),
-      scientificSource: 'Proffit WR et al. Contemporary Orthodontics, 7th Ed. (Elsevier, 2024); Moyers (1988), Tanaka & Johnston (1974), Nance (1947), Huckaba (1964)',
-      approvedBy: canApproveMeasurements && mixedSuite.dentitionGuardValid ? actorName : undefined,
-      approvedAt: canApproveMeasurements && mixedSuite.dentitionGuardValid ? new Date().toISOString() : undefined,
+      createdAt: nowIso,
+      scientificSource: `${moyersRef.citation} | ${tjRef.citation} | ${nanceHuckabaRef.citation}`,
+      approvalStatus: shouldApprove ? 'approved' : 'draft',
+      approvedVersion: shouldApprove ? version : undefined,
+      approvedBy: shouldApprove ? actorName : undefined,
+      approvedByUserId: shouldApprove ? actorUserId : undefined,
+      approvedAt: shouldApprove ? nowIso : undefined,
     };
 
     onChange(
@@ -963,7 +1475,17 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
   };
 
   const handleSaveManualCeph = () => {
-    const version = patient.analyses.filter((a) => a.analysisType === 'cephalometric').length + 1;
+    if (isExampleMode) {
+      setSaveError(
+        tr(
+          lang,
+          'وضع المثال التعليمي مفعّل حاليًا — لا يمكن حفظ المثال في سجل المريض.',
+          'Educational Example preview is active — cannot save example data into clinical records.',
+        ),
+      );
+      return;
+    }
+    const cephRef = CLINICAL_ANALYSIS_REFERENCES.cephalometrics_multi_school;
     const metrics: AnalysisMetric[] = MANUAL_CEPH_FIELDS.map((f) => {
       const raw = manualCephValues[f.key];
       const val = raw !== undefined && raw.trim() !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : null;
@@ -978,29 +1500,52 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
         value: val,
         unit: f.unit,
         normRange: f.normRange,
-        formulaDesc: tr(lang, 'إدخال يدوي مباشر من تقرير الأشعة (مسودة مرجعية)', 'Manual Cephalometric Printout Entry (Draft)'),
+        formulaDesc: tr(lang, 'إدخال يدوي مباشر من تقرير الأشعة (مسودة غير معتمدة)', 'Manual Cephalometric Printout Entry (Unapproved Draft)'),
         interpretation: interp,
         requiresCalibration: f.unit === 'mm',
+        source: 'manual_printout_entry',
+        referenceCitation: cephRef.citation,
+        formulaVersion: ORTHO_FORMULA_VERSION,
+        limitationsAr: cephRef.limitationsAr,
       };
     });
 
-    // Manual printout entry has 0 traced landmarks; never auto-stamp official ceph approval (requires >= 24 landmarks + calibration + 2 clinicians)
+    if (!metrics.some((m) => m.value !== null)) {
+      setSaveError(
+        tr(
+          lang,
+          'أدخل قياسًا سيفالومتريًا واحدًا على الأقل قبل حفظ المسودة اليدوية.',
+          'Enter at least one cephalometric value before saving a manual draft.',
+        ),
+      );
+      return;
+    }
+
+    setSaveError('');
+    const version = patient.analyses.filter((a) => a.analysisType === 'cephalometric').length + 1;
+    // Manual printout entry has 0 traced landmarks; strictly draft and NEVER eligible for official ceph approval
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-ceph-man-${Date.now()}`,
       version,
       stage,
       analysisType: 'cephalometric',
       analysisSystem: 'manual',
-      templateName: tr(lang, 'إدخال قياسات السيفالومتري اليدوي (مسودة)', 'Manual Cephalometric Measurements (Draft)'),
-      normSource: 'Steiner / Tweed / Ricketts (Manual Entry)',
+      isManualEntry: true,
+      isExamplePreview: false,
+      templateName: tr(lang, 'إدخال قياسات السيفالومتري اليدوي (مسودة غير معتمدة)', 'Manual Cephalometric Measurements (Unapproved Draft)'),
+      normSource: 'Steiner / Tweed / Ricketts (Manual Entry Draft)',
       calibrationValid: false,
       calibrationSource: tr(lang, 'إدخال رقمي يدوي (بدون تتبع نقاط معاير)', 'Direct Manual Value Entry (Untraced)'),
+      measurementSource: 'manual_printout_entry',
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
       landmarkCount: 0,
       landmarks: {},
       metrics,
       examiner: actorName,
       createdAt: new Date().toISOString(),
-      scientificSource: 'Proffit WR et al. Contemporary Orthodontics, 7th Ed. (Elsevier, 2024); Manual Radiology Printout Entry',
+      scientificSource: `${cephRef.citation} (Manual Printout Draft)`,
+      approvalStatus: 'draft',
       approvedBy: undefined,
       approvedAt: undefined,
     };
@@ -1011,7 +1556,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
   };
 
   const handleSaveScannerSuite = (items: ScannerMeasurementItem[], label: string) => {
+    if (isExampleMode || items.length === 0) return;
     const version = patient.analyses.filter((a) => a.analysisType === 'model3d_mesh').length + 1;
+    const nowIso = new Date().toISOString();
     const newAnalysis: MeasurementAnalysis = {
       id: `ana-scan-${Date.now()}`,
       version,
@@ -1022,6 +1569,10 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
       linkedMediaId: default3dMedia?.id,
       calibrationValid: true,
       calibrationSource: '3D Scanner Mesh (1:1 mm)',
+      measurementSource: 'scanner_3d_mesh',
+      unitSystem: 'metric_mm_deg',
+      formulaVersion: ORTHO_FORMULA_VERSION,
+      isExamplePreview: false,
       landmarks: {},
       scannerMetrics: items.map((it) => ({
         key: it.kind.toUpperCase(),
@@ -1040,12 +1591,17 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
         formulaDesc: 'Euclidean 3D Distance on Intraoral Mesh',
         interpretation: `${it.valueMm} mm`,
         requiresCalibration: true,
+        source: 'scanner_3d_mesh',
+        formulaVersion: ORTHO_FORMULA_VERSION,
       })),
       examiner: actorName,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       scientificSource: '1:1 Intraoral 3D Scanner Coordinates (STL/OBJ mm)',
+      approvalStatus: canApproveMeasurements ? 'approved' : 'draft',
+      approvedVersion: canApproveMeasurements ? version : undefined,
       approvedBy: canApproveMeasurements ? actorName : undefined,
-      approvedAt: canApproveMeasurements ? new Date().toISOString() : undefined,
+      approvedByUserId: canApproveMeasurements ? actorUserId : undefined,
+      approvedAt: canApproveMeasurements ? nowIso : undefined,
     };
     onChange(
       { ...patient, analyses: [newAnalysis, ...patient.analyses] },
@@ -1300,7 +1856,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-navy-900">{tr(lang, 'القوس العلوي (16–26)', 'Maxillary Arch (16–26)')}</span>
                           <span className="text-[11px] font-mono tabular-nums text-navy-500">
-                            U6={boltonStats.u6} · U10(5–5)={boltonStats.u10} · U12={boltonStats.u12} mm
+                            U6={boltonStats.u6 ?? '—'} · U10(5–5)={boltonStats.u10 ?? '—'} · U12={boltonStats.u12 ?? '—'} mm
                           </span>
                         </div>
                         <label className="flex items-center gap-1.5 text-[11px] text-navy-700">
@@ -1308,8 +1864,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <input
                             type="number"
                             step="0.5"
-                            value={spaceU}
-                            onChange={(e) => setSpaceU(Number(e.target.value))}
+                            placeholder="—"
+                            value={spaceUStr}
+                            onChange={(e) => setSpaceUStr(e.target.value)}
                             className="w-16 px-1.5 py-0.5 border border-navy-300 rounded font-mono tabular-nums text-xs text-center bg-white font-semibold text-navy-900"
                           />
                           <span className="text-navy-400 font-mono">mm</span>
@@ -1327,8 +1884,20 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.1"
+                              placeholder="—"
                               value={toothWidths[fdi] ?? ''}
-                              onChange={(e) => setToothWidths({ ...toothWidths, [fdi]: Number(e.target.value) })}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                const next = { ...toothWidths };
+                                if (raw === '') {
+                                  delete next[fdi];
+                                } else {
+                                  const num = Number(raw);
+                                  if (Number.isFinite(num) && num > 0) next[fdi] = num;
+                                  else delete next[fdi];
+                                }
+                                setToothWidths(next);
+                              }}
                               className="w-full py-1 text-[11px] text-center font-mono tabular-nums border border-navy-200 rounded bg-white text-navy-900 focus:border-brand-blue focus:outline-none"
                             />
                           </label>
@@ -1342,7 +1911,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-navy-900">{tr(lang, 'القوس السفلي (46–36)', 'Mandibular Arch (46–36)')}</span>
                           <span className="text-[11px] font-mono tabular-nums text-navy-500">
-                            L6={boltonStats.l6} · L10(5–5)={boltonStats.l10} · L12={boltonStats.l12} mm
+                            L6={boltonStats.l6 ?? '—'} · L10(5–5)={boltonStats.l10 ?? '—'} · L12={boltonStats.l12 ?? '—'} mm
                           </span>
                         </div>
                         <label className="flex items-center gap-1.5 text-[11px] text-navy-700">
@@ -1350,8 +1919,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <input
                             type="number"
                             step="0.5"
-                            value={spaceL}
-                            onChange={(e) => setSpaceL(Number(e.target.value))}
+                            placeholder="—"
+                            value={spaceLStr}
+                            onChange={(e) => setSpaceLStr(e.target.value)}
                             className="w-16 px-1.5 py-0.5 border border-navy-300 rounded font-mono tabular-nums text-xs text-center bg-white font-semibold text-navy-900"
                           />
                           <span className="text-navy-400 font-mono">mm</span>
@@ -1369,8 +1939,20 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.1"
+                              placeholder="—"
                               value={toothWidths[fdi] ?? ''}
-                              onChange={(e) => setToothWidths({ ...toothWidths, [fdi]: Number(e.target.value) })}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                const next = { ...toothWidths };
+                                if (raw === '') {
+                                  delete next[fdi];
+                                } else {
+                                  const num = Number(raw);
+                                  if (Number.isFinite(num) && num > 0) next[fdi] = num;
+                                  else delete next[fdi];
+                                }
+                                setToothWidths(next);
+                              }}
                               className="w-full py-1 text-[11px] text-center font-mono tabular-nums border border-navy-200 rounded bg-white text-navy-900 focus:border-brand-blue focus:outline-none"
                             />
                           </label>
@@ -1558,15 +2140,31 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="mt-1 flex items-baseline gap-1">
                         <span
                           className={`text-xl font-bold font-mono tabular-nums ${
-                            permSuite.careyNetLower < -1 ? 'text-rose-700' : permSuite.careyNetLower < 0 ? 'text-amber-700' : 'text-emerald-700'
+                            permSuite.careyNetLower === null
+                              ? 'text-navy-400'
+                              : permSuite.careyNetLower < -1
+                              ? 'text-rose-700'
+                              : permSuite.careyNetLower < 0
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
                           }`}
                         >
-                          {permSuite.careyNetLower > 0 ? `+${permSuite.careyNetLower}` : permSuite.careyNetLower}
+                          {permSuite.careyNetLower === null
+                            ? '—'
+                            : permSuite.careyNetLower > 0
+                            ? `+${permSuite.careyNetLower}`
+                            : permSuite.careyNetLower}
                         </span>
                         <span className="text-xs font-mono text-navy-400">mm</span>
                       </div>
                       <span className="text-[11px] text-navy-500 block mt-0.5">
-                        U(5–5): {boltonStats.upperDiscrepancy > 0 ? `+${boltonStats.upperDiscrepancy}` : boltonStats.upperDiscrepancy} mm
+                        U(5–5):{' '}
+                        {boltonStats.upperDiscrepancy === null
+                          ? '—'
+                          : boltonStats.upperDiscrepancy > 0
+                          ? `+${boltonStats.upperDiscrepancy}`
+                          : boltonStats.upperDiscrepancy}{' '}
+                        mm
                       </span>
                     </div>
 
@@ -1575,10 +2173,16 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="mt-1 flex items-baseline gap-1">
                         <span
                           className={`text-xl font-bold font-mono tabular-nums ${
-                            permSuite.littleSum > 6 ? 'text-rose-700' : permSuite.littleSum > 3 ? 'text-amber-700' : 'text-emerald-700'
+                            permSuite.littleSum === null
+                              ? 'text-navy-400'
+                              : permSuite.littleSum > 6
+                              ? 'text-rose-700'
+                              : permSuite.littleSum > 3
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
                           }`}
                         >
-                          {permSuite.littleSum}
+                          {permSuite.littleSum ?? '—'}
                         </span>
                         <span className="text-xs font-mono text-navy-400">mm</span>
                       </div>
@@ -1602,18 +2206,20 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <tr>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-navy-900">01. Bolton Anterior (6)</span>
-                            <span className="block text-[10px] font-mono text-navy-400">L6 ({boltonStats.l6}) / U6 ({boltonStats.u6}) × 100</span>
+                            <span className="block text-[10px] font-mono text-navy-400">L6 ({boltonStats.l6 ?? '—'}) / U6 ({boltonStats.u6 ?? '—'}) × 100</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            {boltonStats.anteriorRatio ?? '—'}%
+                            {boltonStats.anteriorRatio !== null ? `${boltonStats.anteriorRatio}%` : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">77.2 ± 1.65%</td>
                           <td className="py-2.5 px-3">
-                            {boltonStats.anteriorRatio !== null && Math.abs(boltonStats.anteriorRatio - 77.2) <= 1.65 ? (
+                            {boltonStats.anteriorRatio === null ? (
+                              <span className="text-navy-400">{tr(lang, 'القياسات الأمامية الـ12 مطلوبة', 'All 12 anterior widths required')}</span>
+                            ) : Math.abs(boltonStats.anteriorRatio - 77.2) <= 1.65 ? (
                               <span className="text-emerald-700 font-medium">✓ {tr(lang, 'تناسب أمامي متوازن', 'Balanced anterior ratio')}</span>
                             ) : (
                               <span className="text-amber-700 font-medium">
-                                ▲ {boltonStats.anteriorExcessArch === 'lower' ? tr(lang, 'فائض سني سفلي', 'Mand. excess') : tr(lang, 'فائض سني علوي', 'Max. excess')} ({boltonStats.anteriorExcess} mm)
+                                ▲ {boltonStats.anteriorExcessArch === 'lower' ? tr(lang, 'فائض سني سفلي', 'Mand. excess') : tr(lang, 'فائض سني علوي', 'Max. excess')} ({boltonStats.anteriorExcess ?? '—'} mm)
                               </span>
                             )}
                           </td>
@@ -1623,18 +2229,20 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <tr>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-navy-900">02. Bolton Overall (12)</span>
-                            <span className="block text-[10px] font-mono text-navy-400">L12 ({boltonStats.l12}) / U12 ({boltonStats.u12}) × 100</span>
+                            <span className="block text-[10px] font-mono text-navy-400">L12 ({boltonStats.l12 ?? '—'}) / U12 ({boltonStats.u12 ?? '—'}) × 100</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            {boltonStats.overallRatio ?? '—'}%
+                            {boltonStats.overallRatio !== null ? `${boltonStats.overallRatio}%` : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">91.3 ± 1.91%</td>
                           <td className="py-2.5 px-3">
-                            {boltonStats.overallRatio !== null && Math.abs(boltonStats.overallRatio - 91.3) <= 1.91 ? (
-                              <span className="text-emerald-700 font-medium">✓ {tr(lang, 'ضمن النطاق الطبيعي', 'Within norm')} ({boltonStats.overallExcess} mm)</span>
+                            {boltonStats.overallRatio === null ? (
+                              <span className="text-navy-400">{tr(lang, 'مقاسات الأسنان الـ24 مطلوبة', 'All 24 tooth widths required')}</span>
+                            ) : Math.abs(boltonStats.overallRatio - 91.3) <= 1.91 ? (
+                              <span className="text-emerald-700 font-medium">✓ {tr(lang, 'ضمن النطاق الطبيعي', 'Within norm')} ({boltonStats.overallExcess ?? 0} mm)</span>
                             ) : (
                               <span className="text-amber-700 font-medium">
-                                ▲ {boltonStats.overallExcessArch === 'lower' ? tr(lang, 'زيادة سفلية كلية', 'Mandibular excess') : tr(lang, 'زيادة علوية كلية', 'Maxillary excess')} ({boltonStats.overallExcess} mm)
+                                ▲ {boltonStats.overallExcessArch === 'lower' ? tr(lang, 'زيادة سفلية كلية', 'Mandibular excess') : tr(lang, 'زيادة علوية كلية', 'Maxillary excess')} ({boltonStats.overallExcess ?? '—'} mm)
                               </span>
                             )}
                           </td>
@@ -1644,17 +2252,17 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <tr>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-navy-900">03. Arch Perimeter &amp; Carey (5–5)</span>
-                            <span className="block text-[10px] font-mono text-navy-400">U10 {boltonStats.u10} · L10 {boltonStats.l10} · Spee -{permSuite.speeSpaceNeeded}</span>
+                            <span className="block text-[10px] font-mono text-navy-400">U10 {boltonStats.u10 ?? '—'} · L10 {boltonStats.l10 ?? '—'} · Spee -{permSuite.speeSpaceNeeded ?? '—'}</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            U {boltonStats.upperDiscrepancy} / L {permSuite.careyNetLower} mm
+                            U {boltonStats.upperDiscrepancy ?? '—'} / L {permSuite.careyNetLower ?? '—'} mm
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">0 ± 1.0 mm</td>
                           <td className="py-2.5 px-3 space-y-0.5">
-                            <span className={`block ${boltonStats.upperDiscrepancy < -2.5 ? 'text-rose-700 font-medium' : boltonStats.upperDiscrepancy < 0 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
+                            <span className={`block ${boltonStats.upperDiscrepancy === null ? 'text-navy-400' : boltonStats.upperDiscrepancy < -2.5 ? 'text-rose-700 font-medium' : boltonStats.upperDiscrepancy < 0 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
                               U: {permSuite.upperArchPlan}
                             </span>
-                            <span className={`block ${permSuite.careyNetLower < -2.5 ? 'text-rose-700 font-medium' : permSuite.careyNetLower < 0 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
+                            <span className={`block ${permSuite.careyNetLower === null ? 'text-navy-400' : permSuite.careyNetLower < -2.5 ? 'text-rose-700 font-medium' : permSuite.careyNetLower < 0 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
                               L: {permSuite.careyPlan}
                             </span>
                           </td>
@@ -1664,20 +2272,24 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <tr>
                           <td className="py-2.5 px-3">
                             <span className="font-bold text-navy-900">04. Pont&apos;s Index (4-4 / 6-6)</span>
-                            <span className="block text-[10px] font-mono text-navy-400">SI×100/80 · SI×100/64 (+1–2 mm)</span>
+                            <span className="block text-[10px] font-mono text-navy-400">SI×100/80 · SI×100/64 (مرجع استرشادي غير ملزم)</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            {manualCast.interpremolarU} / {manualCast.intermolarU}
+                            {manualCast.interpremolarU ?? '—'} / {manualCast.intermolarU ?? '—'}
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">
-                            {permSuite.pontPremolarIdeal} / {permSuite.pontMolarIdeal}
+                            {permSuite.pontPremolarIdeal ?? '—'} / {permSuite.pontMolarIdeal ?? '—'}
                           </td>
                           <td className="py-2.5 px-3 space-y-0.5">
-                            <span className={`block ${permSuite.pontPremolarDiff < -1 || permSuite.pontMolarDiff < -1 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
-                              Δ 4-4: {permSuite.pontPremolarDiff > 0 ? '+' : ''}{permSuite.pontPremolarDiff} · 6-6: {permSuite.pontMolarDiff > 0 ? '+' : ''}{permSuite.pontMolarDiff} mm
-                            </span>
+                            {permSuite.pontPremolarDiff === null && permSuite.pontMolarDiff === null ? (
+                              <span className="block text-navy-400">{tr(lang, 'أدخل القواطع الأربع وعرض الضواحك/الأرحاء', 'Enter 4 incisors & arch widths')}</span>
+                            ) : (
+                              <span className={`block ${(permSuite.pontPremolarDiff ?? 0) < -1 || (permSuite.pontMolarDiff ?? 0) < -1 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}`}>
+                                Δ 4-4: {permSuite.pontPremolarDiff === null ? '—' : `${permSuite.pontPremolarDiff > 0 ? '+' : ''}${permSuite.pontPremolarDiff}`} · 6-6: {permSuite.pontMolarDiff === null ? '—' : `${permSuite.pontMolarDiff > 0 ? '+' : ''}${permSuite.pontMolarDiff}`} mm
+                              </span>
+                            )}
                             <span className="block text-[10px] text-navy-400">
-                              {tr(lang, 'يُضاف +1–2 مم وقاية للارتداد', '+1–2 mm overexpansion advised')}
+                              {tr(lang, 'استرشادي سياقي فقط (حساس للتباين العرقي)', 'Contextual guidance only (population-sensitive)')}
                             </span>
                           </td>
                         </tr>
@@ -1689,15 +2301,19 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <span className="block text-[10px] font-mono text-navy-400">SI×100/85 · SI×100/65</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            {manualCast.interpremolarU} / {manualCast.intermolarU}
+                            {manualCast.interpremolarU ?? '—'} / {manualCast.intermolarU ?? '—'}
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">
-                            {permSuite.linderPremolarIdeal} / {permSuite.linderMolarIdeal}
+                            {permSuite.linderPremolarIdeal ?? '—'} / {permSuite.linderMolarIdeal ?? '—'}
                           </td>
                           <td className="py-2.5 px-3">
-                            <span className={permSuite.linderPremolarDiff < -1 || permSuite.linderMolarDiff < -1 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}>
-                              Δ 4-4: {permSuite.linderPremolarDiff > 0 ? '+' : ''}{permSuite.linderPremolarDiff} · 6-6: {permSuite.linderMolarDiff > 0 ? '+' : ''}{permSuite.linderMolarDiff} mm
-                            </span>
+                            {permSuite.linderPremolarDiff === null && permSuite.linderMolarDiff === null ? (
+                              <span className="text-navy-400">{tr(lang, 'قياسات غير مكتملة', 'Incomplete measurements')}</span>
+                            ) : (
+                              <span className={(permSuite.linderPremolarDiff ?? 0) < -1 || (permSuite.linderMolarDiff ?? 0) < -1 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}>
+                                Δ 4-4: {permSuite.linderPremolarDiff === null ? '—' : `${permSuite.linderPremolarDiff > 0 ? '+' : ''}${permSuite.linderPremolarDiff}`} · 6-6: {permSuite.linderMolarDiff === null ? '—' : `${permSuite.linderMolarDiff > 0 ? '+' : ''}${permSuite.linderMolarDiff}`} mm
+                              </span>
+                            )}
                           </td>
                         </tr>
 
@@ -1708,19 +2324,23 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <span className="block text-[10px] font-mono text-navy-400">SI × 100 / 160</span>
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-navy-900">
-                            {manualCast.anteriorArchLenU} mm
+                            {manualCast.anteriorArchLenU !== null ? `${manualCast.anteriorArchLenU} mm` : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-end font-mono tabular-nums text-navy-500">
-                            {permSuite.korkhausIdealLu} mm
+                            {permSuite.korkhausIdealLu !== null ? `${permSuite.korkhausIdealLu} mm` : '—'}
                           </td>
                           <td className="py-2.5 px-3">
-                            <span className={Math.abs(permSuite.korkhausDiff) > 1.5 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}>
-                              {permSuite.korkhausDiff > 1.5
-                                ? `▲ ${tr(lang, 'بروز أمامي', 'Proclined')} (+${permSuite.korkhausDiff} mm)`
-                                : permSuite.korkhausDiff < -1.5
-                                ? `▼ ${tr(lang, 'تراجع أمامي', 'Retroclined')} (${permSuite.korkhausDiff} mm)`
-                                : `✓ ${tr(lang, 'طول أمامي متوازن', 'Balanced Lu')}`}
-                            </span>
+                            {permSuite.korkhausDiff === null ? (
+                              <span className="text-navy-400">{tr(lang, 'أدخل القواطع الأربع وطول القوس الأمامي', 'Enter 4 incisors & Lu')}</span>
+                            ) : (
+                              <span className={Math.abs(permSuite.korkhausDiff) > 1.5 ? 'text-amber-700 font-medium' : 'text-emerald-700 font-medium'}>
+                                {permSuite.korkhausDiff > 1.5
+                                  ? `▲ ${tr(lang, 'بروز أمامي', 'Proclined')} (+${permSuite.korkhausDiff} mm)`
+                                  : permSuite.korkhausDiff < -1.5
+                                  ? `▼ ${tr(lang, 'تراجع أمامي', 'Retroclined')} (${permSuite.korkhausDiff} mm)`
+                                  : `✓ ${tr(lang, 'طول أمامي متوازن', 'Balanced Lu')}`}
+                              </span>
+                            )}
                           </td>
                         </tr>
 
@@ -1858,7 +2478,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
 
                 <button
                   type="button"
-                  disabled={!mixedSuite.dentitionGuardValid}
+                  disabled={isExampleMode || !mixedSuite.dentitionGuardValid}
                   onClick={handleSaveMixedDentition}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-navy-900 hover:bg-navy-800 disabled:opacity-45 text-white text-xs font-semibold rounded-lg"
                 >
@@ -1875,13 +2495,13 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                   <div className="p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="text-[11px] font-mono font-bold text-brand-blue">01 / INCISOR LIABILITY & PREDICTORS</span>
+                        <span className="text-[11px] font-mono font-bold text-brand-blue">01 / INCISOR LIABILITY &amp; PREDICTORS</span>
                         <h4 className="text-xs font-bold text-navy-900 mt-0.5">
                           {tr(lang, 'عرض القواطع الدائمة واللبنية (مفتاح مويرز وتاناكا والتنبؤ بالناب)', 'Permanent & Primary Incisors (Moyers, Tanaka & Canine Key)')}
                         </h4>
                       </div>
                       <span className="text-[11px] font-mono tabular-nums text-navy-600">
-                        {tr(lang, 'تنبؤ الناب:', 'Pred 3:')} U <strong>{mixedSuite.predictedCanineU}</strong> / L <strong>{mixedSuite.predictedCanineL}</strong> mm
+                        {tr(lang, 'تنبؤ الناب:', 'Pred 3:')} U <strong>{fmtNum(mixedSuite.predictedCanineU)}</strong> / L <strong>{fmtNum(mixedSuite.predictedCanineL)}</strong> mm
                       </span>
                     </div>
 
@@ -1889,7 +2509,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="border border-navy-200 rounded-lg p-3 space-y-2.5 bg-navy-50/30">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-bold text-navy-900">{tr(lang, 'السفلية الدائمة (42–32)', 'Lower Perm (42–32)')}</span>
-                          <span className="font-mono tabular-nums font-bold text-brand-orange">∑ = {mixedSuite.sumLowerIncisors} mm</span>
+                          <span className="font-mono tabular-nums font-bold text-brand-orange">∑ = {fmtNum(mixedSuite.sumLowerIncisors)} mm</span>
                         </div>
                         <div className="grid grid-cols-4 gap-1.5" dir="ltr">
                           {(['w42', 'w41', 'w31', 'w32'] as const).map((k) => (
@@ -1898,8 +2518,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                               <input
                                 type="number"
                                 step="0.1"
-                                value={mixedInput[k]}
-                                onChange={(e) => setMixedInput((p) => ({ ...p, [k]: Number(e.target.value) }))}
+                                placeholder="—"
+                                value={mixedInput[k] ?? ''}
+                                onChange={(e) => setMixedInput((p) => ({ ...p, [k]: parsePositiveNum(e.target.value) }))}
                                 className="w-full py-1 border border-navy-200 rounded text-xs text-center font-mono tabular-nums bg-white"
                               />
                             </label>
@@ -1911,8 +2532,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.5"
-                              value={mixedInput.primaryLowerIncisorsSum}
-                              onChange={(e) => setMixedInput((p) => ({ ...p, primaryLowerIncisorsSum: Number(e.target.value) }))}
+                              placeholder="—"
+                              value={mixedInput.primaryLowerIncisorsSum ?? ''}
+                              onChange={(e) => setMixedInput((p) => ({ ...p, primaryLowerIncisorsSum: parsePositiveNum(e.target.value) }))}
                               className="w-16 px-1.5 py-0.5 border border-navy-300 rounded font-mono tabular-nums text-xs text-center bg-white"
                             />
                             <span className="font-mono text-navy-400">mm</span>
@@ -1923,7 +2545,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="border border-navy-200 rounded-lg p-3 space-y-2.5 bg-navy-50/30">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-bold text-navy-900">{tr(lang, 'العلوية الدائمة (12–22)', 'Upper Perm (12–22)')}</span>
-                          <span className="font-mono tabular-nums font-bold text-navy-900">∑ = {mixedSuite.sumUpperIncisors} mm</span>
+                          <span className="font-mono tabular-nums font-bold text-navy-900">∑ = {fmtNum(mixedSuite.sumUpperIncisors)} mm</span>
                         </div>
                         <div className="grid grid-cols-4 gap-1.5" dir="ltr">
                           {(['w12', 'w11', 'w21', 'w22'] as const).map((k) => (
@@ -1932,8 +2554,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                               <input
                                 type="number"
                                 step="0.1"
-                                value={mixedInput[k]}
-                                onChange={(e) => setMixedInput((p) => ({ ...p, [k]: Number(e.target.value) }))}
+                                placeholder="—"
+                                value={mixedInput[k] ?? ''}
+                                onChange={(e) => setMixedInput((p) => ({ ...p, [k]: parsePositiveNum(e.target.value) }))}
                                 className="w-full py-1 border border-navy-200 rounded text-xs text-center font-mono tabular-nums bg-white"
                               />
                             </label>
@@ -1945,8 +2568,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.5"
-                              value={mixedInput.primaryUpperIncisorsSum}
-                              onChange={(e) => setMixedInput((p) => ({ ...p, primaryUpperIncisorsSum: Number(e.target.value) }))}
+                              placeholder="—"
+                              value={mixedInput.primaryUpperIncisorsSum ?? ''}
+                              onChange={(e) => setMixedInput((p) => ({ ...p, primaryUpperIncisorsSum: parsePositiveNum(e.target.value) }))}
                               className="w-16 px-1.5 py-0.5 border border-navy-300 rounded font-mono tabular-nums text-xs text-center bg-white"
                             />
                             <span className="font-mono text-navy-400">mm</span>
@@ -1997,12 +2621,13 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.5"
-                              value={mixedInput.archPerimeterU}
-                              onChange={(e) => setMixedInput((p) => ({ ...p, archPerimeterU: Number(e.target.value) }))}
+                              placeholder="—"
+                              value={mixedInput.archPerimeterU ?? ''}
+                              onChange={(e) => setMixedInput((p) => ({ ...p, archPerimeterU: parsePositiveNum(e.target.value) }))}
                               className="w-24 px-2 py-1 border border-navy-300 rounded font-mono tabular-nums text-xs bg-white font-semibold"
                             />
                             <span className="text-[11px] font-mono text-navy-500">
-                              → {tr(lang, 'لكل ربع:', 'Quad:')} <strong>{mixedSuite.effectiveSpaceUR}</strong> mm
+                              → {tr(lang, 'لكل ربع:', 'Quad:')} <strong>{fmtNum(mixedSuite.effectiveSpaceUR)}</strong> mm
                             </span>
                           </div>
                         </label>
@@ -2014,12 +2639,13 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <input
                               type="number"
                               step="0.5"
-                              value={mixedInput.archPerimeterL}
-                              onChange={(e) => setMixedInput((p) => ({ ...p, archPerimeterL: Number(e.target.value) }))}
+                              placeholder="—"
+                              value={mixedInput.archPerimeterL ?? ''}
+                              onChange={(e) => setMixedInput((p) => ({ ...p, archPerimeterL: parsePositiveNum(e.target.value) }))}
                               className="w-24 px-2 py-1 border border-navy-300 rounded font-mono tabular-nums text-xs bg-white font-semibold"
                             />
                             <span className="text-[11px] font-mono text-navy-500">
-                              → {tr(lang, 'لكل ربع:', 'Quad:')} <strong>{mixedSuite.effectiveSpaceLR}</strong> mm
+                              → {tr(lang, 'لكل ربع:', 'Quad:')} <strong>{fmtNum(mixedSuite.effectiveSpaceLR)}</strong> mm
                             </span>
                           </div>
                         </label>
@@ -2027,10 +2653,10 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-navy-50/50 border border-navy-200 rounded-lg text-[11px] font-mono tabular-nums text-navy-700">
                         <span>
-                          {tr(lang, 'المساحة الخلفية المتاحة:', 'Post. Space Avail:')} U <strong>{mixedSuite.totalPostSpaceUpper}</strong> · L <strong>{mixedSuite.totalPostSpaceLower}</strong> mm
+                          {tr(lang, 'المساحة الخلفية المتاحة:', 'Post. Space Avail:')} U <strong>{fmtNum(mixedSuite.totalPostSpaceUpper)}</strong> · L <strong>{fmtNum(mixedSuite.totalPostSpaceLower)}</strong> mm
                         </span>
                         <span>
-                          {tr(lang, 'محيط القوس الإجمالي:', 'Total Arch Space:')} U <strong>{mixedSuite.totalSpaceAvailUpper}</strong> · L <strong>{mixedSuite.totalSpaceAvailLower}</strong> mm
+                          {tr(lang, 'محيط القوس الإجمالي:', 'Total Arch Space:')} U <strong>{fmtNum(mixedSuite.totalSpaceAvailUpper)}</strong> · L <strong>{fmtNum(mixedSuite.totalSpaceAvailLower)}</strong> mm
                         </span>
                       </div>
                     )}
@@ -2040,7 +2666,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                   <div className="p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="text-[11px] font-mono font-bold text-brand-blue">03 / HUCKABA & QUADRANT RADIOLOGY MATRIX</span>
+                        <span className="text-[11px] font-mono font-bold text-brand-blue">03 / HUCKABA &amp; QUADRANT RADIOLOGY MATRIX</span>
                         <h4 className="text-xs font-bold text-navy-900 mt-0.5">
                           {tr(
                             lang,
@@ -2078,14 +2704,15 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                               <td className="py-2 px-1 text-center">
                                 {mixedInput.spaceMode === 'arch_perimeter' ? (
                                   <span className="inline-block w-14 py-1 bg-navy-50 border border-navy-200 rounded text-navy-900 font-bold">
-                                    {effSp}
+                                    {fmtNum(effSp)}
                                   </span>
                                 ) : (
                                   <input
                                     type="number"
                                     step="0.5"
-                                    value={mixedInput[spK]}
-                                    onChange={(e) => setMixedInput((p) => ({ ...p, [spK]: Number(e.target.value) }))}
+                                    placeholder="—"
+                                    value={mixedInput[spK] ?? ''}
+                                    onChange={(e) => setMixedInput((p) => ({ ...p, [spK]: parsePositiveNum(e.target.value) }))}
                                     className="w-14 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                   />
                                 )}
@@ -2094,8 +2721,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                 <input
                                   type="number"
                                   step="0.5"
-                                  value={mixedInput[cdeK]}
-                                  onChange={(e) => setMixedInput((p) => ({ ...p, [cdeK]: Number(e.target.value) }))}
+                                  placeholder="—"
+                                  value={mixedInput[cdeK] ?? ''}
+                                  onChange={(e) => setMixedInput((p) => ({ ...p, [cdeK]: parsePositiveNum(e.target.value) }))}
                                   className="w-14 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                 />
                               </td>
@@ -2103,8 +2731,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                 <input
                                   type="number"
                                   step="0.1"
-                                  value={mixedInput[mTrueK]}
-                                  onChange={(e) => setMixedInput((p) => ({ ...p, [mTrueK]: Number(e.target.value) }))}
+                                  placeholder="—"
+                                  value={mixedInput[mTrueK] ?? ''}
+                                  onChange={(e) => setMixedInput((p) => ({ ...p, [mTrueK]: parsePositiveNum(e.target.value) }))}
                                   className="w-13 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                 />
                               </td>
@@ -2112,8 +2741,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                 <input
                                   type="number"
                                   step="0.1"
-                                  value={mixedInput[mXrayK]}
-                                  onChange={(e) => setMixedInput((p) => ({ ...p, [mXrayK]: Number(e.target.value) }))}
+                                  placeholder="—"
+                                  value={mixedInput[mXrayK] ?? ''}
+                                  onChange={(e) => setMixedInput((p) => ({ ...p, [mXrayK]: parsePositiveNum(e.target.value) }))}
                                   className="w-13 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                 />
                               </td>
@@ -2122,11 +2752,12 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                   <input
                                     type="number"
                                     step="0.1"
-                                    value={mixedInput[canK]}
-                                    onChange={(e) => setMixedInput((p) => ({ ...p, [canK]: Number(e.target.value) }))}
+                                    placeholder="—"
+                                    value={mixedInput[canK] ?? ''}
+                                    onChange={(e) => setMixedInput((p) => ({ ...p, [canK]: parsePositiveNum(e.target.value) }))}
                                     className="w-13 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                   />
-                                  <span className="text-[9px] text-brand-blue mt-0.5">{true3} mm</span>
+                                  <span className="text-[9px] text-brand-blue mt-0.5">{fmtNum(true3)} mm</span>
                                 </div>
                               </td>
                               <td className="py-2 px-1 text-center">
@@ -2134,11 +2765,12 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                   <input
                                     type="number"
                                     step="0.1"
-                                    value={mixedInput[pmK]}
-                                    onChange={(e) => setMixedInput((p) => ({ ...p, [pmK]: Number(e.target.value) }))}
+                                    placeholder="—"
+                                    value={mixedInput[pmK] ?? ''}
+                                    onChange={(e) => setMixedInput((p) => ({ ...p, [pmK]: parsePositiveNum(e.target.value) }))}
                                     className="w-14 px-1 py-1 border border-navy-200 rounded text-center bg-white"
                                   />
-                                  <span className="text-[9px] text-navy-500 mt-0.5">{true45} mm</span>
+                                  <span className="text-[9px] text-navy-500 mt-0.5">{fmtNum(true45)} mm</span>
                                 </div>
                               </td>
                             </tr>
@@ -2149,33 +2781,42 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     <p className="text-[11px] text-navy-500">
                       {tr(
                         lang,
-                        'معادلة هوكابا (Huckaba 1964): العرض الحقيقي = (عرض السن اللبني المرجعي على القالب M_true × عرض السن بالأشعة) ÷ عرض المرجع بالأشعة M_xray',
-                        'Huckaba Formula (1964): True Width = (Cast Primary Ref M_true × X-ray Tooth) / X-ray Primary Ref M_xray',
+                        'معادلة هوكابا (Huckaba 1964): العرض الحقيقي = (عرض السن اللبني المرجعي على القالب M_true × عرض السن بالأشعة) ÷ عرض المرجع بالأشعة M_xray (لا يُفترض 1.0x بدون معايرة).',
+                        'Huckaba Formula (1964): True Width = (Cast Primary Ref M_true × X-ray Tooth) / X-ray Primary Ref M_xray (never defaults to 1.0x uncalibrated).',
                       )}
                     </p>
                   </div>
 
                   {/* Step 04: Arch Widths & Occlusal */}
                   <div className="p-4 space-y-2.5">
-                    <span className="text-[11px] font-mono font-bold text-brand-blue">04 / ARCH WIDTHS & OCCLUSION</span>
+                    <span className="text-[11px] font-mono font-bold text-brand-blue">04 / ARCH WIDTHS &amp; OCCLUSION</span>
                     <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-xs">
                       {(
                         [
-                          ['intercanineU', '3-3 U'],
-                          ['intercanineL', '3-3 L'],
-                          ['intermolarU', '6-6 U'],
-                          ['intermolarL', '6-6 L'],
-                          ['overjet', 'Overjet'],
-                          ['overbite', 'Overbite'],
+                          ['intercanineU', '3-3 U', true],
+                          ['intercanineL', '3-3 L', true],
+                          ['intermolarU', '6-6 U', true],
+                          ['intermolarL', '6-6 L', true],
+                          ['overjet', 'Overjet', false],
+                          ['overbite', 'Overbite', false],
                         ] as const
-                      ).map(([k, lbl]) => (
+                      ).map(([k, lbl, positiveOnly]) => (
                         <label key={k} className="block">
                           <span className="block text-[10px] font-mono text-navy-500 mb-1">{lbl}</span>
                           <input
                             type="number"
                             step="0.5"
-                            value={mixedInput[k]}
-                            onChange={(e) => setMixedInput((p) => ({ ...p, [k]: Number(e.target.value) }))}
+                            placeholder="—"
+                            value={mixedInput[k] ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const nextVal = positiveOnly
+                                ? parsePositiveNum(raw)
+                                : raw.trim() === '' || Number.isNaN(Number(raw))
+                                ? null
+                                : Number(raw);
+                              setMixedInput((p) => ({ ...p, [k]: nextVal }));
+                            }}
                             className="w-full px-1.5 py-1 border border-navy-200 rounded text-center font-mono tabular-nums bg-white"
                           />
                         </label>
@@ -2201,30 +2842,30 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     <div className="p-3">
                       <span className="block text-[10px] font-mono text-navy-500">SPACE AVAIL (POST)</span>
                       <div className="mt-1 font-mono tabular-nums text-sm font-bold text-navy-900">
-                        U: {mixedSuite.totalPostSpaceUpper} mm
+                        U: {fmtNum(mixedSuite.totalPostSpaceUpper)} mm
                       </div>
                       <div className="font-mono tabular-nums text-sm font-bold text-navy-700">
-                        L: {mixedSuite.totalPostSpaceLower} mm
+                        L: {fmtNum(mixedSuite.totalPostSpaceLower)} mm
                       </div>
                     </div>
 
                     <div className="p-3">
                       <span className="block text-[10px] font-mono text-navy-500">HUCKABA (1964)</span>
                       <div className="mt-1 font-mono tabular-nums text-sm font-bold text-navy-900">
-                        U: {mixedSuite.huckabaTotalUpperDisc > 0 ? `+${mixedSuite.huckabaTotalUpperDisc}` : mixedSuite.huckabaTotalUpperDisc}
+                        U: {fmtSigned(mixedSuite.huckabaTotalUpperDisc)}
                       </div>
-                      <div className={`font-mono tabular-nums text-sm font-bold ${mixedSuite.huckabaTotalLowerDisc < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                        L: {mixedSuite.huckabaTotalLowerDisc > 0 ? `+${mixedSuite.huckabaTotalLowerDisc}` : mixedSuite.huckabaTotalLowerDisc} mm
+                      <div className={`font-mono tabular-nums text-sm font-bold ${discTone(mixedSuite.huckabaTotalLowerDisc, 0, -2)}`}>
+                        L: {fmtSigned(mixedSuite.huckabaTotalLowerDisc)} mm
                       </div>
                     </div>
 
                     <div className="p-3">
                       <span className="block text-[10px] font-mono text-navy-500">MOYERS ({mixedInput.moyersConfidence}%)</span>
                       <div className="mt-1 font-mono tabular-nums text-sm font-bold text-navy-900">
-                        U: {mixedSuite.moyersTotalUpperDisc > 0 ? `+${mixedSuite.moyersTotalUpperDisc}` : mixedSuite.moyersTotalUpperDisc}
+                        U: {fmtSigned(mixedSuite.moyersTotalUpperDisc)}
                       </div>
-                      <div className={`font-mono tabular-nums text-sm font-bold ${mixedSuite.moyersTotalLowerDisc < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                        L: {mixedSuite.moyersTotalLowerDisc > 0 ? `+${mixedSuite.moyersTotalLowerDisc}` : mixedSuite.moyersTotalLowerDisc} mm
+                      <div className={`font-mono tabular-nums text-sm font-bold ${discTone(mixedSuite.moyersTotalLowerDisc, 0, -2)}`}>
+                        L: {fmtSigned(mixedSuite.moyersTotalLowerDisc)} mm
                       </div>
                     </div>
 
@@ -2232,11 +2873,11 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <span className="block text-[10px] font-mono text-navy-500">NANCE LEEWAY</span>
                       <div className="mt-1 flex items-baseline gap-1">
                         <span className="text-lg font-bold font-mono tabular-nums text-brand-blue">
-                          {mixedSuite.totalLowerLeeway}
+                          {fmtNum(mixedSuite.totalLowerLeeway)}
                         </span>
                         <span className="text-[11px] font-mono text-navy-400">mm (L)</span>
                       </div>
-                      <span className="text-[11px] font-mono text-navy-500 block">U: {mixedSuite.totalUpperLeeway} mm</span>
+                      <span className="text-[11px] font-mono text-navy-500 block">U: {fmtNum(mixedSuite.totalUpperLeeway)} mm</span>
                     </div>
                   </div>
 
@@ -2260,15 +2901,15 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                               01. Moyers ({mixedInput.moyersConfidence}% · {mixedInput.sex === 'male' ? tr(lang, 'ذكر', 'M') : tr(lang, 'أنثى', 'F')})
                             </span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              Pred 3+4+5: U {mixedSuite.moyersUpperQuad} / L {mixedSuite.moyersLowerQuad} mm
+                              Pred 3+4+5: U {fmtNum(mixedSuite.moyersUpperQuad)} / L {fmtNum(mixedSuite.moyersLowerQuad)} mm
                             </span>
                           </td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.moyersDiscUR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.moyersDiscUR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.moyersDiscUL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.moyersDiscUL}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.moyersDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.moyersDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.moyersDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.moyersDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.moyersDiscUR, 0, -1.5)}`}>{fmtSigned(mixedSuite.moyersDiscUR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.moyersDiscUL, 0, -1.5)}`}>{fmtSigned(mixedSuite.moyersDiscUL)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.moyersDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.moyersDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.moyersDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.moyersDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            {mixedSuite.moyersTotalUpperDisc} / {mixedSuite.moyersTotalLowerDisc}
+                            {fmtSigned(mixedSuite.moyersTotalUpperDisc)} / {fmtSigned(mixedSuite.moyersTotalLowerDisc)}
                           </td>
                         </tr>
 
@@ -2276,15 +2917,15 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <td className="py-2.5 px-3 font-sans">
                             <span className="font-bold text-navy-900 block">02. Tanaka &amp; Johnston</span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              Pred 3+4+5: U {mixedSuite.tjUpperQuad} / L {mixedSuite.tjLowerQuad} mm
+                              Pred 3+4+5: U {fmtNum(mixedSuite.tjUpperQuad)} / L {fmtNum(mixedSuite.tjLowerQuad)} mm
                             </span>
                           </td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.tjDiscUR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.tjDiscUR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.tjDiscUL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.tjDiscUL}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.tjDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.tjDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.tjDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.tjDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.tjDiscUR, 0, -1.5)}`}>{fmtSigned(mixedSuite.tjDiscUR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.tjDiscUL, 0, -1.5)}`}>{fmtSigned(mixedSuite.tjDiscUL)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.tjDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.tjDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.tjDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.tjDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            {mixedSuite.tjTotalUpperDisc} / {mixedSuite.tjTotalLowerDisc}
+                            {fmtSigned(mixedSuite.tjTotalUpperDisc)} / {fmtSigned(mixedSuite.tjTotalLowerDisc)}
                           </td>
                         </tr>
 
@@ -2292,15 +2933,15 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <td className="py-2.5 px-3 font-sans">
                             <span className="font-bold text-navy-900 block">03. Nance Radiographic (1947)</span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              Raw X-ray 3+4+5: {mixedSuite.nanceRadPredUR}/{mixedSuite.nanceRadPredUL} · {mixedSuite.nanceRadPredLR}/{mixedSuite.nanceRadPredLL}
+                              Raw X-ray 3+4+5: {fmtNum(mixedSuite.nanceRadPredUR)}/{fmtNum(mixedSuite.nanceRadPredUL)} · {fmtNum(mixedSuite.nanceRadPredLR)}/{fmtNum(mixedSuite.nanceRadPredLL)}
                             </span>
                           </td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.nanceRadDiscUR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.nanceRadDiscUR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.nanceRadDiscUL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.nanceRadDiscUL}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.nanceRadDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.nanceRadDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.nanceRadDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.nanceRadDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.nanceRadDiscUR, 0, -1.5)}`}>{fmtSigned(mixedSuite.nanceRadDiscUR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.nanceRadDiscUL, 0, -1.5)}`}>{fmtSigned(mixedSuite.nanceRadDiscUL)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.nanceRadDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.nanceRadDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.nanceRadDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.nanceRadDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            {mixedSuite.nanceRadTotalUpperDisc} / {mixedSuite.nanceRadTotalLowerDisc}
+                            {fmtSigned(mixedSuite.nanceRadTotalUpperDisc)} / {fmtSigned(mixedSuite.nanceRadTotalLowerDisc)}
                           </td>
                         </tr>
 
@@ -2310,15 +2951,15 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                               04. Huckaba (1964) — {mixedInput.canineSource === 'predicted' ? tr(lang, 'ناب متنبأ', 'Pred 3') : tr(lang, 'ناب أشعة', 'X-ray 3')}
                             </span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              True 3+4+5: {mixedSuite.huckabaPredUR}/{mixedSuite.huckabaPredUL} · {mixedSuite.huckabaPredLR}/{mixedSuite.huckabaPredLL}
+                              True 3+4+5: {fmtNum(mixedSuite.huckabaPredUR)}/{fmtNum(mixedSuite.huckabaPredUL)} · {fmtNum(mixedSuite.huckabaPredLR)}/{fmtNum(mixedSuite.huckabaPredLL)}
                             </span>
                           </td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.huckabaDiscUR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.huckabaDiscUR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.huckabaDiscUL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.huckabaDiscUL}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.huckabaDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.huckabaDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.huckabaDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.huckabaDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.huckabaDiscUR, 0, -1.5)}`}>{fmtSigned(mixedSuite.huckabaDiscUR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.huckabaDiscUL, 0, -1.5)}`}>{fmtSigned(mixedSuite.huckabaDiscUL)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.huckabaDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.huckabaDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.huckabaDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.huckabaDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            {mixedSuite.huckabaTotalUpperDisc} / {mixedSuite.huckabaTotalLowerDisc}
+                            {fmtSigned(mixedSuite.huckabaTotalUpperDisc)} / {fmtSigned(mixedSuite.huckabaTotalLowerDisc)}
                           </td>
                         </tr>
 
@@ -2326,15 +2967,18 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <td className="py-2.5 px-3 font-sans">
                             <span className="font-bold text-navy-900 block">05. Hixon &amp; Oldfather (X-Ray)</span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              Chart (1958): L {mixedSuite.hixonPredLR} / {mixedSuite.hixonPredLL} mm
+                              Chart (1958): L {fmtNum(mixedSuite.hixonPredLR)} / {fmtNum(mixedSuite.hixonPredLL)} mm
                             </span>
                           </td>
                           <td className="py-2 px-2 text-center text-navy-300">—</td>
                           <td className="py-2 px-2 text-center text-navy-300">—</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.hixonDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.hixonDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.hixonDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.hixonDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.hixonDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.hixonDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.hixonDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.hixonDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            L: {Number((mixedSuite.hixonDiscLR + mixedSuite.hixonDiscLL).toFixed(1))}
+                            L:{' '}
+                            {mixedSuite.hixonDiscLR !== null && mixedSuite.hixonDiscLL !== null
+                              ? fmtSigned(Number((mixedSuite.hixonDiscLR + mixedSuite.hixonDiscLL).toFixed(1)))
+                              : '—'}
                           </td>
                         </tr>
 
@@ -2342,15 +2986,18 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           <td className="py-2.5 px-3 font-sans">
                             <span className="font-bold text-navy-900 block">06. Staley &amp; Kerber (X-Ray)</span>
                             <span className="text-[10px] font-mono text-navy-500">
-                              Eq (1980): L {mixedSuite.staleyPredLR} / {mixedSuite.staleyPredLL} mm
+                              Eq (1980): L {fmtNum(mixedSuite.staleyPredLR)} / {fmtNum(mixedSuite.staleyPredLL)} mm
                             </span>
                           </td>
                           <td className="py-2 px-2 text-center text-navy-300">—</td>
                           <td className="py-2 px-2 text-center text-navy-300">—</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.staleyDiscLR < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.staleyDiscLR}</td>
-                          <td className={`py-2 px-2 text-center font-bold ${mixedSuite.staleyDiscLL < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{mixedSuite.staleyDiscLL}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.staleyDiscLR, 0, -1.5)}`}>{fmtSigned(mixedSuite.staleyDiscLR)}</td>
+                          <td className={`py-2 px-2 text-center font-bold ${discTone(mixedSuite.staleyDiscLL, 0, -1.5)}`}>{fmtSigned(mixedSuite.staleyDiscLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            L: {Number((mixedSuite.staleyDiscLR + mixedSuite.staleyDiscLL).toFixed(1))}
+                            L:{' '}
+                            {mixedSuite.staleyDiscLR !== null && mixedSuite.staleyDiscLL !== null
+                              ? fmtSigned(Number((mixedSuite.staleyDiscLR + mixedSuite.staleyDiscLL).toFixed(1)))
+                              : '—'}
                           </td>
                         </tr>
 
@@ -2359,12 +3006,12 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                             <span className="font-bold text-navy-900 block">07. Nance Leeway Space</span>
                             <span className="text-[10px] font-mono text-navy-500">Primary(c+d+e) − True(3+4+5)</span>
                           </td>
-                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{mixedSuite.leewayUR}</td>
-                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{mixedSuite.leewayUL}</td>
-                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{mixedSuite.leewayLR}</td>
-                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{mixedSuite.leewayLL}</td>
+                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{fmtSigned(mixedSuite.leewayUR)}</td>
+                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{fmtSigned(mixedSuite.leewayUL)}</td>
+                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{fmtSigned(mixedSuite.leewayLR)}</td>
+                          <td className="py-2 px-2 text-center font-bold text-brand-blue">{fmtSigned(mixedSuite.leewayLL)}</td>
                           <td className="py-2 px-3 text-end font-bold text-navy-900">
-                            {mixedSuite.totalUpperLeeway} / {mixedSuite.totalLowerLeeway}
+                            {fmtSigned(mixedSuite.totalUpperLeeway)} / {fmtSigned(mixedSuite.totalLowerLeeway)}
                           </td>
                         </tr>
                       </tbody>
@@ -2379,29 +3026,33 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           {tr(lang, 'تقييم الناب غير البازغ (3) — الأشعة مقابل التنبؤ الحسابي', 'Unerupted Canine (3) — Radiographic Huckaba vs Predicted')}
                         </span>
                         <span className="text-[11px] font-mono text-navy-500">
-                          Mag (M/M′): {mixedSuite.huckabaMagUR} · {mixedSuite.huckabaMagUL} · {mixedSuite.huckabaMagLR} · {mixedSuite.huckabaMagLL}
+                          Mag (M/M′):{' '}
+                          {fmtNum(mixedSuite.huckabaMagUR, tr(lang, 'غير معاير', 'Uncal'))} ·{' '}
+                          {fmtNum(mixedSuite.huckabaMagUL, tr(lang, 'غير معاير', 'Uncal'))} ·{' '}
+                          {fmtNum(mixedSuite.huckabaMagLR, tr(lang, 'غير معاير', 'Uncal'))} ·{' '}
+                          {fmtNum(mixedSuite.huckabaMagLL, tr(lang, 'غير معاير', 'Uncal'))}
                         </span>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-2 font-mono tabular-nums text-[11px]">
                         <div className="p-2 bg-navy-50 rounded border border-navy-100">
                           <span className="text-navy-500 block">UR #13</span>
-                          <strong className="text-navy-900">{mixedSuite.huckabaTrueCanineUR} mm</strong>
-                          <span className="block text-[10px] text-navy-400">Pred: {mixedSuite.predictedCanineU}</span>
+                          <strong className="text-navy-900">{fmtNum(mixedSuite.huckabaTrueCanineUR)} mm</strong>
+                          <span className="block text-[10px] text-navy-400">Pred: {fmtNum(mixedSuite.predictedCanineU)}</span>
                         </div>
                         <div className="p-2 bg-navy-50 rounded border border-navy-100">
                           <span className="text-navy-500 block">UL #23</span>
-                          <strong className="text-navy-900">{mixedSuite.huckabaTrueCanineUL} mm</strong>
-                          <span className="block text-[10px] text-navy-400">Pred: {mixedSuite.predictedCanineU}</span>
+                          <strong className="text-navy-900">{fmtNum(mixedSuite.huckabaTrueCanineUL)} mm</strong>
+                          <span className="block text-[10px] text-navy-400">Pred: {fmtNum(mixedSuite.predictedCanineU)}</span>
                         </div>
                         <div className="p-2 bg-navy-50 rounded border border-navy-100">
                           <span className="text-navy-500 block">LR #43</span>
-                          <strong className="text-navy-900">{mixedSuite.huckabaTrueCanineLR} mm</strong>
-                          <span className="block text-[10px] text-navy-400">Pred: {mixedSuite.predictedCanineL}</span>
+                          <strong className="text-navy-900">{fmtNum(mixedSuite.huckabaTrueCanineLR)} mm</strong>
+                          <span className="block text-[10px] text-navy-400">Pred: {fmtNum(mixedSuite.predictedCanineL)}</span>
                         </div>
                         <div className="p-2 bg-navy-50 rounded border border-navy-100">
                           <span className="text-navy-500 block">LL #33</span>
-                          <strong className="text-navy-900">{mixedSuite.huckabaTrueCanineLL} mm</strong>
-                          <span className="block text-[10px] text-navy-400">Pred: {mixedSuite.predictedCanineL}</span>
+                          <strong className="text-navy-900">{fmtNum(mixedSuite.huckabaTrueCanineLL)} mm</strong>
+                          <span className="block text-[10px] text-navy-400">Pred: {fmtNum(mixedSuite.predictedCanineL)}</span>
                         </div>
                       </div>
                     </div>
@@ -2410,7 +3061,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="border border-navy-200 rounded-lg p-3 bg-white">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-navy-900">08. {tr(lang, 'عجز القواطع العلوي', 'Upper Incisor Liability')}</span>
-                          <span className="font-mono font-bold text-navy-900">{mixedSuite.upperIncisorLiability} mm</span>
+                          <span className="font-mono font-bold text-navy-900">{fmtSigned(mixedSuite.upperIncisorLiability)} mm</span>
                         </div>
                         <p className="text-[11px] text-navy-500 mt-1">
                           {tr(lang, 'المتوسط القياسي ~ 7.6 مم (يعوّض بنمو بين الأنياب وبروز القواطع العلوية)', 'Textbook norm ~7.6 mm (compensated by intercanine growth & labial inclination)')}
@@ -2419,7 +3070,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <div className="border border-navy-200 rounded-lg p-3 bg-white">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-navy-900">08. {tr(lang, 'عجز القواطع السفلي', 'Lower Incisor Liability')}</span>
-                          <span className="font-mono font-bold text-navy-900">{mixedSuite.lowerIncisorLiability} mm</span>
+                          <span className="font-mono font-bold text-navy-900">{fmtSigned(mixedSuite.lowerIncisorLiability)} mm</span>
                         </div>
                         <p className="text-[11px] text-navy-500 mt-1">
                           {tr(lang, 'المتوسط القياسي ~ 6.0 مم (يُستفاد من فضاء نانس الفائض السفلي للحفاظ على المسافة)', 'Textbook norm ~6.0 mm (preserved via lower E-space / lingual arch)')}
@@ -2503,11 +3154,12 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     </button>
                     <button
                       type="button"
+                      disabled={isExampleMode}
                       onClick={handleSaveManualCeph}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-navy-900 hover:bg-navy-800 disabled:opacity-45 text-white text-xs font-semibold rounded-lg"
                     >
                       <Save className="w-3.5 h-3.5 text-brand-orange" />
-                      <span>{tr(lang, 'حفظ قياسات السيفالومتري اليدوية', 'Save Manual Ceph')}</span>
+                      <span>{tr(lang, 'حفظ قياسات السيفالومتري اليدوية (مسودة)', 'Save Manual Ceph (Draft)')}</span>
                     </button>
                   </div>
                 </div>
@@ -2641,6 +3293,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
           lang={lang}
           role={role}
           actorName={actorName}
+          actorUserId={actorUserId}
           orthoPerms={orthoPerms}
           onChange={onChange}
         />
@@ -2654,6 +3307,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
           lang={lang}
           role={role}
           actorName={actorName}
+          orthoPerms={orthoPerms}
           onChange={onChange}
         />
       )}
@@ -2707,7 +3361,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
               </div>
               <button
                 type="button"
-                disabled={!boltonStats.dentitionGuardValid}
+                disabled={isExampleMode || !boltonStats.dentitionGuardValid}
                 onClick={() => handleSaveBolton(false)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-navy-900 hover:bg-navy-800 disabled:opacity-45 text-white text-xs font-semibold rounded-lg"
               >
@@ -2727,8 +3381,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     <input
                       type="number"
                       step="0.5"
-                      value={spaceU}
-                      onChange={(e) => setSpaceU(Number(e.target.value))}
+                      value={spaceUStr}
+                      placeholder="—"
+                      onChange={(e) => setSpaceUStr(e.target.value)}
                       className="w-20 px-2 py-1 border border-navy-300 rounded font-mono tabular-nums text-xs bg-white"
                     />
                   </label>
@@ -2740,8 +3395,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <input
                         type="number"
                         step="0.1"
+                        placeholder="—"
                         value={toothWidths[fdi] ?? ''}
-                        onChange={(e) => setToothWidths({ ...toothWidths, [fdi]: Number(e.target.value) })}
+                        onChange={(e) => setToothWidthFromInput(fdi, e.target.value)}
                         className={`w-full px-1.5 py-1 text-xs text-center font-mono tabular-nums border rounded bg-white ${
                           lastSyncedTooth?.fdi === fdi ? 'border-brand-orange ring-1 ring-brand-orange' : 'border-navy-200'
                         }`}
@@ -2761,8 +3417,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                     <input
                       type="number"
                       step="0.5"
-                      value={spaceL}
-                      onChange={(e) => setSpaceL(Number(e.target.value))}
+                      value={spaceLStr}
+                      placeholder="—"
+                      onChange={(e) => setSpaceLStr(e.target.value)}
                       className="w-20 px-2 py-1 border border-navy-300 rounded font-mono tabular-nums text-xs bg-white"
                     />
                   </label>
@@ -2774,8 +3431,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                       <input
                         type="number"
                         step="0.1"
+                        placeholder="—"
                         value={toothWidths[fdi] ?? ''}
-                        onChange={(e) => setToothWidths({ ...toothWidths, [fdi]: Number(e.target.value) })}
+                        onChange={(e) => setToothWidthFromInput(fdi, e.target.value)}
                         className={`w-full px-1.5 py-1 text-xs text-center font-mono tabular-nums border rounded bg-white ${
                           lastSyncedTooth?.fdi === fdi ? 'border-brand-orange ring-1 ring-brand-orange' : 'border-navy-200'
                         }`}
@@ -2789,35 +3447,47 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-1">
               <div className="p-3.5 bg-navy-50 border border-navy-200 rounded-lg">
                 <p className="text-xs text-navy-500">{tr(lang, 'نسبة بولتون الأمامية', 'Bolton Anterior')}</p>
-                <p className="text-xl font-bold font-mono tabular-nums text-navy-900 mt-1">{boltonStats.anteriorRatio ?? '—'}%</p>
+                <p className="text-xl font-bold font-mono tabular-nums text-navy-900 mt-1">
+                  {fmtNum(boltonStats.anteriorRatio, '%')}
+                </p>
                 <p className="text-[11px] text-navy-500 mt-0.5">
-                  {boltonStats.anteriorExcessArch === 'lower'
+                  {boltonStats.anteriorExcess === null || !boltonStats.anteriorExcessArch
+                    ? tr(lang, 'أدخل الأسنان الأمامية الـ12', 'Enter all 12 anterior teeth')
+                    : boltonStats.anteriorExcessArch === 'lower'
                     ? tr(lang, `زيادة سفلية ${boltonStats.anteriorExcess} مم`, `Mand +${boltonStats.anteriorExcess}mm`)
                     : tr(lang, `زيادة علوية ${boltonStats.anteriorExcess} مم`, `Max +${boltonStats.anteriorExcess}mm`)}
                 </p>
               </div>
               <div className="p-3.5 bg-navy-50 border border-navy-200 rounded-lg">
                 <p className="text-xs text-navy-500">{tr(lang, 'نسبة بولتون الكلية', 'Bolton Overall')}</p>
-                <p className="text-xl font-bold font-mono tabular-nums text-navy-900 mt-1">{boltonStats.overallRatio ?? '—'}%</p>
+                <p className="text-xl font-bold font-mono tabular-nums text-navy-900 mt-1">
+                  {fmtNum(boltonStats.overallRatio, '%')}
+                </p>
                 <p className="text-[11px] text-navy-500 mt-0.5">
-                  {boltonStats.overallExcessArch === 'lower'
+                  {boltonStats.overallExcess === null || !boltonStats.overallExcessArch
+                    ? tr(lang, 'أدخل الـ24 سناً الدائمة', 'Enter all 24 permanent teeth')
+                    : boltonStats.overallExcessArch === 'lower'
                     ? tr(lang, `زيادة سفلية ${boltonStats.overallExcess} مم`, `Mand +${boltonStats.overallExcess}mm`)
                     : tr(lang, `زيادة علوية ${boltonStats.overallExcess} مم`, `Max +${boltonStats.overallExcess}mm`)}
                 </p>
               </div>
               <div className="p-3.5 bg-navy-50 border border-navy-200 rounded-lg">
                 <p className="text-xs text-navy-500">{tr(lang, 'فرق المسافة العلوي (5–5)', 'Upper Discrepancy (5–5)')}</p>
-                <p className={`text-xl font-bold font-mono tabular-nums mt-1 ${boltonStats.upperDiscrepancy < 0 ? 'text-accent-700' : 'text-emerald-700'}`}>
-                  {boltonStats.upperDiscrepancy} mm
+                <p className={`text-xl font-bold font-mono tabular-nums mt-1 ${discTone(boltonStats.upperDiscrepancy)}`}>
+                  {fmtSigned(boltonStats.upperDiscrepancy, ' mm')}
                 </p>
-                <p className="text-[11px] text-navy-500 mt-0.5 font-mono tabular-nums">Req (5–5): {boltonStats.u10} mm</p>
+                <p className="text-[11px] text-navy-500 mt-0.5 font-mono tabular-nums">
+                  Req (5–5): {fmtNum(boltonStats.u10, ' mm')}
+                </p>
               </div>
               <div className="p-3.5 bg-navy-50 border border-navy-200 rounded-lg">
                 <p className="text-xs text-navy-500">{tr(lang, 'فرق المسافة السفلي (5–5)', 'Lower Discrepancy (5–5)')}</p>
-                <p className={`text-xl font-bold font-mono tabular-nums mt-1 ${boltonStats.lowerDiscrepancy < 0 ? 'text-accent-700' : 'text-emerald-700'}`}>
-                  {boltonStats.lowerDiscrepancy} mm
+                <p className={`text-xl font-bold font-mono tabular-nums mt-1 ${discTone(boltonStats.lowerDiscrepancy)}`}>
+                  {fmtSigned(boltonStats.lowerDiscrepancy, ' mm')}
                 </p>
-                <p className="text-[11px] text-navy-500 mt-0.5 font-mono tabular-nums">Req (5–5): {boltonStats.l10} mm</p>
+                <p className="text-[11px] text-navy-500 mt-0.5 font-mono tabular-nums">
+                  Req (5–5): {fmtNum(boltonStats.l10, ' mm')}
+                </p>
               </div>
             </div>
           </div>
@@ -2888,7 +3558,21 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                   <h4 className="text-xs font-bold text-navy-800">
                     {tr(lang, 'سجل جميع الدراسات والتحليلات المحفوظة (سيفالومتري / صور / 3D / CBCT)', 'All Saved Diagnostic Analyses')}
                   </h4>
-                  {patient.analyses.map((a) => (
+                  {patient.analyses.map((a) => {
+                    const approvalStatus = getAnalysisApprovalStatus(a);
+                    const approvalBadge = getAnalysisApprovalBadgeLabel(a, lang);
+                    const isDistinctDoctor =
+                      (!a.approvedByUserId || !actorUserId || a.approvedByUserId !== actorUserId) &&
+                      a.approvedBy?.trim().toLowerCase() !== actorName.trim().toLowerCase();
+                    const canSecondSignCeph =
+                      canApproveMeasurements &&
+                      a.analysisType === 'cephalometric' &&
+                      !a.isManualEntry &&
+                      a.analysisSystem !== 'manual' &&
+                      approvalStatus === 'pending_second_approval' &&
+                      isDistinctDoctor;
+
+                    return (
                     <div
                       key={a.id}
                       className="p-3.5 bg-navy-50/60 border border-navy-200 rounded-xl space-y-2 text-xs"
@@ -2903,14 +3587,18 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                           </p>
                         </div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] text-navy-800 font-semibold">
-                            {a.approvedBy ? `${tr(lang, 'اعتماد (1):', '1st Approved:')} ${a.approvedBy}` : tr(lang, 'مسودة', 'Draft')}
-                            {a.secondaryApprovedBy ? ` · ✓2: ${a.secondaryApprovedBy}` : ''}
+                          <span
+                            className={`font-mono text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                              approvalStatus === 'approved'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                : approvalStatus === 'pending_second_approval'
+                                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                : 'bg-white border-navy-200 text-navy-700'
+                            }`}
+                          >
+                            {approvalBadge}
                           </span>
-                          {canApproveMeasurements &&
-                            a.approvedBy &&
-                            !a.secondaryApprovedBy &&
-                            a.approvedBy.trim().toLowerCase() !== actorName.trim().toLowerCase() && (
+                          {canSecondSignCeph && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2920,13 +3608,20 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                                       ...patient,
                                       analyses: patient.analyses.map((item) =>
                                         item.id === a.id
-                                          ? { ...item, secondaryApprovedBy: actorName, secondaryApprovedAt: nowIso }
+                                          ? {
+                                              ...item,
+                                              approvalStatus: 'approved',
+                                              approvedVersion: item.approvedVersion ?? item.version,
+                                              secondaryApprovedBy: actorName,
+                                              secondaryApprovedByUserId: actorUserId,
+                                              secondaryApprovedAt: nowIso,
+                                            }
                                           : item,
                                       ),
                                     },
                                     {
-                                      ar: `توقيع الاعتماد المزدوج المستقل على التحليل ${a.templateName}`,
-                                      en: `Dual independent clinician approval on ${a.templateName}`,
+                                      ar: `توقيع الاعتماد المزدوج المستقل على التحليل ${a.templateName} (الإصدار v${a.version})`,
+                                      en: `Dual independent clinician approval on ${a.templateName} (v${a.version})`,
                                     },
                                   );
                                 }}
@@ -2957,7 +3652,8 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({ patient, lang, role, a
                         <p className="text-[11px] text-navy-600">{a.cbctFindings.notes}</p>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

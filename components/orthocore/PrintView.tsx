@@ -5,6 +5,7 @@ import { EyeOff, FileCheck2, Printer, Settings2, X } from 'lucide-react';
 import { ClinicSettings, Language, PatientCase, ToothStatus } from "@/lib/orthocore/types";
 import { STAGE_LABELS, tr } from "@/lib/orthocore/translations";
 import { CEPH_NORM_BANDS, computeBoltonAndSpace } from "@/lib/orthocore/orthoMath";
+import { evaluateDocumentFinality, filterCaseToOfficiallyApprovedOnly } from "@/lib/orthocore/approvalGovernance";
 import { scrubCaseForAnonymizedExport } from "@/lib/orthocore/aqlanAiEngine";
 import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
 import { clinicTodayYmd } from "@/lib/clinicZone";
@@ -39,6 +40,7 @@ interface PrintViewProps {
   settings: ClinicSettings;
   lang: Language;
   initialAnonymize?: boolean;
+  initialApprovedOnly?: boolean;
   initialExcludeInternalNotes?: boolean;
   initialSelectedMediaIds?: string[];
   customNarrativeTitle?: string;
@@ -63,6 +65,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
   settings,
   lang,
   initialAnonymize = false,
+  initialApprovedOnly = true,
   initialExcludeInternalNotes = true,
   initialSelectedMediaIds,
   customNarrativeTitle,
@@ -70,11 +73,19 @@ export const PrintView: React.FC<PrintViewProps> = ({
   onClose,
 }) => {
   const [anonymize, setAnonymize] = useState(initialAnonymize);
+  const [approvedOnly, setApprovedOnly] = useState(initialApprovedOnly);
   const [excludeInternalNotes, setExcludeInternalNotes] = useState(initialExcludeInternalNotes);
-  const patient = useMemo(
-    () => (anonymize ? scrubCaseForAnonymizedExport(rawPatient).scrubbedPatient : rawPatient),
-    [anonymize, rawPatient],
+  const effectiveExcludeInternalNotes = anonymize || excludeInternalNotes;
+
+  const finality = useMemo(
+    () => evaluateDocumentFinality(rawPatient, approvedOnly, lang),
+    [rawPatient, approvedOnly, lang],
   );
+
+  const patient = useMemo(() => {
+    const approvedScoped = approvedOnly ? filterCaseToOfficiallyApprovedOnly(rawPatient, lang) : rawPatient;
+    return anonymize ? scrubCaseForAnonymizedExport(approvedScoped).scrubbedPatient : approvedScoped;
+  }, [anonymize, approvedOnly, rawPatient, lang]);
   const [sections, setSections] = useState<PrintSectionsConfig>(() => ({
     ...DEFAULT_PRINT_SECTIONS,
     editableNarrative: Boolean(customNarrativeBody?.trim()),
@@ -84,13 +95,14 @@ export const PrintView: React.FC<PrintViewProps> = ({
   useEffect(() => {
     if (open) {
       setAnonymize(initialAnonymize);
+      setApprovedOnly(initialApprovedOnly);
       setExcludeInternalNotes(initialExcludeInternalNotes);
       setSections({
         ...DEFAULT_PRINT_SECTIONS,
         editableNarrative: Boolean(customNarrativeBody?.trim()),
       });
     }
-  }, [open, initialAnonymize, initialExcludeInternalNotes, customNarrativeBody]);
+  }, [open, initialAnonymize, initialApprovedOnly, initialExcludeInternalNotes, customNarrativeBody]);
 
   const cephAnalysis = useMemo(
     () => patient.analyses.find((a) => a.analysisType === 'cephalometric') || null,
@@ -118,22 +130,20 @@ export const PrintView: React.FC<PrintViewProps> = ({
     if (!boltonAnalysis?.toothWidths) return null;
     return computeBoltonAndSpace(
       boltonAnalysis.toothWidths,
-      boltonAnalysis.spaceAvailableUpper ?? 0,
-      boltonAnalysis.spaceAvailableLower ?? 0,
+      boltonAnalysis.spaceAvailableUpper ?? null,
+      boltonAnalysis.spaceAvailableLower ?? null,
     );
   }, [boltonAnalysis]);
 
   const printableMedia = useMemo(() => {
-    const imgs = patient.media.filter((m) => {
-      if (m.mediaKind !== 'photo' && m.mediaKind !== 'radiograph') return false;
-      if (anonymize && m.mediaKind === 'photo' && !patient.consents.photoEducationalConsent) return false;
-      return true;
-    });
+    // Anonymized exports must strictly exclude all patient images/photos rather than relying on visual masks.
+    if (anonymize) return [];
+    const imgs = patient.media.filter((m) => m.mediaKind === 'photo' || m.mediaKind === 'radiograph');
     if (initialSelectedMediaIds && initialSelectedMediaIds.length > 0) {
       return imgs.filter((m) => initialSelectedMediaIds.includes(m.id));
     }
     return imgs.slice(0, 6);
-  }, [patient.media, patient.consents.photoEducationalConsent, anonymize, initialSelectedMediaIds]);
+  }, [patient.media, anonymize, initialSelectedMediaIds]);
 
   const notedTeeth = useMemo(
     () => Object.values(patient.clinicalExam.fdiChart).filter((t) => t.status !== 'present' || t.note.trim()),
@@ -170,6 +180,17 @@ export const PrintView: React.FC<PrintViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setApprovedOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                approvedOnly ? 'bg-emerald-700 border-emerald-600 text-white' : 'bg-amber-700 border-amber-600 text-white'
+              }`}
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              <span>{approvedOnly ? tr(lang, 'المعتمد فقط', 'Approved Only') : tr(lang, 'مسودة شاملة', 'Draft Mode')}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAnonymize((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                 anonymize ? 'bg-amber-600 border-amber-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
@@ -181,9 +202,10 @@ export const PrintView: React.FC<PrintViewProps> = ({
 
             <button
               type="button"
+              disabled={anonymize}
               onClick={() => setExcludeInternalNotes((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                excludeInternalNotes ? 'bg-teal-700 border-teal-600 text-white' : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-60 ${
+                effectiveExcludeInternalNotes ? 'bg-teal-700 border-teal-600 text-white' : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
               }`}
             >
               <FileCheck2 className="w-3.5 h-3.5" />
@@ -281,6 +303,22 @@ export const PrintView: React.FC<PrintViewProps> = ({
               )}
             </div>
           </header>
+
+          {/* Draft vs Official Final Banner */}
+          <div
+            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold flex flex-wrap items-center justify-between gap-2 print-avoid-break ${
+              finality.isOfficialFinal
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <span>{lang === 'ar' ? finality.bannerAr : finality.bannerEn}</span>
+            {anonymize && (
+              <span className="font-mono text-[11px] text-amber-900">
+                {tr(lang, 'وضع مجهّل الهوية — الصور والملاحظات الداخلية والمعرفات مستبعدة', 'ANONYMIZED — Media, Internal Notes & PII Excluded')}
+              </span>
+            )}
+          </div>
 
           {/* Optional Editable Report Narrative */}
           {sections.editableNarrative && customNarrativeBody && (
@@ -574,27 +612,45 @@ export const PrintView: React.FC<PrintViewProps> = ({
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-mono tabular-nums">
                     <div>
                       <span className="font-sans text-slate-500 block">{tr(lang, 'بولتون الأمامية', 'Bolton Anterior')}</span>
-                      <span className="font-bold text-slate-900">{boltonComputed.anteriorRatio}%</span>
+                      <span className="font-bold text-slate-900">
+                        {boltonComputed.anteriorRatio !== null ? `${boltonComputed.anteriorRatio}%` : '—'}
+                      </span>
                       <span className="text-[10px] text-slate-500 block">
-                        Norm: 77.2% · {boltonComputed.anteriorExcessArch === 'lower' ? 'L' : 'U'} +{boltonComputed.anteriorExcess} mm
+                        Norm: 77.2% ·{' '}
+                        {boltonComputed.anteriorExcess !== null && boltonComputed.anteriorExcessArch
+                          ? `${boltonComputed.anteriorExcessArch === 'lower' ? 'L' : 'U'} +${boltonComputed.anteriorExcess} mm`
+                          : '—'}
                       </span>
                     </div>
                     <div>
                       <span className="font-sans text-slate-500 block">{tr(lang, 'بولتون الكلية', 'Bolton Overall')}</span>
-                      <span className="font-bold text-slate-900">{boltonComputed.overallRatio}%</span>
+                      <span className="font-bold text-slate-900">
+                        {boltonComputed.overallRatio !== null ? `${boltonComputed.overallRatio}%` : '—'}
+                      </span>
                       <span className="text-[10px] text-slate-500 block">
-                        Norm: 91.3% · {boltonComputed.overallExcessArch === 'lower' ? 'L' : 'U'} +{boltonComputed.overallExcess} mm
+                        Norm: 91.3% ·{' '}
+                        {boltonComputed.overallExcess !== null && boltonComputed.overallExcessArch
+                          ? `${boltonComputed.overallExcessArch === 'lower' ? 'L' : 'U'} +${boltonComputed.overallExcess} mm`
+                          : '—'}
                       </span>
                     </div>
                     <div>
                       <span className="font-sans text-slate-500 block">{tr(lang, 'فرق المسافة العلوي (5–5)', 'Upper Discrepancy (5–5)')}</span>
-                      <span className="font-bold text-slate-900">{boltonComputed.upperDiscrepancy} mm</span>
-                      <span className="text-[10px] text-slate-500 block">Req: {boltonComputed.u10} mm</span>
+                      <span className="font-bold text-slate-900">
+                        {boltonComputed.upperDiscrepancy !== null ? `${boltonComputed.upperDiscrepancy} mm` : '—'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block">
+                        Req: {boltonComputed.u10 !== null ? `${boltonComputed.u10} mm` : '—'}
+                      </span>
                     </div>
                     <div>
                       <span className="font-sans text-slate-500 block">{tr(lang, 'فرق المسافة السفلي (5–5)', 'Lower Discrepancy (5–5)')}</span>
-                      <span className="font-bold text-slate-900">{boltonComputed.lowerDiscrepancy} mm</span>
-                      <span className="text-[10px] text-slate-500 block">Req: {boltonComputed.l10} mm</span>
+                      <span className="font-bold text-slate-900">
+                        {boltonComputed.lowerDiscrepancy !== null ? `${boltonComputed.lowerDiscrepancy} mm` : '—'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block">
+                        Req: {boltonComputed.l10 !== null ? `${boltonComputed.l10} mm` : '—'}
+                      </span>
                     </div>
                   </div>
                   {boltonAnalysis && boltonAnalysis.metrics.length > 4 && (
@@ -830,7 +886,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
                       <td className="p-2 font-mono tabular-nums text-slate-600">{s.date}</td>
                       <td className="p-2 text-slate-800">
                         {s.proceduresDone}
-                        {!excludeInternalNotes && s.progressNotes && (
+                        {!effectiveExcludeInternalNotes && s.progressNotes && (
                           <span className="block text-slate-500 mt-0.5">{s.progressNotes}</span>
                         )}
                         <span className="block font-mono text-[10px] text-slate-500 mt-0.5">

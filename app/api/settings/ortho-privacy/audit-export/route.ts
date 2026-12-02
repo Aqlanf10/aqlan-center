@@ -7,7 +7,6 @@ import { ensureSchema, recordAudit } from "@/lib/db";
 import { getHydratedOrthoWorkspace } from "@/lib/ortho-workspace-db";
 import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 import { buildDeterministicEduCaseCode } from "@/lib/orthocore/aqlanAiEngine";
-import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
 
 export const dynamic = "force-dynamic";
 
@@ -114,26 +113,13 @@ export async function POST(request: Request) {
       selectedSet.size > 0
         ? hydrated.workspace.media.filter((m) => selectedSet.has(m.id))
         : [];
-    const hasClinicalPhotos = includedMedia.some((m) => m.mediaKind === "photo");
-    const hasExtraoralFacePhotos = includedMedia.some(
-      (m) => m.mediaKind === "photo" && isExtraoralView(m.viewType),
-    );
+    const hasAnyMedia = selectedSet.size > 0 || includedMedia.length > 0;
 
-    if (anonymized && hasClinicalPhotos && !hydrated.workspace.consents.photoEducationalConsent) {
+    if (anonymized && hasAnyMedia) {
       return NextResponse.json(
         {
           message:
-            "لا يجوز تصدير الصور الفوتوغرافية السريرية لغرض تعليمي قبل توثيق «موافقة استخدام الصور للتعليم» في ملف المريض.",
-        },
-        { status: 403 },
-      );
-    }
-
-    if (anonymized && hasExtraoralFacePhotos && body.eyeMaskApplied === false) {
-      return NextResponse.json(
-        {
-          message:
-            "يلزم تطبيق قناع إخفاء العينين/الهوية على الصور الوجهية خارج الفم قبل التصدير التعليمي.",
+            "لا يُسمح بإدراج صور أو أشعة المريض في التصدير مجهول الهوية؛ يجب استبعاد جميع الوسائط السريرية بالكامل ولا يُكتفى بوسم إخفاء الوجه.",
         },
         { status: 400 },
       );

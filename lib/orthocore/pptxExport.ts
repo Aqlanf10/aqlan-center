@@ -20,6 +20,11 @@ import { PhotoModeId, computeBoltonAndSpace } from "./orthoMath";
 import { syncAutoProblems } from "./problemExtractor";
 import { scrubCaseForAnonymizedExport } from "./aqlanAiEngine";
 import {
+  DocumentFinalitySummary,
+  evaluateDocumentFinality,
+  filterCaseToOfficiallyApprovedOnly,
+} from "./approvalGovernance";
+import {
   FrontalOverlayVariant,
   renderCephalometricTracingImage,
   renderMediaForSlide,
@@ -495,7 +500,7 @@ function synthesizePlanForProblem(
   };
 }
 
-export async function exportCaseToPowerPoint(options: {
+export interface CasePresentationExportOptions {
   patient: PatientCase;
   settings: ClinicSettings;
   lang: Language;
@@ -503,14 +508,26 @@ export async function exportCaseToPowerPoint(options: {
   selectedMediaIds: string[];
   anonymize: boolean;
   excludeInternalNotes: boolean;
-}) {
-  const { settings, lang, slides, selectedMediaIds, anonymize, excludeInternalNotes } = options;
-  const patient = anonymize ? scrubCaseForAnonymizedExport(options.patient).scrubbedPatient : options.patient;
+  approvedOnly?: boolean;
+}
+
+export async function buildCasePresentationPptx(
+  options: CasePresentationExportOptions,
+): Promise<{ pptx: PptxGenJS; filename: string; finality: DocumentFinalitySummary }> {
+  const { settings, lang, slides, selectedMediaIds, anonymize } = options;
+  const approvedOnly = options.approvedOnly ?? true;
+  const excludeInternalNotes = anonymize || options.excludeInternalNotes;
+  const finality = evaluateDocumentFinality(options.patient, approvedOnly, lang);
+  const approvedScoped = approvedOnly
+    ? filterCaseToOfficiallyApprovedOnly(options.patient, lang)
+    : options.patient;
+  const patient = anonymize ? scrubCaseForAnonymizedExport(approvedScoped).scrubbedPatient : approvedScoped;
   const isAr = lang === 'ar';
   const t = (ar: string, en: string) => (isAr ? ar : en);
 
   // Synchronize complete Problem List (Manual + Active Auto-Extracted from Diagnosis, Exam, Photo Analysis & Measurements)
-  const syncedProblems = syncAutoProblems(patient, lang).nextProblems;
+  const syncedProblems =
+    approvedOnly && !options.patient.diagnosis.approvedBy ? [] : syncAutoProblems(patient, lang).nextProblems;
 
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE'; // 13.333 x 7.5 in
@@ -521,31 +538,37 @@ export async function exportCaseToPowerPoint(options: {
   const imgCache = new Map<string, string | null>();
   const clinicTitle = isAr ? settings.clinicNameAr : settings.clinicNameEn;
   const patientNameDisplay = anonymize
-    ? t(`حالة سريرية (${patient.caseNumber})`, `Clinical Case (${patient.caseNumber})`)
+    ? t(`حالة سريرية مجهّلة (${patient.caseNumber})`, `Anonymized Clinical Case (${patient.caseNumber})`)
     : isAr
     ? patient.fullName
     : patient.fullNameEn || patient.fullName;
-  const ageStr = calcAgeText(patient.dateOfBirth, isAr);
+  const ageStr = anonymize ? '—' : calcAgeText(patient.dateOfBirth, isAr);
   const sexStr = patient.gender === 'female' ? t('أنثى', 'Female') : t('ذكر', 'Male');
   const stageLabel = isAr ? STAGE_LABELS[patient.stage].ar : STAGE_LABELS[patient.stage].en;
+  const finalityShort = finality.isOfficialFinal
+    ? t('نسخة سريرية نهائية معتمدة', 'OFFICIAL FINAL')
+    : t('مسودة غير نهائية', 'DRAFT — NOT FINAL');
 
-  const chosenMedia = patient.media.filter((m) => selectedMediaIds.includes(m.id));
-  const mediaPool = chosenMedia.length > 0 ? chosenMedia : patient.media;
+  // Strict anonymization rule: NEVER include any clinical photographs or radiographs in an anonymized deck.
+  // Do NOT fall back to patient.media when selectedMediaIds is explicitly empty.
+  const chosenMedia = anonymize ? [] : patient.media.filter((m) => selectedMediaIds.includes(m.id));
+  const mediaPool = anonymize ? [] : chosenMedia;
 
   const findMedia = (
     viewType: string,
     stagePref: Array<'T0' | 'T1' | 'T2' | 'T3'> = ['T0', 'T1', 'T2', 'T3'],
     linkedMediaId?: string,
   ): MediaRecord | undefined => {
+    if (anonymize || mediaPool.length === 0) return undefined;
     if (linkedMediaId) {
-      const linked = patient.media.find((m) => m.id === linkedMediaId);
+      const linked = mediaPool.find((m) => m.id === linkedMediaId);
       if (linked) return linked;
     }
     for (const st of stagePref) {
       const m = mediaPool.find((x) => x.viewType === viewType && x.stage === st);
       if (m) return m;
     }
-    return mediaPool.find((x) => x.viewType === viewType) || patient.media.find((x) => x.viewType === viewType);
+    return mediaPool.find((x) => x.viewType === viewType);
   };
 
   let slideCounter = 0;
@@ -601,13 +624,13 @@ export async function exportCaseToPowerPoint(options: {
     });
 
     slide.addShape(pptx.ShapeType.line, { x: 0.45, y: 7.14, w: 12.43, h: 0, line: { color: C.slate200, width: 0.75 } });
-    slide.addText(`${patientNameDisplay} · ${ageStr} · ${sexStr} · ${patient.assignedDoctor}`, {
+    slide.addText(`${finalityShort} · ${patientNameDisplay} · ${ageStr} · ${sexStr} · ${patient.assignedDoctor}`, {
       x: isAr ? 3.5 : 0.45,
       y: 7.18,
       w: 9.3,
       h: 0.24,
       fontSize: 8.5,
-      color: C.slate600,
+      color: finality.isOfficialFinal ? C.slate600 : C.amber,
       fontFace: FONT,
       align: isAr ? 'right' : 'left',
     });
@@ -642,7 +665,7 @@ export async function exportCaseToPowerPoint(options: {
 
     const capH = caption ? 0.28 : 0;
     const imgH = rect.h - capH;
-    if (b64) {
+    if (b64 && !anonymize) {
       slide.addImage({
         data: b64,
         x: rect.x + 0.04,
@@ -652,16 +675,21 @@ export async function exportCaseToPowerPoint(options: {
         sizing: { type: 'contain', w: rect.w - 0.08, h: imgH - 0.08 },
       });
     } else {
-      slide.addText(t('لا توجد صورة مرفقة', 'No Image Attached'), {
-        x: rect.x + 0.1,
-        y: rect.y + imgH / 2 - 0.18,
-        w: rect.w - 0.2,
-        h: 0.36,
-        fontSize: 9.5,
-        color: C.slate400,
-        fontFace: FONT,
-        align: 'center',
-      });
+      slide.addText(
+        anonymize
+          ? t('تم استبعاد الصورة لحماية الخصوصية (عرض مجهّل)', 'Clinical media omitted in anonymized export')
+          : t('لا توجد صورة مرفقة', 'No Image Attached'),
+        {
+          x: rect.x + 0.1,
+          y: rect.y + imgH / 2 - 0.18,
+          w: rect.w - 0.2,
+          h: 0.36,
+          fontSize: 9.5,
+          color: C.slate400,
+          fontFace: FONT,
+          align: 'center',
+        },
+      );
     }
 
     if (caption) {
@@ -693,7 +721,11 @@ export async function exportCaseToPowerPoint(options: {
     rect: { x: number; y: number; w: number; h: number },
     darkMatte = false,
   ) => {
-    const b64 = await renderMediaForSlide(media, imgCache, { anonymize, darkMatte });
+    if (anonymize || !media) {
+      addDataUrlBox(slide, null, caption, rect, darkMatte);
+      return;
+    }
+    const b64 = await renderMediaForSlide(media, imgCache, { anonymize: false, darkMatte });
     addDataUrlBox(slide, b64, caption, rect, darkMatte);
   };
 
@@ -710,11 +742,15 @@ export async function exportCaseToPowerPoint(options: {
     rect: { x: number; y: number; w: number; h: number },
     frontalVariant?: FrontalOverlayVariant,
   ) => {
+    if (anonymize) {
+      addDataUrlBox(slide, null, caption, rect, false);
+      return;
+    }
     const ana = getLatestAnalysis('photo_analysis', mode);
     const media = findMedia(fallbackViewType, ['T0', 'T1', 'T2', 'T3'], ana?.linkedMediaId);
     const hasLm = Boolean(ana?.landmarks && Object.keys(ana.landmarks).length > 0);
     const b64 = await renderPhotoAnalysisImage(media, mode, ana, imgCache, {
-      anonymize,
+      anonymize: false,
       frontalVariant,
     });
     const badgeSuffix = hasLm ? (isAr ? ' [مرسومة]' : ' [Traced]') : '';
@@ -812,6 +848,29 @@ export async function exportCaseToPowerPoint(options: {
         `${t('العمر / الجنس', 'Age / Sex')}: ${ageStr} / ${sexStr}`,
         `${t('المرحلة الحالية', 'Stage')}: ${stageLabel}`,
       ].join('    |    ');
+
+      // Explicit Draft vs Official Final status banner on cover slide
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0.9,
+        y: 5.95,
+        w: 11.5,
+        h: 0.45,
+        fill: { color: finality.isOfficialFinal ? C.emerald : C.amber },
+      });
+      slide.addText(
+        `${isAr ? finality.bannerAr : finality.bannerEn}${anonymize ? `  |  ${t('عرض مجهّل بدون صور', 'ANONYMIZED — NO MEDIA')}` : ''}`,
+        {
+          x: 1.05,
+          y: 6.02,
+          w: 11.2,
+          h: 0.3,
+          fontSize: 10.5,
+          bold: true,
+          color: C.white,
+          fontFace: FONT,
+          align: isAr ? 'right' : 'left',
+        },
+      );
 
       slide.addText(metaLine, {
         x: 1.25,
@@ -1688,7 +1747,7 @@ export async function exportCaseToPowerPoint(options: {
         t('تحليل السيفالومتري · الصورة المرسومة', 'CEPHALOMETRIC TRACING OVERLAY'),
       );
 
-      const tracedB64 = await renderCephalometricTracingImage(cephMedia, cephAna, imgCache, isAr);
+      const tracedB64 = anonymize ? null : await renderCephalometricTracingImage(cephMedia, cephAna, imgCache, isAr);
       addDataUrlBox(
         slideTraced,
         tracedB64,
@@ -1979,8 +2038,8 @@ export async function exportCaseToPowerPoint(options: {
         const tw = castAna.toothWidths;
         const bolton = computeBoltonAndSpace(
           tw,
-          castAna.spaceAvailableUpper ?? 0,
-          castAna.spaceAvailableLower ?? 0,
+          castAna.spaceAvailableUpper ?? null,
+          castAna.spaceAvailableLower ?? null,
         );
 
         const upper12 = ['16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26'];
@@ -2002,7 +2061,7 @@ export async function exportCaseToPowerPoint(options: {
           [
             tc(t('العرض (مم)', 'Width (mm)'), { bold: true, fill: { color: C.slate100 } }),
             ...upper12.map((f) => tc(tw[f] ? String(tw[f]) : '—', { align: 'center', bold: ['13', '12', '11', '21', '22', '23'].includes(f) })),
-            tc(`${bolton.u12}`, { bold: true, align: 'center', fill: { color: C.orangeBg }, color: C.navy }),
+            tc(`${bolton.u12 ?? '—'}`, { bold: true, align: 'center', fill: { color: C.orangeBg }, color: C.navy }),
           ],
           [
             tc(t('السن السفلي', 'Mandibular 12'), { bold: true, fill: { color: C.navy }, color: C.white }),
@@ -2019,7 +2078,7 @@ export async function exportCaseToPowerPoint(options: {
           [
             tc(t('العرض (مم)', 'Width (mm)'), { bold: true, fill: { color: C.slate100 } }),
             ...lower12.map((f) => tc(tw[f] ? String(tw[f]) : '—', { align: 'center', bold: ['43', '42', '41', '31', '32', '33'].includes(f) })),
-            tc(`${bolton.l12}`, { bold: true, align: 'center', fill: { color: C.orangeBg }, color: C.navy }),
+            tc(`${bolton.l12 ?? '—'}`, { bold: true, align: 'center', fill: { color: C.orangeBg }, color: C.navy }),
           ],
         ];
 
@@ -2035,24 +2094,23 @@ export async function exportCaseToPowerPoint(options: {
           border: { pt: 0.5, color: C.slate200 },
         });
 
-        // Visual Anterior 6 Strip + Step-by-Step Bolton Equations (matching PDF Page 16!)
-        const idealL6 = Number(((bolton.u6 * 77.2) / 100).toFixed(2));
-        const idealU6 = Number(((bolton.l6 * 100) / 77.2).toFixed(2));
+        const idealL6 = bolton.u6 !== null ? Number(((bolton.u6 * 77.2) / 100).toFixed(2)) : null;
+        const idealU6 = bolton.l6 !== null ? Number(((bolton.l6 * 100) / 77.2).toFixed(2)) : null;
         const antStepEquation =
-          bolton.anteriorRatio !== null
+          bolton.anteriorRatio !== null && bolton.u6 !== null && bolton.l6 !== null && bolton.anteriorExcess !== null
             ? bolton.anteriorRatio > 77.2
               ? `${t('المثالي للسفلي 6', 'Ideal Mand. 6')} = (${bolton.u6} × 77.2) / 100 = ${idealL6} mm\n${t('الزيادة الأمامية السفلية (Mandibular Anterior Excess)', 'Mandibular Anterior Excess')} = ${bolton.l6} − ${idealL6} = +${bolton.anteriorExcess} mm`
               : `${t('المثالي للعلوي 6', 'Ideal Max. 6')} = (${bolton.l6} × 100) / 77.2 = ${idealU6} mm\n${t('الزيادة الأمامية العلوية (Maxillary Anterior Excess)', 'Maxillary Anterior Excess')} = ${bolton.u6} − ${idealU6} = +${bolton.anteriorExcess} mm`
-            : '—';
+            : t('بيانات ناقصة — لا يمكن حساب الزيادة الأمامية', 'Incomplete tooth widths — anterior excess unavailable');
 
-        const idealL12 = Number(((bolton.u12 * 91.3) / 100).toFixed(2));
-        const idealU12 = Number(((bolton.l12 * 100) / 91.3).toFixed(2));
+        const idealL12 = bolton.u12 !== null ? Number(((bolton.u12 * 91.3) / 100).toFixed(2)) : null;
+        const idealU12 = bolton.l12 !== null ? Number(((bolton.l12 * 100) / 91.3).toFixed(2)) : null;
         const ovStepEquation =
-          bolton.overallRatio !== null
+          bolton.overallRatio !== null && bolton.u12 !== null && bolton.l12 !== null && bolton.overallExcess !== null
             ? bolton.overallRatio > 91.3
               ? `${t('المثالي للسفلي 12', 'Ideal Mand. 12')} = (${bolton.u12} × 91.3) / 100 = ${idealL12} mm\n${t('الزيادة الكلية السفلية (Mandibular Overall Excess)', 'Mandibular Overall Excess')} = ${bolton.l12} − ${idealL12} = +${bolton.overallExcess} mm`
               : `${t('المثالي للعلوي 12', 'Ideal Max. 12')} = (${bolton.l12} × 100) / 91.3 = ${idealU12} mm\n${t('الزيادة الكلية العلوية (Maxillary Overall Excess)', 'Maxillary Overall Excess')} = ${bolton.u12} − ${idealU12} = +${bolton.overallExcess} mm`
-            : '—';
+            : t('بيانات ناقصة — لا يمكن حساب الزيادة الكلية', 'Incomplete tooth widths — overall excess unavailable');
 
         slideBolton.addShape(pptx.ShapeType.rect, {
           x: 0.45,
@@ -2064,9 +2122,9 @@ export async function exportCaseToPowerPoint(options: {
         });
         slideBolton.addText(
           `${t('نسبة بولتون الأمامية (Anterior Ratio — 6 Teeth)', 'Anterior Bolton Analysis (Canine to Canine)')}\n\n` +
-            `• Maxillary 6 (13–23): ${['13', '12', '11', '21', '22', '23'].map((k) => tw[k] ?? 0).join(' + ')} = ${bolton.u6} mm\n` +
-            `• Mandibular 6 (43–33): ${['43', '42', '41', '31', '32', '33'].map((k) => tw[k] ?? 0).join(' + ')} = ${bolton.l6} mm\n` +
-            `• Anterior Ratio = (${bolton.l6} / ${bolton.u6}) × 100 = ${bolton.anteriorRatio ?? '—'}%  (Norm: 77.2% ± 1.65%)\n\n` +
+            `• Maxillary 6 (13–23): ${['13', '12', '11', '21', '22', '23'].map((k) => tw[k] ?? '—').join(' + ')} = ${bolton.u6 ?? '—'} mm\n` +
+            `• Mandibular 6 (43–33): ${['43', '42', '41', '31', '32', '33'].map((k) => tw[k] ?? '—').join(' + ')} = ${bolton.l6 ?? '—'} mm\n` +
+            `• Anterior Ratio = (${bolton.l6 ?? '—'} / ${bolton.u6 ?? '—'}) × 100 = ${bolton.anteriorRatio ?? '—'}%  (Norm: 77.2% ± 1.65%)\n\n` +
             `${antStepEquation}`,
           {
             x: 0.65,
@@ -2091,11 +2149,11 @@ export async function exportCaseToPowerPoint(options: {
         });
         slideBolton.addText(
           `${t('نسبة بولتون الكلية (Overall Ratio — 12 Teeth) والمسافة', 'Overall Bolton Analysis (12 Teeth) & Arch Space')}\n\n` +
-            `• Sum Maxillary 12 (16–26) = ${bolton.u12} mm   |   Sum Mandibular 12 (46–36) = ${bolton.l12} mm\n` +
-            `• Overall Ratio = (${bolton.l12} / ${bolton.u12}) × 100 = ${bolton.overallRatio ?? '—'}%  (Norm: 91.3% ± 1.91%)\n` +
+            `• Sum Maxillary 12 (16–26) = ${bolton.u12 ?? '—'} mm   |   Sum Mandibular 12 (46–36) = ${bolton.l12 ?? '—'} mm\n` +
+            `• Overall Ratio = (${bolton.l12 ?? '—'} / ${bolton.u12 ?? '—'}) × 100 = ${bolton.overallRatio ?? '—'}%  (Norm: 91.3% ± 1.91%)\n` +
             `${ovStepEquation}\n\n` +
-            `• ${t('فارق المسافة العلوي (Arch Perimeter 5–5):', 'Upper Arch Discrepancy (5–5):')} ${castAna.spaceAvailableUpper ?? '—'} − ${bolton.u10} = ${bolton.upperDiscrepancy} mm\n` +
-            `• ${t('فارق المسافة السفلي (Carey 5–5):', 'Lower Carey Discrepancy (5–5):')} ${castAna.spaceAvailableLower ?? '—'} − ${bolton.l10} = ${bolton.lowerDiscrepancy} mm`,
+            `• ${t('فارق المسافة العلوي (Arch Perimeter 5–5):', 'Upper Arch Discrepancy (5–5):')} ${castAna.spaceAvailableUpper ?? '—'} − ${bolton.u10 ?? '—'} = ${bolton.upperDiscrepancy ?? '—'} mm\n` +
+            `• ${t('فارق المسافة السفلي (Carey 5–5):', 'Lower Carey Discrepancy (5–5):')} ${castAna.spaceAvailableLower ?? '—'} − ${bolton.l10 ?? '—'} = ${bolton.lowerDiscrepancy ?? '—'} mm`,
           {
             x: 7.03,
             y: 3.2,
@@ -3199,6 +3257,12 @@ export async function exportCaseToPowerPoint(options: {
   }
 
   const langTag = isAr ? 'ar' : 'en';
-  const filename = `${patient.caseNumber}${anonymize ? '_anonymized' : ''}_case_presentation_${langTag}.pptx`;
+  const statusTag = finality.isOfficialFinal ? 'final' : 'draft';
+  const filename = `${patient.caseNumber}${anonymize ? '_anonymized' : ''}_${statusTag}_case_presentation_${langTag}.pptx`;
+  return { pptx, filename, finality };
+}
+
+export async function exportCaseToPowerPoint(options: CasePresentationExportOptions) {
+  const { pptx, filename } = await buildCasePresentationPptx(options);
   await pptx.writeFile({ fileName: filename });
 }

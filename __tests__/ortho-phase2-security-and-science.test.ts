@@ -450,7 +450,8 @@ describe("Deliverable #5 — Scientific Cephalometrics, Cast Analyses & Dentitio
     };
     const permSuite = computePermanentModelSuite(widths, 74, 65, castInp, "permanent");
     expect(permSuite.pontPremolarIdeal).toBeCloseTo((30.4 * 100) / 80, 1);
-    expect(permSuite.ashleyHowePct).toBeCloseTo((43 / permSuite.bolton.u12) * 100, 1);
+    expect(permSuite.bolton.u12).not.toBeNull();
+    expect(permSuite.ashleyHowePct).toBeCloseTo((43 / permSuite.bolton.u12!) * 100, 1);
 
     const mixedInputs: MixedDentitionInputs = {
       dentitionType: "mixed",

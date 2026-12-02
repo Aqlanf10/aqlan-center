@@ -126,7 +126,7 @@ export type AuditAction =
   /* (REF-2) خطوات النظام: الوصول، والتقدّم بالتوقيع، وعودة الإحالة لانتظار الحجز. */
   | "referral.arrive" | "referral.progress" | "referral.unschedule"
   /* (CASE-MODEL-1) الحالات التخصصية وقائمة المشاكل وترتيب بنود الخطة واعتمادياتها. */
-  | "case.create" | "case.status" | "problem.create" | "problem.status"
+  | "case.create" | "case.status" | "case.responsibility_change" | "problem.create" | "problem.status"
   | "plan.item_case" | "plan.dependency_add" | "plan.dependency_remove" | "plan.dependency_override"
   | "plan.item_add" | "plan.item_update" | "plan.item_remove"
   /* (PAT-4) العائلات والضامن — معلومةٌ لا مال. */
@@ -429,6 +429,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "appointment.update": "تعديل حالة موعد",
   "lab_order.create": "إنشاء أمر معمل",
   "staff.permissions.update": "تعديل صلاحيات الطاقم",
+  "case.responsibility_change": "تغيير الطبيب المسؤول عن الحالة",
 };
 
 /**
@@ -456,6 +457,7 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "ortho.privacy.rule_create", "ortho.privacy.rule_revoke", "ortho.privacy.preset_apply",
   "ortho.privacy.delegation_create", "ortho.privacy.delegation_revoke", "ortho.privacy.denied",
   "ortho.adjustment.reopen", "ortho.presentation.export", "ortho.ai.aqlan_use",
+  "case.responsibility_change",
 ];
 
 export function isSensitive(action: AuditAction): boolean {
