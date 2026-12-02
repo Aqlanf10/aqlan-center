@@ -65,8 +65,8 @@ beforeAll(async () => {
     async seed(db, _ids, parties) {
       await db.query(
         `INSERT INTO settings(key, value) VALUES
-          ('finance.exchange_rate_sar', '140'),
-          ('finance.exchange_rate_usd', '530')
+          ('finance.rate.SAR', '140'),
+          ('finance.rate.USD', '530')
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       );
       if (parties.docOwn) {

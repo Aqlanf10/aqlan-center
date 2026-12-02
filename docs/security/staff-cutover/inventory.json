@@ -4,7 +4,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "fda63178decea6a81cea3d1c6affdbbdd2a33994c01896f914d13a456b9b392a",
+  "sourceDigest": "cb0ddc83ef6ca37194a2af9ea4c47759dc80cb088e8723335e4bdb8755687295",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -89,7 +89,19 @@
     "finance.fx.manage",
     "reports.financial.view",
     "finance.journal.post",
-    "finance.commissions.manage-rates"
+    "finance.commissions.manage-rates",
+    "staff.profile.edit",
+    "tasks.use",
+    "hr.directory.view",
+    "hr.attendance.record",
+    "hr.attendance.correct",
+    "hr.staff.manage",
+    "hr.leaves.request",
+    "hr.leaves.approve",
+    "hr.schedules.manage",
+    "hr.payroll.manage",
+    "hr.reports.view",
+    "hr.settings.edit"
   ],
   "summary": {
     "routeMethods": 420,
@@ -1238,15 +1250,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 26
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -1255,15 +1267,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 48
         }
       ]
     },
@@ -1272,19 +1284,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 32
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 56
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 99
         }
       ]
     },
@@ -1293,229 +1305,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 22
-        },
-        {
-          "symbol": "requireSession",
-          "line": 42
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/directory/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 19
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/identity-preview/route.ts",
-      "evidence": [
-        {
-          "symbol": "readSessionPayload",
-          "line": 3
-        },
-        {
-          "symbol": "readSessionPayload",
-          "line": 13
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/leaves/[id]/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 6
-        },
-        {
-          "symbol": "requireSession",
-          "line": 21
-        },
-        {
-          "symbol": "requireSession",
-          "line": 42
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/leaves/balances/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 8
-        },
-        {
-          "symbol": "requireSession",
-          "line": 22
-        },
-        {
-          "symbol": "requireSession",
-          "line": 44
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/leaves/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 6
-        },
-        {
-          "symbol": "requireSession",
-          "line": 21
-        },
-        {
-          "symbol": "requireSession",
-          "line": 46
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/payroll/disburse/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 11
-        },
-        {
-          "symbol": "requireSession",
-          "line": 24
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/payroll/history-preview/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 6
-        },
-        {
-          "symbol": "requireSession",
-          "line": 10
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/payroll/periods/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 22
-        },
-        {
-          "symbol": "requireSession",
-          "line": 36
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/payroll/runs/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 25
-        },
-        {
-          "symbol": "requireSession",
-          "line": 55
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/reports/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 14
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/schedules/[id]/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 6
-        },
-        {
-          "symbol": "requireSession",
-          "line": 23
-        },
-        {
-          "symbol": "requireSession",
-          "line": 46
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/schedules/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 6
-        },
-        {
-          "symbol": "requireSession",
-          "line": 22
-        },
-        {
-          "symbol": "requireSession",
-          "line": 43
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/settings/history/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
           "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 9
-        }
-      ]
-    },
-    {
-      "file": "app/api/hr/settings/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 4
-        },
-        {
-          "symbol": "requireSession",
-          "line": 27
+          "line": 25
         },
         {
           "symbol": "requireSession",
@@ -1524,19 +1318,237 @@
       ]
     },
     {
+      "file": "app/api/hr/directory/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/identity-preview/route.ts",
+      "evidence": [
+        {
+          "symbol": "readSessionPayload",
+          "line": 4
+        },
+        {
+          "symbol": "readSessionPayload",
+          "line": 16
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/leaves/[id]/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 24
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/leaves/balances/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 9
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
+        },
+        {
+          "symbol": "requireSession",
+          "line": 49
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/leaves/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 24
+        },
+        {
+          "symbol": "requireSession",
+          "line": 51
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/payroll/disburse/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        },
+        {
+          "symbol": "requireSession",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/payroll/history-preview/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 13
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/payroll/periods/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
+        },
+        {
+          "symbol": "requireSession",
+          "line": 41
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/payroll/runs/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 28
+        },
+        {
+          "symbol": "requireSession",
+          "line": 60
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/reports/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 3
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/schedules/[id]/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 26
+        },
+        {
+          "symbol": "requireSession",
+          "line": 51
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/schedules/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
+        },
+        {
+          "symbol": "requireSession",
+          "line": 48
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/settings/history/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 6
+        },
+        {
+          "symbol": "requireSession",
+          "line": 12
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/settings/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 30
+        },
+        {
+          "symbol": "requireSession",
+          "line": 52
+        }
+      ]
+    },
+    {
       "file": "app/api/hr/staff/[id]/history/route.ts",
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -1545,15 +1557,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 44
         }
       ]
     },
@@ -1562,15 +1574,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -1579,15 +1591,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -3831,11 +3843,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         }
       ]
     },
@@ -3844,11 +3856,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         }
       ]
     },
@@ -3857,15 +3869,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 20
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 57
         }
       ]
     },
@@ -3874,15 +3886,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 42
         }
       ]
     },
@@ -3891,19 +3903,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 113
         }
       ]
     },
@@ -6584,15 +6596,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 48
         }
       ]
     },
@@ -6611,15 +6623,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 48
         }
       ]
     },
@@ -6637,15 +6649,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 26
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -6663,15 +6675,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 26
         },
         {
           "symbol": "requireSession",
-          "line": 41
+          "line": 46
         }
       ]
     },
@@ -6689,15 +6701,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 47
         }
       ]
     },
@@ -6715,15 +6727,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 47
         }
       ]
     },
@@ -6741,19 +6753,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 32
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 56
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 99
         }
       ]
     },
@@ -6771,19 +6783,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 32
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 56
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 99
         }
       ]
     },
@@ -6801,19 +6813,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 32
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 56
         },
         {
           "symbol": "requireSession",
-          "line": 92
+          "line": 99
         }
       ]
     },
@@ -6832,33 +6844,33 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/identity-preview",
+      "method": "GET",
+      "file": "app/api/hr/identity-preview/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "hr-tasks",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": [
+        {
+          "symbol": "readSessionPayload",
           "line": 4
         },
         {
-          "symbol": "requireSession",
-          "line": 19
-        }
-      ]
-    },
-    {
-      "route": "/api/hr/identity-preview",
-      "method": "GET",
-      "file": "app/api/hr/identity-preview/route.ts",
-      "httpAccess": [
-        "admin"
-      ],
-      "classification": "staff-legacy-held",
-      "workflow": "hr-tasks",
-      "boundary": "read-snapshot-required-if-staff",
-      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
-      "directHelperEvidence": [
-        {
           "symbol": "readSessionPayload",
-          "line": 3
-        },
-        {
-          "symbol": "readSessionPayload",
-          "line": 13
+          "line": 16
         }
       ]
     },
@@ -6876,11 +6888,11 @@
       "directHelperEvidence": [
         {
           "symbol": "readSessionPayload",
-          "line": 3
+          "line": 4
         },
         {
           "symbol": "readSessionPayload",
-          "line": 13
+          "line": 16
         }
       ]
     },
@@ -6900,15 +6912,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 46
+          "line": 51
         }
       ]
     },
@@ -6928,15 +6940,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 46
+          "line": 51
         }
       ]
     },
@@ -6956,15 +6968,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 47
         }
       ]
     },
@@ -6982,15 +6994,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 21
+          "line": 24
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 47
         }
       ]
     },
@@ -7010,15 +7022,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 49
         }
       ]
     },
@@ -7036,15 +7048,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 49
         }
       ]
     },
@@ -7062,15 +7074,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 29
         }
       ]
     },
@@ -7088,15 +7100,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 11
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 29
         }
       ]
     },
@@ -7114,11 +7126,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 13
         }
       ]
     },
@@ -7136,15 +7148,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 41
         }
       ]
     },
@@ -7162,15 +7174,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 41
         }
       ]
     },
@@ -7188,15 +7200,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 25
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 55
+          "line": 60
         }
       ]
     },
@@ -7214,15 +7226,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 25
+          "line": 28
         },
         {
           "symbol": "requireSession",
-          "line": 55
+          "line": 60
         }
       ]
     },
@@ -7240,11 +7252,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
+          "line": 3
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         }
       ]
     },
@@ -7263,15 +7275,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 48
         }
       ]
     },
@@ -7289,15 +7301,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 25
         },
         {
           "symbol": "requireSession",
-          "line": 43
+          "line": 48
         }
       ]
     },
@@ -7316,15 +7328,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 26
         },
         {
           "symbol": "requireSession",
-          "line": 46
+          "line": 51
         }
       ]
     },
@@ -7342,15 +7354,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 6
+          "line": 7
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 26
         },
         {
           "symbol": "requireSession",
-          "line": 46
+          "line": 51
         }
       ]
     },
@@ -7368,15 +7380,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 52
         }
       ]
     },
@@ -7394,15 +7406,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 47
+          "line": 52
         }
       ]
     },
@@ -7420,11 +7432,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 12
         }
       ]
     },
@@ -7442,15 +7454,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -7468,15 +7480,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 45
         }
       ]
     },
@@ -7494,15 +7506,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 44
         }
       ]
     },
@@ -7520,15 +7532,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 23
         },
         {
           "symbol": "requireSession",
-          "line": 39
+          "line": 44
         }
       ]
     },
@@ -7546,15 +7558,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -7572,15 +7584,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -7598,15 +7610,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -7624,15 +7636,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 2
-        },
-        {
-          "symbol": "requireSession",
-          "line": 4
+          "line": 3
         },
         {
           "symbol": "requireSession",
           "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 6
         }
       ]
     },
@@ -14494,19 +14506,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 113
         }
       ]
     },
@@ -14526,19 +14538,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 18
+          "line": 21
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 113
         }
       ]
     },
@@ -14558,15 +14570,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 42
         }
       ]
     },
@@ -14586,15 +14598,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 8
         },
         {
           "symbol": "requireSession",
-          "line": 16
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 42
         }
       ]
     },
@@ -14614,11 +14626,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         }
       ]
     },
@@ -14638,11 +14650,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         }
       ]
     },
@@ -14662,15 +14674,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 20
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 57
         }
       ]
     },
@@ -14690,15 +14702,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 5
+          "line": 6
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 20
         },
         {
           "symbol": "requireSession",
-          "line": 52
+          "line": 57
         }
       ]
     },

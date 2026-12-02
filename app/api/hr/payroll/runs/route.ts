@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrPayrollRunsGet, canonicalHrPayrollRunsPost } from "@/lib/canonical-hr-payroll";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
@@ -22,6 +23,8 @@ const forbidden = () =>
   NextResponse.json({ message: "إدارة مسير الرواتب للمدير وحده." }, { status: 403 });
 
 export async function GET(request: Request) {
+  const canonical = await canonicalHrPayrollRunsGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -52,6 +55,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalHrPayrollRunsPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

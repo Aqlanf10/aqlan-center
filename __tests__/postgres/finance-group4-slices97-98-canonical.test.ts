@@ -100,8 +100,8 @@ beforeAll(async () => {
   fx = await openCanonicalInventoryDatabase(db, ACCOUNTS, "owner");
   await q(
     `INSERT INTO settings(key, value) VALUES
-      ('finance.exchange_rate_sar', '140'),
-      ('finance.exchange_rate_usd', '530')
+      ('finance.rate.SAR', '140'),
+      ('finance.rate.USD', '530')
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
   );
   ctx.otherDoctorPartyId = (
@@ -115,19 +115,19 @@ beforeAll(async () => {
     await q("INSERT INTO parties(name, kind, currency) VALUES('SYN مختبر الدقة', 'lab', 'YER') RETURNING id")
   )[0].id;
   ctx.ownPatientId = (
-    await q("INSERT INTO patients(full_name, phone) VALUES('SYN مريض الطبيب', '770111222') RETURNING id")
+    await q(
+      "INSERT INTO patients(patient_number, full_name, phone, primary_doctor_id) VALUES('SYN-G4-001', 'SYN مريض الطبيب', '770111222', $1) RETURNING id",
+      [fx.parties.openingsOwn],
+    )
   )[0].id;
   ctx.otherPatientId = (
-    await q("INSERT INTO patients(full_name, phone) VALUES('SYN مريض خارجي', '770333444') RETURNING id")
+    await q(
+      "INSERT INTO patients(patient_number, full_name, phone) VALUES('SYN-G4-002', 'SYN مريض خارجي', '770333444') RETURNING id",
+    )
   )[0].id;
-  // Bind ownPatientId to openingsOwn AND docCommOwn via clinical_cases
-  await q(
-    "INSERT INTO clinical_cases(patient_id, specialty, title, doctor_id, status, created_by) VALUES($1, 'prostho', 'SYN حالة مملوكة', $2, 'open', 'synthetic')",
-    [ctx.ownPatientId, fx.parties.openingsOwn],
-  );
   ctx.ownCaseId = (
     await q(
-      "INSERT INTO clinical_cases(patient_id, specialty, title, doctor_id, status, created_by) VALUES($1, 'endo', 'SYN حالة عمولة', $2, 'open', 'synthetic') RETURNING id",
+      "INSERT INTO clinical_cases(patient_id, specialty, title, responsible_party_id, created_by) VALUES($1, 'endodontics', 'SYN حالة عمولة', $2, 'SYN') RETURNING id",
       [ctx.ownPatientId, fx.parties.docCommOwn],
     )
   )[0].id;
@@ -202,12 +202,10 @@ describe("Slice 97: parties, payables, expenses, categories, openings, FX & reco
       }),
     ).rejects.toMatchObject({ code: "no_shift", status: 409 });
 
-    // Open a synthetic shift
-    const shiftId = (
-      await q(
-        "INSERT INTO cashier_shifts(opened_by, status, opening_yer_minor, opening_sar_minor, opening_usd_minor) VALUES('SYN-CASH', 'open', 100000, 0, 0) RETURNING id",
-      )
-    )[0].id;
+    // Open a synthetic shift via db.openShift
+    const opened = await db.openShift({ openedBy: "SYN-CASH", opening: { YER: 100_000, SAR: 0, USD: 0 } });
+    expect(opened).not.toBeNull();
+    const shiftId = opened!.id;
     try {
       // FX override without finance.fx.manage refuses with 403
       await expect(
@@ -262,7 +260,10 @@ describe("Slice 97: parties, payables, expenses, categories, openings, FX & reco
       const reconOwner = await ops.readCanonicalFinanceReconciliation(await fx.session("owner"));
       expect(reconOwner.openShift?.shift.note).toBe("SYN ملاحظة سرية");
     } finally {
-      await q("UPDATE cashier_shifts SET status = 'closed', closed_at = NOW(), closed_by = 'SYN' WHERE id = $1", [shiftId]);
+      const liveShift = await db.getOpenShift();
+      if (liveShift) {
+        await db.closeShift({ id: liveShift.id, closedBy: "SYN-CASH", counted: liveShift.expected, note: "SYN close" });
+      }
     }
   });
 
@@ -372,27 +373,64 @@ describe("Slice 98: accounting journal, financial summary report & commissions",
   });
 
   it("isolates view-own commissions to clinicianPartyId and manages case overrides with atomic audit", async () => {
-    // Seed a paid invoice for docCommOwn and one for otherDoctorPartyId
-    const invOwn = (
+    // Seed paid invoices + actual collected payments for docCommOwn and otherDoctorPartyId
+    const commShift = await db.openShift({ openedBy: "SYN-CASH", opening: { YER: 0, SAR: 0, USD: 0 } });
+    try {
+      const invOwn = (
+        await q(
+          "INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by) VALUES('SYN-INV-98A', $1, 20000, 0, 'YER', 'unpaid', 'SYN') RETURNING id",
+          [ctx.ownPatientId],
+        )
+      )[0].id;
       await q(
-        "INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by) VALUES('SYN-INV-98A', $1, 20000, 0, 'YER', 'paid', 'SYN') RETURNING id",
-        [ctx.ownPatientId],
-      )
-    )[0].id;
-    await q(
-      "INSERT INTO invoice_items(invoice_id, description, quantity, unit_price_minor, total_minor, doctor_id) VALUES($1, 'SYN حشوة', 1, 20000, 20000, $2)",
-      [invOwn, fx.parties.docCommOwn],
-    );
-    const invOther = (
+        "INSERT INTO invoice_items(invoice_id, description, quantity, unit_price_minor, total_minor, doctor_id) VALUES($1, 'SYN حشوة', 1, 20000, 20000, $2)",
+        [invOwn, fx.parties.docCommOwn],
+      );
+      await db.recordPayment({
+        patientId: ctx.ownPatientId,
+        invoiceId: invOwn,
+        openingCurrency: null,
+        amountMinor: 20_000,
+        currency: "YER",
+        baseCurrency: "YER",
+        exchangeRate: 1,
+        kind: "payment",
+        method: "cash",
+        note: null,
+        createdBy: "SYN",
+        idempotencyKey: "syn-g4-comm-pay-own",
+      });
+
+      const invOther = (
+        await q(
+          "INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by) VALUES('SYN-INV-98B', $1, 50000, 0, 'YER', 'unpaid', 'SYN') RETURNING id",
+          [ctx.otherPatientId],
+        )
+      )[0].id;
       await q(
-        "INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by) VALUES('SYN-INV-98B', $1, 50000, 0, 'YER', 'paid', 'SYN') RETURNING id",
-        [ctx.otherPatientId],
-      )
-    )[0].id;
-    await q(
-      "INSERT INTO invoice_items(invoice_id, description, quantity, unit_price_minor, total_minor, doctor_id) VALUES($1, 'SYN تاج', 1, 50000, 50000, $2)",
-      [invOther, ctx.otherDoctorPartyId],
-    );
+        "INSERT INTO invoice_items(invoice_id, description, quantity, unit_price_minor, total_minor, doctor_id) VALUES($1, 'SYN تاج', 1, 50000, 50000, $2)",
+        [invOther, ctx.otherDoctorPartyId],
+      );
+      await db.recordPayment({
+        patientId: ctx.otherPatientId,
+        invoiceId: invOther,
+        openingCurrency: null,
+        amountMinor: 50_000,
+        currency: "YER",
+        baseCurrency: "YER",
+        exchangeRate: 1,
+        kind: "payment",
+        method: "cash",
+        note: null,
+        createdBy: "SYN",
+        idempotencyKey: "syn-g4-comm-pay-other",
+      });
+    } finally {
+      const liveShift = await db.getOpenShift();
+      if (liveShift && commShift) {
+        await db.closeShift({ id: liveShift.id, closedBy: "SYN-CASH", counted: liveShift.expected, note: "SYN comm close" });
+      }
+    }
 
     const ownComm = await acc.readCanonicalCommissions(
       await fx.session("docCommOwn"),

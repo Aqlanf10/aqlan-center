@@ -916,3 +916,26 @@ Completes the remaining 6 Group 4 methods (`lib/canonical-accounting-commissions
 - **`GET /api/finance/commissions`** (`read:finance.commissions`, `anyOf`: `finance.commissions.view-all`, `finance.commissions.view-own`, zero DDL): `view-all` reads all doctors and `unallocatedMaterials`; `view-own` restricts rows, detail lines and rate findings to `scope.clinicianPartyId` and hides `unallocatedMaterials`.
 - **`GET` & `POST /api/finance/commission-overrides`** (`finance.commissions.manage-rates` inside `patientScope`, advisory lock on `(doctor, target)` and atomic `commission.case_override` audit).
 
+### Slice 99 — staff & team tasks (`/api/tasks*`, 8 methods)
+
+Covers all 8 task methods (`lib/canonical-tasks.ts`, `lib/canonical-hr-http.ts`) under `tasks.use` (joins `CLINIC_RUNTIME_ACTIONS`):
+- **Reads (`GET /api/tasks`, `GET /api/tasks/[id]`):** one owning RR snapshot under `tasks.use`. Private tasks (`is_private = true`) are visible strictly to `owner_user_id === scope.userId` (never widened even for the protected owner). Shared tasks are visible to the creator, the currently linked `hr_staff` assignee (`hr_staff.user_id`), or an actor holding `hr.directory.view` (team oversight). Task record links and `link`/`unlink` event labels are filtered in the same snapshot by `patientScope` (`patient`), `clinical.lab.view` + `patientScope` (`lab_order`), and `inventory.references.view` (`inventory_item`).
+- **Writes (`POST /api/tasks`, `PATCH /api/tasks/[id]`, `POST /checklist`, `POST /comments`, `POST` & `DELETE /links`):** one admitted `tasks.use` transaction each (`withStaffOperation`), locking `hr_tasks FOR UPDATE`, re-proving live authority after waits, requiring `hr.directory.view` to assign a task to a staff member, enforcing `expectedUpdatedAt` CAS and `clientRequestId` idempotency, and committing `insertAuditRow` atomically (never post-commit `recordAudit`, never exposing private task titles in `audit_log`).
+
+### Slice 100 — HR workforce, leaves, schedules, attendance, contracts, temporal history, settings, reports and payroll (`/api/hr/**`, 41 methods)
+
+Completes all 41 HR methods (`lib/canonical-hr-workforce.ts`, `lib/canonical-hr-payroll.ts`; `"staff.profile.edit"` and all 10 `hr.*` capabilities join `CLINIC_RUNTIME_ACTIONS`):
+- **Owner Money Visibility Rule (`6615124926`) across HR:**
+  - `GET /api/hr/staff` and `GET /api/hr/staff/[id]` (`hr.staff.manage`): `payTerms`, `currentPay`, `contractKind`, and `pay_terms`/salary rows in `hr_staff_changes` are projected **only** when `hr.payroll.manage` is also held; omitted otherwise. `POST /api/hr/staff` and `PATCH /api/hr/staff/[id]` refuse salary/compensation mutations (`403`) without `hr.payroll.manage` and project write responses by `hr.payroll.manage`.
+  - `PATCH /api/hr/staff/[id]` (`link_user` / `unlink_user`): additionally requires `staff.profile.edit` in the same admitted transaction (`setStaffUserLinkOn` reads on `client`, never `getPool()`).
+  - `GET /api/hr/contracts` and `GET /api/hr/contracts/[id]` (`hr.staff.manage`): `baseSalaryMinor`, `salaryCurrency`, `salaryPeriod`, `commissionRatePercent`, `compensationKind`, and `termsPayload.{allowances,commissionNotes}` are projected **only** with `hr.payroll.manage`. Creating contracts (`POST /api/hr/contracts`), approving/activating contracts, creating compensation addenda, or editing compensation fields requires `hr.payroll.manage`.
+  - `GET /api/hr/reports` (`hr.reports.view`): `payrollSummaryByCurrency` is queried and returned **only** when `hr.payroll.manage` is held (omitted otherwise).
+- **Schedules, attendance & leaves:**
+  - `GET /api/hr/directory`, `GET /api/hr/schedules`, `GET /api/hr/schedules/[id]` (`hr.directory.view` RR snapshots); `POST`/`PATCH` schedules (`hr.schedules.manage`).
+  - `GET`/`POST /api/hr/attendance` (`hr.attendance.record`) and `GET`/`POST /api/hr/attendance/corrections` (`hr.attendance.correct`, preserving `requester !== approver` and `subject !== approver` SoD).
+  - `GET`/`POST /api/hr/leaves`, `GET /api/hr/leaves/[id]`, `GET /api/hr/leaves/balances` (`hr.leaves.request`, scoped to own linked `hr_staff` row unless `hr.leaves.approve` or `hr.staff.manage` is held); `PATCH /api/hr/leaves/[id]` and `POST /api/hr/leaves/balances` (`hr.leaves.approve`, blocking self-approval and delegated self-balance adjustments).
+- **Temporal history, identity preview, settings & payroll:**
+  - `GET`/`POST /api/hr/staff/[id]/history`, `GET`/`POST /api/hr/staff/[id]/schedule-history`, `GET`/`POST /api/hr/identity-preview` (`hr.staff.manage`, zero `FOR SHARE` on RR snapshots).
+  - `GET`/`PATCH /api/hr/settings` and `GET /api/hr/settings/history` (`hr.settings.edit`, zero `FOR SHARE` on RR snapshots).
+  - `GET`/`POST /api/hr/payroll/periods`, `GET`/`POST /api/hr/payroll/runs`, `GET`/`POST /api/hr/payroll/disburse`, `GET /api/hr/payroll/history-preview` (`hr.payroll.manage`, zero DDL via `getSettingsWith(client)`, open cashier shift + treasury rule + request-key idempotency, and delegated `calculator !== approver` SoD on `approvePayrollRunOn`).
+

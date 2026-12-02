@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrDirectoryGet } from "@/lib/canonical-hr-workforce";
 import { listStaffDirectory } from "@/lib/hr";
 import { canAssignTasks } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
@@ -16,6 +17,8 @@ const forbidden = () =>
  * وusers الإدارية تبقى في مسارها المحروس.
  */
 export async function GET() {
+  const canonical = await canonicalHrDirectoryGet();
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canAssignTasks(session.role)) return forbidden();

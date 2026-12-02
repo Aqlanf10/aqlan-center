@@ -1,7 +1,18 @@
-import type { DbPool } from './db';
+import type { DbClient, DbPool } from './db';
 import type { SessionPayload } from './auth';
 import { buildIdentityPreview, IdentityPreviewError, parseIdentityPreviewRequest } from './hr-identity-preview';
 import { authorizeIdentityAdmin, readHrIdentitySources } from './hr-identity-sources';
+
+export async function readHrIdentityPreviewWith(q: Pick<DbClient, 'query'>, request?: unknown) {
+  const sources = await readHrIdentitySources(q);
+  let preview = buildIdentityPreview(sources);
+  if (request !== undefined) {
+    const parsed = parseIdentityPreviewRequest(request);
+    if (parsed.sourceDigest !== preview.sourceDigest) throw new IdentityPreviewError(409, 'تغيّرت المصادر؛ حدّث المعاينة وراجع المعرفات مجددًا.');
+    preview = buildIdentityPreview(sources, parsed.decisions);
+  }
+  return preview;
+}
 /** The caller supplies a verified signed session, never a session from request JSON.
  * Authentication and evidence use the same READ ONLY snapshot. No schema/bootstrap,
  * audit writer, commission resolver, row lock or sequence allocation is invoked. */

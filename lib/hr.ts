@@ -18,7 +18,7 @@ import { IdentityPreviewError } from "./hr-identity-preview";
  */
 
 import { createHash } from "node:crypto";
-import { getPool, insertAuditRow, recordAudit, type DbClient, type DbPool } from "./db";
+import { getPool, insertAuditRow, recordAudit, type DbClient } from "./db";
 import { withIsolation, withTransaction } from "./transactions";
 import { CLINIC_TIME_ZONE } from "./db";
 import { governingContractToday, hasSalary } from "./hr-pay-terms";
@@ -37,7 +37,7 @@ import {
 } from "./hr-shared";
 
 /** أي منفّذ استعلام (pool أو client معاملة) — للدوال التي تعمل في السياقين. */
-type QueryRunner = DbClient | DbPool;
+type QueryRunner = Pick<DbClient, "query">;
 
 export * from "./hr-shared";
 
@@ -843,7 +843,7 @@ async function withTaskMutationTransaction<T>(
 const taskRequestConflict = (): TaskMutationResult<never> => ({
   ok: false, status: 409, error: "تعذّر تأكيد طلب الإنشاء بهذا المفتاح. راجع مهامك قبل إنشاء طلب آخر.",
 });
-const TASK_CREATE_FINGERPRINT = "task-create-sha256-v1:";
+export const TASK_CREATE_FINGERPRINT = "task-create-sha256-v1:";
 
 export async function createTask(
   input: CreateTaskInput, session: SessionPayload, authorize?: HrTaskWriteAuthorizer,
@@ -1326,4 +1326,417 @@ export async function removeTaskLink(taskId: number, linkId: number, session: Se
   await auditTask("task.unlink", session, taskId, `فكّ ربط مهمة (#${taskId}) عن ${outcome.kind}`,
     { private: outcome.wasPrivate });
   return { ok: true, value: { ok: true } };
+}
+
+/* ── Canonical M2 Snapshot Readers & Admitted Transaction Writers ─────────── */
+
+export interface CanonicalHrActor {
+  userId: number;
+  username: string;
+  role: string;
+}
+
+const PAY_SENSITIVE_STAFF_CHANGE_FIELDS = new Set([
+  "pay_terms",
+  "contract_kind",
+  "salary_amount_minor",
+  "salary_currency",
+  "salary_period",
+  "salary_effective_on",
+]);
+
+export function projectStaffViewForMoney(view: HrStaffView, canSeePayroll: boolean): Omit<HrStaffView, "payTerms" | "contractKind"> | (HrStaffView & { currentPay?: unknown }) {
+  if (canSeePayroll) return view;
+  const { payTerms: _payTerms, contractKind: _contractKind, ...rest } = view as HrStaffView & { currentPay?: unknown };
+  delete (rest as { currentPay?: unknown }).currentPay;
+  return rest;
+}
+
+export async function listStaffWith(
+  q: QueryRunner,
+  options: {
+    department?: HrDepartment | null;
+    status?: HrWorkStatus | null;
+    search?: string | null;
+    includePayTerms: boolean;
+  },
+): Promise<Array<ReturnType<typeof projectStaffViewForMoney>>> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options.department) {
+    params.push(options.department);
+    conditions.push(`department = $${params.length}`);
+  }
+  if (options.search && options.search.trim()) {
+    params.push(`%${options.search.trim()}%`);
+    conditions.push(`(full_name ILIKE $${params.length} OR job_title ILIKE $${params.length})`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const result = await q.query(`SELECT * FROM hr_staff ${where} ORDER BY full_name`, params);
+  const effective = await readOperationalEmployment(q, result.rows.map((row) => Number(row.id)));
+  const views = result.rows.map((row) => ({
+    ...staffToView(staffRowMapper(row), options.includePayTerms),
+    operationalEmployment: effective.forStaff(staffRowMapper(row)),
+  }));
+  const pay = options.includePayTerms ? await readCurrentStaffPay(q, views, effective.day) : null;
+  return views
+    .filter((staff) => !options.status || staff.operationalEmployment.status === options.status)
+    .map((staff) => {
+      const full = { ...staff, ...(pay ? { currentPay: pay.get(staff.id) } : {}) };
+      return projectStaffViewForMoney(full, options.includePayTerms);
+    });
+}
+
+export async function listStaffDirectoryWith(q: QueryRunner): Promise<
+  { id: number; fullName: string; jobTitle: string; department: HrDepartment; hasAccount: boolean }[]
+> {
+  const result = await q.query(
+    `SELECT id, full_name, job_title, department, work_status, (user_id IS NOT NULL) AS has_account FROM hr_staff ORDER BY full_name`,
+  );
+  const effective = await readOperationalEmployment(q, result.rows.map((row) => Number(row.id)));
+  return result.rows
+    .filter((row) => effective.forStaff(staffRowMapper(row)).status === "active")
+    .map((row) => ({
+      id: Number(row.id),
+      fullName: String(row.full_name),
+      jobTitle: String(row.job_title ?? ""),
+      department: String(row.department) as HrDepartment,
+      hasAccount: Boolean(row.has_account),
+    }));
+}
+
+export async function getStaffDetailWith(
+  q: QueryRunner,
+  id: number,
+  options: { includePayTerms: boolean },
+): Promise<{
+  staff: ReturnType<typeof projectStaffViewForMoney>;
+  changes: HrStaffChangeView[];
+  linkedUser: { id: number; username: string; displayName: string; role: string; isActive: boolean } | null;
+} | null> {
+  const result = await q.query(`SELECT * FROM hr_staff WHERE id = $1`, [id]);
+  if (result.rowCount === 0) return null;
+  const changes = await q.query(
+    `SELECT id, actor, actor_role, action, field, old_value, new_value, reason, created_at
+     FROM hr_staff_changes WHERE staff_id = $1 ORDER BY id DESC LIMIT 100`,
+    [id],
+  );
+  let linkedUser: { id: number; username: string; displayName: string; role: string; isActive: boolean } | null = null;
+  const staff = staffRowMapper(result.rows[0]);
+  if (staff.user_id !== null) {
+    const user = await q.query(
+      `SELECT id, username, display_name, role, is_active FROM users WHERE id = $1`,
+      [staff.user_id],
+    );
+    if (user.rowCount && user.rowCount > 0) {
+      linkedUser = {
+        id: Number(user.rows[0].id),
+        username: String(user.rows[0].username),
+        displayName: String(user.rows[0].display_name),
+        role: String(user.rows[0].role),
+        isActive: Boolean(user.rows[0].is_active),
+      };
+    }
+  }
+  const effective = await readOperationalEmployment(q, [id]);
+  const view = { ...staffToView(staff, options.includePayTerms), operationalEmployment: effective.forStaff(staff) };
+  const currentPay = options.includePayTerms ? (await readCurrentStaffPay(q, [view], effective.day)).get(id) : undefined;
+  const allChanges: HrStaffChangeView[] = changes.rows.map((row) => ({
+    id: Number(row.id),
+    actor: String(row.actor),
+    actorRole: row.actor_role ? String(row.actor_role) : null,
+    action: String(row.action),
+    field: row.field ? String(row.field) : null,
+    oldValue: row.old_value ? String(row.old_value) : null,
+    newValue: row.new_value ? String(row.new_value) : null,
+    reason: row.reason ? String(row.reason) : null,
+    createdAt: new Date(row.created_at).toISOString(),
+  }));
+  return {
+    staff: projectStaffViewForMoney({ ...view, ...(currentPay !== undefined ? { currentPay } : {}) }, options.includePayTerms),
+    changes: options.includePayTerms
+      ? allChanges
+      : allChanges.filter((c) => c.action !== "pay_terms" && (c.field === null || !PAY_SENSITIVE_STAFF_CHANGE_FIELDS.has(c.field))),
+    linkedUser,
+  };
+}
+
+export async function createStaffOn(
+  client: DbClient,
+  input: CreateStaffInput,
+  actor: CanonicalHrActor,
+  includePayTerms: boolean,
+): Promise<ReturnType<typeof projectStaffViewForMoney>> {
+  const inserted = await client.query(
+    `INSERT INTO hr_staff
+       (full_name, job_title, department, work_status, hire_date, end_date, contract_kind,
+        salary_amount_minor, salary_currency, salary_period, salary_effective_on, phone, note, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+     RETURNING *`,
+    [
+      input.fullName, input.jobTitle, input.department, input.workStatus, input.hireDate, input.endDate,
+      input.contractKind, input.payTerms?.amountMinor ?? null, input.payTerms?.currency ?? null,
+      input.payTerms?.period ?? null, input.payTerms?.effectiveOn ?? null,
+      input.phone, input.note, actor.username,
+    ],
+  );
+  const row = staffRowMapper(inserted.rows[0]);
+  await client.query(
+    `INSERT INTO hr_staff_changes (staff_id, actor, actor_role, action, field, new_value)
+     VALUES ($1, $2, $3, 'create', NULL, $4)`,
+    [row.id, actor.username, actor.role, input.fullName],
+  );
+  await insertAuditRow(client, {
+    action: "hr.staff.create",
+    entity: "hr_staff",
+    entityId: String(row.id),
+    entityLabel: `إنشاء ملف الموظف «${input.fullName}»`,
+    details: { department: input.department, contractKind: input.contractKind, workStatus: input.workStatus },
+    actor: actor.username,
+    actorRole: actor.role,
+  });
+  return projectStaffViewForMoney(staffToView(row, includePayTerms), includePayTerms);
+}
+
+export async function updateStaffOn(
+  client: DbClient,
+  id: number,
+  patch: UpdateStaffPatch,
+  actor: CanonicalHrActor,
+  includePayTerms: boolean,
+  afterLock?: () => Promise<void>,
+): Promise<
+  | { ok: true; staff: ReturnType<typeof projectStaffViewForMoney>; changed: boolean }
+  | { ok: false; error: string; status: number }
+> {
+  const current = await client.query(`SELECT * FROM hr_staff WHERE id = $1 FOR UPDATE`, [id]);
+  if (afterLock) await afterLock();
+  if (current.rowCount === 0) return { ok: false, error: "ملف الموظف غير موجود.", status: 404 };
+  const row = staffRowMapper(current.rows[0]);
+  if (
+    (row.work_status === "unconfirmed" || row.contract_kind === "unspecified")
+    && ["workStatus", "hireDate", "endDate", "contractKind", "payTerms"].some((key) => key in patch && (patch as Record<string, unknown>)[key] !== undefined)
+  ) {
+    return { ok: false, error: "هوية غير موثقة تشغيليًا؛ وثّق تاريخ العمل والعقد من مساراتهما المعتمدة أولًا.", status: 409 };
+  }
+  const changesHistoricalFields =
+    (patch.workStatus !== undefined && patch.workStatus !== row.work_status)
+    || (patch.hireDate !== undefined && patch.hireDate !== row.hire_date)
+    || (patch.endDate !== undefined && patch.endDate !== row.end_date);
+  if (changesHistoricalFields && await hasDocumentedEmploymentHistory(client, id)) {
+    return {
+      ok: false,
+      status: 409,
+      error: "للموظف تاريخ موثق؛ راجع سجل تاريخ العمل. تعديل الحالة والتواريخ من الملف القديم غير متاح، والحالة التشغيلية تُقرأ من السجل المؤرخ حسب يوم العيادة.",
+    };
+  }
+  if (patch.expectedUpdatedAt !== undefined) {
+    const expected = new Date(patch.expectedUpdatedAt).getTime();
+    if (!Number.isFinite(expected) || expected !== new Date(row.updated_at).getTime()) {
+      return { ok: false, error: "غُيِّر ملف الموظف من جلسة أخرى بعد فتحك له — أعد التحميل ثم أعد المحاولة.", status: 409 };
+    }
+  }
+
+  const changes: { field: string; oldValue: string; newValue: string }[] = [];
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  const pushChange = (field: string, oldValue: unknown, newValue: unknown) => {
+    changes.push({
+      field,
+      oldValue: oldValue === null || oldValue === undefined ? "" : String(oldValue),
+      newValue: newValue === null || newValue === undefined ? "" : String(newValue),
+    });
+  };
+
+  if (patch.fullName !== undefined && patch.fullName !== row.full_name) {
+    params.push(patch.fullName); sets.push(`full_name = $${params.length}`); pushChange("full_name", row.full_name, patch.fullName);
+  }
+  if (patch.jobTitle !== undefined && patch.jobTitle !== row.job_title) {
+    params.push(patch.jobTitle); sets.push(`job_title = $${params.length}`); pushChange("job_title", row.job_title, patch.jobTitle);
+  }
+  if (patch.department !== undefined && patch.department !== row.department) {
+    params.push(patch.department); sets.push(`department = $${params.length}`); pushChange("department", row.department, patch.department);
+  }
+  if (patch.workStatus !== undefined && patch.workStatus !== row.work_status) {
+    params.push(patch.workStatus); sets.push(`work_status = $${params.length}`); pushChange("work_status", row.work_status, patch.workStatus);
+    if (patch.workStatus === "ended" && patch.endDate === undefined && row.end_date === null) {
+      const todayRows = await client.query<{ d: string }>(`SELECT CURRENT_DATE::text AS d`);
+      const today = todayRows.rows[0]?.d;
+      if (today) { params.push(today); sets.push(`end_date = $${params.length}`); pushChange("end_date", row.end_date, today); }
+    }
+  }
+  if (patch.hireDate !== undefined && patch.hireDate !== row.hire_date) {
+    params.push(patch.hireDate); sets.push(`hire_date = $${params.length}`); pushChange("hire_date", row.hire_date, patch.hireDate);
+  }
+  if (patch.endDate !== undefined && patch.endDate !== row.end_date) {
+    params.push(patch.endDate); sets.push(`end_date = $${params.length}`); pushChange("end_date", row.end_date, patch.endDate);
+  }
+  if (patch.contractKind !== undefined && patch.contractKind !== row.contract_kind) {
+    params.push(patch.contractKind); sets.push(`contract_kind = $${params.length}`); pushChange("contract_kind", row.contract_kind, patch.contractKind);
+  }
+  if (patch.phone !== undefined && patch.phone !== row.phone) {
+    params.push(patch.phone); sets.push(`phone = $${params.length}`); pushChange("phone", row.phone, patch.phone);
+  }
+  if (patch.note !== undefined && patch.note !== row.note) {
+    params.push(patch.note); sets.push(`note = $${params.length}`); pushChange("note", row.note, patch.note);
+  }
+
+  const nextKind = patch.contractKind ?? row.contract_kind;
+  const userPayTerms = patch.payTerms;
+  let nextPayTerms: PayTermsInput | null | undefined = userPayTerms;
+  if (nextKind === "commission" || nextKind === "unspecified") {
+    if (nextKind === "commission") nextPayTerms = null;
+  } else if (userPayTerms === null) {
+    return { ok: false, error: "لا يُلغى الراتب مع بقاء نوع التعاقد براتبًا — حوّل النوع إلى «نسبة» ليُمسح الراتب.", status: 400 };
+  } else if (nextPayTerms === undefined) {
+    const hasExisting = row.salary_amount_minor !== null && row.salary_currency !== null
+      && row.salary_period !== null && row.salary_effective_on !== null;
+    if (!hasExisting) {
+      return { ok: false, error: "نوع التعاقد براتبٍ يتطلب المبلغ والعملة والدورية وتاريخ السريان معًا.", status: 400 };
+    }
+  }
+  if (patch.contractKind !== undefined || patch.payTerms !== undefined) {
+    const contract = await governingContractToday(client, id, CLINIC_TIME_ZONE);
+    if (contract) {
+      const pay = nextPayTerms === undefined
+        ? { amountMinor: Number(row.salary_amount_minor), currency: row.salary_currency, period: row.salary_period, effectiveOn: row.salary_effective_on }
+        : nextPayTerms;
+      const matches = nextKind === contract.kind && (!hasSalary(contract.kind) || (
+        pay && pay.amountMinor === contract.salaryMinor && pay.currency === contract.currency && pay.period === contract.salaryPeriod && pay.effectiveOn === contract.startDate
+      ));
+      if (!matches) return { ok: false, error: "شروط الملف تخالف العقد الساري؛ أنشئ ملحق عقد معتمد لتغيير الأجر.", status: 409 };
+    }
+  }
+  const payChanged = nextPayTerms !== undefined && (
+    nextPayTerms === null
+      ? row.salary_amount_minor !== null || row.salary_currency !== null || row.salary_period !== null || row.salary_effective_on !== null
+      : nextPayTerms.amountMinor !== Number(row.salary_amount_minor)
+        || nextPayTerms.currency !== row.salary_currency
+        || nextPayTerms.period !== row.salary_period
+        || nextPayTerms.effectiveOn !== row.salary_effective_on
+  );
+  if (payChanged && nextPayTerms !== undefined) {
+    if (nextPayTerms === null) {
+      sets.push(`salary_amount_minor = NULL, salary_currency = NULL, salary_period = NULL, salary_effective_on = NULL`);
+      pushChange("pay_terms", `${row.salary_amount_minor ?? ""} ${row.salary_currency ?? ""} ${row.salary_period ?? ""} ${row.salary_effective_on ?? ""}`.trim(), "");
+    } else {
+      const pay = nextPayTerms;
+      params.push(pay.amountMinor, pay.currency, pay.period, pay.effectiveOn);
+      sets.push(`salary_amount_minor = $${params.length - 3}, salary_currency = $${params.length - 2}, salary_period = $${params.length - 1}, salary_effective_on = $${params.length}`);
+      pushChange("pay_terms", `${row.salary_amount_minor ?? ""} ${row.salary_currency ?? ""} ${row.salary_period ?? ""} ${row.salary_effective_on ?? ""}`.trim(),
+        `${pay.amountMinor} ${pay.currency} ${pay.period} ${pay.effectiveOn}`);
+    }
+  }
+
+  if (sets.length === 0) {
+    return { ok: true, staff: projectStaffViewForMoney(staffToView(row, includePayTerms), includePayTerms), changed: false };
+  }
+
+  params.push(id);
+  sets.push(`updated_at = NOW()`);
+  const updated = await client.query(`UPDATE hr_staff SET ${sets.join(", ")} WHERE id = $${params.length} RETURNING *`, params);
+  const updatedRow = staffRowMapper(updated.rows[0]);
+  for (const change of changes) {
+    await client.query(
+      `INSERT INTO hr_staff_changes (staff_id, actor, actor_role, action, field, old_value, new_value, reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, actor.username, actor.role, change.field === "pay_terms" ? "pay_terms" : "update", change.field, change.oldValue, change.newValue, patch.reason?.trim() || null],
+    );
+  }
+  await insertAuditRow(client, {
+    action: "hr.staff.update",
+    entity: "hr_staff",
+    entityId: String(id),
+    entityLabel: `تعديل ملف الموظف «${updatedRow.full_name}» (${changes.map((c) => c.field).join("، ")})`,
+    details: { fields: changes.map((c) => c.field), reason: patch.reason?.trim() || null },
+    actor: actor.username,
+    actorRole: actor.role,
+  });
+  return { ok: true, staff: projectStaffViewForMoney(staffToView(updatedRow, includePayTerms), includePayTerms), changed: true };
+}
+
+export async function setStaffUserLinkOn(
+  client: DbClient,
+  id: number,
+  userId: number | null,
+  reason: string,
+  actor: CanonicalHrActor,
+  includePayTerms: boolean,
+  afterLock?: () => Promise<void>,
+): Promise<{ ok: true; staff: ReturnType<typeof projectStaffViewForMoney> } | { ok: false; error: string; status: number }> {
+  try {
+    const identityInstalled = await lockPersonIdentityForOperation(client);
+    const current = await client.query(`SELECT * FROM hr_staff WHERE id = $1 FOR UPDATE`, [id]);
+    if (afterLock) await afterLock();
+    if (current.rowCount === 0) return { ok: false, error: "ملف الموظف غير موجود.", status: 404 };
+    if (Number(current.rows[0].identity_revision ?? 0) > 0) {
+      return { ok: false, error: "انتقل الملف إلى روابط الهوية الصريحة؛ رابط الوصول القديم محفوظ ولا يُعدّل من هذا المسار.", status: 409 };
+    }
+    const row = staffRowMapper(current.rows[0]);
+
+    if (userId === null) {
+      if (row.user_id === null) return { ok: false, error: "الملف غير مرتبط بحسابٍ أصلًا.", status: 400 };
+      const updated = await client.query(
+        `UPDATE hr_staff SET user_id = NULL, user_linked_at = NULL, updated_at = NOW() WHERE id = $1 RETURNING *`,
+        [id],
+      );
+      await client.query(
+        `INSERT INTO hr_staff_changes (staff_id, actor, actor_role, action, field, old_value, new_value, reason)
+         VALUES ($1, $2, $3, 'unlink_user', 'user_id', $4, NULL, $5)`,
+        [id, actor.username, actor.role, String(row.user_id), reason],
+      );
+      await insertAuditRow(client, {
+        action: "hr.staff.unlink_user",
+        entity: "hr_staff",
+        entityId: String(id),
+        entityLabel: `فكّ ربط حساب الدخول عن ملف الموظف «${row.full_name}»`,
+        details: { previousUserId: row.user_id, reason },
+        actor: actor.username,
+        actorRole: actor.role,
+      });
+      return { ok: true, staff: projectStaffViewForMoney(staffToView(staffRowMapper(updated.rows[0]), includePayTerms), includePayTerms) };
+    }
+
+    const user = await client.query(`SELECT id, username, display_name, is_active FROM users WHERE id = $1`, [userId]);
+    if (user.rowCount === 0) return { ok: false, error: "حساب الدخول غير موجود — أنشئه من شاشة المستخدمين أولًا.", status: 404 };
+    if (!user.rows[0].is_active) return { ok: false, error: "حساب الدخول معطّل — لا يمكن ربطه.", status: 400 };
+    if (identityInstalled && (await client.query(
+      `SELECT id FROM hr_staff_account_links WHERE user_id=$1 AND staff_id<>$2 AND closed_at IS NULL`,
+      [userId, id],
+    )).rows.length) {
+      return { ok: false, error: "الحساب مرتبط بهوية شخص آخر؛ لا يمكن نقله من مسار الربط القديم.", status: 409 };
+    }
+    const taken = await client.query(`SELECT id, full_name FROM hr_staff WHERE user_id = $1 AND id <> $2`, [userId, id]);
+    if (taken.rowCount && taken.rowCount > 0) {
+      return { ok: false, error: `الحساب مرتبط مسبقًا بملف «${String(taken.rows[0].full_name)}» — الربط واحدٌ لكل حساب.`, status: 409 };
+    }
+    const updated = await client.query(
+      `UPDATE hr_staff SET user_id = $1, user_linked_at = NOW(), updated_at = NOW() WHERE id = $2 RETURNING *`,
+      [userId, id],
+    );
+    await client.query(
+      `INSERT INTO hr_staff_changes (staff_id, actor, actor_role, action, field, old_value, new_value, reason)
+       VALUES ($1, $2, $3, 'link_user', 'user_id', $4, $5, $6)`,
+      [id, actor.username, actor.role, row.user_id === null ? null : String(row.user_id), String(userId), reason],
+    );
+    await insertAuditRow(client, {
+      action: "hr.staff.link_user",
+      entity: "hr_staff",
+      entityId: String(id),
+      entityLabel: `ربط ملف الموظف «${row.full_name}» بحساب الدخول «${String(user.rows[0].username)}»`,
+      details: { userId, reason },
+      actor: actor.username,
+      actorRole: actor.role,
+    });
+    return { ok: true, staff: projectStaffViewForMoney(staffToView(staffRowMapper(updated.rows[0]), includePayTerms), includePayTerms) };
+  } catch (error: unknown) {
+    if (error instanceof IdentityPreviewError) return { ok: false, error: error.message, status: error.status };
+    if (
+      error && typeof error === "object" && "code" in error && error.code === "23505" && "constraint" in error
+      && ["hr_identity_account_person_unique", "hr_staff_user_id_key"].includes(String(error.constraint))
+    ) {
+      return { ok: false, error: "تغيّر ارتباط الحساب بالتزامن؛ راجع هوية الشخص قبل إعادة المحاولة.", status: 409 };
+    }
+    throw error;
+  }
 }

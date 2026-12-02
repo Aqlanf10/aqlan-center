@@ -11,9 +11,9 @@ describe("reviewed minimatch resolution and consumer compatibility", () => {
     const copies = Object.entries(lock.packages).filter(([path]) => path.endsWith("/minimatch"));
     expect(copies.length).toBeGreaterThan(0);
     for (const [, pkg] of copies) {
-      expect(pkg.version).toBe("11.0.3");
+      expect(pkg.version).toBe("11.0.10");
       expect(pkg.dev).toBe(true);
-      expect(pkg.resolved).toBe("https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz");
+      expect(pkg.resolved).toBe("https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz");
     }
   });
 

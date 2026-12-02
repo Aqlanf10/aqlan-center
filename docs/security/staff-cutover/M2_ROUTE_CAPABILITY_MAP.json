@@ -1272,8 +1272,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.attendance.record.",
+  "projection": {
+   "legacy": "admin and reception listed attendance records.",
+   "groups": {
+    "attendance": "check-in/out timestamps, minutes and attendance status — hr.attendance.record"
+   },
+   "rows": "clinic attendance records matching date/staff/status filters"
+  }
  },
  {
   "route": "/api/hr/attendance",
@@ -1287,8 +1294,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.attendance.record transaction preserving raw punches and overnight/split shift calculation with atomic audit."
  },
  {
   "route": "/api/hr/attendance/corrections",
@@ -1301,8 +1308,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.attendance.correct."
  },
  {
   "route": "/api/hr/attendance/corrections",
@@ -1315,8 +1322,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.attendance.correct transaction; approval enforces requester !== approver and subject !== approver SoD across person-identity links.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1338,8 +1345,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; compensation fields projected only with hr.payroll.manage (rule 6615124926).",
+  "projection": {
+   "legacy": "admin read all contracts including salary and commission rates.",
+   "groups": {
+    "operational": "contract number, template, status, dates, notice period and signatures — hr.staff.manage",
+    "compensation": "baseSalaryMinor, salaryCurrency, salaryPeriod, commissionRatePercent, compensationKind and allowances — hr.payroll.manage"
+   },
+   "rows": "all HR contracts matching filters"
+  }
  },
  {
   "route": "/api/hr/contracts",
@@ -1352,8 +1367,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction requiring hr.payroll.manage to author compensation contract drafts, with atomic hr.contract.create audit."
  },
  {
   "route": "/api/hr/contracts/[id]",
@@ -1366,8 +1381,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; contract and addenda compensation fields projected only with hr.payroll.manage (rule 6615124926).",
+  "projection": {
+   "legacy": "admin read contract detail and addenda with full compensation terms.",
+   "groups": {
+    "operational": "contract and addenda lifecycle, dates and non-financial terms — hr.staff.manage",
+    "compensation": "salary, currency, period, commissionRatePercent and allowances — hr.payroll.manage"
+   },
+   "rows": "one HR contract and its addenda"
+  }
  },
  {
   "route": "/api/hr/contracts/[id]",
@@ -1380,8 +1403,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction; approving/activating or editing compensation fields requires hr.payroll.manage; response projected by hr.payroll.manage.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1403,8 +1426,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction; compensation addenda require hr.payroll.manage; response projected by hr.payroll.manage."
  },
  {
   "route": "/api/hr/directory",
@@ -1418,8 +1441,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.directory.view; money-free active staff picker."
  },
  {
   "route": "/api/hr/identity-preview",
@@ -1432,8 +1455,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; deterministic money-free person-identity reconciliation preview."
  },
  {
   "route": "/api/hr/identity-preview",
@@ -1446,8 +1469,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; read-only candidate evaluation bound to sourceDigest."
  },
  {
   "route": "/api/hr/leaves",
@@ -1462,8 +1485,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Own requests; approving and balance edits need hr.leaves.approve."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.leaves.request; own linked hr_staff requests unless hr.leaves.approve or hr.staff.manage is held.",
+  "projection": {
+   "legacy": "admin listed all leave requests; other roles listed only their linked hr_staff requests.",
+   "groups": {
+    "personal": "own linked hr_staff leave requests, types and self picker — hr.leaves.request",
+    "clinic": "all staff leave requests and picker — hr.leaves.approve or hr.staff.manage"
+   },
+   "rows": "own linked staff row unless hr.leaves.approve or hr.staff.manage is granted"
+  }
  },
  {
   "route": "/api/hr/leaves",
@@ -1478,8 +1509,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Own requests; approving and balance edits need hr.leaves.approve."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.leaves.request transaction; submitting for another staff member requires hr.leaves.approve or hr.staff.manage."
  },
  {
   "route": "/api/hr/leaves/[id]",
@@ -1494,8 +1525,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Own requests; approving and balance edits need hr.leaves.approve."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.leaves.request scoped to own linked staff unless hr.leaves.approve or hr.staff.manage is held."
  },
  {
   "route": "/api/hr/leaves/[id]",
@@ -1508,8 +1539,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.leaves.approve transaction enforcing subject !== approver (and requester !== approver for delegates) with atomic balance/attendance sync."
  },
  {
   "route": "/api/hr/leaves/balances",
@@ -1524,8 +1555,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Own requests; approving and balance edits need hr.leaves.approve."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.leaves.request scoped to own linked staff unless hr.leaves.approve or hr.staff.manage is held."
  },
  {
   "route": "/api/hr/leaves/balances",
@@ -1534,12 +1565,12 @@
    "admin"
   ],
   "need": [
-   "hr.leaves.request"
+   "hr.leaves.approve"
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Own requests; approving and balance edits need hr.leaves.approve."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.leaves.approve transaction; delegated approvers cannot adjust their own linked leave balance."
  },
  {
   "route": "/api/hr/payroll/disburse",
@@ -1552,8 +1583,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.payroll.manage resolving disbursement by clientRequestId."
  },
  {
   "route": "/api/hr/payroll/disburse",
@@ -1566,8 +1597,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule.",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.payroll.manage transaction enforcing open cashier shift, treasury rule, request-key idempotency and atomic expense/disbursement audits.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1589,8 +1620,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.payroll.manage (zero FOR SHARE)."
  },
  {
   "route": "/api/hr/payroll/periods",
@@ -1603,8 +1634,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.payroll.manage."
  },
  {
   "route": "/api/hr/payroll/periods",
@@ -1617,8 +1648,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule.",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.payroll.manage transaction opening or closing a payroll period with atomic audit.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1640,8 +1671,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule."
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.payroll.manage loading runs, items and disbursements on the same snapshot."
  },
  {
   "route": "/api/hr/payroll/runs",
@@ -1654,8 +1685,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Disbursement also requires an open cashier shift and the treasury rule.",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.payroll.manage transaction (zero DDL, getSettingsWith on client); delegated approvers must differ from the calculator.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1681,8 +1712,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.reports.view; payrollSummaryByCurrency projected only with hr.payroll.manage (rule 6615124926).",
+  "projection": {
+   "legacy": "admin read workforce, attendance, leave and payroll currency summaries together.",
+   "groups": {
+    "operational": "staffSummary, expiringContracts, attendanceExceptions and leaveSummary — hr.reports.view",
+    "payroll": "payrollSummaryByCurrency — hr.payroll.manage (omitted otherwise)"
+   },
+   "rows": "clinic HR summary"
+  }
  },
  {
   "route": "/api/hr/schedules",
@@ -1696,8 +1735,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.directory.view.",
+  "projection": {
+   "legacy": "admin and reception listed work schedules.",
+   "groups": {
+    "schedules": "work shift times, working days and grace minutes — hr.directory.view"
+   },
+   "rows": "all clinic and staff work schedules matching filters"
+  }
  },
  {
   "route": "/api/hr/schedules",
@@ -1710,8 +1756,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.schedules.manage transaction with atomic hr.schedule.create audit."
  },
  {
   "route": "/api/hr/schedules/[id]",
@@ -1725,8 +1771,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.directory.view.",
+  "projection": {
+   "legacy": "admin and reception read one work schedule.",
+   "groups": {
+    "schedule": "work shift definition — hr.directory.view"
+   },
+   "rows": "single work schedule"
+  }
  },
  {
   "route": "/api/hr/schedules/[id]",
@@ -1739,8 +1792,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.schedules.manage transaction guarding historical attendance linkage with atomic hr.schedule.update audit."
  },
  {
   "route": "/api/hr/settings",
@@ -1753,8 +1806,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.settings.edit (zero FOR SHARE)."
  },
  {
   "route": "/api/hr/settings",
@@ -1767,8 +1820,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.settings.edit transaction with atomic hr.settings.update audit."
  },
  {
   "route": "/api/hr/settings/history",
@@ -1781,8 +1834,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.settings.edit (zero FOR SHARE)."
  },
  {
   "route": "/api/hr/staff",
@@ -1795,8 +1848,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; payTerms, currentPay and contractKind projected only with hr.payroll.manage (rule 6615124926).",
+  "projection": {
+   "legacy": "admin read all staff profiles with payTerms and currentPay.",
+   "groups": {
+    "profile": "operational staff identity, department and employment status — hr.staff.manage",
+    "compensation": "payTerms, currentPay and contractKind — hr.payroll.manage (omitted otherwise)"
+   },
+   "rows": "all HR staff matching department/status/q filters"
+  }
  },
  {
   "route": "/api/hr/staff",
@@ -1809,8 +1870,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction; setting salary/compensation terms requires hr.payroll.manage and response omits pay fields without it (rule 6615124926)."
  },
  {
   "route": "/api/hr/staff/[id]",
@@ -1823,8 +1884,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; payTerms, currentPay, contractKind and pay_terms change-log rows projected only with hr.payroll.manage (rule 6615124926).",
+  "projection": {
+   "legacy": "admin read staff profile, linked user and full change log including pay_terms.",
+   "groups": {
+    "profile": "operational staff profile, linkedUser and non-pay change history — hr.staff.manage",
+    "compensation": "payTerms, currentPay, contractKind and pay_terms/salary change-log rows — hr.payroll.manage"
+   },
+   "rows": "single HR staff record"
+  }
  },
  {
   "route": "/api/hr/staff/[id]",
@@ -1837,8 +1906,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "",
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction; link_user/unlink_user also require staff.profile.edit; editing pay/contractKind requires hr.payroll.manage and response projects pay fields by hr.payroll.manage.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1868,8 +1937,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage (zero FOR SHARE); documented employment timeline."
  },
  {
   "route": "/api/hr/staff/[id]/history",
@@ -1882,8 +1951,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction appending employment timeline with request receipt and atomic hr.staff.update audit."
  },
  {
   "route": "/api/hr/staff/[id]/schedule-history",
@@ -1896,8 +1965,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage (zero FOR SHARE); documented schedule timeline."
  },
  {
   "route": "/api/hr/staff/[id]/schedule-history",
@@ -1910,8 +1979,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 100: one admitted hr.staff.manage transaction appending schedule timeline with request receipt and atomic hr.staff.update audit."
  },
  {
   "route": "/api/inventory",
@@ -6366,8 +6435,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one owning RR snapshot under tasks.use; private tasks restricted to owner_user_id, shared team tasks opened by hr.directory.view.",
+  "projection": {
+   "legacy": "admin/reception saw all shared tasks; doctor saw own and assigned tasks; private tasks owner-only.",
+   "groups": {
+    "personal": "own private tasks and own/assigned shared tasks — tasks.use",
+    "team": "all shared tasks — tasks.use + hr.directory.view"
+   },
+   "rows": "private tasks strictly owner_user_id === userId even for protected owner; shared tasks follow hr.directory.view or owner/current staff link"
+  }
  },
  {
   "route": "/api/tasks",
@@ -6382,8 +6459,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction; assigning to another staff member requires hr.directory.view, replay-safe clientRequestId, atomic task.create audit."
  },
  {
   "route": "/api/tasks/[id]",
@@ -6398,8 +6475,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one owning RR snapshot under tasks.use; links and link/unlink event labels filtered by current patientScope, clinical.lab.view and inventory.references.view.",
+  "projection": {
+   "legacy": "visible task returned checklist, comments, events and links filtered by canAccessPatient.",
+   "groups": {
+    "task": "task, checklist, comments and non-link events — tasks.use within task visibility",
+    "links": "patient links require patientScope, lab_order links require clinical.lab.view + patientScope, inventory_item links require inventory.references.view"
+   },
+   "rows": "invisible or private foreign tasks return 404"
+  }
  },
  {
   "route": "/api/tasks/[id]",
@@ -6414,8 +6499,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction; management fields require owner or hr.directory.view, assigning staff requires hr.directory.view, expectedUpdatedAt CAS and atomic audit."
  },
  {
   "route": "/api/tasks/[id]/checklist",
@@ -6430,8 +6515,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage.",
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction for add/toggle/remove with clientRequestId replay safety and atomic task.checklist audit.",
   "branches": {
    "discriminator": "op",
    "values": {
@@ -6463,8 +6548,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction with clientRequestId idempotency and atomic task.comment audit."
  },
  {
   "route": "/api/tasks/[id]/links",
@@ -6479,8 +6564,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction locking task and link row with atomic task.unlink audit."
  },
  {
   "route": "/api/tasks/[id]/links",
@@ -6495,8 +6580,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Assignee/creator scope; managing others' tasks needs tasks.manage."
+  "status": "canonical-done",
+  "note": "M2 slice 99: one admitted tasks.use transaction verifying target readability under patientScope, clinical.lab.view and inventory.references.view with atomic task.link audit."
  },
  {
   "route": "/api/users",

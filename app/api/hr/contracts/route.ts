@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrContractsGet, canonicalHrContractsPost } from "@/lib/canonical-hr-workforce";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
@@ -19,6 +20,8 @@ const forbidden = () =>
   NextResponse.json({ message: "إدارة العقود للمدير وحده." }, { status: 403 });
 
 export async function GET(request: Request) {
+  const canonical = await canonicalHrContractsGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -39,6 +42,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalHrContractsPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

@@ -1,4 +1,5 @@
 import { IdentityPreviewError } from "@/lib/hr-identity-preview";
+import { canonicalHrLeaveDetailGet, canonicalHrLeavePatch } from "@/lib/canonical-hr-workforce";
 import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -18,6 +19,8 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrLeaveDetailGet((await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 
@@ -39,6 +42,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrLeavePatch(request, (await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 

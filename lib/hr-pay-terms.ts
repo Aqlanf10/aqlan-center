@@ -279,7 +279,7 @@ export function profileFromRow(row: Row): ProfileInput {
   };
 }
 
-export async function loadStaffContracts(client: DbClient, staffId: number): Promise<ContractInput[]> {
+export async function loadStaffContracts(client: Pick<DbClient, "query">, staffId: number): Promise<ContractInput[]> {
   const { rows } = await client.query(`${CONTRACT_SELECT} WHERE staff_id = $1`, [staffId]);
   return rows.map(contractFromRow);
 }
