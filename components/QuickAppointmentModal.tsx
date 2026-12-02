@@ -393,16 +393,13 @@ export function QuickAppointmentModal({
         serviceId: selectedServiceId || undefined,
         appointmentType: appointmentType || undefined,
         bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
+        ...(hasReturnSource ? {} : { doctorId: selectedDoctorId || undefined }),
         note: note.trim() || undefined,
         chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
         isNewPatient,
         overrideReason: overrideReason.trim() || undefined,
+        ...(hasReturnSource ? returnCtx.payload : {}),
       };
-      if (hasReturnSource) {
-        Object.assign(appointmentBody, returnCtx.payload);
-      } else {
-        appointmentBody.doctorId = selectedDoctorId || undefined;
-      }
 
       const res = await fetch("/api/appointments", {
         method: "POST",
