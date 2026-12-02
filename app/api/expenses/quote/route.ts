@@ -7,6 +7,8 @@ import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { canHandleMoney, isAdmin } from "@/lib/roles";
 import { refusalMessage } from "@/lib/supplier-payments";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { readCanonicalExpenseQuote } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +18,12 @@ export const dynamic = "force-dynamic";
  * والمتبقي بعده، ورصيد الجهة. فما يراه المستخدم هو ما سيُحفظ حرفيًّا.
  */
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => readCanonicalExpenseQuote(handle, body),
+    "تعذّر حساب المعاينة. أعد المحاولة.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

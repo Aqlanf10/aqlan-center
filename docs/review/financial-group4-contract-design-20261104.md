@@ -572,3 +572,44 @@ The priced list without its grant is refused. It is never answered with prices b
 - The batch's row-lock race records the committed "before".
 - The material link's deactivation race refuses.
 - The provisional fill counts and audits only written rows. The shared legacy writer fix is proved failure-first on the base.
+
+## 17. Slice 97 — expenses, categories, payables, parties, openings, FX, reconciliation and lab accounting (G4-5, G4-6, 6615124926)
+
+This section is written before the code. It covers the 29 methods of operational treasury outflows, supplier/laboratory payables, parties, patient/party opening balances, FX translation, shift reconciliation and laboratory accounting.
+
+### Admission and projections
+
+| Route | Canonical admission | Projection and controls |
+|---|---|---|
+| `GET /api/expenses` | `finance.expenses.view` (one owning RR snapshot) | Full expense rows in `[from, to]`. Role labels, `canDoctorViewExpenses` and `financeAccess` decide nothing. |
+| `POST /api/expenses/quote` | `finance.expenses.create` (one owning RR snapshot, `quoteOnly`) | Same settlement quote engine without row locks or writes; FX rate override accepted only with `finance.fx.manage` (or protected owner). |
+| `POST /api/expenses` | `finance.expenses.create` (`withStaffOperation`) | Treasury rule (open cashier shift `FOR SHARE`), party/payable locks in legacy order, FX rate override only with `finance.fx.manage`, prepayment reason guard, and `expense.create` / `expense.rate_override` / `expense.prepayment` audits in the same transaction. |
+| `DELETE /api/expenses` | `finance.expenses.void` (`withStaffOperation`) | Reversal voucher on open shift (for supplier/lab payments) or same open shift; `voidExpenseOn` locks the expense row, rejects HR payroll disbursements, and writes the reversal audit atomically. |
+| `GET /api/expenses/[id]/attachments` | `finance.expenses.view` (RR snapshot) | Attachment metadata for the expense. |
+| `POST /api/expenses/[id]/attachments` | `finance.expenses.create` (`withStaffOperation`) | Validates upload and verifies expense existence before writing file bytes; inserts attachment and `expense.attachment` audit in the same transaction. |
+| `GET /api/expense-attachments/[id]` | `finance.expenses.view` (RR snapshot) | Binary stream (`private, no-store`, `X-Content-Type-Options: nosniff`). |
+| `GET /api/finance/expense-categories` | `finance.expenses.view` (RR snapshot) | Full budget and category view (`visibility: "full"`). |
+| `POST`, `PATCH`, `DELETE /api/finance/expense-categories` | `settings.finance.edit` (`withStaffOperation`) | Includes `sync_accounting` / `ensure_all_linked` branches; acquires `expenses IN SHARE MODE` and `expense_categories IN SHARE ROW EXCLUSIVE MODE` on the admitted RC transaction, guards historical voucher aliases, and commits `settings.update` audit atomically. |
+| `GET /api/payables` | `finance.suppliers.view` (RR snapshot) | Supports `?view=party-balances-v1`, `?partyId=N` statement, and default `balances` on one snapshot. |
+| `POST /api/payables` | `finance.payables.record` (`withStaffOperation`) | Locks party `FOR SHARE`, reads FX rate on the transaction client, writes `createPayableInTransaction` and `payable.create` audit atomically. |
+| `GET /api/parties` | `read:parties.directory` (`anyOf`: `finance.suppliers.view`, `finance.payments.view`, `inventory.references.view`; `record: null`) | Allowlist projection: `commissionPercent` on `doctor` rows is included only with `finance.commissions.view-all`, `finance.commissions.manage-rates`, `finance.parties.manage`, the protected owner, or (`finance.commissions.view-own` on `p.id === clinicianPartyId`); otherwise omitted (never zeroed, rule 6615124926). |
+| `POST /api/parties`, `PATCH /api/parties/[id]` | `finance.parties.manage` (`withStaffOperation`) | Runs `doctorCommissionChangeOn` on the admitted transaction and writes `doctor.commission.update` and `party.create` / `party.update` audits atomically. |
+| `GET /api/opening-balances` | `finance.reconciliation.view` (RR snapshot) | Whole-clinic opening-balance reconciliation, history (`?history=`) and dry-run correction preview (`?preview=1`); if the actor's `patientScope` is `own`, rows and single-patient lookups are restricted to owned patients (outside = 404). |
+| `POST`, `DELETE /api/opening-balances` | `finance.opening-balances.manage` (`withStaffOperation`) | Period lock and correction safety (`assertOpeningCorrectionAllowedInTx`) checked on the transaction client; if `patientScope` is `own`, proved after the patient lock with `FOR SHARE NOWAIT` (outside = 404); `opening_balance.set` / `opening_balance.clear` audited atomically. |
+| `GET`, `POST`, `PATCH /api/party-openings` | `finance.opening-balances.manage` | `GET` on one RR snapshot (`canEdit: true`); `POST` (`payable` / `advance`) and `PATCH` (`adjust` / `void_advance`) on `withStaffOperation` with party/row `FOR UPDATE`, period-lock check on `client`, and atomic audit. |
+| `GET /api/finance/fx`, `POST /api/finance/fx` | `finance.reconciliation.view` (GET) / `finance.fx.manage` (POST) | `GET` computes `fxReport` on one RR snapshot (zero DDL); `POST` checks period lock on `client` and returns the documented native-ledger 409 refusal. |
+| `GET /api/finance/reconciliation` | `finance.reconciliation.view` (RR snapshot) | Drawer breakdown and shift list on one RR snapshot; shift notes/difference reasons redacted unless `finance.payments.view` + `finance.expenses.view` + `patientScope === "all"` (or protected owner), matching slice 26. |
+| `GET`, `PATCH /api/finance/lab-accounting` | `finance.reconciliation.view` (GET) / `finance.reconciliation.manage` (PATCH) | `GET` on one RR snapshot; `PATCH` (single or batch) on `withStaffOperation` with atomic `settings.update` audit. |
+| `GET`, `POST /api/finance/lab-reconciliation` | `finance.reconciliation.view` (GET) / `finance.reconciliation.manage` (POST) | `GET ?view=lab-balances-v1` requires `finance.suppliers.view` in addition to `finance.reconciliation.view`; `?partyId=N` includes `systemCostMinor` only with `finance.cost-prices.view` (decision 6615071565) and filters patient-linked order names/risks when `patientScope === "own"`. `POST` runs `settleLabOrdersBatchOn` on the admitted transaction (FX override requires `finance.fx.manage`), committing batch settlement and audits atomically. |
+
+## 18. Slice 98 — accounting journal, financial summary report and commissions (G4-5, G4-6, 6615124926)
+
+This section is written before the code. It covers the remaining 6 methods of Group 4.
+
+| Route | Canonical admission | Projection and controls |
+|---|---|---|
+| `GET /api/accounting` | `reports.financial.view` (RR snapshot) | `journalEntries` and `accountingPeriod` / `accountLedger` on one RR snapshot (zero DDL). |
+| `POST /api/accounting` | `finance.journal.post` (`withStaffOperation`) | Period-lock check on `client`, balanced native-currency validation, `LOCK TABLE cashier_shifts IN SHARE MODE` when any line touches cash (refusing if an open shift exists), and `journal.manual` audit in the same transaction. |
+| `GET /api/finance/report` | `reports.financial.view` (RR snapshot) | `financeSummary` on one RR snapshot, projected through `projectFinanceSummary` by explicit grants: `revenue: true` (admission), `expenses: finance.expenses.view`, `profit: finance.expenses.view && finance.profits.view` (G4-5; hidden groups omitted, never zeroed). |
+| `GET /api/finance/commissions` | `read:finance.commissions` (`anyOf`: `finance.commissions.view-all`, `finance.commissions.view-own`; `record: null`) | One RR snapshot (zero DDL). `finance.commissions.view-all` (or protected owner) reads all doctors and `unallocatedMaterials`. `finance.commissions.view-own` alone sets `isPersonalOnly: true` and restricts rows/lines/findings to `scope.clinicianPartyId` (an unlinked account gets empty arrays, never all doctors; `unallocatedMaterials` omitted/empty). |
+| `GET`, `POST /api/finance/commission-overrides` | `finance.commissions.manage-rates` | `GET` on one RR snapshot (if `?patientId=` and `patientScope === "own"`, outside reads empty/missing); `POST` runs `createCaseOverrideOn` on `withStaffOperation` with advisory lock and atomic `commission.case_override.set` / `void` audit. |

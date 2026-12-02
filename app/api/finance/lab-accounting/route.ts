@@ -15,6 +15,8 @@ import {
 } from "@/lib/accounting";
 import { canViewMoney, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalLabAccountingMappingsUpdate, readCanonicalLabAccountingMappings } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +24,12 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET() {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalLabAccountingMappings(handle),
+    "تعذّر تحميل إعدادات الحسابات للمختبرات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canViewMoney(session.role)) {
@@ -59,6 +67,12 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalLabAccountingMappingsUpdate(handle, body),
+    "تعذّر حفظ التعديلات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {

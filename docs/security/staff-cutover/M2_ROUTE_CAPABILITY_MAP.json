@@ -11,8 +11,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 98: one owning RR snapshot under reports.financial.view (zero DDL)."
  },
  {
   "route": "/api/accounting",
@@ -25,8 +25,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Manual journal entry; cash lines also require no open shift (unchanged rule)."
+  "status": "canonical-done",
+  "note": "M2 slice 98: one admitted finance.journal.post transaction; period lock on client, cash lines fence cashier_shifts IN SHARE MODE when no shift is open, atomic journal.manual audit."
  },
  {
   "route": "/api/ai/chat",
@@ -702,8 +702,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.expenses.view; private no-store binary stream.",
+  "projection": {
+   "legacy": "canViewMoney roles opened the binary attachment.",
+   "groups": {
+    "attachment": "the voucher receipt binary — finance.expenses.view"
+   },
+   "rows": "clinic-wide operational expense attachments"
+  }
  },
  {
   "route": "/api/expenses",
@@ -716,8 +723,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.expenses.void transaction; voidExpenseOn locks the voucher, fences HR payroll disbursements and writes the reversal voucher and expense.void audit atomically."
  },
  {
   "route": "/api/expenses",
@@ -734,8 +741,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.expenses.view; role labels, canDoctorViewExpenses and financeAccess decide nothing.",
+  "projection": {
+   "legacy": "canViewMoney roles and doctors with canDoctorViewExpenses read vouchers in [from, to].",
+   "groups": {
+    "vouchers": "full expense voucher rows in [from, to] — finance.expenses.view"
+   },
+   "rows": "clinic-wide expense vouchers in the requested date range"
+  }
  },
  {
   "route": "/api/expenses",
@@ -750,8 +764,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Paying from the treasury also requires an open cashier shift."
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.expenses.create transaction; open cashier shift FOR SHARE, FX override only with finance.fx.manage, supplier prepayment only with finance.reconciliation.manage, atomic audits."
  },
  {
   "route": "/api/expenses/[id]/attachments",
@@ -767,8 +781,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.expenses.view.",
+  "projection": {
+   "legacy": "canViewMoney roles listed voucher attachment metadata.",
+   "groups": {
+    "attachments": "attachment metadata for the voucher — finance.expenses.view"
+   },
+   "rows": "all attachments linked to the requested expense voucher"
+  }
  },
  {
   "route": "/api/expenses/[id]/attachments",
@@ -783,8 +804,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Paying from the treasury also requires an open cashier shift."
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.expenses.create transaction; validates upload and voucher existence before writing file bytes, commits attachment and expense.attachment audit atomically."
  },
  {
   "route": "/api/expenses/quote",
@@ -799,8 +820,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "Paying from the treasury also requires an open cashier shift."
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.expenses.create (quoteOnly, zero row locks or writes); FX override requires finance.fx.manage and prepayment requires finance.reconciliation.manage."
  },
  {
   "route": "/api/export",
@@ -931,8 +952,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 98: one owning RR snapshot under finance.commissions.manage-rates inside the actor's patient scope.",
+  "projection": {
+   "legacy": "admin role listed all case/plan commission overrides and targets.",
+   "groups": {
+    "overrides": "case and plan commission overrides and targets — finance.commissions.manage-rates"
+   },
+   "rows": "patient scope all: every override; own: overrides and targets of the clinician's patients only"
+  }
  },
  {
   "route": "/api/finance/commission-overrides",
@@ -945,8 +973,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 98: one admitted finance.commissions.manage-rates transaction inside the patient scope; advisory lock on (doctor, target) and atomic commission.case_override audit."
  },
  {
   "route": "/api/finance/commissions",
@@ -962,8 +990,16 @@
    "finance.commissions.view-own"
   ],
   "scope": null,
-  "status": "existing",
-  "note": "view-own restricts rows to the validated clinician link."
+  "status": "canonical-done",
+  "note": "M2 slice 98: read:finance.commissions on one owning RR snapshot (zero DDL); view-all reads all doctors and unallocatedMaterials; view-own restricts rows/lines/findings to the validated clinicianPartyId.",
+  "projection": {
+   "legacy": "admin/accountant read all doctors; doctor with canViewOwnCommissions read own party rows.",
+   "groups": {
+    "personal": "the validated clinician's own commission rows, detail lines and rate findings — finance.commissions.view-own",
+    "clinic": "all doctors and unallocatedMaterials — finance.commissions.view-all"
+   },
+   "rows": "view-all: every doctor; view-own: only rows matching scope.clinicianPartyId (empty if unlinked)"
+  }
  },
  {
   "route": "/api/finance/debts",
@@ -1000,8 +1036,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted settings.finance.edit transaction fencing expenses IN SHARE MODE and expense_categories IN SHARE ROW EXCLUSIVE MODE with atomic settings.update audit."
  },
  {
   "route": "/api/finance/expense-categories",
@@ -1018,8 +1054,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.expenses.view.",
+  "projection": {
+   "legacy": "full budget view for admin/accountant/authorized doctor, operational picker for expense creators.",
+   "groups": {
+    "categories": "full expense category catalogue, budgets and monthly spend summary — finance.expenses.view"
+   },
+   "rows": "active expense categories (or all when includeInactive=true)"
+  }
  },
  {
   "route": "/api/finance/expense-categories",
@@ -1032,8 +1075,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted settings.finance.edit transaction (single or batch) fencing expenses and expense_categories with historical voucher alias guard and atomic settings.update audit."
  },
  {
   "route": "/api/finance/expense-categories",
@@ -1046,8 +1089,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "",
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted settings.finance.edit transaction (create or sync_accounting/ensure_all_linked) with historical voucher alias guard and atomic settings.update audit.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -1074,8 +1117,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.reconciliation.view (zero DDL)."
  },
  {
   "route": "/api/finance/fx",
@@ -1088,8 +1131,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.fx.manage transaction checking period lock on client before returning the documented native-ledger 409 refusal."
  },
  {
   "route": "/api/finance/lab-accounting",
@@ -1104,8 +1147,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.reconciliation.view.",
+  "projection": {
+   "legacy": "canViewMoney roles read lab account mappings and owed/paid/due summary.",
+   "groups": {
+    "mappings": "laboratory GL account mappings and balances — finance.reconciliation.view"
+   },
+   "rows": "all laboratory parties"
+  }
  },
  {
   "route": "/api/finance/lab-accounting",
@@ -1118,8 +1168,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.reconciliation.manage transaction (single or batch) with atomic settings.update audit."
  },
  {
   "route": "/api/finance/lab-reconciliation",
@@ -1135,8 +1185,17 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.reconciliation.view; ?view=lab-balances-v1 also requires finance.suppliers.view; ?partyId=N includes systemCostMinor only with finance.cost-prices.view inside the patient scope.",
+  "projection": {
+   "legacy": "?view=lab-balances-v1 was admin-only; default/party views showed orders, systemCostMinor and appointment risks to all sessions.",
+   "groups": {
+    "reconciliation": "lab order statuses, unsettled counts and appointment mismatch risks — finance.reconciliation.view inside patient scope",
+    "costs": "systemCostMinor on party orders — finance.cost-prices.view (omitted otherwise)",
+    "balances": "?view=lab-balances-v1 currency balances — finance.reconciliation.view and finance.suppliers.view"
+   },
+   "rows": "patient-linked orders and risks follow patientScope (all vs own)"
+  }
  },
  {
   "route": "/api/finance/lab-reconciliation",
@@ -1149,8 +1208,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.reconciliation.manage transaction running settleLabOrdersBatchOn (FX override requires finance.fx.manage) with atomic expense and tracking audits."
  },
  {
   "route": "/api/finance/reconciliation",
@@ -1165,8 +1224,16 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.reconciliation.view; shift notes/difference reasons require finance.payments.view, finance.expenses.view and patientScope all.",
+  "projection": {
+   "legacy": "canViewMoney roles read open shift drawer breakdown and 30 recent shifts including notes.",
+   "groups": {
+    "drawer": "open shift drawer totals and shift list — finance.reconciliation.view",
+    "notes": "shift note and differenceReason — finance.payments.view + finance.expenses.view + patientScope all"
+   },
+   "rows": "open shift and up to 30 recent shifts"
+  }
  },
  {
   "route": "/api/finance/report",
@@ -1181,8 +1248,17 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 98 (G4-5): one owning RR snapshot under reports.financial.view projected via projectFinanceSummary (expenses need finance.expenses.view; netMinor needs finance.expenses.view and finance.profits.view).",
+  "projection": {
+   "legacy": "admin/accountant read full summary; doctor depended on revenue/expenses/profits flags.",
+   "groups": {
+    "revenue": "income, refunds, invoicedByCurrency, counts and topServices — reports.financial.view",
+    "expenses": "expenses and openingSettlements — finance.expenses.view (omitted otherwise)",
+    "profit": "netMinor — finance.expenses.view and finance.profits.view (omitted otherwise)"
+   },
+   "rows": "clinic aggregate over [from, to]"
+  }
  },
  {
   "route": "/api/hr/attendance",
@@ -2275,7 +2351,14 @@
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 66: record read read:lab.orders in one owning snapshot; the patient scope is applied in SQL before the list limit (own = the central DOCTOR_PATIENT_CONDITION; another patient answers like one without orders); summary=1 counts follow the scope; the clinical fields are an allowlist and the money group (cost, base amount, rate, payable, accounts, posting) is added only with finance.cost-prices.view. The shared list helper's daily window is now a WHERE condition (it was appended after the last LEFT JOIN and filtered nothing) and keeps remake orders — legacy and canonical alike. M2 slice 68: for actors holding clinical.lab.order the read also returns the creation form's directory (active lab parties and active doctors: id and name, lab phone; never money).",
-  "projection": {"legacy": "every admitted role read every clinic order; doctors without the cost permission lost only cost/currency (base amount and rate stayed visible).", "groups": {"clinical": "patient identity, work, teeth, shades, lab, doctor, dates, status, quality, remake, notes", "money": "cost, currency, base amount, rate, financial status, payable, expense/payable accounts, posting — only with finance.cost-prices.view"}, "rows": "patient scope all: every order in the daily window; own: the clinician's patients; none: refused"}
+  "projection": {
+   "legacy": "every admitted role read every clinic order; doctors without the cost permission lost only cost/currency (base amount and rate stayed visible).",
+   "groups": {
+    "clinical": "patient identity, work, teeth, shades, lab, doctor, dates, status, quality, remake, notes",
+    "money": "cost, currency, base amount, rate, financial status, payable, expense/payable accounts, posting — only with finance.cost-prices.view"
+   },
+   "rows": "patient scope all: every order in the daily window; own: the clinician's patients; none: refused"
+  }
  },
  {
   "route": "/api/lab",
@@ -2392,7 +2475,14 @@
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 66: record read read:lab.backlog in one owning snapshot; the whole clinic's open lab work, so the WHOLE patient scope is required (own refused); linked tasks only with tasks.use (others' private tasks never); same SQL as the legacy admin snapshot.",
-  "projection": {"legacy": "the admin role label read the whole clinic's open lab work with linked tasks.", "groups": {"identity": "patient name and number, work, teeth, lab, doctor, dates, latest action", "tasks": "linked open task titles and assignees, only with tasks.use"}, "rows": "patient scope all only"}
+  "projection": {
+   "legacy": "the admin role label read the whole clinic's open lab work with linked tasks.",
+   "groups": {
+    "identity": "patient name and number, work, teeth, lab, doctor, dates, latest action",
+    "tasks": "linked open task titles and assignees, only with tasks.use"
+   },
+   "rows": "patient scope all only"
+  }
  },
  {
   "route": "/api/lab/pricing",
@@ -2410,7 +2500,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70b. OWNER DECISION 2026-11-03 (#483 comment 6615071565): lab cost prices only with finance.cost-prices.view. One owning snapshot under clinical.lab.view; the list and resolve answers are refused (403) without finance.cost-prices.view — never a list with blanked prices; revocation refuses an earlier session.",
-  "projection": {"legacy": "every admitted role (doctor included) read every lab cost price.", "groups": {"prices": "rules with amounts and currency, resolved price — only with finance.cost-prices.view"}, "rows": "pricing rules (directory, not patient records)"}
+  "projection": {
+   "legacy": "every admitted role (doctor included) read every lab cost price.",
+   "groups": {
+    "prices": "rules with amounts and currency, resolved price — only with finance.cost-prices.view"
+   },
+   "rows": "pricing rules (directory, not patient records)"
+  }
  },
  {
   "route": "/api/lab/pricing",
@@ -2469,7 +2565,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.view; active services by default, all on request. The catalogue carries no prices.",
-  "projection": {"legacy": "every admitted role read the catalogue.", "groups": {"catalogue": "service name, code, category, tooth scope, shade requirement, default days, order counts — every clinical.lab.view holder"}, "rows": "the whole catalogue"}
+  "projection": {
+   "legacy": "every admitted role read the catalogue.",
+   "groups": {
+    "catalogue": "service name, code, category, tooth scope, shade requirement, default days, order counts — every clinical.lab.view holder"
+   },
+   "rows": "the whole catalogue"
+  }
  },
  {
   "route": "/api/lab/services",
@@ -2523,7 +2625,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: as GET /api/lab/services for one service.",
-  "projection": {"legacy": "every admitted role read the service.", "groups": {"catalogue": "every clinical.lab.view holder"}, "rows": "one service"}
+  "projection": {
+   "legacy": "every admitted role read the service.",
+   "groups": {
+    "catalogue": "every clinical.lab.view holder"
+   },
+   "rows": "one service"
+  }
  },
  {
   "route": "/api/lab/services/[id]",
@@ -2553,7 +2661,13 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.order (the legacy route allowed admin/doctor labels); answers whether the lab work-intent schema is installed.",
-  "projection": {"legacy": "admin/doctor role labels.", "groups": {"capability": "supported: boolean — clinical.lab.order holders"}, "rows": "none"}
+  "projection": {
+   "legacy": "admin/doctor role labels.",
+   "groups": {
+    "capability": "supported: boolean — clinical.lab.order holders"
+   },
+   "rows": "none"
+  }
  },
  {
   "route": "/api/laboratories",
@@ -2570,7 +2684,14 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one owning snapshot under clinical.lab.view; the accounting group (currency, expense/payable accounts, automatic posting, custom account name) only with finance.payables.record (the legacy route showed it to every role).",
-  "projection": {"legacy": "every admitted role read every lab with its accounting configuration.", "groups": {"directory": "name, contact, delivery days, note, active flag, order counts — every clinical.lab.view holder", "accounting": "currency, expense and payable accounts, automatic posting, custom account name — only with finance.payables.record"}, "rows": "every lab (a directory, not patient records)"}
+  "projection": {
+   "legacy": "every admitted role read every lab with its accounting configuration.",
+   "groups": {
+    "directory": "name, contact, delivery days, note, active flag, order counts — every clinical.lab.view holder",
+    "accounting": "currency, expense and payable accounts, automatic posting, custom account name — only with finance.payables.record"
+   },
+   "rows": "every lab (a directory, not patient records)"
+  }
  },
  {
   "route": "/api/laboratories",
@@ -2615,7 +2736,14 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: as GET /api/laboratories for one lab (404 laboratory_not_found).",
-  "projection": {"legacy": "every admitted role read the lab with its accounting configuration.", "groups": {"directory": "every clinical.lab.view holder", "accounting": "only with finance.payables.record"}, "rows": "one lab"}
+  "projection": {
+   "legacy": "every admitted role read the lab with its accounting configuration.",
+   "groups": {
+    "directory": "every clinical.lab.view holder",
+    "accounting": "only with finance.payables.record"
+   },
+   "rows": "one lab"
+  }
  },
  {
   "route": "/api/laboratories/[id]",
@@ -2736,8 +2864,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.opening-balances.manage transaction inside the patient scope (FOR SHARE NOWAIT for own) with period-lock and receipt-reference guards and atomic opening_balance.clear audit."
  },
  {
   "route": "/api/opening-balances",
@@ -2751,8 +2879,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.reconciliation.view inside the actor's patient scope (list, ?history= and ?preview=1).",
+  "projection": {
+   "legacy": "canViewFinancialReports roles read all patient opening balances, history and correction previews.",
+   "groups": {
+    "balances": "patient opening balances, history and dry-run correction preview — finance.reconciliation.view"
+   },
+   "rows": "patient scope all: every patient; own: only the clinician's patients (outside = 404)"
+  }
  },
  {
   "route": "/api/opening-balances",
@@ -2766,8 +2901,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.opening-balances.manage transaction inside the patient scope (FOR SHARE NOWAIT for own); finance.reception_adds_opening_balance decides nothing; atomic opening_balance.set audit."
  },
  {
   "route": "/api/opening-balances/access",
@@ -2856,7 +2991,13 @@
   "branches": {
    "values": {},
    "fields": [
-    { "field": "planId", "need": ["clinical.plans.view", "clinical.plans.edit"] }
+    {
+     "field": "planId",
+     "need": [
+      "clinical.plans.view",
+      "clinical.plans.edit"
+     ]
+    }
    ]
   },
   "note": "M2 slice64 completes the existing PATCH branches. Clinical phase/retainer/close preserve slice55. planId link/unlink additionally requires clinical.plans.view and clinical.plans.edit plus current patient scope, positive old/new same-patient plan parents, native non-cancelled target and active/retention case. Observed case version after locks, fresh authority after waits, awaited native audit and atomic rollback; minimal acknowledgment omits funding. No financial amount or signed history change; no durable receipt guarantee. Local checks recorded separately from hosted CI/review."
@@ -3114,8 +3255,16 @@
    "inventory.references.view"
   ],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97 (6615124926): read:parties.directory on one owning RR snapshot; allowlist omits commissionPercent unless granted commission/party-management visibility (never zeroed).",
+  "projection": {
+   "legacy": "admin saw real commissionPercent; non-admin received commissionPercent: 0 on other doctors.",
+   "groups": {
+    "directory": "party identity, kind, contact and active fields — read:parties.directory",
+    "commission": "commissionPercent — finance.commissions.view-all, finance.commissions.manage-rates, finance.parties.manage, or finance.commissions.view-own on own party row (omitted otherwise, never zeroed)"
+   },
+   "rows": "all parties (optionally filtered by ?kind=)"
+  }
  },
  {
   "route": "/api/parties",
@@ -3128,8 +3277,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.parties.manage transaction running createPartyOn with doctor commission baseline and atomic party.create audit."
  },
  {
   "route": "/api/parties/[id]",
@@ -3142,8 +3291,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.parties.manage transaction locking the party row, running updatePartyOn and committing doctor.commission.update and party.update audits atomically."
  },
  {
   "route": "/api/party-openings",
@@ -3156,8 +3305,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.opening-balances.manage.",
+  "projection": {
+   "legacy": "canViewFinancialReports roles read party openings with canEdit = (role === 'admin').",
+   "groups": {
+    "openings": "supplier/lab opening payables, adjustments, advances and party choices (canEdit: true) — finance.opening-balances.manage"
+   },
+   "rows": "all supplier and laboratory opening balances and advances"
+  }
  },
  {
   "route": "/api/party-openings",
@@ -3170,8 +3326,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": "",
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.opening-balances.manage transaction (adjust or void_advance) with row FOR UPDATE, period-lock check on client and atomic audit.",
   "branches": {
    "discriminator": "action",
    "values": {
@@ -3197,8 +3353,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.opening-balances.manage transaction (payable or advance) locking the party row, checking period lock on client and committing audit atomically."
  },
  {
   "route": "/api/patients",
@@ -4560,8 +4716,15 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one owning RR snapshot under finance.suppliers.view (?view=party-balances-v1, ?partyId=N statement, or balances).",
+  "projection": {
+   "legacy": "canViewMoney roles read supplier/lab balances and statements.",
+   "groups": {
+    "payables": "party balances, native currency buckets and party statements — finance.suppliers.view"
+   },
+   "rows": "all non-doctor parties (or the requested party statement)"
+  }
  },
  {
   "route": "/api/payables",
@@ -4575,8 +4738,8 @@
   ],
   "anyOf": [],
   "scope": null,
-  "status": "existing",
-  "note": ""
+  "status": "canonical-done",
+  "note": "M2 slice 97: one admitted finance.payables.record transaction locking the party FOR SHARE, reading FX rate on client and committing createPayableInTransaction + payable.create audit atomically."
  },
  {
   "route": "/api/payments",
@@ -6648,7 +6811,10 @@
    "assistant"
   ],
   "need": [],
-  "anyOf": ["clinical.visits.document", "finance.invoices.view"],
+  "anyOf": [
+   "clinical.visits.document",
+   "finance.invoices.view"
+  ],
   "scope": "patient",
   "status": "canonical-done",
   "note": "M2 slice 89: read:visits.financial-context (clinical.visits.document or finance.invoices.view) inside the patient scope; source references only with finance.invoices.view (redactVisitFinancialContext with the grant in place of the role label).",

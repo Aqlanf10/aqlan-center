@@ -6,6 +6,8 @@ import { resolveCommissionViewer } from "@/lib/commission-access";
 import { isCurrency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { readCanonicalCommissions } from "@/lib/canonical-accounting-commissions";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +17,12 @@ const CATEGORY_PATTERN = /^[a-z_]{1,40}$/;
 const COMMISSION_BALANCE_EPOCH = "1970-01-01";
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalCommissions(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل العمولات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

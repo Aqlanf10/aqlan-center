@@ -14,7 +14,7 @@ import type { StaffCapability } from "./staff-capability-catalogue";
  * Keys are a closed set and never collide with operation actions (`read:` prefix).
  */
 export interface CanonicalRecordReadRule {
-  readonly record: "patient" | "appointment";
+  readonly record: "patient" | "appointment" | null;
   readonly need: readonly StaffCapability[];
   readonly anyOf: readonly StaffCapability[];
 }
@@ -132,6 +132,12 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   /** POST /api/patients/[id]/historical-documents/preview: read-only multi-line historical
    * document preview inside the patient scope; patients.history.record (M2 slice 95, G4-1/G4-2). */
   "read:historical-documents.preview": Object.freeze({ record: "patient", need: Object.freeze(["patients.history.record"] as const), anyOf: Object.freeze([]) }),
+  /** GET /api/parties: reference directory of suppliers, labs and doctors (M2 slice 97); commission
+   * rates projected only with explicit commission/party grants (rule 6615124926). */
+  "read:parties.directory": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.suppliers.view", "finance.payments.view", "inventory.references.view"] as const) }),
+  /** GET /api/finance/commissions: whole-clinic with finance.commissions.view-all, or the actor's
+   * validated clinician party only with finance.commissions.view-own (M2 slice 98). */
+  "read:finance.commissions": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.commissions.view-all", "finance.commissions.view-own"] as const) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;
