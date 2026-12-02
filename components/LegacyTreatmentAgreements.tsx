@@ -6,13 +6,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { LEGACY_CASE_LABEL, LEGACY_TREATMENT_MESSAGE } from "@/lib/legacy-treatment";
 import { parseLegacyVoidPreview, type LegacyVoidMode, type LegacyVoidPreview } from "@/lib/legacy-treatment-void";
 import { useSession } from "./SessionProvider";
-import {
-  legacyCoverageLabel,
-  readLegacyAgreements,
-  readLegacyClinicalAgreements,
-  type LegacyAgreementView as Agreement,
-  type LegacyClinicalAgreementView as ClinicalAgreement,
-} from "./legacy-treatment-view";
+import { legacyCoverageLabel, readLegacyAgreements, type LegacyAgreementView as Agreement } from "./legacy-treatment-view";
 
 /**
  * (INV-LEGACY) الاتفاقات التاريخية في حساب المريض — منفصلةً عن المستحق الحالي.
@@ -29,8 +23,7 @@ const OPENING_TEXT: Record<Agreement["openingEffect"], string> = {
 interface Props { patientId: number; refreshKey: number; onChanged: () => void }
 type ReadState =
   | { status: "loading" | "denied" | "unavailable" }
-  | { status: "ready"; financialIncluded: true; agreements: Agreement[]; canVoid: boolean }
-  | { status: "ready"; financialIncluded: false; agreements: ClinicalAgreement[]; canVoid: boolean };
+  | { status: "ready"; agreements: Agreement[]; canVoid: boolean };
 
 type VoidPreviewState = { status: "idle" | "loading" | "unavailable" } | { status: "ready"; value: LegacyVoidPreview; sequence: number };
 
@@ -77,15 +70,8 @@ function LegacyTreatmentAgreementsContent({ patientId, refreshKey, onChanged }: 
       }
       const payload: unknown = await response.json().catch(() => null);
       if (!current()) return;
-      if (payload && typeof payload === "object" && !Array.isArray(payload)
-        && (payload as { financialIncluded?: unknown }).financialIncluded === false) {
-        const clinical = readLegacyClinicalAgreements(payload, patientId);
-        setRead(clinical ? { status: "ready", financialIncluded: false, ...clinical } : { status: "unavailable" });
-        setVoiding(null); setReason("");
-        return;
-      }
       const parsed = readLegacyAgreements(payload, patientId);
-      setRead(parsed ? { status: "ready", financialIncluded: true, ...parsed } : { status: "unavailable" });
+      setRead(parsed ? { status: "ready", ...parsed } : { status: "unavailable" });
       if (parsed && !parsed.canVoid) { setVoiding(null); setReason(""); }
     } catch {
       if (current()) setRead({ status: "unavailable" });
@@ -122,7 +108,7 @@ function LegacyTreatmentAgreementsContent({ patientId, refreshKey, onChanged }: 
 
   const loadVoidPreview = async (id: number, selectedMode: LegacyVoidMode, resetReason = false) => {
     const owner = lifetime.current;
-    if (!owner.active || owner.writing || read.status !== "ready" || !read.financialIncluded || !read.canVoid
+    if (!owner.active || owner.writing || read.status !== "ready" || !read.canVoid
       || owner.sequence !== renderedReadSequence || owner.previewSequence !== renderedPreviewSequence
       || !read.agreements.some((one) => one.id === id && one.status === "live")) return;
     if (resetReason) setReason("");
@@ -162,7 +148,7 @@ function LegacyTreatmentAgreementsContent({ patientId, refreshKey, onChanged }: 
 
   const submitVoid = async (id: number) => {
     const owner = lifetime.current;
-    if (!owner.active || owner.writing || read.status !== "ready" || !read.financialIncluded || !read.canVoid || reason.trim().length < 3
+    if (!owner.active || owner.writing || read.status !== "ready" || !read.canVoid || reason.trim().length < 3
       || owner.sequence !== renderedReadSequence || owner.previewSequence !== renderedPreviewSequence
       || preview.status !== "ready" || preview.sequence !== owner.previewSequence || !preview.value.canVoid || preview.value.patientId !== patientId
       || preview.value.agreementId !== id || preview.value.mode !== mode || owner.acceptedPreviewToken !== preview.value.previewToken
@@ -198,47 +184,8 @@ function LegacyTreatmentAgreementsContent({ patientId, refreshKey, onChanged }: 
         : "تعذّر التحقق من الاتفاقات التاريخية. لا يمكن اعتماد تغطيتها أو إبطالها الآن."}
     </p>
   );
-  if (read.agreements.length === 0) return null;
-  if (!read.financialIncluded) {
-    return (
-      <section aria-label="علاجات بدأت قبل النظام" data-testid="legacy-agreements" className="mb-4">
-        <h3 className="mb-1 text-sm font-bold">علاجات بدأت قبل النظام ({read.agreements.filter((one) => one.status === "live").length})</h3>
-        <p className="mb-2 text-[11px] leading-4 text-slate-500">
-          عرض سريري للاتفاقات السابقة للنظام بلا تفاصيل مالية.
-        </p>
-        <ul className="space-y-2">
-          {read.agreements.map((agreement) => (
-            <li key={agreement.id} data-testid={`legacy-agreement-${agreement.id}`}
-              className={`rounded-2xl border p-3 ${agreement.status === "live" ? "border-indigo-200 bg-white" : "border-slate-200 bg-slate-50 opacity-70"}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0 text-sm font-extrabold">{agreement.serviceName}</span>
-                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                  {agreement.status === "live" ? LEGACY_CASE_LABEL : "مُبطَل · يحتاج مراجعة مالية"}
-                </span>
-              </div>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                {agreement.specialtyLabel}{agreement.caseTitle ? ` · ${agreement.caseTitle}` : ""} · المعلومات حتى {friendlyDateLong(agreement.historicalAsOf)}
-              </p>
-              {agreement.coverageState === "verified" && agreement.coverageSite ? (
-                <p data-testid={`legacy-agreement-coverage-${agreement.id}`} className="mt-1 text-xs text-indigo-900">
-                  التغطية المحفوظة عند التسجيل: {legacyCoverageLabel(agreement.coverageSite)}
-                </p>
-              ) : (
-                <p role="status" data-testid={`legacy-agreement-coverage-unknown-${agreement.id}`} className="mt-1 text-xs font-bold text-amber-900">
-                  {agreement.coverageState === "conflict" ? "تعارض في بيانات التغطية التاريخية." : "نطاق التغطية التاريخية غير معلوم؛ لا توجد لقطة تغطية موثوقة."}
-                  {" "}يلزم التحقق قبل توقيع العمل المرتبط. السن المرجعي أو عنوان الحالة لا يثبتان نطاق الاتفاق، وتاريخ الموافقة المخزّن وحده لا يثبت موافقة حالية.
-                </p>
-              )}
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                سجّله {agreement.createdBy}{agreement.voidReason ? ` · سبب الإبطال: ${agreement.voidReason}` : ""}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
-  }
   const { agreements, canVoid } = read;
+  if (agreements.length === 0) return null;
 
   return (
     <section aria-label="علاجات بدأت قبل النظام" data-testid="legacy-agreements" className="mb-4">

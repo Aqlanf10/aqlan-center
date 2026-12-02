@@ -5,6 +5,8 @@ import Link from "next/link";
 import { CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { toWhatsAppNumber } from "@/lib/reminders";
 import type { LabDeliveryRisk } from "@/lib/lab-reconciliation";
+import { useSession } from "@/components/SessionProvider";
+import { pageVisibleToRole } from "@/lib/role-routes";
 import { sumLabNetBalances, type LabBalanceReadState } from "@/lib/lab-balance-overview";
 import { LabNetAmounts } from "./LabNetAmounts";
 
@@ -141,6 +143,7 @@ export function ReceivablesLabsTab({
             <div className="flex items-center gap-2">
               <Link
                 href="/lab"
+                prefetch={false}
                 className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
               >
                 سجل المختبر السريري 🦷
@@ -166,6 +169,7 @@ export function ReceivablesLabsTab({
                   <div className="flex items-start justify-between gap-2 mb-1.5">
                     <Link
                       href={`/patients/${risk.patientId}`}
+                      prefetch={false}
                       className="font-black text-xs text-slate-900 hover:text-brand-orange truncate underline decoration-slate-200"
                     >
                       👤 {risk.patientName}
@@ -243,12 +247,14 @@ export function ReceivablesLabsTab({
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/finance/debts"
+              prefetch={false}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100"
             >
               أعمار الديون التفصيلية ↗
             </Link>
             <Link
               href="/finance/plans"
+              prefetch={false}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100"
             >
               خطط الأقساط العلاجية ↗
@@ -347,12 +353,7 @@ export function ReceivablesLabsTab({
                   return (
                     <tr key={`${row.patientId}-${row.currency}`} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-2.5 ps-2">
-                        <Link
-                          href={`/patients/${row.patientId}`}
-                          className="font-black text-navy-900 hover:text-brand-orange underline decoration-slate-200"
-                        >
-                          {row.patientName}
-                        </Link>
+                        <PatientRowName patientId={row.patientId} patientName={row.patientName} />
                         {row.phone ? (
                           <span className="block text-[10px] text-slate-500 font-mono">
                             {row.phone}
@@ -434,7 +435,7 @@ export function ReceivablesLabsTab({
           <div className="flex items-center gap-2">
             <button type="button" onClick={onReloadLabBalances} disabled={labBalanceState.phase === "loading"}
               className="rounded-xl border border-purple-200 px-3 py-2 text-xs font-bold text-purple-900 disabled:opacity-50">تحديث أرصدة المختبرات</button>
-            <Link href="/finance/lab-accounting" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100">
+            <Link href="/finance/lab-accounting" prefetch={false} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100">
               كشوفات المختبرات الموسعة ↗
             </Link>
           </div>
@@ -469,7 +470,7 @@ export function ReceivablesLabsTab({
             </div>}
         </>}
       </section> : <div>
-        <Link href="/finance/lab-accounting" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100">
+        <Link href="/finance/lab-accounting" prefetch={false} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100">
           كشوفات المختبرات الموسعة ↗
         </Link>
       </div>}
@@ -488,12 +489,14 @@ export function ReceivablesLabsTab({
           <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/finance/expense-categories"
+              prefetch={false}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100"
             >
               بنود وموازنات المصروفات ↗
             </Link>
             <Link
               href="/finance/parties"
+              prefetch={false}
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-100"
             >
               سجل الجهات والموردين ↗
@@ -502,5 +505,21 @@ export function ReceivablesLabsTab({
         </div>
       </section>
     </div>
+  );
+}
+
+function PatientRowName({ patientId, patientName }: { patientId: number; patientName: string }) {
+  const session = useSession();
+  if (!pageVisibleToRole(session?.role, `/patients/${patientId}`, session?.permissions?.financeAccess)) {
+    return <span className="font-black text-navy-900">{patientName}</span>;
+  }
+  return (
+    <Link
+      href={`/patients/${patientId}`}
+      prefetch={false}
+      className="font-black text-navy-900 hover:text-brand-orange underline decoration-slate-200"
+    >
+      {patientName}
+    </Link>
   );
 }

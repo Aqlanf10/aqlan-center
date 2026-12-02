@@ -3,10 +3,6 @@ import { findUserByUsername, getSettings, listServices } from "@/lib/db";
 import { canViewMoney, isAdmin } from "@/lib/roles";
 import { effectiveTemplates } from "@/lib/specialty-templates";
 import { requireSession } from "@/lib/session";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
-import { CanonicalPatientReadRefusal } from "@/lib/canonical-patient-reads";
-import { CanonicalPlanTemplateRefusal, readCanonicalPlanTemplates } from "@/lib/canonical-plan-templates";
 
 export const dynamic = "force-dynamic";
 
@@ -19,18 +15,7 @@ export const dynamic = "force-dynamic";
  * يأخذ الأسماء والفئات بلا أسعار — كان يُمنع من /api/services فتبقى القائمة فارغة، ويسقط الخادم
  * صامتًا إلى أول خدمةٍ في الفئة (عصب سنٍّ أمامي لطاحونة). الآن يختار الخدمة الصحيحة دائمًا.
  */
-export async function GET(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      if ([...new URL(request.url).searchParams.keys()].length) throw new CanonicalPatientReadRefusal("invalid_patient_query", "لا يدعم دليل القوالب توسيع البيانات من الرابط.");
-      return NextResponse.json(await readCanonicalPlanTemplates(selected.handle), { headers: NO_STORE });
-    } catch (error) {
-      if (error instanceof CanonicalPlanTemplateRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: 409, headers: NO_STORE });
-      return canonicalPatientReadFailure(error, "تعذّر تحميل قوالب الخطط.");
-    }
-  }
+export async function GET() {
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

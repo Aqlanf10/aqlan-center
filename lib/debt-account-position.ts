@@ -1,4 +1,5 @@
 import {readCurrencyReclassificationEvidence} from "./invoice-currency-evidence";
+import {readActiveInsuranceApprovedByInvoice} from "./insurance-db";
 import type { DbClient } from "./db";
 import { patientBalancesByCurrency, requireCurrency, toCurrencyPaymentLikes, type Currency } from "./money";
 /** Uses the same canonical currency buckets as the ledger. Caller has locked
@@ -10,7 +11,13 @@ export async function debtAccountDue(client: DbClient, patientId: number, curren
     "SELECT id,invoice_id,plan_id,opening_currency,kind,amount_minor::text,base_amount_minor::text,currency,exchange_rate::text FROM payments WHERE patient_id=$1 ORDER BY id",[patientId]);
   const { rows: openings } = await client.query<{currency:string;amount_minor:string}>("SELECT currency,amount_minor::text FROM patient_opening_balances WHERE patient_id=$1",[patientId]);
   const allocations=new Map((await readCurrencyReclassificationEvidence(client,patientId)).map(row=>[row.paymentId,row]));
-  const balances=patientBalancesByCurrency(invoices.map(row=>({totalMinor:Number(row.total_minor),discountMinor:Number(row.discount_minor),status:row.status,baseCurrency:requireCurrency(row.base_currency,"فاتورة",row.id)})),
+  const approvedByInvoice=await readActiveInsuranceApprovedByInvoice(client,invoices.filter(r=>r.status!=="cancelled").map(r=>r.id));
+  const balances=patientBalancesByCurrency(invoices.map(row=>{
+    const invCurrency=requireCurrency(row.base_currency,"فاتورة",row.id);
+    const ins=approvedByInvoice.get(row.id);
+    return {totalMinor:Number(row.total_minor),discountMinor:Number(row.discount_minor),status:row.status,baseCurrency:invCurrency,
+      ...(ins&&ins.currency===invCurrency?{insuranceApprovedMinor:ins.approvedMinor}:{})};
+  }),
     toCurrencyPaymentLikes(patientId,payments.map(row=>({settlementAllocation:allocations.get(row.id),id:row.id,invoiceId:row.invoice_id,planId:row.plan_id,openingCurrency:row.opening_currency===null?null:requireCurrency(row.opening_currency,"رصيد",patientId),
       kind:row.kind,amountMinor:Number(row.amount_minor),baseAmountMinor:Number(row.base_amount_minor),currency:requireCurrency(row.currency,"سند",row.id),exchangeRate:Number(row.exchange_rate)})),
     new Map(invoices.map(row=>[row.id,{patientId,currency:requireCurrency(row.base_currency,"فاتورة",row.id)}])),

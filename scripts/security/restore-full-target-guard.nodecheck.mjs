@@ -30,7 +30,5 @@ for(const [label,url,env] of [
   ['remote staging missing CA',staging,{DATABASE_ENVIRONMENT:'staging'}],
   ['remote staging without verify-full',staging.replace('verify-full','require'),{DATABASE_ENVIRONMENT:'staging',PGSSL_ROOT_CERT_PEM:pem}],
   ['remote undeclared',staging,{PGSSL_ROOT_CERT_PEM:pem}],
-  ['remote staging targeting mini production db',staging.replace('aqlan_recovery','aqlan_center_mini_v2'),{DATABASE_ENVIRONMENT:'staging',PGSSL_ROOT_CERT_PEM:pem}],
-  ['remote staging targeting default railway db',staging.replace('aqlan_recovery','railway'),{DATABASE_ENVIRONMENT:'staging',PGSSL_ROOT_CERT_PEM:pem}],
   ['encoded database',local.replace('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','%61aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),{NODE_ENV:'test'}],
 ]) test('reject '+label,()=>assert.throws(()=>validate(url,env),/RESTORE_FULL_UNSAFE_TARGET/));

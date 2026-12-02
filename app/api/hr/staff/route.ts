@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createStaff, isHrContractKind, isHrDepartment, isHrWorkStatus, listStaff, validatePayTermsInput, type CreateStaffInput } from "@/lib/hr";
-import { canManageStaff } from "@/lib/hr";
 import { cleanDate, cleanOptionalText } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ const forbidden = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();
   const url = new URL(request.url);
   const department = url.searchParams.get("department");
   const status = url.searchParams.get("status");
@@ -39,7 +39,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;

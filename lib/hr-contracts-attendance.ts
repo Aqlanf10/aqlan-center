@@ -21,9 +21,11 @@ import { governingContractToday, hasSalary } from "./hr-pay-terms";
 import { revalidateSessionInTransaction } from "./session";
 import { lockPersonIdentityForOperation } from "./hr-person-identity-schema-state";
 import { assertDocumentedStaffForOperation, assertPersonMayApprove, captureRequestIdentity } from "./hr-person-identity-approval";
+import type { HrDepartment } from "./hr-shared";
 import {
   type HrContractTemplateKind,
   type HrContractStatus,
+  type HrContractTermsPayload,
   type HrContractView,
   type HrWorkScheduleView,
   type HrAttendanceRecordView,
@@ -586,7 +588,7 @@ function mapContractRow(row: Record<string, unknown>): HrContractView {
     id: Number(row.id),
     staffId: Number(row.staff_id),
     staffName: (row.staff_name as string) ?? undefined,
-    staffDepartment: (row.staff_department as any) ?? undefined,
+    staffDepartment: (row.staff_department as HrDepartment | null) ?? undefined,
     contractNumber: String(row.contract_number),
     templateKind: row.template_kind as HrContractTemplateKind,
     title: String(row.title),
@@ -595,8 +597,10 @@ function mapContractRow(row: Record<string, unknown>): HrContractView {
     endDate: row.end_date ? postgresDateOnly(row.end_date) : null,
     probationEndDate: row.probation_end_date ? postgresDateOnly(row.probation_end_date) : null,
     noticePeriodDays: Number(row.notice_period_days ?? 30),
-    termsPayload: (typeof row.terms_payload === "object" ? row.terms_payload : JSON.parse(String(row.terms_payload ?? "{}"))) as any,
-    compensationKind: row.compensation_kind as any,
+    termsPayload: (typeof row.terms_payload === "object" && row.terms_payload !== null
+      ? row.terms_payload
+      : JSON.parse(String(row.terms_payload ?? "{}"))) as HrContractTermsPayload,
+    compensationKind: row.compensation_kind as HrContractView["compensationKind"],
     baseSalaryMinor: row.base_salary_minor !== null ? Number(row.base_salary_minor) : null,
     salaryCurrency: row.salary_currency ? String(row.salary_currency) : null,
     salaryPeriod: row.salary_period ? String(row.salary_period) : null,
@@ -610,7 +614,9 @@ function mapContractRow(row: Record<string, unknown>): HrContractView {
     signedAt: row.signed_at ? new Date(row.signed_at as string).toISOString() : null,
     signedByStaff: Boolean(row.signed_by_staff),
     signedByCenter: Boolean(row.signed_by_center),
-    attachmentRefs: (Array.isArray(row.attachment_refs) ? row.attachment_refs : JSON.parse(String(row.attachment_refs ?? "[]"))) as any,
+    attachmentRefs: (Array.isArray(row.attachment_refs)
+      ? row.attachment_refs
+      : JSON.parse(String(row.attachment_refs ?? "[]"))) as HrContractView["attachmentRefs"],
     notes: row.notes ? String(row.notes) : null,
     createdBy: String(row.created_by),
     createdAt: new Date(row.created_at as string).toISOString(),
@@ -852,7 +858,7 @@ function mapScheduleRow(row: Record<string, unknown>): HrWorkScheduleView {
     id: Number(row.id),
     staffId: row.staff_id ? Number(row.staff_id) : null,
     staffName: (row.staff_name as string) ?? null,
-    department: (row.department as any) ?? null,
+    department: (row.department as HrDepartment | null) ?? null,
     name: String(row.name),
     scheduleType: row.schedule_type as HrScheduleType,
     effectiveFrom: String(row.effective_from),
@@ -1067,7 +1073,18 @@ async function attendanceView(client: DbClient, id: number) {
     FROM hr_attendance_records ar JOIN hr_staff s ON s.id=ar.staff_id WHERE ar.id=$1`,[id]);
   return mapAttendanceRow(rows[0]);
 }
-async function calculateSplitPunches(client: DbClient, record: HrAttendanceRecordView, schedule: Record<string, any>, session: SessionPayload) {
+async function calculateSplitPunches(
+  client: DbClient,
+  record: HrAttendanceRecordView,
+  schedule: {
+    shift_start_time: string;
+    shift_end_time: string;
+    second_shift_start: string;
+    second_shift_end: string;
+    grace_period_mins?: number;
+  },
+  session: SessionPayload,
+) {
   // At a shared boundary, close the first pair before opening the next one.
   // Both typed events must exist; ordering never supplies a missing punch.
   const {rows} = await client.query(`SELECT DISTINCT punch_type,punched_at FROM hr_attendance_punch_events
@@ -1097,7 +1114,7 @@ async function calculateSplitPunches(client: DbClient, record: HrAttendanceRecor
   if(!ambiguous && pairs.length<=2){
     for(const [i,pair] of pairs.entries()){
       const calc=calculateShiftAttendance({...pair,scheduledStart:segments[i]===0?schedule.shift_start_time:schedule.second_shift_start,
-        scheduledEnd:segments[i]===0?schedule.shift_end_time:schedule.second_shift_end,graceMins:schedule.grace_period_mins,
+        scheduledEnd:segments[i]===0?schedule.shift_end_time:schedule.second_shift_end,graceMins:schedule.grace_period_mins ?? 0,
         crossesMidnight:false,timeZone:CLINIC_TIME_ZONE});
       workMinutes+=calc.workMinutes;lateMinutes+=calc.lateMinutes;earlyExitMinutes+=calc.earlyExitMinutes;overtimeMinutes+=calc.overtimeMinutes;
     }
@@ -1402,7 +1419,7 @@ function mapCorrectionRow(row: Record<string, unknown>): HrAttendanceCorrectionV
     attendanceId: Number(row.attendance_id),
     staffId: Number(row.staff_id),
     staffName: (row.staff_name as string) ?? undefined,
-    fieldCorrected: row.field_corrected as any,
+    fieldCorrected: row.field_corrected as HrAttendanceCorrectionView["fieldCorrected"],
     oldCheckIn: row.old_check_in ? new Date(row.old_check_in as string).toISOString() : null,
     newCheckIn: row.new_check_in ? new Date(row.new_check_in as string).toISOString() : null,
     oldCheckOut: row.old_check_out ? new Date(row.old_check_out as string).toISOString() : null,
@@ -1425,7 +1442,7 @@ function mapAttendanceRow(row: Record<string, unknown>): HrAttendanceRecordView 
     staffId: Number(row.staff_id),
     staffName: String(row.staff_name ?? ""),
     staffJobTitle: String(row.staff_job_title ?? ""),
-    department: row.department as any,
+    department: row.department as HrDepartment,
     scheduleId: row.schedule_id ? Number(row.schedule_id) : null,
     attendanceDate: postgresDateOnly(row.attendance_date),
     status: row.status as HrAttendanceStatus,
@@ -1441,7 +1458,7 @@ function mapAttendanceRow(row: Record<string, unknown>): HrAttendanceRecordView 
     overtimeApprovedBy: row.overtime_approved_by ? String(row.overtime_approved_by) : null,
     overtimeApprovedAt: row.overtime_approved_at ? new Date(row.overtime_approved_at as string).toISOString() : null,
     isIncomplete: Boolean(row.is_incomplete),
-    source: row.source as any,
+    source: row.source as HrAttendanceRecordView["source"],
     notes: row.notes ? String(row.notes) : null,
     createdBy: String(row.created_by),
     createdAt: new Date(row.created_at as string).toISOString(),
@@ -1934,7 +1951,7 @@ function mapLeaveRequestRow(row: Record<string, unknown>): HrLeaveRequestView {
     staffId: Number(row.staff_id),
     staffName: String(row.staff_name ?? ""),
     staffJobTitle: String(row.staff_job_title ?? ""),
-    department: row.department as any,
+    department: row.department as HrDepartment,
     leaveTypeCode: row.leave_type_code as HrLeaveTypeCode,
     leaveTypeName: (row.leave_type_name as string) ?? undefined,
     startDate: postgresDateOnly(row.start_date),
@@ -1947,7 +1964,9 @@ function mapLeaveRequestRow(row: Record<string, unknown>): HrLeaveRequestView {
     decisionBy: row.decision_by ? String(row.decision_by) : null,
     decisionAt: row.decision_at ? new Date(row.decision_at as string).toISOString() : null,
     decisionReason: row.decision_reason ? String(row.decision_reason) : null,
-    attachmentRefs: (Array.isArray(row.attachment_refs) ? row.attachment_refs : JSON.parse(String(row.attachment_refs ?? "[]"))) as any,
+    attachmentRefs: (Array.isArray(row.attachment_refs)
+      ? row.attachment_refs
+      : JSON.parse(String(row.attachment_refs ?? "[]"))) as HrLeaveRequestView["attachmentRefs"],
     createdBy: String(row.created_by),
     createdAt: new Date(row.created_at as string).toISOString(),
     updatedAt: new Date(row.updated_at as string).toISOString(),

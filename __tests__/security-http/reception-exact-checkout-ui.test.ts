@@ -47,7 +47,7 @@ afterAll(async () => { await browser?.close(); });
 describe("exact reception checkout on the built patient workspace", () => {
   it.each([1280, 390])("at %ipx keeps the selected historical signed visit, native currencies and live post-payment truth", async width => {
     const context = await browser.newContext({ viewport: { width, height: 1100 }, locale: "ar-YE", serviceWorkers: "block" });
-    const [name, ...value] = h.sessions.reception.cookie.split("=");
+    const [name, ...value] = h.sessions.admin.cookie.split("=");
     await context.addCookies([{ name, value: value.join("="), url: baseUrl }]);
     const unexpected: string[] = [], errors: string[] = [], reads: number[] = [], writes: { body: unknown; key: string | undefined }[] = [];
     let mode: "ready" | "missing" | "unsigned" | "foreign" | "denied" | "malformed" | "failed" = "ready";
@@ -77,17 +77,11 @@ describe("exact reception checkout on the built patient workspace", () => {
         collected = true; mode = "failed";
         await json(route, { id: 98891, receiptNumber: "SYNTHETIC-RECEIPT-98891", patientId,
           kind: "payment", amountMinor: 5000, currency: "SAR", invoiceId, planId: null, openingCurrency: null,
-          method: "cash", note: null, createdBy: "secreception", shiftId: 1, createdAt: "2026-10-14T09:00:00Z",
+          method: "cash", note: null, createdBy: "secadmin", shiftId: 1, createdAt: "2026-10-14T09:00:00Z",
           baseCurrency: "YER", baseAmountMinor: 7000, exchangeRate: 140,
           idempotencyKey: request.headers()["idempotency-key"] }); return; // Canonical synthetic acknowledgement; never a real payment write.
       }
       if (!["GET", "HEAD", "OPTIONS"].includes(method)) { unexpected.push(`${method} ${path}`); await route.abort(); return; }
-      // Checkout mounts a read-only return-booking owner. These synthetic visits
-      // have no canonical care source; never fabricate a responsible doctor.
-      if (method === "GET" && path === `/api/patients/${patientId}/return-booking-context`
-        && [firstId, secondId].some(id => url.search === `?kind=visit&sourceId=${id}`)) {
-        await json(route, { ok: false, code: "return_source_missing", message: "اختر الحالة المقصودة قبل حجز موعد المراجعة." }, 409); return;
-      }
       if (path === `/api/patients/${patientId}/workflow`) { await json(route, workflow()); return; }
       if (path === `/api/patients/${patientId}`) { await json(route, { patient, visits: [], appointments: [] }); return; }
       const visit = path.match(/^\/api\/visits\/(\d+)\/walkout$/);
@@ -112,7 +106,7 @@ describe("exact reception checkout on the built patient workspace", () => {
       if (["/api/visits", "/api/booking-requests", "/api/services"].includes(path)) { await json(route, []); return; }
       if (path === "/api/lab") { await json(route, { late: 0 }); return; }
       if (path === "/api/messages") { await json(route, { unread: 0, urgent: 0 }); return; }
-      if (path === "/api/auth/me") { await json(route, { username: "secreception", role: "reception" }); return; }
+      if (path === "/api/auth/me") { await json(route, { username: "secadmin", role: "admin" }); return; }
       if (path === "/print/payment/98891") { await route.fulfill({ contentType: "text/html", body: "<html lang='ar'><body>سند اصطناعي</body></html>" }); return; }
       if (path.startsWith("/api/") || path.startsWith("/print/")) { unexpected.push(`${method} ${path}`); await route.abort(); return; }
       if (path === `/patients/${patientId}` || path.startsWith("/_next/") || ["/logo.png", "/favicon.ico", "/icon.png", "/apple-icon.png", "/manifest.webmanifest", "/sw.js"].includes(path)) { await route.continue(); return; }

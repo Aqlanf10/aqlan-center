@@ -113,10 +113,10 @@ describe("ortho list patient and image isolation over real HTTP", () => {
     expect(response.status).toBe(400);
   });
 
-  it.each(["admin", "reception"] as const)("preserves %s list and direct metadata access", async (who) => {
-    const body = await listAs(h.sessions[who]);
+  it("preserves admin list and direct metadata access", async () => {
+    const body = await listAs(h.sessions.admin);
     expect(body.cases.map((row) => row.id)).toEqual(expect.arrayContaining([caseA, caseB]));
-    const response = await authedGet(`/api/ortho/${caseB}`, h.sessions[who]);
+    const response = await authedGet(`/api/ortho/${caseB}`, h.sessions.admin);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ photosVisible: true,
       adjustments: [expect.objectContaining({ photos: [expect.objectContaining({ id: photoB })] })],
@@ -158,7 +158,7 @@ describe("ortho list patient and image isolation over real HTTP", () => {
   it("keeps anonymous and non-clinical roles outside both endpoints", async () => {
     for (const path of ["/api/ortho", `/api/ortho/${caseA}`]) {
       expect((await fetch(`${baseUrl}${path}`, { redirect: "manual" })).status).toBe(401);
-      for (const session of [h.sessions.cashier, h.sessions.accountant, assistant]) {
+      for (const session of [h.sessions.reception, h.sessions.cashier, h.sessions.accountant, assistant]) {
         expect((await authedGet(path, session)).status).toBe(403);
       }
     }

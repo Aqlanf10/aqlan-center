@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TreatmentPlan } from "../lib/db";
 import { planProgress } from "../lib/plans";
 import { withoutPlanPayments } from "../lib/plan-payment-projection";
-// This suite exercises the unchanged legacy branch; canonical admission has separate HTTP/PG coverage.
-vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), user: vi.fn(), owns: vi.fn(), todayVisit: vi.fn(),
@@ -131,8 +129,13 @@ for (const route of ["generic", "patient"] as const) {
     it.each(["admin", "reception"])("preserves the %s financial and clinical response", async (role) => {
       mocks.session.mockResolvedValue({ role });
       const response = await get(route);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ plans: [plan], canSeeFinancial: true });
+      if (route === "patient" && role === "reception") {
+        expect(response.status).toBe(403);
+        expect(mocks.plans).not.toHaveBeenCalled();
+      } else {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ plans: [plan], canSeeFinancial: true });
+      }
     });
   });
 }

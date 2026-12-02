@@ -1,13 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { isDeepStrictEqual } from "node:util";
 import { Client } from "pg";
 import { chromium, type Browser, type Locator } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BUCKET_LABEL, type FollowupRow } from "../../lib/ortho-followup";
 import type { AppointmentService } from "../../lib/appointment-services";
-import { addDays, APPOINTMENT_TYPES } from "../../lib/schedule";
+import { APPOINTMENT_TYPES } from "../../lib/schedule";
 import { FOLLOWUP_SERVICE_REVIEW_MESSAGE } from "../../lib/ortho-booking-intent";
-import { authedGet, authedMutation, baseUrl, harness } from "./_server";
+import { baseUrl, harness } from "./_server";
 
 // CI-only real built /ortho -> modal -> POST /api/appointments -> board read.
 // Use only fresh synthetic patients in the existing isolated HTTP database.
@@ -54,7 +53,7 @@ async function geometry(control: Locator) {
 
 describe("orthodontic board booking defaults satisfy its own follow-up classifier", () => {
   it.each([{ width: 390, mode: "canonical" }, { width: 1280, mode: "canonical" },
-    { width: 1280, mode: "unavailable" }, { width: 1280, mode: "contrary" }, { width: 1280, mode: "stale" }, { width: 1280, mode: "stale-source" }])(
+    { width: 1280, mode: "unavailable" }, { width: 1280, mode: "contrary" }, { width: 1280, mode: "stale" }])(
     "books or safely refuses the board intent at $width px (catalogue $mode)", async ({ width, mode }) => {
     let catalogAvailable = mode !== "unavailable";
     let contraryCatalogue = mode === "contrary";
@@ -62,23 +61,20 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
     const patientName = `مريض حجز متابعة اصطناعي ${width} ${mode}`;
     const patientId = (await db.query<{ id: number }>(
       "INSERT INTO patients (patient_number, full_name, primary_doctor_id) VALUES ($1,$2,$3) RETURNING id",
-      [`FOLLOWUP-BOOK-${width}-${Date.now()}`, patientName, doctorId],
+      [`FOLLOWUP-BOOK-${width}-${Date.now()}`, patientName, responsibleDoctorId],
     )).rows[0].id;
     const caseId = (await db.query<{ id: number }>(
-      `INSERT INTO ortho_cases (patient_id, appliance, arches, slot, created_by, responsible_doctor_id)
-       VALUES ($1,'fixed_metal','both','022','synthetic-followup-booking-ui',$2) RETURNING id`, [patientId, responsibleDoctorId],
+      `INSERT INTO ortho_cases (patient_id, appliance, arches, slot, created_by)
+       VALUES ($1,'fixed_metal','both','022','synthetic-followup-booking-ui') RETURNING id`, [patientId],
     )).rows[0].id;
-    const date = new Date(); date.setUTCDate(date.getUTCDate() + 90 + (["canonical", "unavailable", "contrary", "stale", "stale-source"].indexOf(mode) * 2 + (width === 390 ? 1 : 2)));
+    const date = new Date(); date.setUTCDate(date.getUTCDate() + 90 + (["canonical", "unavailable", "contrary", "stale"].indexOf(mode) * 2 + (width === 390 ? 1 : 2)));
     const bookedDate = date.toISOString().slice(0, 10);
-    // Cover the inclusive D..D+2 warning window without ever treating it as an overlap override.
-    const nearbyOffset = mode === "canonical" && width === 1280 ? 1 : mode === "unavailable" ? 2 : 0;
-    const unrelatedDate = addDays(bookedDate, nearbyOffset);
     // Preserve an existing unrelated visit; the board should offer review first.
     const unrelatedId = (await db.query<{ id: number }>(
       `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type)
-       VALUES ($1,$2,'09:00',15,'consultation') RETURNING id`, [patientId, unrelatedDate],
+       VALUES ($1,$2,'09:00',15,'consultation') RETURNING id`, [patientId, bookedDate],
     )).rows[0].id;
-    let before = await storedState(patientId);
+    const before = await storedState(patientId);
     const unrelatedBefore = (await db.query("SELECT to_jsonb(a) AS row FROM appointments a WHERE id=$1", [unrelatedId])).rows;
     const context = await browser.newContext({ viewport: { width, height: 1000 }, locale: "ar-YE", timezoneId: "Asia/Aden", serviceWorkers: "block" });
     const [name, ...value] = h.sessions.reception.cookie.split("=");
@@ -104,9 +100,9 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
           services: catalog.services.map((row) => row.id === periodic.id ? { ...row, specialty: "endodontics" } : row) }) }); return;
       }
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) {
-        if (request.method() === "POST" && url.pathname === "/api/appointments" && !url.search && expected) {
+        if (request.method() === "POST" && url.pathname === "/api/appointments" && expected) {
           const payload = request.postDataJSON();
-          if (isDeepStrictEqual(payload, expected)) { writes.push(payload); expected = null; await route.continue(); return; }
+          if (JSON.stringify(payload) === JSON.stringify(expected)) { writes.push(payload); expected = null; await route.continue(); return; }
         }
         unexpected.push(`${request.method()} ${url.pathname}`); await route.abort(); return;
       }
@@ -125,25 +121,7 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
       const catalogResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/settings/appointment-services");
       await patient.getByRole("button", { name: "📅 احجز بعد المراجعة", exact: true }).click();
       expect((await catalogResponse).status()).toBe(catalogAvailable ? 200 : 503);
-      const dialog = page.getByRole("dialog", { name: `حجز موعد للمريض: ${patientName}`, exact: true });
-      let expectedDoctorId = responsibleDoctorId;
-      const readProof = async () => {
-        const response = await context.request.get(`${baseUrl}/api/patients/${patientId}/return-booking-context?kind=ortho_case&sourceId=${caseId}`);
-        expect(response.status()).toBe(200);
-        const proof = await response.json() as { ok: boolean; patientId: number; source: { kind: string; id: number }; orthoCaseId: number; doctorId: number; doctorName: string; fingerprint: string };
-        expect(proof).toMatchObject({ ok: true, patientId, source: { kind: "ortho_case", id: caseId }, orthoCaseId: caseId, doctorId: expectedDoctorId });
-        expect(proof.fingerprint).toMatch(/^[a-f0-9]{64}$/);
-        expect(proof.doctorName.trim()).not.toBe("");
-        return proof;
-      };
-      let proof = await readProof();
-      const selectSource = async () => {
-        const source = dialog.getByRole("combobox", { name: "سياق موعد المراجعة", exact: true });
-        await expect.poll(() => source.locator(`option[value="ortho_case:${caseId}"]`).count()).toBe(1);
-        await source.selectOption(`ortho_case:${caseId}`);
-        await expect.poll(() => dialog.getByRole("region", { name: "الطبيب المسؤول عن موعد المراجعة", exact: true }).innerText()).toContain(proof.doctorName);
-        expect(await dialog.locator('[id$="-doctor"]').count()).toBe(0);
-      };
+      const dialog = page.getByRole("dialog");
       const service = dialog.locator('[data-service="ORTHO_FOLLOW_UP"]');
       const duration = dialog.getByLabel("المدة المحجوزة على الكرسي", { exact: true });
       if (!catalogAvailable || contraryCatalogue) {
@@ -162,7 +140,7 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
       expect(await dialog.getByRole("heading").textContent()).toContain(patientName);
       expect(await duration.inputValue()).toBe(String(requestedDuration));
       expect(await duration.locator("option:checked").textContent()).toContain(String(requestedDuration));
-      await selectSource();
+      expect(await dialog.locator('[id$="-doctor"]').inputValue()).toBe("");
       const bounds = { service: await geometry(service), duration: await geometry(duration) };
       for (const control of Object.values(bounds)) {
         expect(control.width).toBeGreaterThan(0); expect(control.height).toBeGreaterThan(0); expect(control.hit).toBe(true);
@@ -182,10 +160,9 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
       await expect.poll(() => service.getAttribute("aria-pressed")).toBe("true");
       expect(await duration.inputValue()).toBe(String(requestedDuration));
       await dialog.locator('[id$="-date"]').fill(bookedDate); await dialog.locator('[id$="-time"]').fill("16:00");
-      proof = await readProof(); // Reopening must verify current case responsibility again.
-      await selectSource();
-      let expectedPayload = { patientId, date: bookedDate, time: "16:00", durationMinutes: requestedDuration,
-        serviceId: periodic.id, appointmentType: "follow_up", bookingIntent: "ortho_follow_up", returnBookingSource: proof.source, returnBookingFingerprint: proof.fingerprint, isNewPatient: false };
+      await dialog.locator('[id$="-doctor"]').selectOption(String(doctorId));
+      const expectedPayload = { patientId, date: bookedDate, time: "16:00", durationMinutes: requestedDuration,
+        serviceId: periodic.id, appointmentType: "follow_up", bookingIntent: "ortho_follow_up", doctorId, isNewPatient: false };
       if (mode === "stale") {
         // Synthetic fixture only: reproduce an owner-edit after catalogue read.
         // Restore exactly this field in finally; the shared service is never deleted.
@@ -205,70 +182,14 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
         changedSyntheticSpecialty = false;
         await dialog.getByRole("button", { name: "إعادة تحميل الخدمات", exact: true }).click();
         await expect.poll(() => service.getAttribute("aria-pressed")).toBe("true");
-        await expect.poll(() => dialog.getByRole("region", { name: "الطبيب المسؤول عن موعد المراجعة", exact: true }).innerText()).toContain(proof.doctorName);
+        expect(await dialog.locator('[id$="-doctor"]').inputValue()).toBe(String(doctorId));
       }
-      const rejectedPayloads: Array<Record<string, unknown>> = mode === "stale" ? [expectedPayload] : [];
-      if (mode === "stale-source") {
-        // Real admin settings transaction on this synthetic case only. The stale
-        // reception draft must fail instead of choosing an arbitrary replacement.
-        const settingsRead = await authedGet(`/api/patients/${patientId}/responsibility?kind=ortho&sourceId=${caseId}`, h.sessions.admin);
-        expect(settingsRead.status).toBe(200);
-        const settings = await settingsRead.json();
-        expect(settings.doctorId).toBe(responsibleDoctorId);
-        const changed = await authedMutation(`/api/patients/${patientId}/responsibility`, h.sessions.admin, "PATCH", JSON.stringify({
-          kind: "ortho", sourceId: caseId, expectedSourceFingerprint: settings.sourceFingerprint,
-          doctorId, reason: "تغيير مسؤولية حالة اصطناعية لاختبار رفض اقتراح قديم",
-        }));
-        expect(changed.status).toBe(200);
-        expect((await changed.json()).doctorId).toBe(doctorId);
-        before = await storedState(patientId); // Only the explicit setup responsibility change is accepted.
-        expected = expectedPayload;
-        const refusal = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/appointments");
-        await dialog.locator('button[type="submit"]').click();
-        const denied = await refusal;
-        // POST /api/appointments uses 400 for source-contract refusals; 409 is
-        // reserved here for booking conflicts (the rebooking endpoint differs).
-        expect(denied.status()).toBe(400);
-        expect(await denied.json()).toMatchObject({ code: "return_booking_source_changed" });
-        expect((await db.query("SELECT id FROM appointments WHERE patient_id=$1", [patientId])).rows).toEqual([{ id: unrelatedId }]);
-        expect(await storedState(patientId)).toEqual(before);
-        rejectedPayloads.push(expectedPayload);
-        expectedDoctorId = doctorId;
-        const staleFingerprint = proof.fingerprint;
-        proof = await readProof();
-        expect(proof.fingerprint).not.toBe(staleFingerprint);
-        await expect.poll(() => dialog.getByRole("region", { name: "الطبيب المسؤول عن موعد المراجعة", exact: true }).innerText()).toContain(proof.doctorName);
-        expectedPayload = { ...expectedPayload, returnBookingSource: proof.source, returnBookingFingerprint: proof.fingerprint };
-      }
-      const warningDialog = page.getByRole("dialog", { name: "للمريض موعد قائم قريب", exact: true });
-      const askNearby = async (duplicateSubmit = false) => {
-        expected = expectedPayload;
-        const response = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/appointments");
-        if (duplicateSubmit) await dialog.locator("form").evaluate(form => { (form as HTMLFormElement).requestSubmit(); (form as HTMLFormElement).requestSubmit(); });
-        else await dialog.locator('button[type="submit"]').click();
-        const warning = await response;
-        expect(warning.status()).toBe(409);
-        const body = await warning.json();
-        expect(body).toMatchObject({ kind: "nearby_patient_appointments", canOverride: false });
-        expect(body.nearbyAppointments).toEqual([expect.objectContaining({ id: unrelatedId, scheduledDate: unrelatedDate, scheduledTime: "09:00" })]);
-        expect(typeof body.confirmationToken).toBe("string"); expect(body.confirmationToken.length).toBeGreaterThan(0);
-        await warningDialog.waitFor();
-        expect((await db.query("SELECT id FROM appointments WHERE patient_id=$1", [patientId])).rows).toEqual([{ id: unrelatedId }]);
-        expect(await storedState(patientId)).toEqual(before);
-        return body.confirmationToken as string;
-      };
-      await askNearby(true);
-      await warningDialog.getByRole("button", { name: "إلغاء الحجز الجديد", exact: true }).click();
-      await expect.poll(() => dialog.locator('button[type="submit"]').isEnabled()).toBe(true);
-      expect(await dialog.locator('[id$="-date"]').inputValue()).toBe(bookedDate);
-      expect(await dialog.locator('[id$="-time"]').inputValue()).toBe("16:00");
-      const token = await askNearby();
-      const confirmedPayload = { ...expectedPayload, nearbyAppointmentConfirmation: token };
-      expected = confirmedPayload; // One exact token-bearing retry, only after the deliberate confirmation click.
-      const saved = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/appointments");
+      expected = expectedPayload;
+      const saved = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/appointments");
       const reloaded = feedResponse();
-      await warningDialog.getByRole("button", { name: "تأكيد موعد إضافي مقصود", exact: true }).click();
-      expect((await saved).status()).toBe(201);
+      await dialog.locator("form").evaluate((form) => { (form as HTMLFormElement).requestSubmit(); (form as HTMLFormElement).requestSubmit(); });
+      const savedResponse = await saved;
+      expect({ status: savedResponse.status(), body: await savedResponse.text() }).toMatchObject({ status: 201 });
       const refreshed = await reloaded; expect(refreshed.status()).toBe(200);
       const row = ownRow(await refreshed.json() as Feed);
       expect(row.nextAppointment).toMatchObject({ date: bookedDate, time: "16:00", appointmentType: "follow_up", serviceName: periodic.nameAr, matchBasis: "designated_service" });
@@ -277,14 +198,13 @@ describe("orthodontic board booking defaults satisfy its own follow-up classifie
       await expect.poll(() => dialog.count()).toBe(0);
       await page.getByRole("button", { name: new RegExp(`^${BUCKET_LABEL.upcoming}`) }).click();
       await patient.getByText("موعد متابعة التقويم المسجل:", { exact: false }).waitFor();
-      expect(writes).toEqual([...rejectedPayloads, expectedPayload, expectedPayload, confirmedPayload]);
-      expect(expected).toBeNull();
+      expect(writes).toEqual(mode === "stale" ? [expectedPayload, expectedPayload] : [expectedPayload]);
       const appointments = (await db.query<{ id: number; patient_id: number; service_id: number; appointment_type: string; doctor_id: number; duration_minutes: number }>(
         "SELECT id, patient_id, service_id, appointment_type, doctor_id, duration_minutes FROM appointments WHERE patient_id=$1 ORDER BY id", [patientId],
       )).rows;
       expect(appointments).toHaveLength(2);
       expect(appointments.find((appointment) => appointment.id !== unrelatedId)).toMatchObject({ patient_id: patientId, service_id: periodic.id,
-        appointment_type: "follow_up", doctor_id: expectedDoctorId, duration_minutes: requestedDuration });
+        appointment_type: "follow_up", doctor_id: doctorId, duration_minutes: requestedDuration });
       expect(await storedState(patientId)).toEqual(before);
       expect((await db.query("SELECT to_jsonb(a) AS row FROM appointments a WHERE id=$1", [unrelatedId])).rows).toEqual(unrelatedBefore);
       expect(unexpected).toEqual([]); expect(errors).toEqual([]);

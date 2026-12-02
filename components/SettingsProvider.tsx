@@ -2,6 +2,8 @@
 
 import { createContext, useContext } from "react";
 import { SETTING_DEFAULTS, chairCount, type SettingsMap } from "@/lib/settings";
+import { clinicDateString } from "@/lib/schedule";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 /**
  * الإعدادات في متناول كل صفحة بلا طلب شبكة.
@@ -11,12 +13,33 @@ import { SETTING_DEFAULTS, chairCount, type SettingsMap } from "@/lib/settings";
  * على كل شاشة، وعدد كراسٍ خاطئًا في أول ثانية من عمر اللوحة.
  */
 const SettingsContext = createContext<Partial<SettingsMap>>({});
+const ClinicTodayContext = createContext<string | null>(null);
 
-export function SettingsProvider({ value, children }: {
+export function SettingsProvider({ value, serverToday, children }: {
   value: Partial<SettingsMap>;
+  serverToday?: string;
   children: React.ReactNode;
 }) {
-  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
+  return (
+    <SettingsContext.Provider value={value}>
+      <ClinicTodayContext.Provider value={serverToday ?? null}>
+        {children}
+      </ClinicTodayContext.Provider>
+    </SettingsContext.Provider>
+  );
+}
+
+function readContextSafe<T>(ctx: React.Context<T>, reader: (c: React.Context<T>) => T): T | null {
+  try {
+    return reader(ctx);
+  } catch {
+    return null;
+  }
+}
+
+export function useClinicToday(): string {
+  const fromServer = readContextSafe(ClinicTodayContext, useContext);
+  return fromServer ?? clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
 }
 
 export function useSettings(): Partial<SettingsMap> {

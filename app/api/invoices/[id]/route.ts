@@ -3,29 +3,18 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getInvoice, invoiceLinkedPaymentsByCurrency, isPeriodLocked, recordAudit, setInvoiceStatus } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
-import { canHandleMoney, canViewMoney, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
-import { readCanonicalInvoice } from "@/lib/canonical-invoice-reads";
-import { commandCanonicalInvoiceStatus, isCanonicalInvoiceRefusal, parseCanonicalInvoiceStatus } from "@/lib/canonical-invoice-writes";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  // M2 slice 92: finance.invoices.view; an invoice outside the patient scope reads like a missing one.
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try { return NextResponse.json(await readCanonicalInvoice(selected.handle, Number((await context.params).id)), { headers: NO_STORE }); }
-    catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل الفاتورة."); }
-  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.invoices.view"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض الفواتير." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -42,27 +31,13 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  // M2 slice 93a: reopen finance.invoices.create, cancel finance.invoices.cancel (+ reason),
-  // manual "paid" finance.invoices.mark-paid; scope and period decided after the writer's locks.
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      const body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
-      const command = parseCanonicalInvoiceStatus(body);
-      return NextResponse.json(await commandCanonicalInvoiceStatus(selected.handle, Number((await context.params).id), command), { headers: NO_STORE });
-    } catch (error) {
-      const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-      if (isCanonicalInvoiceRefusal(error)) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-      return canonicalPatientReadFailure(error, "تعذّر تحديث الفاتورة.");
-    }
-  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || (!liveAccess.effective["finance.invoices.edit"] && !liveAccess.effective["finance.invoices.create"])) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل الفواتير." }, { status: 403 });
   }
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -78,9 +53,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (status !== "open" && status !== "paid" && status !== "cancelled") {
     return NextResponse.json({ message: "حالة غير معروفة." }, { status: 400 });
   }
-  // الإلغاء يمسح مبلغًا من رصيد المريض، فهو للمدير وحده.
-  if (status === "cancelled" && !isAdmin(session.role)) {
-    return NextResponse.json({ message: "إلغاء الفاتورة للمدير وحده." }, { status: 403 });
+  // الإلغاء يمسح مبلغًا من رصيد المريض، فيتطلب صلاحية تعديل/إلغاء الفاتورة صراحة.
+  if (status === "cancelled" && !liveAccess.effective["finance.invoices.edit"]) {
+    return NextResponse.json({ message: "إلغاء الفاتورة يتطلب صلاحية تعديل وإلغاء الفواتير." }, { status: 403 });
   }
   /* (P2-4) الإلغاء قرارٌ مسبَّب: بلا سببٍ مكتوب لا يُعرف لاحقًا لماذا سقط مبلغٌ من
      رصيد مريض. */
@@ -89,8 +64,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (status === "cancelled" && reason.length < 3) {
     return NextResponse.json({ message: "اكتب سبب إلغاء الفاتورة." }, { status: 400 });
   }
-  // وسم الفاتورة كـ paid يدوياً دون سند مالي للمدير وحده — الاستقبال تسجل سند قبض
-  if (status === "paid" && !isAdmin(session.role)) {
+  // وسم الفاتورة كـ paid يدوياً دون سند مالي يتطلب صلاحية تعديل الفاتورة صراحة.
+  if (status === "paid" && !liveAccess.effective["finance.invoices.edit"]) {
     return NextResponse.json({ message: "سداد الفاتورة يتم تلقائياً عبر تسجيل سند قبض بالصندوق." }, { status: 403 });
   }
 

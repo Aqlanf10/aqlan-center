@@ -80,7 +80,7 @@ function ReportStat({ label, value, unit, tone = "calm" }: {
         {value}
         {unit ? <span data-stat-unit className="ms-1.5 inline-block align-middle text-sm font-extrabold opacity-75">{unit}</span> : null}
       </p>
-      <p data-stat-label className="mt-1.5 text-xs font-semibold leading-snug opacity-80">{label}</p>
+      <p data-stat-label className="mt-1.5 print:mt-3.5 text-xs font-semibold leading-snug opacity-80">{label}</p>
     </div>
   );
 }

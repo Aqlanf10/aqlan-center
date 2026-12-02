@@ -69,11 +69,19 @@ describe.each([false, true])("Ceph page authorization (RSC=%s)", (rsc) => {
       await db.query("UPDATE users SET permissions=$1 WHERE username=$2", [original, TEST_USERS.doctorA.username]);
     }
   });
-  it.each(["doctorA", "admin", "reception"] as const)("preserves authorized %s access", async (role) => {
+  it.each(["doctorA", "admin"] as const)("preserves authorized %s access", async (role) => {
     const body = await payload(`/ceph/${first}`, role, rsc);
     for (const marker of markers) expect(body.includes(marker), `authorized response missing ${marker}`).toBe(true);
     expect((await payload(compare(first, second, patientId), role, rsc)).includes(patientMarker)).toBe(true);
     expect((await payload(compare(first, second), role, rsc)).includes(patientMarker)).toBe(true);
+  });
+  it("redirects reception away from ceph clinical pages without leaking private markers", async () => {
+    for (const path of [`/ceph/${first}`, compare(first, second, patientId), compare(first, second)]) {
+      const requestPath = rsc ? `${path}${path.includes("?") ? "&" : "?"}_rsc=` : path;
+      const response = await authedGet(requestPath, h.sessions.reception, rsc ? { RSC: "1" } : {});
+      expect(response.status).toBe(307);
+      privateDataAbsent(await response.text());
+    }
   });
   it("rejects missing, invalid, discarded, same and mismatched comparison identities", async () => {
     for (const path of [

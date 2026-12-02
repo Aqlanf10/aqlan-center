@@ -7,6 +7,7 @@ import {
   UPLOAD_BODY_LIMIT_BYTES,
 } from "@/lib/security-limits";
 import { verifiedSessionAccess } from "@/lib/proxy-role";
+import { LEGACY_RX_DRAFT_KEYS } from "@/lib/prescription-print-query";
 import { ROLE_HOME, RESTRICTED_ROUTE_DENIED, isGatedRole, restrictedRouteAllowed } from "@/lib/role-routes";
 import { API_METHOD_NOT_ALLOWED_MESSAGE, API_ROUTE_UNKNOWN_MESSAGE, apiRouteVerdict } from "@/lib/http-permissions";
 import {
@@ -107,6 +108,21 @@ const PUBLIC_API = new Set([
  * توقيع Meta على الجسم الخام، ومفتاح الاستقبال المولَّد للرسائل النصية.
  */
 const PUBLIC_API_PREFIXES = ["/api/messages/voice/", "/api/messages/file/", "/api/webhooks/"];
+
+function isPublicStaticAsset(pathname: string, method: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  return (
+    pathname === "/manifest.webmanifest"
+    || pathname === "/display-app.webmanifest"
+    || pathname === "/sw.js"
+    || pathname === "/offline.html"
+    || pathname.startsWith("/icons/")
+    || pathname === "/logo.png"
+    || pathname === "/logo-white.png"
+    || pathname === "/logo-icon.png"
+    || pathname === "/favicon.png"
+  );
+}
 
 /** الطلبات التي تغيّر حالة — حارس الـmutations يشملها كلها. */
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -246,7 +262,11 @@ function declaredBodyLimitFor(request: NextRequest): number {
   if (contentType.includes("multipart/form-data")) {
     return UPLOAD_BODY_LIMIT_BYTES;
   }
-  if (pathname === "/api/messages" || pathname === "/api/portal/messages") {
+  if (
+    pathname === "/api/messages" ||
+    pathname === "/api/portal/messages" ||
+    /^\/api\/ortho\/\d+\/(?:workspace|media\/derived)$/.test(pathname)
+  ) {
     return MESSAGES_BODY_LIMIT_BYTES;
   }
   return PROXY_JSON_DECLARED_LIMIT_BYTES;
@@ -255,7 +275,7 @@ function declaredBodyLimitFor(request: NextRequest): number {
 /** يبني طلب الرد بترويسات الطلب المحدثة (CSP للـnonce) ويطبق أمن الرد. */
 function securedNext(request: NextRequest): NextResponse {
   const nonce = crypto.randomUUID();
-  const isProduction = process.env.NODE_ENV === "production";
+  const isProduction = process.env.NODE_ENV !== "development";
   const { pathname } = request.nextUrl;
   const frameAncestors = /^\/api\/documents\/\d+$/.test(pathname) ? "'self'" : "'none'";
   const csp = buildCspHeaderValue({ nonce, isProduction, frameAncestors });
@@ -265,12 +285,10 @@ function securedNext(request: NextRequest): NextResponse {
   // أيضًا باسم صريح يقرؤه الخادم عند الحاجة.
   requestHeaders.set("Content-Security-Policy", csp);
   requestHeaders.set("x-nonce", nonce);
-  // Overwrite client input: the public display must never serialize staff context.
-  requestHeaders.set("x-aqlan-public-display", pathname === "/display" ? "1" : "0");
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
-  if (pathname === "/display" || pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
+  if (pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
@@ -286,14 +304,126 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   const { pathname } = request.nextUrl;
   // العام يبقى عامًّا: الدخول بمستخدمٍ آخر على الجهاز نفسه، وشاشة الصالة، والفحص —
   // لا يمنعها كوكي كاشيرٍ قائم (القائمة تضيّق ما وراء الجلسة لا ما قبلها).
-  if (PUBLIC_PATHS.has(pathname) || PUBLIC_API.has(pathname) || pathname.startsWith("/portal/")) return null;
+  if (
+    PUBLIC_PATHS.has(pathname)
+    || PUBLIC_API.has(pathname)
+    || pathname.startsWith("/portal/")
+    || isPublicStaticAsset(pathname, request.method)
+  ) return null;
   const cookieToken = request.cookies.get(SESSION_COOKIE)?.value;
-  // Keep the same signed-envelope eligibility and cookie precedence as lib/session.
-  // A canonical selection has no legacy grants, but must not fall through to Bearer.
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
   const role = access?.role;
-  if (!isGatedRole(role) || restrictedRouteAllowed(role, pathname, request.method, access?.financeAccess)) return null;
+  const grants = new Set<string>(access?.grantedCapabilities ?? []);
+  const hasExplicitGrantForPath = (): boolean => {
+    if (grants.size === 0) return false;
+    if (pathname.startsWith("/api/patients") && (grants.has("patients.view") || grants.has("patients.create") || grants.has("patients.edit") || grants.has("patients.archive") || grants.has("patients.documents.view") || grants.has("patients.documents.upload") || grants.has("clinical.chart.view") || grants.has("clinical.chart.edit") || grants.has("clinical.prescriptions.create") || grants.has("finance.patient_balance.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/documents") && grants.has("patients.documents.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/appointments") && (grants.has("appointments.view") || grants.has("appointments.create") || grants.has("appointments.edit") || grants.has("appointments.cancel"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/visits") && (grants.has("visits.view") || grants.has("visits.create") || grants.has("visits.edit") || grants.has("visits.delete") || grants.has("clinical.chart.view") || grants.has("clinical.chart.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/plans") && (grants.has("clinical.plans.view") || grants.has("clinical.plans.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/ortho") && (grants.has("clinical.ortho.view") || grants.has("clinical.ortho.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/prescriptions") && (grants.has("clinical.prescriptions.create") || grants.has("clinical.chart.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/lab/pricing") && (grants.has("lab.pricing.view") || grants.has("lab.pricing.edit"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/lab") && !pathname.startsWith("/api/lab/pricing") && (grants.has("lab.orders.view") || grants.has("lab.orders.create") || grants.has("lab.orders.edit") || grants.has("lab.orders.cancel"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/export") && (grants.has("patients.export") || grants.has("appointments.export") || grants.has("visits.export") || grants.has("finance.export") || grants.has("reports.export"))) {
+      return true;
+    }
+    if (pathname === "/api/payments" && ["GET", "HEAD"].includes(request.method) && grants.has("finance.clinic_totals.view")) {
+      return true;
+    }
+    if (pathname === "/api/payments" && request.method === "POST" && grants.has("finance.payments.collect")) {
+      return true;
+    }
+    if (pathname === "/api/expenses" && ["GET", "HEAD"].includes(request.method) && grants.has("finance.expenses.view")) {
+      return true;
+    }
+    if (pathname === "/api/expenses" && request.method === "POST" && grants.has("finance.expenses.create")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/shifts") && grants.has("finance.shifts.operate")) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/accounting") || pathname.startsWith("/api/finance/reconciliation") || pathname.startsWith("/api/insurance/receivables")) && grants.has("finance.clinic_totals.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/finance/commissions") && (grants.has("finance.commissions.view_own") || grants.has("finance.commissions.view_all"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/reports") && (grants.has("reports.financial.view") || grants.has("reports.clinical.view") || grants.has("reports.operational.view"))) {
+      return true;
+    }
+    if ((pathname === "/reports" || pathname === "/print/report") && (grants.has("reports.financial.view") || grants.has("reports.clinical.view") || grants.has("reports.operational.view"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/inventory/value") && grants.has("inventory.value.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/inventory") && !pathname.startsWith("/api/inventory/value") && (grants.has("inventory.view") || grants.has("inventory.manage") || grants.has("inventory.movements"))) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/staff") && grants.has("hr.staff.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/directory") && grants.has("hr.directory.view")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/attendance") && grants.has("hr.attendance.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/hr/payroll") && grants.has("hr.payroll.manage")) {
+      return true;
+    }
+    if (pathname.startsWith("/api/invoices") && (grants.has("finance.invoices.view") || grants.has("finance.invoices.create") || grants.has("finance.invoices.edit"))) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/audit") || pathname.startsWith("/api/staff-access/audit")) && grants.has("audit.view")) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/staff-access") || pathname.startsWith("/api/users")) && (grants.has("staff.view") || grants.has("staff.permissions.edit") || grants.has("staff.accounts.create") || grants.has("staff.profile.edit") || grants.has("staff.accounts.disable"))) {
+      return true;
+    }
+    if ((pathname.startsWith("/api/settings") || pathname.startsWith("/api/insurance/companies")) && (grants.has("settings.view") || grants.has("settings.operational.edit") || grants.has("settings.finance.edit"))) {
+      return true;
+    }
+    return false;
+  };
+  if (role === "reception") {
+    if (hasExplicitGrantForPath()) return null;
+    const clinicFinance = /^\/api\/(?:accounting|executive|reports|export|payables|finance\/(?:report|commissions|commission-overrides|debts|lab-accounting|lab-reconciliation|reconciliation)|lab\/pricing)(?:\/|$)/.test(pathname);
+    const dailyTransactions = /^\/api\/(?:payments|expenses)\/?$/.test(pathname) && ["GET", "HEAD"].includes(request.method);
+    const clinicalMedia = /^\/api\/(?:ortho|ceph|patients\/[^/]+\/(?:photo|ceph))(?:\/|$)/.test(pathname);
+    const operationalReport = pathname === "/api/reports" || pathname === "/api/reports/saved";
+    const bookingRead = ["GET", "HEAD"].includes(request.method)
+      && (pathname === "/api/ortho/followups" || pathname === "/api/ortho/billing-decisions" || /^\/api\/ortho\/\d+\/return-booking$/.test(pathname));
+    const agreementLink = (request.method === "PATCH" && /^\/api\/ortho\/\d+$/.test(pathname))
+      || (request.method === "POST" && /^\/api\/ortho\/adjustments\/\d+\/billing-decision$/.test(pathname));
+    if ((clinicFinance && !operationalReport) || dailyTransactions || (clinicalMedia && !bookingRead && !agreementLink)) {
+      return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
+    }
+    if (pathname !== "/ortho" && pathname !== "/print/report" && /^\/(?:finance\/(?:plans|debts|lab-accounting|reports|reconciliation|accounting|commissions|fx)|reports|executive|ortho|ceph|print\/(?:shift|voucher|report|party|commission-statement|dossier|ceph|ceph-compare))(?:\/|$)/.test(pathname)) {
+      return NextResponse.redirect(new URL("/patients", request.url));
+    }
+  }
+  if (!isGatedRole(role) || restrictedRouteAllowed(role, pathname, request.method, access?.financeAccess) || hasExplicitGrantForPath()) return null;
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403 });
   }
@@ -349,6 +479,19 @@ export async function proxy(request: NextRequest) {
     : null;
   if (roleDenied && !pathname.startsWith("/api/portal/")) return roleDenied;
 
+  // A page-level notFound() can still serialize the incoming query into the
+  // App Router response. End legacy Rx draft requests here, with no redirect,
+  // page rendering, or use of their values. Saved-only links still go through
+  // the existing page's patient scope, role and prescription checks.
+  if ((pathname === "/print/prescription" || pathname.startsWith("/print/prescription/"))
+    && LEGACY_RX_DRAFT_KEYS.some(key => request.nextUrl.searchParams.has(key))) {
+    return new NextResponse(null, { status: 404, headers: {
+      "Cache-Control": "private, no-store",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+    } });
+  }
+
   if (PUBLIC_API.has(pathname)
     || PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     // (TD-04) المرور العام لا يتجاوز التسجيل: مسارٌ جديد تحت بادئةٍ عامة (خطافات، وسائط)
@@ -361,16 +504,7 @@ export async function proxy(request: NextRequest) {
   // أصول التثبيت: بيان التطبيق وعامله وصفحة الانقطاع وأيقوناته. المتصفح يطلبها
   // قبل الدخول أصلًا — حجزها خلف الجلسة يكسر التثبيت كله. وهي ملفات عامة
   // لا تقرأ ولا تكتب شيئًا.
-  if (pathname === "/manifest.webmanifest" || pathname === "/display-app.webmanifest" || pathname === "/sw.js"
-    || pathname === "/offline.html" || pathname.startsWith("/icons/")) {
-    return securedNext(request);
-  }
-
-  // ملفات الشعار: شاشة الدخول نفسها تحمل الشعار، ومن يفتح النظام لأول مرة
-  // لا يملك جلسة بعد — فحجزها خلف الجلسة يكسر أول شاشة يراها كل من يدخل.
-  // صور ثابتة بلا أي قراءة بيانات.
-  if (pathname === "/logo.png" || pathname === "/logo-white.png"
-    || pathname === "/logo-icon.png" || pathname === "/favicon.png") {
+  if (isPublicStaticAsset(pathname, request.method)) {
     return securedNext(request);
   }
 

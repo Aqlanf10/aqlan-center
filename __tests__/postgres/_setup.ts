@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { Client, Pool } from "pg";
 
 /**
@@ -45,8 +47,15 @@ export function adminClient(database: string): Client {
   return new Client({ connectionString: url.toString(), ssl: false });
 }
 
+function clearDefaultNumberingAuthority(): void {
+  if (!process.env.PATIENT_NUMBERING_AUTHORITY_DIR?.trim()) {
+    rmSync(path.resolve(process.cwd(), ".data", "numbering-authority"), { recursive: true, force: true });
+  }
+}
+
 /** قاعدة بيانات معزولة جديدة للاختبار (تُسقط إن وُجدت — بيئة اختبار فقط). */
 export async function createIsolatedDatabase(name: string): Promise<string> {
+  clearDefaultNumberingAuthority();
   const admin = adminClient("postgres");
   await admin.connect();
   try {
@@ -62,6 +71,7 @@ export async function createIsolatedDatabase(name: string): Promise<string> {
 
 /** إعادة المخطط إلى الصفر — بيئة اختبار فقط، ممنوع على أي شيء غير معزول. */
 export async function dropPublicSchema(connectionString: string): Promise<void> {
+  clearDefaultNumberingAuthority();
   const client = new Client({ connectionString, ssl: false });
   await client.connect();
   try {

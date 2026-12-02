@@ -44,7 +44,7 @@ beforeAll(async () => {
   ({ rows: [{ id: expenseId }] } = await db.query<{ id: number }>(
     `INSERT INTO expenses (voucher_number, category, payee_text, shift_id, amount_minor, currency,
                            exchange_rate, base_amount_minor, base_currency, created_by)
-     VALUES ('V-P36-' || floor(random() * 1e6)::text, 'other', 'مورد نثريات', $1, 5000, 'YER', 1, 5000, 'YER', 'secreception')
+     VALUES ('V-P36-' || floor(random() * 1e6)::text, 'other', 'مورد نثريات', $1, 5000, 'YER', 1, 5000, 'YER', 'seccashier')
      RETURNING id`,
     [shiftId],
   ));
@@ -55,8 +55,9 @@ afterAll(async () => {
 });
 
 describe("P3-6 — expense voucher attachments", () => {
-  it("reception attaches a receipt photo; it is listed and served privately", async () => {
-    const response = await upload(h.sessions.reception.cookie, expenseId, VALID_PNG);
+  it("cashier attaches a receipt photo; it is listed and served privately while reception is blocked", async () => {
+    expect((await upload(h.sessions.reception.cookie, expenseId, VALID_PNG)).status).toBe(403);
+    const response = await upload(h.sessions.cashier.cookie, expenseId, VALID_PNG);
     expect(response.status).toBe(201);
     const attachment = await response.json() as { id: number; title: string; expenseId: number };
     expect(attachment.expenseId).toBe(expenseId);
@@ -72,7 +73,7 @@ describe("P3-6 — expense voucher attachments", () => {
     expect(Buffer.from(await file.arrayBuffer()).equals(VALID_PNG)).toBe(true);
 
     const { rows } = await db.query(`SELECT actor FROM audit_log WHERE action = 'expense.attachment' ORDER BY id DESC LIMIT 1`);
-    expect(rows[0]?.actor).toBe("secreception");
+    expect(rows[0]?.actor).toBe("seccashier");
   });
 
   it("a doctor can neither attach nor view", async () => {

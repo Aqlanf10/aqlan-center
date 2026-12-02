@@ -20,8 +20,14 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
+  if (session.role === "reception") {
+    return NextResponse.json(
+      { message: "المصروفات غير متاحة للاستقبال." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.createExpenses)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والكاشير." }, { status: 403 });
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {

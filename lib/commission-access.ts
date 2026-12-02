@@ -2,15 +2,13 @@ import { findUserByUsername } from "@/lib/db";
 import { canDoctorViewClinicRevenue } from "@/lib/doctor-permissions";
 import { canViewFinancialReports } from "@/lib/roles";
 import type { SessionPayload } from "@/lib/auth";
+import { resolveLiveStaffAccess, type LiveStaffAccessSnapshot } from "@/lib/staff-access-server";
 
 /**
- * (COMM-DETAIL-1) من يرى العمولات وتفصيلها — قاعدة شاشة العمولات القائمة نفسها في مكانٍ واحد:
- *
- * - المدير والمحاسب: الجميع (والمحاسب يمرّ أولًا بقائمة السماح وصلاحية `viewCommissions`).
- * - الطبيب: يحتاج `canViewOwnCommissions`؛ ويرى الجميع فقط بمنحٍ صريح (إيراد العيادة أو
- *   حسابات الأطباء الآخرين)، وإلا فسطوره هو وحدها — وطبيبٌ بلا جهة مربوطة لا يرى شيئًا
- *   (لا «الكل» بالخطأ).
- * - غيرهم: ممنوع.
+ * (COMM-DETAIL-1) من يرى العمولات وتفصيلها — يقرأ الصلاحيات الحية من قاعدة البيانات:
+ * - finance.commissions.view_all -> يرى عمولات جميع الأطباء.
+ * - finance.commissions.view_own -> يرى عمولاته الشخصية فقط عند ارتباط الحساب بجهة طبيب نشطة (clinicianPartyId).
+ * - غيرهم -> ممنوع (403).
  */
 export type CommissionViewer =
   | { kind: "all" }
@@ -18,6 +16,31 @@ export type CommissionViewer =
   | { kind: "denied"; status: 403; message: string };
 
 export async function resolveCommissionViewer(session: SessionPayload): Promise<CommissionViewer> {
+  let liveResolved = false;
+  let liveAccess: LiveStaffAccessSnapshot | null = null;
+  try {
+    liveAccess = await resolveLiveStaffAccess(session);
+    liveResolved = true;
+  } catch {
+    liveResolved = false;
+  }
+
+  if (liveResolved) {
+    if (!liveAccess || !liveAccess.isActive) {
+      return { kind: "denied", status: 403, message: "غير مصرح لك بالاطلاع على العمولات والمستحقات." };
+    }
+    if (liveAccess.isOwner || liveAccess.effective["finance.commissions.view_all"]) {
+      return { kind: "all" };
+    }
+    if (liveAccess.effective["finance.commissions.view_own"]) {
+      if (liveAccess.clinicianPartyId === null) {
+        return { kind: "denied", status: 403, message: "عرض عمولاتك الشخصية يتطلب ربط حسابك بجهة طبيب نشطة." };
+      }
+      return { kind: "own", partyId: liveAccess.clinicianPartyId };
+    }
+    return { kind: "denied", status: 403, message: "غير مصرح لك بالاطلاع على العمولات والمستحقات." };
+  }
+
   if (canViewFinancialReports(session.role)) return { kind: "all" };
   if (session.role !== "doctor") {
     return { kind: "denied", status: 403, message: "تقرير العمولات للمدير أو الطبيب المصرح له." };

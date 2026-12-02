@@ -61,7 +61,7 @@ async function resolveSignedConsent(
     };
   }
   /* الصلاحية نفسها التي يفتح بها المستند (`/api/documents/[id]`): من لا يرى صورة التوقيع لا يُعرض له إقرارٌ موقّع. */
-  if (!(await canAccessPatient(session, patientId, "canViewXrays").catch(() => false))) {
+  if (session.role === "reception" || !(await canAccessPatient(session, patientId, "canViewXrays").catch(() => false))) {
     return { ok: false, reason: "لا صلاحية لك للاطلاع على الإقرارات المحفوظة في ملف هذا المريض." };
   }
   const found = await getDocumentForDownload(docId).catch(() => null);
@@ -195,7 +195,7 @@ export default async function ConsentPrintPage({
   searchParams: Promise<Record<string, SearchValue>>;
 }) {
   const session = await requireSession();
-  if (!session) notFound();
+  if (!session || session.role === "reception") notFound();
 
   const { id: rawId } = await params;
   const patientId = Number(rawId);

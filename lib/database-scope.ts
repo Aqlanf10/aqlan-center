@@ -5,35 +5,60 @@ export function allowLocalDemoData(environment: RailwayEnvironment = process.env
   return environment.USE_LOCAL_DB === "true" && environment.NODE_ENV !== "production" && !environment.RAILWAY_PROJECT_ID;
 }
 
-/** Railway project that owns Aqlan Center Mini and its PostgreSQL service. */
+/**
+ * Legacy Aqlan Center Mini Railway project ID — strictly BLOCKED on this trial branch
+ * so this branch can never connect to Mini or production databases.
+ */
 export const AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID =
   "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a";
 
 /**
- * Dedicated database for the rebuilt application inside Mini's PostgreSQL
- * service. The existing `railway` database remains untouched as a rollback
- * source until the owner approves the final cutover.
+ * Legacy Aqlan Center Mini logical database name — strictly BLOCKED on this trial branch.
  */
 export const AQLAN_CENTER_MINI_DATABASE_NAME = "aqlan_center_mini_v2";
 
-/**
- * Dedicated experimental Railway project (`Aqlanf10/aqlan-center`) used to
- * validate candidate slices before adoption in Aqlan Center Mini.
- */
-export const AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID =
-  "69ad4134-ac96-4c4d-9cb1-17cfef5bb012";
+/** Default isolated logical database name for the OrthoCore trial environment. */
+export const AQLAN_TRIAL_DEFAULT_DATABASE_NAME = "aqlan_center_trial";
 
-/**
- * Dedicated logical database inside the experimental `aqlan-center` PostgreSQL
- * service so the legacy `railway` database remains untouched for rollback.
- */
-export const AQLAN_CENTER_STAGING_DATABASE_NAME = "aqlan_center_staging_v2";
+const SAFE_PG_IDENTIFIER = /^[a-z][a-z0-9_]*$/;
+const FORBIDDEN_TRIAL_DATABASE_NAMES = new Set([
+  AQLAN_CENTER_MINI_DATABASE_NAME,
+  "railway",
+  "postgres",
+  "aqlan_center_prod",
+  "aqlan_center_production",
+]);
 
 export type DatabaseProjectScope =
   | "local"
   | "correct-project"
-  | "staging-project"
-  | "wrong-project";
+  | "wrong-project"
+  | "unconfigured-project";
+
+export function effectiveTrialProjectId(
+  environment: RailwayEnvironment = process.env,
+): string | null {
+  const configured = environment.AQLAN_TRIAL_RAILWAY_PROJECT_ID?.trim();
+  if (!configured) return null;
+  if (configured === AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID) return null;
+  return configured;
+}
+
+export function effectiveTrialDatabaseName(
+  environment: RailwayEnvironment = process.env,
+): string {
+  const configured = environment.AQLAN_TRIAL_DATABASE_NAME?.trim();
+  const name = configured || AQLAN_TRIAL_DEFAULT_DATABASE_NAME;
+  if (!SAFE_PG_IDENTIFIER.test(name)) {
+    throw new Error("اسم قاعدة بيانات التجارب (AQLAN_TRIAL_DATABASE_NAME) غير صالح.");
+  }
+  if (FORBIDDEN_TRIAL_DATABASE_NAMES.has(name.toLowerCase())) {
+    throw new Error(
+      "تم رفض اسم قاعدة البيانات: لا يُسمح لفرع التجارب بالاتصال بقاعدة Mini أو القاعدة الافتراضية railway.",
+    );
+  }
+  return name;
+}
 
 export function databaseProjectScope(
   environment: RailwayEnvironment = process.env,
@@ -45,31 +70,33 @@ export function databaseProjectScope(
   // test database.
   if (!currentProjectId) return "local";
 
+  // Never allow Mini's Railway project on this trial branch, even if misconfigured.
   if (currentProjectId === AQLAN_CENTER_MINI_RAILWAY_PROJECT_ID) {
-    return "correct-project";
+    return "wrong-project";
   }
-  if (currentProjectId === AQLAN_CENTER_STAGING_RAILWAY_PROJECT_ID) {
-    return "staging-project";
-  }
-  return "wrong-project";
-}
 
-export function effectiveDatabaseNameForProject(
-  environment: RailwayEnvironment = process.env,
-): string | null {
-  const scope = databaseProjectScope(environment);
-  if (scope === "correct-project") return AQLAN_CENTER_MINI_DATABASE_NAME;
-  if (scope === "staging-project") return AQLAN_CENTER_STAGING_DATABASE_NAME;
-  return null;
+  const expectedTrialProjectId = effectiveTrialProjectId(environment);
+  if (!expectedTrialProjectId) {
+    return "unconfigured-project";
+  }
+
+  return currentProjectId === expectedTrialProjectId
+    ? "correct-project"
+    : "wrong-project";
 }
 
 export function assertCorrectDatabaseProject(
   environment: RailwayEnvironment = process.env,
 ): void {
   const scope = databaseProjectScope(environment);
+  if (scope === "unconfigured-project") {
+    throw new Error(
+      "تم إيقاف الاتصال بقاعدة البيانات: يجب ضبط مشروع التجارب AQLAN_TRIAL_RAILWAY_PROJECT_ID وAQLAN_TRIAL_DATABASE_NAME صراحةً لتشغيل بيئة التجارب.",
+    );
+  }
   if (scope === "wrong-project") {
     throw new Error(
-      "تم إيقاف الاتصال بقاعدة البيانات: هذا الفرع يعمل فقط داخل مشروع Aqlan Center Mini أو مشروع التجارب المعتمد على Railway.",
+      "تم إيقاف الاتصال بقاعدة البيانات: هذا الفرع معزول لبيئة التجارب فقط وممنوع من الاتصال بمشروع Aqlan Center Mini أو أي مشروع آخر.",
     );
   }
 }
@@ -103,9 +130,6 @@ function removePgSslOverridesWhenUsingTrustedCa(
   target.searchParams.delete("sslrootcert");
 }
 
-/** Default database name provisioned automatically by a Railway PostgreSQL service. */
-export const RAILWAY_DEFAULT_SERVICE_DATABASE_NAME = "railway";
-
 export function databaseUrlForProject(
   rawConnectionString: string,
   environment: RailwayEnvironment = process.env,
@@ -115,41 +139,12 @@ export function databaseUrlForProject(
   }
 
   assertCorrectDatabaseProject(environment);
-  const databaseName = effectiveDatabaseNameForProject(environment);
-  if (!databaseName) {
-    throw new Error("تعذّر تحديد قاعدة البيانات المخصصة لهذا المشروع.");
-  }
-  let target: URL;
-  try {
-    target = new URL(rawConnectionString);
-  } catch {
-    // Do not surface Node's raw Invalid URL error (`error.input`), which would
-    // expose credentials embedded in the connection string.
-    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
-  }
+  const trialDbName = effectiveTrialDatabaseName(environment);
+  const target = new URL(rawConnectionString);
   if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
     throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
   }
-  let rawDatabaseName = "";
-  try {
-    rawDatabaseName = decodeURIComponent(target.pathname.replace(/^\/+/, ""));
-  } catch {
-    throw new Error("اسم قاعدة البيانات في الرابط غير صالح.");
-  }
-  // Fail-closed cross-project guard: inside Railway, only the service default
-  // (`railway`) or this project's own logical database is an authorized input.
-  // A staging runtime given `/aqlan_center_mini_v2` (or Mini given staging) is
-  // rejected before any connection or write can occur.
-  if (
-    !rawDatabaseName
-    || (rawDatabaseName !== RAILWAY_DEFAULT_SERVICE_DATABASE_NAME
-      && rawDatabaseName !== databaseName)
-  ) {
-    throw new Error(
-      "رابط قاعدة البيانات غير معتمد لهذا المشروع على Railway — يُرفض أي رابط يشير إلى قاعدة مشروع آخر أو قاعدة غير مصرح بها.",
-    );
-  }
-  target.pathname = `/${databaseName}`;
+  target.pathname = `/${trialDbName}`;
   removePgSslOverridesWhenUsingTrustedCa(target, environment);
   return target.toString();
 }

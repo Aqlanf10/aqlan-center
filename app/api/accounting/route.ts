@@ -13,8 +13,9 @@ import {
 import { accountLedger, accountingPeriod, LEDGER_HISTORY_START } from "@/lib/accounting-reports";
 import { FinancialCurrencyIntegrityError, isCurrency, parseAmount, CLINIC_BASE_CURRENCY, type Currency } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
-import { canViewFinancialReports, isAdmin } from "@/lib/roles";
+import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { ManualCashEntryConflictError } from "@/lib/manual-cash-entry";
 
 export const dynamic = "force-dynamic";
@@ -24,12 +25,12 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 const forbidden = () =>
-  NextResponse.json({ message: "الدفاتر المحاسبية للمدير وحده." }, { status: 403 });
+  NextResponse.json({ message: "الدفاتر المحاسبية تتطلب صلاحية إجماليات العيادة." }, { status: 403 });
 
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewFinancialReports(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) return forbidden();
 
   const params = new URL(request.url).searchParams;
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);

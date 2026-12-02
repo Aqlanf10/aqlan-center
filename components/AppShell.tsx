@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
@@ -7,7 +8,6 @@ import { useSessionActions } from "./SessionProvider";
 import { canHandleMoney, canUseAiChat, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
 import { Icon, Logo, type IconName } from "./Icon";
 import LoginPage from "@/app/login/page";
-import { CanonicalShell } from "./CanonicalShell";
 import { GlobalSearchModal } from "./GlobalSearchModal";
 import { QuickAppointmentModal } from "./QuickAppointmentModal";
 import { QuickPatientModal } from "./QuickPatientModal";
@@ -68,8 +68,6 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   const { session, logout } = useSessionActions();
 
   const restricted = isGatedRole(session?.role);
-  /* جلسة الهوية الموحّدة لها قشرتها: لا عدّادات ولا اختصارات تطرق مسارات قديمة. */
-  const canonical = session?.canonical === true;
   const nav = NAV.filter((item) => {
     // (P2-1) الكاشير والمحاسب: القائمة هي قائمة السماح نفسها التي يحرسها الباب.
     if (restricted && !pageVisibleToRole(session?.role, item.href)) return false;
@@ -88,6 +86,14 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   // متى نزل العدد إلى الصفر — أي فتح أحدهم الرسائل فقرأ العاجلة — ثم وردت
   // عاجلة جديدة. مقاطعة من يعرف لا تنبيه، والمعلومة الجديدة تستحق الصراخ.
   const [urgentDismissed, setUrgentDismissed] = useState(false);
+  const [trialAlert, setTrialAlert] = useState<{
+    clinicDay: string;
+    anomalyFingerprint: string | null;
+    summary: string;
+    anomalyCount: number;
+  } | null>(null);
+  const [dismissedTrialFingerprint, setDismissedTrialFingerprint] = useState<string | null>(null);
+  const prevTrialFingerprintRef = useRef<string | null | undefined>(undefined);
   const [moreOpen, setMoreOpen] = useState(false);
   const [quickMenuOpen, setQuickMenuOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -168,7 +174,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   // مستمع اختصارات لوحة المفاتيح السريعة العالمية
   useEffect(() => {
     // (P2-1) الكاشير والمحاسب بلا مواعيد ولا ملفات مرضى — فلا اختصارات إليها.
-    if (bare || !session || restricted || canonical) return;
+    if (bare || !session || restricted) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -201,15 +207,59 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [bare, session, restricted, canonical]);
+  }, [bare, session, restricted]);
 
   useEffect(() => {
     // (P2-1) عدّادات الطلبات والمختبر والرسائل خارج حدود الكاشير والمحاسب.
-    if (bare || !session || restricted || canonical) return;
+    if (bare || !session || restricted) return;
     void loadBadges();
     const timer = setInterval(() => { void loadBadges(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, session, restricted, canonical, loadBadges]);
+  }, [bare, session, restricted, loadBadges]);
+
+  // فحص يومي تلقائي لتوازن الميزانية والقيود المحاسبية وتنبيه المدير فور أي خلل.
+  const adminRole = isAdmin(session?.role);
+  const loadTrialBalanceAlert = useCallback(async () => {
+    if (!adminRole) return;
+    try {
+      const res = await fetch("/api/accounting/trial-balance-check?ensureDaily=1", { cache: "no-store" });
+      if (!res.ok) return;
+      const payload = (await res.json()) as {
+        clinicDay?: string;
+        balanced?: boolean;
+        anomalyFingerprint?: string | null;
+        summary?: string;
+        anomalies?: unknown[];
+      };
+      if (payload.balanced === false) {
+        const nextFp = payload.anomalyFingerprint ?? "imbalanced";
+        if (prevTrialFingerprintRef.current !== undefined && prevTrialFingerprintRef.current !== nextFp) {
+          playUrgentChime();
+        }
+        prevTrialFingerprintRef.current = nextFp;
+        setTrialAlert({
+          clinicDay: payload.clinicDay ?? "",
+          anomalyFingerprint: nextFp,
+          summary: payload.summary ?? "رُصد عدم توازن في القيود المحاسبية وميزان المراجعة.",
+          anomalyCount: Array.isArray(payload.anomalies) ? payload.anomalies.length : 1,
+        });
+      } else if (payload.balanced === true) {
+        prevTrialFingerprintRef.current = null;
+        setTrialAlert(null);
+        setDismissedTrialFingerprint(null);
+      }
+    } catch {
+      // تبقى آخر حالة معروفة دون إزعاج عند انقطاع عابر في الشبكة
+    }
+  }, [adminRole]);
+
+  const onTrialBalanceRoute = pathname.startsWith("/finance/accounting") || pathname.startsWith("/executive");
+  useEffect(() => {
+    if (bare || !session || !adminRole || !onTrialBalanceRoute) return;
+    void loadTrialBalanceAlert();
+    const timer = setInterval(() => { void loadTrialBalanceAlert(); }, 60_000);
+    return () => clearInterval(timer);
+  }, [bare, session, adminRole, onTrialBalanceRoute, loadTrialBalanceAlert]);
 
   // عودة سلاح البانر: نزول العاجلة إلى الصفر يعني أن أحدهم فتحها وقرأها.
   useEffect(() => {
@@ -217,14 +267,15 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   }, [badges.urgentMessages, urgentDismissed]);
 
   const showUrgentBanner = badges.urgentMessages > 0 && !urgentDismissed;
+  const showTrialBalanceBanner = adminRole
+    && trialAlert !== null
+    && trialAlert.anomalyFingerprint !== dismissedTrialFingerprint;
 
   if (bare) return <>{children}</>;
 
   if (!session) {
     return <LoginPage />;
   }
-
-  if (canonical) return <CanonicalShell>{children}</CanonicalShell>;
 
   const signOut = async () => {
     await logout();
@@ -249,9 +300,10 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         </div>
         <nav className="flex-1 space-y-0.5 p-3">
           {nav.map((item) => (
-            <a
+            <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               aria-current={isActive(item.href) ? "page" : undefined}
               className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
                 isActive(item.href)
@@ -262,7 +314,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               <Icon name={item.icon} className="h-[18px] w-[18px] shrink-0" />
               <span className="flex-1">{item.label}</span>
               <Badge item={item} badges={badges} />
-            </a>
+            </Link>
           ))}
         </nav>
         <div className="space-y-0.5 border-t border-slate-100 p-3">
@@ -288,14 +340,14 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                   {ROLE_LABEL[session.role as Role] ?? session.role}
                 </p>
               </div>
-              <a href="/account" aria-label="حسابي — تغيير كلمة المرور"
+              <Link href="/account" prefetch={false} aria-label="حسابي — تغيير كلمة المرور"
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="حسابي — تغيير كلمة المرور">
                 <Icon name="user" className="h-4 w-4" />
-              </a>
-              <a href="/login" aria-label="شاشة الدخول"
+              </Link>
+              <Link href="/login" prefetch={false} aria-label="شاشة الدخول"
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="تبديل الحساب / تسجيل الدخول">
                 <Icon name="logout" className="h-4 w-4" />
-              </a>
+              </Link>
             </div>
           </div>
         ) : null}
@@ -315,17 +367,46 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             <p className="min-w-0 flex-1 text-xs font-black sm:text-sm">
               رسالة عاجلة من مريض تنتظر الرد — عدد الرسائل العاجلة غير المقروءة: {badges.urgentMessages}
             </p>
-            <a
+            <Link
               href="/messages"
+              prefetch={false}
               className="shrink-0 rounded-xl bg-white px-3.5 py-1.5 text-xs font-black text-danger-700 transition-colors hover:bg-danger-50"
             >
               فتح الرسائل
-            </a>
+            </Link>
             <button
               type="button"
               onClick={() => setUrgentDismissed(true)}
               aria-label="إخفاء التنبيه"
               className="shrink-0 rounded-xl p-1.5 text-white/80 transition-colors hover:bg-danger-700 hover:text-white"
+            >
+              <Icon name="close" className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {/* تنبيه المدير الفوري عند عدم توازن ميزان المراجعة أو القيود المحاسبية */}
+        {showTrialBalanceBanner && trialAlert && (
+          <div
+            role="alert"
+            data-testid="trial-balance-admin-alert"
+            className="flex flex-wrap items-center gap-2.5 border-b border-red-800 bg-red-700 px-4 py-2 text-white sm:gap-3 print:hidden"
+          >
+            <Icon name="alert" className="h-4 w-4 shrink-0" />
+            <p className="min-w-0 flex-1 text-xs font-bold sm:text-sm">
+              تنبيه محاسبي عاجل للمدير: {trialAlert.summary}
+            </p>
+            <Link
+              href="/finance/accounting"
+              prefetch={false}
+              className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3.5 py-1.5 text-xs font-bold text-red-800 transition-colors hover:bg-red-50"
+            >
+              مراجعة الدفاتر الآن
+            </Link>
+            <button
+              type="button"
+              onClick={() => setDismissedTrialFingerprint(trialAlert.anomalyFingerprint)}
+              aria-label="إخفاء تنبيه توازن الميزانية"
+              className="shrink-0 rounded-xl p-1.5 text-white/80 transition-colors hover:bg-red-800 hover:text-white"
             >
               <Icon name="close" className="h-4 w-4" />
             </button>
@@ -508,7 +589,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           </button>
         </div>
 
-        <main className="flex-1">{children}</main>
+        <div className="flex-1">{children}</div>
       </div>
 
       {/* النوافذ العائمة العالمية */}
@@ -562,15 +643,16 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         {moreOpen ? (
           <div className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
             {nav.slice(4).map((item) => (
-              <a
+              <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}
                 className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700"
               >
                 <Icon name={item.icon} className="h-[18px] w-[18px] shrink-0" />
                 <span className="flex-1">{item.label}</span>
                 <Badge item={item} badges={badges} />
-              </a>
+              </Link>
             ))}
             <a href="/display" target="_blank" rel="noopener"
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
@@ -580,18 +662,19 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="link" className="h-[18px] w-[18px] shrink-0" /> صفحة حجز المرضى
             </a>
-            <a href="/account"
+            <Link href="/account" prefetch={false}
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="user" className="h-[18px] w-[18px] shrink-0" /> حسابي وكلمة المرور
-            </a>
+            </Link>
           </div>
         ) : null}
 
         <div className="flex justify-around">
           {nav.slice(0, 4).map((item) => (
-            <a
+            <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               aria-label={item.mobileLabel ? `${item.mobileLabel}: ${item.label}` : undefined}
               aria-current={isActive(item.href) ? "page" : undefined}
               className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold ${
@@ -601,7 +684,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               <Icon name={item.icon} className="h-5 w-5" />
               <span>{item.mobileLabel ?? item.label}</span>
               <Badge item={item} badges={badges} floating />
-            </a>
+            </Link>
           ))}
           <button
             onClick={() => setMoreOpen((open) => !open)}

@@ -272,6 +272,8 @@ export function patientBalance(
 /** فاتورةٌ تعرف عملتها — كل فاتورة بعد TD-05 تحمل عملتها معها. */
 export interface CurrencyInvoiceLike extends InvoiceLike {
   baseCurrency: Currency;
+  /** حصة التأمين الموافق عليها بوثيقة رسمية — تُحسم من ذمة المريض وتُنقل إلى ذمم شركات التأمين. */
+  insuranceApprovedMinor?: number;
 }
 
 /** دفعةٌ تعرف هدف تسويتها: عملة فاتورتها، أو عملة خطتها، أو null إذا كانت «على
@@ -366,8 +368,15 @@ export function patientBalancesByCurrency(
     buckets[currency] = { billedMinor: 0, collectedMinor: 0, openingMinor: openingMinors[currency], dueMinor: 0 };
   }
 
+  const insuranceByCurrency = {} as Record<Currency, number>;
+  for (const currency of CURRENCIES) insuranceByCurrency[currency] = 0;
+
   for (const invoice of invoices) {
-    buckets[invoice.baseCurrency].billedMinor += invoiceNet(invoice);
+    const net = invoiceNet(invoice);
+    buckets[invoice.baseCurrency].billedMinor += net;
+    if (net > 0 && typeof invoice.insuranceApprovedMinor === "number" && invoice.insuranceApprovedMinor > 0) {
+      insuranceByCurrency[invoice.baseCurrency] += Math.min(net, invoice.insuranceApprovedMinor);
+    }
   }
   for (const payment of payments) {
     const target = settlementTargetCurrency(payment, payment.invoiceCurrency);
@@ -379,7 +388,7 @@ export function patientBalancesByCurrency(
   }
   for (const currency of CURRENCIES) {
     const bucket = buckets[currency];
-    bucket.dueMinor = bucket.openingMinor + bucket.billedMinor - bucket.collectedMinor;
+    bucket.dueMinor = bucket.openingMinor + bucket.billedMinor - insuranceByCurrency[currency] - bucket.collectedMinor;
   }
   return buckets;
 }

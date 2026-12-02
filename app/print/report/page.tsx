@@ -1,11 +1,12 @@
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { PrintableReportDocument } from "@/components/reports/PrintableReportDocument";
-import { canAccessUnifiedReport } from "@/lib/report-access";
-import { buildReport, dbTodayISO, parseFilters, ReportInputError } from "@/lib/reports";
+import { isDisbursementReport, projectReportForRole } from "@/lib/report-access";
+import { buildReport, dbTodayISO, parseFilters, ReportInputError, validateCustomReportRange } from "@/lib/reports";
 import { CLINIC_TIME_ZONE, getSettingsSafe } from "@/lib/db";
 import { requireSession } from "@/lib/session";
 import { parseReportView } from "@/lib/report-view";
+import { canAccessLiveUnifiedReport } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -28,23 +29,29 @@ export default async function OfficialReportPrintPage({
   const session = await requireSession();
   if (!session) notFound();
 
-  const params = toParams(await searchParams);
+  const search = await searchParams;
+  const params = toParams(search);
   const report = params.get("report") ?? "daily";
-  if (!canAccessUnifiedReport(session.role, report, session.financeAccess) || report === "options") notFound();
+  if (report === "options") notFound();
+  const reportAccess = await canAccessLiveUnifiedReport(session, report);
+  if (!reportAccess.allowed) notFound();
 
-  const [today, settings] = await Promise.all([dbTodayISO(), getSettingsSafe()]);
-
-  let filters;
-  try {
-    filters = parseFilters(params, today);
-  } catch (error) {
-    if (error instanceof ReportInputError) notFound();
-    throw error;
-  }
-
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
   let result: Awaited<ReturnType<typeof buildReport>>;
   try {
-    result = await buildReport(report, filters);
+    if (isDisbursementReport(report)) {
+      for (const key of ["report", "currency", "preset", "from", "to", "expenseRecipient", "expenseCategory"]) {
+        const values = search[key];
+        if (Array.isArray(values) && values.length > 1) notFound();
+      }
+    }
+    if (report === "debt" || isDisbursementReport(report)) validateCustomReportRange(params);
+    const [today, printSettings] = await Promise.all([dbTodayISO(), getSettingsSafe()]);
+    settings = printSettings;
+    const filters = parseFilters(params, today);
+    const built = await buildReport(report, filters);
+    const hasFinancialCap = Boolean(reportAccess.snapshot?.effective["reports.financial.view"]);
+    result = hasFinancialCap ? built : projectReportForRole(built, "reception");
   } catch (error) {
     if (error instanceof ReportInputError) notFound();
     throw error;

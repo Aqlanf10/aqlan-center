@@ -85,13 +85,14 @@ describe("patient lab query through the built HTTP application", () => {
     expect(await scoped.json()).toEqual(await plain.json());
   });
 
-  it("preserves reception visibility and default doctor cost masking", async () => {
+  it("preserves reception visibility with cost masking and default doctor cost masking", async () => {
     const path = queryPath(fixture.targetPatientId);
     const admin = await list(path);
+    const masked = { ...admin, orders: admin.orders.map((order) => ({ ...order, costMinor: null, costCurrency: null })) };
     const reception = await list(path, h.sessions.reception);
-    expect(reception).toEqual(admin);
+    expect(reception).toEqual(masked);
     const doctor = await list(path, h.sessions.doctorA);
-    expect(doctor).toEqual({ ...admin, orders: admin.orders.map((order) => ({ ...order, costMinor: null, costCurrency: null })) });
+    expect(doctor).toEqual(masked);
   });
 
   it("preserves explicit doctor cost-price permission without modifying the read policy", async () => {

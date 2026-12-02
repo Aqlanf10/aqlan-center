@@ -55,7 +55,7 @@ export function buildCspHeaderValue({
 }: CspOptions): string {
   const scriptSrc = isProduction
     ? `'self' 'nonce-${nonce}' 'strict-dynamic'`
-    : `'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`;
+    : `'self' 'unsafe-inline' 'unsafe-eval'`;
 
   return [
     "default-src 'self'",
@@ -93,7 +93,7 @@ export const STATIC_SECURITY_HEADERS: ReadonlyArray<{ key: string; value: string
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   {
     key: "Permissions-Policy",
-    value: "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+    value: "microphone=(self), camera=(self), geolocation=(), payment=(), usb=(), browsing-topics=()",
   },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Cross-Origin-Resource-Policy", value: "same-origin" },

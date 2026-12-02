@@ -160,13 +160,6 @@ export default function LoginPage() {
         return;
       }
 
-      /* الهوية الموحّدة: لا تُبنى الجلسة من رد الدخول. تحميلٌ كامل يجعل التخطيط على الخادم
-         يقبل الكوكي الجديدة بإثبات القاعدة الحالي ويمرّر إسقاط قدراتها الحالي. */
-      if (payload?.canonical === true) {
-        window.location.assign("/");
-        return;
-      }
-
       // A 200 response alone is not a usable login result.
       if (typeof payload?.username !== "string" || !payload.username.trim()
         || typeof payload?.role !== "string" || !payload.role.trim()) {
@@ -195,8 +188,12 @@ export default function LoginPage() {
           username: payload.username,
           displayName: payload.displayName,
           role: payload.role,
+          ...(payload.permissions !== undefined ? { permissions: payload.permissions } : {}),
         });
       }
+
+      loginInFlight.current = false;
+      setBusy(false);
 
       // Preserve the existing route/session contract; embedded login is owned by its provider.
       if (typeof window !== "undefined" && window.location.pathname === "/login") {
@@ -362,6 +359,8 @@ export default function LoginPage() {
 
               <form
                 id="login-form"
+                method="post"
+                action="/api/auth/login"
                 noValidate
                 aria-busy={busy}
                 onSubmit={(e) => {
@@ -385,6 +384,7 @@ export default function LoginPage() {
                     <input
                       ref={usernameInputRef}
                       id="username"
+                      suppressHydrationWarning
                       aria-invalid={invalidField === "username" || invalidField === "credentials"}
                       name="username"
                       type="text"
@@ -439,6 +439,7 @@ export default function LoginPage() {
                     <input
                       ref={passwordInputRef}
                       id="password"
+                      suppressHydrationWarning
                       aria-invalid={invalidField === "password" || invalidField === "credentials"}
                       name="password"
                       type={showPassword ? "text" : "password"}

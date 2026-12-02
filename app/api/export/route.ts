@@ -1,10 +1,18 @@
 import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, ensureSchema, getPool, journalEntries, recordAudit } from "@/lib/db";
+import {
+  CLINIC_TIME_ZONE,
+  ensureSchema,
+  getPool,
+  journalEntries,
+  payableAmountSql,
+  payableBaseAmountSql,
+  recordAudit,
+} from "@/lib/db";
 import { csvFile, exportFileName } from "@/lib/csv";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canExportLiveTable } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -116,9 +124,9 @@ const TABLES: Record<string, {
   },
   payables: {
     label: "الالتزامات",
-    headers: ["الجهة", "البند", "البيان", "التاريخ", "المبلغ", "العملة", "المكافئ", "تاريخ الاستحقاق"],
+    headers: ["الجهة", "البند", "البيان", "التاريخ", "المبلغ الأصلي", "المبلغ الفعلي", "العملة", "المكافئ الفعلي", "تاريخ الاستحقاق"],
     sql: `SELECT t.name, b.category, b.description, (b.created_at AT TIME ZONE $1)::date,
-                 b.amount_minor, b.currency, b.base_amount_minor, b.due_date
+                 b.amount_minor, ${payableAmountSql("b")}, b.currency, ${payableBaseAmountSql("b")}, b.due_date
             FROM payables b JOIN parties t ON t.id = b.party_id
            WHERE (b.created_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
            ORDER BY b.id`,
@@ -154,13 +162,11 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  // التصدير يُخرج كل بيانات المرضى والمال في ملف واحد — للمدير وحده.
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "التصدير للمدير وحده." }, { status: 403 });
-  }
-
   const params = new URL(request.url).searchParams;
   const table = params.get("table") ?? "";
+  if (!(await canExportLiveTable(session, table))) {
+    return NextResponse.json({ message: "لا تملك صلاحية تصدير هذا الجدول." }, { status: 403 });
+  }
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
 
   if (table === "journal") {

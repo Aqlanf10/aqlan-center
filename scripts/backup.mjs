@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import "./load-env.mjs";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdirSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 
 /**
  * نسخة احتياطية من قاعدة البيانات.
@@ -19,43 +18,9 @@ import { join, resolve } from "node:path";
  *   الاستعادة:  pg_restore --clean --if-exists -d "$DATABASE_URL" الملف.dump
  */
 
-const rawUrl = (process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "").trim();
-if (!rawUrl) {
+const url = process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "";
+if (!url.trim()) {
   console.error("خطأ: DATABASE_URL غير مضبوط.");
-  process.exit(1);
-}
-
-function resolveScopedBackupUrl(raw, env = process.env) {
-  const projectId = env.RAILWAY_PROJECT_ID?.trim();
-  if (!projectId) return raw;
-  const projectDatabases = {
-    "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a": "aqlan_center_mini_v2",
-    "69ad4134-ac96-4c4d-9cb1-17cfef5bb012": "aqlan_center_staging_v2",
-  };
-  const databaseName = projectDatabases[projectId];
-  if (!databaseName) {
-    throw new Error("تم إيقاف النسخ الاحتياطي: هوية مشروع Railway غير معتمدة.");
-  }
-  let target;
-  try { target = new URL(raw); } catch {
-    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
-  }
-  if (target.protocol !== "postgres:" && target.protocol !== "postgresql:") {
-    throw new Error("رابط قاعدة البيانات ليس رابط PostgreSQL صالحًا.");
-  }
-  const rawDb = decodeURIComponent(target.pathname.replace(/^\/+/, ""));
-  if (!rawDb || (rawDb !== "railway" && rawDb !== databaseName)) {
-    throw new Error("رابط قاعدة البيانات غير معتمد لهذا المشروع على Railway.");
-  }
-  target.pathname = `/${databaseName}`;
-  return target.toString();
-}
-
-let url;
-try {
-  url = resolveScopedBackupUrl(rawUrl, process.env);
-} catch (error) {
-  console.error(`خطأ: ${error instanceof Error ? error.message : "رفض نطاق قاعدة البيانات."}`);
   process.exit(1);
 }
 
@@ -73,43 +38,13 @@ const parts = new Intl.DateTimeFormat("en-CA", {
 const stamp = `${parts.year}-${parts.month}-${parts.day}_${parts.hour}${parts.minute}`;
 const target = resolve(outputDir, `aqlan-center-${stamp}.dump`);
 
-const childEnv = { ...process.env };
-let tempCaDir = null;
-const parsedBackupUrl = new URL(url);
-const isLocalBackupHost = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsedBackupUrl.hostname.toLowerCase());
-if (!isLocalBackupHost) {
-  const inlineCa = process.env.PGSSL_ROOT_CERT_PEM?.trim();
-  const caPath = process.env.PGSSL_ROOT_CERT?.trim();
-  if (inlineCa) {
-    if (!inlineCa.startsWith("-----BEGIN CERTIFICATE-----") || !inlineCa.endsWith("-----END CERTIFICATE-----")) {
-      console.error("خطأ: PGSSL_ROOT_CERT_PEM غير صالح.");
-      process.exit(1);
-    }
-    tempCaDir = mkdtempSync(join(tmpdir(), "aqlan-pgdump-ca-"));
-    const tempCaFile = join(tempCaDir, "root.crt");
-    writeFileSync(tempCaFile, `${inlineCa}\n`, { mode: 0o600 });
-    childEnv.PGSSLROOTCERT = tempCaFile;
-    childEnv.PGSSLMODE = "verify-full";
-  } else if (caPath) {
-    childEnv.PGSSLROOTCERT = caPath;
-    childEnv.PGSSLMODE = "verify-full";
-  }
-}
-const cleanupTempCa = () => {
-  if (tempCaDir) {
-    try { rmSync(tempCaDir, { recursive: true, force: true }); } catch {}
-    tempCaDir = null;
-  }
-};
-
 const child = spawn(
   "pg_dump",
   ["--format=custom", "--no-owner", "--no-privileges", "--file", target, url],
-  { stdio: ["ignore", "inherit", "inherit"], env: childEnv },
+  { stdio: ["ignore", "inherit", "inherit"] },
 );
 
 child.on("error", (error) => {
-  cleanupTempCa();
   console.error(
     error.code === "ENOENT"
       ? "خطأ: الأمر pg_dump غير مثبّت على هذا الجهاز. ثبّت postgresql-client أولًا."
@@ -119,7 +54,6 @@ child.on("error", (error) => {
 });
 
 child.on("close", (code) => {
-  cleanupTempCa();
   if (code !== 0) {
     console.error(`فشل pg_dump برمز ${code}. لم تُكتب نسخة صالحة.`);
     process.exit(code ?? 1);

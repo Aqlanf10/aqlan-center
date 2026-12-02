@@ -1,3 +1,4 @@
+import type { ReportResult } from "./reports-types";
 /**
  * سياسة الوصول إلى مركز التقارير.
  *
@@ -6,7 +7,15 @@
  * لذلك لا نعيد استخدام canHandleMoney هنا.
  */
 
+export const DISBURSEMENT_REPORT_IDS = ["daily-outflow", "expense-payees"] as const;
+export type DisbursementReportId = typeof DISBURSEMENT_REPORT_IDS[number];
+
+export function isDisbursementReport(report: string | null): report is DisbursementReportId {
+  return report === "daily-outflow" || report === "expense-payees";
+}
+
 export const UNIFIED_REPORT_IDS = [
+  ...DISBURSEMENT_REPORT_IDS,
   "daily",
   "monthly",
   "annual",
@@ -109,13 +118,12 @@ export function canAccessUnifiedReport(
   role: string | null | undefined,
   report: string,
   /** صلاحيات المحاسب الدقيقة من الجلسة (`financeAccess`) — بلا قيمة: الافتراضي الكامل للدور. */
-  access?: { viewReports?: boolean; viewCommissions?: boolean } | null,
+  access?: { viewCommissions?: boolean } | null,
 ): boolean {
   if (!isKnownUnifiedReport(report)) return false;
   if (role === "admin") return true;
   if (role === "reception") return RECEPTION_REPORTS.has(report);
   if (role === "accountant") {
-    if (access?.viewReports === false) return false;
     if (COMMISSION_REPORTS.has(report) && access?.viewCommissions === false) return false;
     return ACCOUNTANT_REPORTS.has(report);
   }
@@ -130,7 +138,25 @@ export function reportIsAdminOnly(report: string): boolean {
 export function reportVisibleToRole(
   role: string | null | undefined,
   report: string,
-  access?: { viewReports?: boolean; viewCommissions?: boolean } | null,
+  access?: { viewCommissions?: boolean } | null,
 ): boolean {
   return canAccessUnifiedReport(role, report, access);
+}
+
+/** Visits mix invoices with scheduling, and unscheduled treatment includes pending
+ * revenue. Build the reception response from the operational fields only. */
+export function projectReportForRole(report: ReportResult, role: string): ReportResult {
+  if (role !== "reception" || (report.report !== "visits" && report.report !== "unscheduled-treatment")) return report;
+  const visits = report.report === "visits";
+  const columns = new Set(visits
+    ? ["visitDate", "arrivedTime", "patientId", "patientNumber", "patientName", "phone", "kind", "doctorName", "appointment", "calledTime", "seatedTime", "finishedTime", "waitMinutes", "sessionMinutes", "statusLabel"]
+    : ["patientId", "patientNumber", "patientName", "phone", "doctorName", "startDate", "pendingItems", "lastVisit"]);
+  const counts = new Set(visits ? ["visits", "visitedPatients", "firstVisits", "completed", "avgWait", "avgSession"] : ["plans", "patients", "items"]);
+  return {
+    report: report.report, title: report.title, periodLabel: report.periodLabel, from: report.from, to: report.to,
+    baseCurrency: report.baseCurrency, filtersLabel: report.filtersLabel,
+    kpis: report.kpis.filter((kpi) => counts.has(kpi.key)),
+    columns: report.columns?.filter((column) => columns.has(column.key)),
+    rows: report.rows?.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => columns.has(key)))),
+  };
 }

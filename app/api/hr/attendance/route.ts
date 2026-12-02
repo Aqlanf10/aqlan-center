@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import {
   listAttendanceRecords,
   recordAttendancePunch,
@@ -19,7 +20,7 @@ const denied = () =>
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role !== "admin" && session.role !== "reception") {
+  if (!(await hasLiveCapability(session, "hr.attendance.manage"))) {
     return NextResponse.json({ message: "عرض الدوام والحضور وإدارته للمدير والاستقبال فقط." }, { status: 403 });
   }
 
@@ -42,7 +43,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role !== "admin" && session.role !== "reception") {
+  if (!(await hasLiveCapability(session, "hr.attendance.manage"))) {
     return NextResponse.json({ message: "عرض الدوام والحضور وإدارته للمدير والاستقبال فقط." }, { status: 403 });
   }
 

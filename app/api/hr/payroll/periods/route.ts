@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
-import { canManageStaff } from "@/lib/hr";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { hrPayrollWriteAuthorizer } from "@/lib/hr-payroll-authority";
 import {
   listPayrollPeriods,
@@ -21,7 +21,7 @@ const forbidden = () =>
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "hr.payroll.manage"))) return forbidden();
 
   try {
     const periods = await listPayrollPeriods();
@@ -35,7 +35,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  if (!(await hasLiveCapability(session, "hr.payroll.manage"))) return forbidden();
 
   let body: unknown;
   try {

@@ -25,7 +25,7 @@ it("today means the clinic day across UTC midnight and year rollover, excluding 
     // UTC is still December; Asia/Aden has entered January 1.
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const report = await payroll.getHrReportSummary();
-    expect(report.attendanceExceptions).toEqual({ date: "2027-01-01", latePunchesCount: 1, incompletePunchesCount: 1, totalOvertimeHours: 2 });
+    expect(report.attendanceExceptions).toEqual({ date: "2027-01-01", latePunchesCount: 1, incompletePunchesCount: 1, pendingCorrectionsCount: 0, presentTodayCount: 1, totalOvertimeHours: 2 });
     expect(report.expiringContracts).toHaveLength(1);
     expect(report.expiringContracts[0]).toMatchObject({ endDate: "2027-01-01", daysRemaining: 0 });
     vi.setSystemTime(new Date("2027-01-01T21:01:00Z"));

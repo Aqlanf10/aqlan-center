@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     staffId: raw.staffId ? Number(raw.staffId) : null,
     department: raw.department || null,
     name: String(raw.name).trim(),
-    scheduleType: (raw.scheduleType || raw.shiftPattern || "morning") as any,
+    scheduleType: (raw.scheduleType || raw.shiftPattern || "morning") as CreateScheduleInput["scheduleType"],
     effectiveFrom: raw.effectiveFrom || clinicDateString(new Date(), CLINIC_ZONE_FALLBACK),
     effectiveTo: raw.effectiveTo || null,
     workingDays: Array.isArray(raw.workingDays)
@@ -105,10 +105,11 @@ export async function POST(request: Request) {
   try {
     const schedule = await createWorkSchedule(scheduleInput, session);
     return NextResponse.json(schedule, { status: 201 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to create work schedule:", error);
+    const message = error instanceof Error && error.message ? error.message : "تعذّر إنشاء جدول العمل.";
     return NextResponse.json(
-      { message: error?.message || "تعذّر إنشاء جدول العمل." },
+      { message },
       { status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400 }
     );
   }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, isCurrency, type Currency } from "@/lib/money";
-import { useClinicName, useSetting } from "@/components/SettingsProvider";
+import { useClinicName, useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { useSession } from "@/components/SessionProvider";
 import { canHandleMoney, canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { expectedInBox, type ExpenseCategory } from "@/lib/expenses";
@@ -14,6 +14,7 @@ import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { CollectPaymentModal } from "@/components/CollectPaymentModal";
 import { LabReconciliationModal } from "@/components/LabReconciliationModal";
 import { CaseProfitabilityModal } from "@/components/CaseProfitabilityModal";
+import { ReceptionShift } from "./ReceptionShift";
 
 import { FinanceKpis, type FinanceTab, type ShiftReadState } from "@/components/finance/FinanceKpis";
 import { QuickCollectModal } from "@/components/finance/QuickCollectModal";
@@ -126,6 +127,14 @@ interface SelectedCollectPatient {
 
 export default function FinancePage() {
   const session = useSession();
+  if (session?.role === "reception") {
+    return <ReceptionShift />;
+  }
+  return <FullFinancePage />;
+}
+
+function FullFinancePage() {
+  const session = useSession();
   const principalKey = `${session?.username ?? ""}:${session?.role ?? ""}`;
   const admin = isAdmin(session?.role);
   /* (P2-1) المحاسب يقرأ الدفاتر والميزان كالمدير — ولا يقبض ولا يصرف. */
@@ -145,7 +154,7 @@ export default function FinancePage() {
   const clinicPhone = useSetting("clinic.phone");
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
 
   // التبويب النشط
   const [activeTab, setActiveTab] = useState<FinanceTab>("cash");

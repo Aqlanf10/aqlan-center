@@ -18,7 +18,9 @@ import {
 } from "@/lib/doctor-permissions";
 import { toInputAmount } from "@/lib/money";
 import { CommissionCategoryEditor } from "@/components/settings/CommissionCategoryEditor";
+import { StaffAccessPanel } from "@/components/settings/StaffAccessPanel";
 import { financeAccessFor, type FinanceAccess } from "@/lib/finance-permissions";
+import { Shield } from "lucide-react";
 
 interface ClinicServiceItem {
   id: number;
@@ -40,6 +42,9 @@ interface StaffAccount {
   partyName?: string | null;
   permissions?: DoctorPermissions | null;
   commissionConfig?: DoctorCommissionConfig | null;
+  isOwner?: boolean;
+  permissionVersion?: number;
+  hasCustomOverrides?: boolean;
   createdAt: string;
 }
 
@@ -69,10 +74,11 @@ export default function UsersAndDoctorsPage() {
   const [tabFilter, setTabFilter] = useState<"all" | "doctor" | "reception" | "admin">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Dialogs
+  // Dialogs & Live Permissions Panel
   const [adding, setAdding] = useState(false);
   const [editingUser, setEditingUser] = useState<StaffAccount | null>(null);
   const [activeEditorTab, setActiveEditorTab] = useState<"basic" | "permissions" | "commission">("basic");
+  const [permissionsPanelUserId, setPermissionsPanelUserId] = useState<number | null>(null);
 
   const editorOwner = useRef<object | null>(null);
 
@@ -153,7 +159,7 @@ export default function UsersAndDoctorsPage() {
     }
   }, []);
 
-  const handleAddSpecialRate = useCallback((override?: {
+  const handleAddSpecialRate = (override?: {
     name: string;
     percent: number;
     category?: string;
@@ -205,7 +211,7 @@ export default function UsersAndDoctorsPage() {
 
     // Reset input fields
     setNewSpecialRate({ ...EMPTY_SPECIAL_RATE });
-  }, [newSpecialRate, setEditForm, setNewSpecialRate]);
+  };
 
   const handleRemoveSpecialRate = (rateId: string, serviceName: string, serviceId?: number) => {
     setEditForm((c) => {
@@ -428,25 +434,51 @@ export default function UsersAndDoctorsPage() {
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-black text-navy-900">المستخدمون والأطباء</h1>
-            <span className="rounded-full bg-brand-blue/10 px-2.5 py-0.5 text-xs font-bold text-brand-blue">
-              {users.length} مستخدم
+            <h1 className="text-2xl font-black text-navy-900">الطاقم والصلاحيات</h1>
+            <span className="text-xs font-bold tabular-nums text-slate-500">
+              · {users.length} حساب
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            إدارة حسابات الأطباء والموظفين، الصلاحيات الدقيقة، ونِسب وتصنيفات احتساب المستحقات
+            الإعدادات ← الطاقم والصلاحيات: اختر أي موظف لتعديل صلاحياته حسب الوحدات الفعلية، أو إدارة الحسابات والنِسب
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <a
             href="/settings"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-navy-800 transition-colors hover:bg-slate-50"
           >
             ‹ رجوع للإعدادات
           </a>
+          {users.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (permissionsPanelUserId !== null) {
+                  setPermissionsPanelUserId(null);
+                } else {
+                  const firstEditable = users.find((u) => !u.isOwner) ?? users[0];
+                  setPermissionsPanelUserId(firstEditable.id);
+                  setAdding(false);
+                  closeEditor();
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors ${
+                permissionsPanelUserId !== null
+                  ? "border-navy-900 bg-navy-900 text-white"
+                  : "border-brand-blue/30 bg-brand-blue/5 text-brand-blue hover:bg-brand-blue/10"
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>
+                {permissionsPanelUserId !== null ? "العودة لقائمة الحسابات" : "لوحة صلاحيات الوحدات"}
+              </span>
+            </button>
+          ) : null}
           <button
             onClick={() => {
               setAdding(true);
+              setPermissionsPanelUserId(null);
               closeEditor();
             }}
             className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
@@ -465,6 +497,27 @@ export default function UsersAndDoctorsPage() {
       {success && (
         <div role="status" className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-bold text-emerald-800">
           ✓ {success}
+        </div>
+      )}
+
+      {/* 10-Module Live Staff Permissions Workspace */}
+      {permissionsPanelUserId !== null && (
+        <div className="mb-6">
+          <StaffAccessPanel
+            staffList={users.map((u) => ({
+              id: u.id,
+              username: u.username,
+              displayName: u.displayName,
+              role: u.role,
+              isActive: u.isActive,
+              isOwner: u.isOwner,
+              permissionVersion: u.permissionVersion,
+              hasCustomOverrides: u.hasCustomOverrides,
+            }))}
+            initialSelectedUserId={permissionsPanelUserId}
+            onClose={() => setPermissionsPanelUserId(null)}
+            onSaved={load}
+          />
         </div>
       )}
 
@@ -744,7 +797,7 @@ export default function UsersAndDoctorsPage() {
                     </div>
 
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-extrabold text-navy-900">{user.displayName}</h3>
                         <span
                           className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
@@ -758,6 +811,16 @@ export default function UsersAndDoctorsPage() {
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                           {ROLE_LABEL[user.role]}
                         </span>
+                        {user.isOwner ? (
+                          <span className="text-[11px] font-extrabold text-amber-700">
+                            · المالك الموثّق
+                          </span>
+                        ) : null}
+                        {user.hasCustomOverrides ? (
+                          <span className="text-[11px] font-bold text-brand-blue">
+                            · صلاحيات مخصّصة
+                          </span>
+                        ) : null}
                       </div>
 
                       <p className="mt-0.5 text-xs text-slate-500">
@@ -839,14 +902,18 @@ export default function UsersAndDoctorsPage() {
 
                   {/* Action Buttons */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {isDoctor || user.role === "reception" || user.role === "cashier" || user.role === "accountant" ? (
-                      <button
-                        onClick={() => openEditor(user, "permissions")}
-                        className="rounded-xl border border-brand-blue/30 bg-brand-blue/5 px-3 py-1.5 text-xs font-bold text-brand-blue transition-colors hover:bg-brand-blue/10"
-                      >
-                        🔐 الصلاحيات
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPermissionsPanelUserId(user.id);
+                        setAdding(false);
+                        closeEditor();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-brand-blue/30 bg-brand-blue/5 px-3 py-1.5 text-xs font-bold text-brand-blue transition-colors hover:bg-brand-blue/10"
+                    >
+                      <Shield className="h-3.5 w-3.5" />
+                      <span>الأذونات التفصيلية</span>
+                    </button>
                     {isDoctor ? (
                       <button
                         onClick={() => openEditor(user, "commission")}

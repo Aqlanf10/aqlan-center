@@ -1,5 +1,3 @@
-import { LabWorkIntentError } from "@/lib/lab-work-intent-db";
-import { hasInvoiceLabWork } from "@/lib/invoice-template";
 import { invoicePricingSettings } from "@/lib/invoice-price-settings-db";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -14,13 +12,10 @@ import { checkInvoiceAuthority, formatPriceOverrides } from "@/lib/invoice-prici
 import { foreignRatesFromSettings } from "@/lib/service-pricing";
 import { parseInvoiceCommand, invoiceCommandFingerprint, invoiceTemplateRequestFingerprint, hasInvoiceCatalogQuote, invoiceCatalogRequestFingerprint } from "@/lib/invoice-template";
 import { InvoiceTemplateAuthorityError, InvoiceTemplateBusyError, InvoiceTemplateAuthorizationError } from "@/lib/invoice-template-db";
-import { canHandleMoney, canViewMoney } from "@/lib/roles";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
-import { readCanonicalPatientInvoices } from "@/lib/canonical-invoice-reads";
-import { CanonicalInvoiceCreateRefusal, commandCanonicalInvoiceCreate } from "@/lib/canonical-invoice-create";
 import { DebtRepaymentError, invoiceDebtRepaymentReceipt } from "@/lib/debt-installments-db";
+import { requestsInvoiceLabWork, unavailableLabWork } from "@/lib/unavailable-lab-work";
 
 export const dynamic = "force-dynamic";
 
@@ -28,16 +23,9 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
-  // M2 slice 92: finance.invoices.view inside the patient scope, one snapshot.
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try { return NextResponse.json(await readCanonicalPatientInvoices(selected.handle, Number(new URL(request.url).searchParams.get("patientId"))), { headers: NO_STORE }); }
-    catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل الفواتير."); }
-  }
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewMoney(session.role)) {
+  if (!(await hasLiveCapability(session, "finance.invoices.view"))) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
   const patientId = Number(new URL(request.url).searchParams.get("patientId"));
@@ -45,34 +33,26 @@ export async function GET(request: Request) {
     return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
   }
   try {
-    return NextResponse.json(await listPatientInvoices(patientId));
+    const invoices = await listPatientInvoices(patientId);
+    if (session.role === "reception") {
+      return NextResponse.json(
+        invoices.map(({ id, patientId: ownerId, invoiceNumber, status, totalMinor, discountMinor, baseCurrency, createdAt }) => ({
+          id, patientId: ownerId, invoiceNumber, status, totalMinor, discountMinor, baseCurrency, createdAt, note: null, items: [],
+        })),
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    return NextResponse.json(invoices);
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الفواتير." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
-  // M2 slice 93b (G4-1, G4-8): finance.invoices.create inside the patient scope; prices by grants.
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      const created = await commandCanonicalInvoiceCreate(selected.handle, await readJsonBody(request, JSON_BODY_LIMIT_BYTES));
-      return NextResponse.json(created, { status: created.replayed ? 200 : 201, headers: NO_STORE });
-    } catch (error) {
-      const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-      if (error instanceof CanonicalInvoiceCreateRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-      if (error instanceof LabWorkIntentError) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-      if (error instanceof DebtRepaymentError) return NextResponse.json({ code: error.code, message: error.message }, { status: error.code === "unauthorized" ? 401 : error.code === "invalid" ? 400 : 409, headers: NO_STORE });
-      if (error instanceof InvoiceTemplateAuthorizationError) return NextResponse.json({ code: error.code, message: error.message }, { status: 401, headers: NO_STORE });
-      if (error instanceof InvoiceTemplateAuthorityError || error instanceof InvoiceTemplateBusyError) return NextResponse.json({ code: error.code, message: error.message }, { status: 409, headers: NO_STORE });
-      return canonicalPatientReadFailure(error, "تعذّر إنشاء الفاتورة. أعد المحاولة.");
-    }
-  }
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  if (!(await hasLiveCapability(session, "finance.invoices.create"))) {
+    return NextResponse.json({ message: "لا تملك صلاحية إصدار الفواتير." }, { status: 403 });
   }
 
   let body: unknown;
@@ -80,7 +60,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
-  if (hasInvoiceLabWork(source) && session.role !== "admin" && session.role !== "doctor") return NextResponse.json({message:"وصفة المختبر السريرية للطبيب والإدارة فقط."},{status:403});
+  if (requestsInvoiceLabWork(source)) return NextResponse.json(unavailableLabWork, { status: 409 });
   const templateIntent = source && typeof source === "object" && !Array.isArray(source)
     && source.templateSelection !== null && typeof source.templateSelection === "object" && !Array.isArray(source.templateSelection);
   const catalogIntent = source && typeof source === "object" && !Array.isArray(source) && hasInvoiceCatalogQuote(source);
@@ -97,7 +77,7 @@ export async function POST(request: Request) {
       if (recovered && !recovered.ok) return NextResponse.json({ code: recovered.reason,
         message: recovered.reason === "no_patient" ? "المريض غير موجود." : INVOICE_LINKAGE_MESSAGE[recovered.reason],
       }, { status: recovered.reason === "no_patient" ? 404 : linkageRefusalStatus(recovered.reason) });
-      if (recovered?.ok) return NextResponse.json({ ...recovered.invoice, clinical: { planId: recovered.planId, links: recovered.links },...(recovered.labWork ? {labWork:recovered.labWork} : {}),
+      if (recovered?.ok) return NextResponse.json({ ...recovered.invoice, clinical: { planId: recovered.planId, links: recovered.links },
         ...(typeof source.visitId==="number"?{visitId:recovered.visitId}:{}),
         ...(Object.hasOwn(source,"repaymentTerms") ? {repayment:await invoiceDebtRepaymentReceipt(recovered.invoice.patientId,recovered.invoice.id)} : {}), replayed: true }, { status: 200 });
     } catch (error) {
@@ -131,7 +111,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await createLinkedInvoice({
-      patientId,...(parsed.visitId!==undefined?{visitId:parsed.visitId}:{}), baseCurrency: base, existingPlanId, discountMinor, note, createdBy: session.username, actorRole: session.role, items,...(parsed.labRetirements !== undefined ? {labRetirements:parsed.labRetirements} : {}),
+      patientId,...(parsed.visitId!==undefined?{visitId:parsed.visitId}:{}), baseCurrency: base, existingPlanId, discountMinor, note, createdBy: session.username, actorRole: session.role, items,
       templates: effectiveTemplates(settings["plans.specialty_templates"]).templates,
       idempotencyKey,
       ...(parsed.template ? { templateAuthority: { source, fingerprint: invoiceCommandFingerprint(parsed), session } }
@@ -151,12 +131,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: prefix + INVOICE_LINKAGE_MESSAGE[result.reason] }, { status });
     }
     return NextResponse.json(
-      { ...result.invoice, clinical: { planId: result.planId, links: result.links },...(result.labWork ? {labWork:result.labWork} : {}),...(result.visitId!==undefined?{visitId:result.visitId}:{}),
+      { ...result.invoice, clinical: { planId: result.planId, links: result.links },...(result.visitId!==undefined?{visitId:result.visitId}:{}),
         ...(Object.hasOwn(source,"repaymentTerms") ? {repayment:await invoiceDebtRepaymentReceipt(patientId,result.invoice.id)} : {}), replayed: result.replayed },
       { status: result.replayed ? 200 : 201 },
     );
   } catch (error) {
-    if (error instanceof LabWorkIntentError) return NextResponse.json({code:error.code,message:error.message},{status:error.status});
     if (error instanceof DebtRepaymentError) return NextResponse.json({code:error.code,message:error.message},{status:error.code==="unauthorized"?401:error.code==="invalid"?400:409});
     if (error instanceof InvoiceTemplateAuthorizationError) return NextResponse.json({ code: error.code, message: error.message }, { status: 401 });
     if (error instanceof InvoiceTemplateAuthorityError || error instanceof InvoiceTemplateBusyError) return NextResponse.json({ code: error.code, message: error.message }, { status: 409 });

@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { samePhone } from "./duplicates";
+import { INTAKE_CONDITIONS, type IntakeAnswers } from "./portal-intake";
+export { INTAKE_CONDITIONS, type IntakeAnswers } from "./portal-intake";
 
 /**
  * بوابة المريض — المنطق الخالص وجلسة معزولة.
@@ -94,7 +96,7 @@ export function validatePortalLogin(raw: unknown): PortalLoginValidation {
   if (phone.replace(/\D/g, "").length < MIN_PHONE_DIGITS) {
     return { ok: false, message: "أدخل رقم هاتف صحيحًا." };
   }
-  if (!patientNumber || patientNumber.length > 21) {
+  if (!patientNumber || patientNumber.length > 20) {
     return { ok: false, message: "أدخل رقم الملف كما أُعطي لك." };
   }
   return { ok: true, value: { phone, patientNumber } };
@@ -155,36 +157,6 @@ function addDaysText(date: string, days: number): string {
 }
 
 // ── الاستمارة الرقمية ────────────────────────────────────────────────────────
-
-/**
- * استمارة الصحة العامة.
- *
- * قائمة شروط ثابتة تُؤشَّر لا حقل حرّ أولًا: الطاقم يقرأ في ثوانٍ، والبيانات تبقى
- * قابلة للعدّ. النص الحر للمضادات والأدوية والملاحظات يأتي بعد القائمة لا قبلها.
- * والاستمارة **تُضاف إليها فقط**: كل إرسال نسخة جديدة، فتاريخ الصحة لا يُستبدل.
- */
-export const INTAKE_CONDITIONS: { key: string; label: string }[] = [
-  { key: "diabetes", label: "السكري" },
-  { key: "hypertension", label: "ارتفاع الضغط" },
-  { key: "heart", label: "مرض قلبي" },
-  { key: "asthma", label: "الربو" },
-  { key: "kidney", label: "مرض كلى" },
-  { key: "liver", label: "مرض كبد" },
-  { key: "thyroid", label: "خلل الغدة الدرقية" },
-  { key: "epilepsy", label: "الصرع" },
-  { key: "pregnancy", label: "الحمل" },
-  { key: "bleeding", label: "اضطراب نزف أو مضيعات دم" },
-  { key: "anesthesia", label: "مضاعفات سابقة من التخدير" },
-];
-
-export interface IntakeAnswers {
-  conditions: string[];
-  allergies: string | null;
-  medications: string | null;
-  emergencyName: string | null;
-  emergencyPhone: string | null;
-  note: string | null;
-}
 
 export type IntakeValidation =
   | { ok: true; value: IntakeAnswers }

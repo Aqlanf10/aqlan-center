@@ -7,12 +7,9 @@
 # ويتغيّر تخمينه بترقية المنصة. وبناءٌ يتغيّر وحده تحت عيادة تعمل ليس بناءً — هذا
 # الملف يجعل الصورة نفسها تخرج اليوم وبعد سنة، وعلى جهازي كما على المنصة.
 
-# Build dependency resolution matches CI; runtime stage remains independent.
-FROM node:22-alpine AS toolchain
-RUN npm install -g npm@11.21.1
-
 # ── الاعتماديات ──────────────────────────────────────────────────────────────
-FROM toolchain AS deps
+FROM node:22-alpine AS deps
+RUN npm install -g npm@11.21.1
 WORKDIR /app
 # `npm ci` لا `npm install`: يبني من القفل حرفيًا، فلا تتسلّل ترقية صامتة إلى نشرة
 # إنتاج بين ليلة وضحاها.
@@ -23,7 +20,8 @@ COPY vendor/braces-3.0.3-local.tgz ./vendor/braces-3.0.3-local.tgz
 RUN npm ci
 
 # ── البناء ───────────────────────────────────────────────────────────────────
-FROM toolchain AS builder
+FROM node:22-alpine AS builder
+RUN npm install -g npm@11.21.1
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
@@ -50,6 +48,7 @@ RUN apk add --no-cache su-exec
 
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 # Explicitly packaged read-only operator command; never part of server startup.
 COPY --from=builder --chown=nextjs:nodejs /app/.preflight ./preflight
 COPY --chown=root:root docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

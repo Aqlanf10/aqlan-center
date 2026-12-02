@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CHANNEL_LABEL, SECRET_FIELDS, type Channel } from "@/lib/messaging-channels";
 
 /**
@@ -75,7 +75,11 @@ function ChannelCard({ initial, onSaved }: { initial: ChannelView; onSaved: (vie
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "",
+  );
 
   async function save(removeKey: string | null = null) {
     setBusy(true); setNote(null);

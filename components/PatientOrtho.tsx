@@ -1,13 +1,8 @@
 "use client";
 import { makeDraft, currentMutation, beginMutation, endMutation, beginRetryMutation, type Draft, type Mutation } from "@/lib/ortho-draft-lifetime";
 
-import { useReturnBookingContext } from "@/components/useReturnBookingContext";
-import PatientResponsibilitySettings from "./PatientResponsibilitySettings";
-import { useNearbyBooking } from "@/components/useNearbyBooking";
-
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isClinicalSignResult } from "@/lib/clinical-sign-result";
-import { OrthoFollowupCoveragePanel } from "./OrthoFollowupCoveragePanel";
 import { LegacyOnboardingChecklist } from "./LegacyOnboardingChecklist";
 import { OrthoPackageLink } from "./OrthoPackageLink";
 import { canViewMoney } from "@/lib/roles";
@@ -650,7 +645,6 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                   live ? "border-navy-200 bg-white" : "border-slate-200 bg-slate-50/70 opacity-80"
                 }`}
               >
-                {live ? <PatientResponsibilitySettings patientId={patientId} kind="ortho" sourceId={row.id} onSaved={refreshAfterConfirmedChange} /> : null}
                 {/* رأس الحالة التقويمية */}
                 <div className={`border-b border-slate-100 bg-slate-50/70 ${currentPillar === "prescription" ? "px-3 py-1 sm:p-4" : "p-4"}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -697,7 +691,6 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                     <TreatmentFinancialContext patientId={patientId} authorityKey={sessionScope(session)} canView={!!session && canViewMoney(session.role)}
                       planId={context?.planId} planItemId={context?.planItemId} clinicalCaseId={context?.clinicalCaseId} orthoCaseId={row.id}
                       onOpenClinicalContext={(reference) => onContextChange?.(reference)} />
-                    <OrthoFollowupCoveragePanel patientId={patientId} orthoCaseId={row.id} onSaved={refreshAfterConfirmedChange} />
                     {(row.status === "active" || row.status === "retention")
                       ? <LegacyOnboardingChecklist patientId={patientId} caseId={row.id} planId={row.planId}
                           refreshRevision={onboardingRevision} onOpenAccount={onOpenAccount} /> : null}
@@ -1182,7 +1175,7 @@ function SignTodayVisitCard({ visitId, patientId, onError, onUncertain, onSigned
 }
 
 function NextAppointmentCard({
-  patientId, patientName, patientPhone, caseId, adjustmentId, doneOn, nextWeeks,
+  patientId, patientName, patientPhone, caseId, doneOn, nextWeeks,
   photosUploaded, onDismiss, onError, draftKey, contactReady,
 }: {
   patientId: number; patientName: string; patientPhone: string | null;
@@ -1199,8 +1192,6 @@ function NextAppointmentCard({
   const [time, setTime] = form.field("time", "16:00");
   const busy = form.draft.busy;
   const [booked] = form.field<{ date: string; time: string; doctorName: string | null } | null>("booked", null);
-  const returnContext = useReturnBookingContext({ patientId, source: { kind: "ortho_adjustment", id: adjustmentId }, enabled: contactReady && !booked, locked: busy });
-  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, caseId, adjustmentId, draftKey, date, time, booking, returnContext.fingerprint]));
   // The card survives Back/success, but a captured form command must not.
   // Retained draft values alone cannot distinguish two separate form openings.
   const bookingView = useMemo(() => makeViewLease(), [booking, form.draft]);
@@ -1229,23 +1220,22 @@ function NextAppointmentCard({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const operation = form.begin(currentBookingView() && contactReady && form.owner.contact && returnContext.ready && returnContext.isCurrent());
+    const operation = form.begin(currentBookingView() && contactReady && form.owner.contact);
     if (!operation) return;
     onError(null);
     try {
-      const response = await bookingFetch("/api/appointments", {
+      const response = await fetch("/api/appointments", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          patientId, date, time, durationMinutes: 15, ...returnContext.payload,
+          patientId, date, time, durationMinutes: 15,
           appointmentType: "follow_up",
           note: "جلسة شدّ تقويم — من كابينة التقويم",
         }),
-      }, () => form.current(operation) && currentBookingView() && contactReady && returnContext.isCurrent());
+      });
       if (!form.checkHeaders(response, operation)) return;
       const payload = await response.json().catch(() => null);
       if (!form.current(operation)) return;
       if (!response.ok) {
-        returnContext.handleRejection(payload);
         if (response.status >= 500) form.uncertain();
         onError(payload?.suggestionMessage || payload?.message || "تعذّر الحجز.");
         return;
@@ -1262,7 +1252,6 @@ function NextAppointmentCard({
 
   return (
     <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 shadow-xs">
-      {nearbyBookingDialog}
       <p className="mb-1 text-sm font-black text-emerald-900">
         {booked ? "تم حجز الجلسة القادمة بنجاح" : "📅 الجلسة القادمة المقترحة"}
       </p>
@@ -1278,7 +1267,7 @@ function NextAppointmentCard({
         {booked ? ` · الساعة ${friendlyTime(booked.time)}` : ""}
       </p>
 
-      {booked ? <p className="mb-2 text-xs font-bold text-emerald-900">الطبيب: {booked.doctorName ?? "راجع الطبيب المسجل في الموعد"}</p> : returnContext.view}
+      {booked?.doctorName ? <p className="mb-2 text-xs font-bold text-emerald-900">الطبيب: {booked.doctorName}</p> : null}
       {booked ? (
         <>
           {contactReady && waLink && message ? (
@@ -1329,7 +1318,7 @@ function NextAppointmentCard({
             </label>
           </div>
           <div className="flex gap-2">
-            <button type="submit" disabled={busy || form.draft.uncertain || !contactReady || !returnContext.ready || !date || !time}
+            <button type="submit" disabled={busy || form.draft.uncertain || !contactReady || !date || !time}
               className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-black text-white disabled:opacity-50">
               {busy ? "جارٍ الحجز…" : "أكّد الحجز"}
             </button>
@@ -1921,14 +1910,14 @@ function LegacyBaselineForm({ patientId, today, onSaved, onError }: {
   const saving = form.draft.busy;
 
   useEffect(() => {
-    if (form.session?.role !== "admin") return;
+    if (form.session?.role !== "admin" && form.session?.role !== "doctor") return;
     let alive = true;
     void fetch("/api/parties?kind=doctor", { cache: "no-store" })
       .then(async (response) => (response.ok ? response.json() : null))
       .then((payload) => {
         if (!alive || !payload) return;
         const list = Array.isArray(payload) ? payload : payload.balances ?? [];
-        setDoctors(list.filter((one: { isActive?: boolean }) => one.isActive === true).map((one: { id: number; name: string }) => ({ id: one.id, name: one.name })));
+        setDoctors(list.filter((one: { isActive?: boolean }) => one.isActive !== false).map((one: { id: number; name: string }) => ({ id: one.id, name: one.name })));
       })
       .catch(() => {});
     return () => { alive = false; };
@@ -1953,7 +1942,7 @@ function LegacyBaselineForm({ patientId, today, onSaved, onError }: {
           patientId, appliance, arches, slot, phase, upperWire, lowerWire, elastics,
           monthsElapsed: Number(monthsElapsed), monthsRemaining: Number(monthsRemaining),
           financialMode, remainingObjectives: objectives,
-          responsibleDoctorId: form.session?.role === "admin" && doctorId ? Number(doctorId) : null,
+          responsibleDoctorId: doctorId ? Number(doctorId) : null,
         }),
       });
       if (!form.checkHeaders(response, operation)) return;
@@ -2053,11 +2042,11 @@ function LegacyBaselineForm({ patientId, today, onSaved, onError }: {
         </label>
         <label>
           <span className={label}>الطبيب المسؤول</span>
-          {form.session?.role === "admin" ? <select value={doctorId} onChange={(event) => setDoctorId(event.target.value)}
+          <select value={doctorId} onChange={(event) => setDoctorId(event.target.value)}
             aria-label="الطبيب المسؤول" className={field}>
-            <option value="">— اختر الطبيب المسؤول —</option>
+            <option value="">{form.session?.role === "doctor" ? "— الطبيب الحالي افتراضًا —" : "— اختر الطبيب المسؤول —"}</option>
             {doctors.map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.name}</option>)}
-          </select> : <p className="text-xs text-slate-600">تُسجّل المسؤولية على حساب الطبيب الحالي بعد التحقق من نشاطه وصلاحيته؛ تغيير المسؤولية لاحقًا للمدير.</p>}
+          </select>
         </label>
       </div>
 

@@ -80,14 +80,9 @@ async function sourceFacts(client: Runner, patientId: number, source: ReturnBook
       else if (validId(planned.visit_id)) await visitCases(client, f, patientId, planned.visit_id);
     }
   } else if (source.kind === "lab_work") {
-    const [order] = await read(client, f, "lab_orders", "SELECT id, patient_id, visit_id, lab_work_intent_id, status FROM lab_orders WHERE id = $1", [source.id]);
+    const [order] = await read(client, f, "lab_orders", "SELECT id, patient_id, visit_id, status FROM lab_orders WHERE id = $1", [source.id]);
     if (!order || order.patient_id !== patientId || order.status === "cancelled") f.invalid = true;
-    else if (order.lab_work_intent_id) {
-      const [intent] = await read(client, f, "lab_work_intents", "SELECT id, patient_id, state FROM lab_work_intents WHERE id = $1", [order.lab_work_intent_id]);
-      const members = await read(client, f, "lab_work_members", "SELECT id, patient_id, plan_item_id FROM lab_work_members WHERE intent_id = $1 AND retired_revision IS NULL ORDER BY id", [order.lab_work_intent_id]);
-      if (!intent || intent.patient_id !== patientId || intent.state !== "materialized" || !members.length || members.some(row => row.patient_id !== patientId || !validId(row.plan_item_id))) f.invalid = true;
-      else await itemCases(client, f, patientId, members.map(row => row.plan_item_id));
-    } else if (validId(order.visit_id)) await visitCases(client, f, patientId, order.visit_id);
+    else if (validId(order.visit_id)) await visitCases(client, f, patientId, order.visit_id);
   }
   return f;
 }

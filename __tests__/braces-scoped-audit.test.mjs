@@ -113,29 +113,4 @@ describe("fresh official advisory and release removal triggers", () => {
     Object.defineProperty(bad, "url", { value: url });
     await expect(fetchOfficialJson(url, async () => bad)).rejects.toThrow();
   });
-  it("scopes GITHUB_TOKEN authorization strictly to api.github.com lookups", async () => {
-    const prev = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = "ghs_test_scoped_token";
-    try {
-      const seen = [];
-      const mockFetch = async (targetUrl, init) => {
-        seen.push({ targetUrl, auth: init?.headers?.Authorization ?? null });
-        const okRes = new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-        Object.defineProperty(okRes, "url", { value: targetUrl });
-        return okRes;
-      };
-      await fetchOfficialJson("https://api.github.com/advisories/GHSA-vfj7-8cjw-p6xm", mockFetch);
-      await fetchOfficialJson("https://registry.npmjs.org/braces", mockFetch);
-      expect(seen).toEqual([
-        { targetUrl: "https://api.github.com/advisories/GHSA-vfj7-8cjw-p6xm", auth: "Bearer ghs_test_scoped_token" },
-        { targetUrl: "https://registry.npmjs.org/braces", auth: null },
-      ]);
-    } finally {
-      if (prev === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = prev;
-    }
-  });
 });

@@ -122,8 +122,8 @@ describe("actual ortho route, proxy and canonical patient guard", () => {
     expect(patientCases).toHaveBeenCalledWith(101, expect.any(String));
   });
 
-  it.each(["admin", "reception"] as const)("preserves full authorized %s data without a doctor lookup", async (role) => {
-    const req = request(role);
+  it("preserves full authorized admin data without a doctor lookup", async () => {
+    const req = request("admin");
     expect((await proxy(req)).headers.get("x-middleware-next")).toBe("1");
     expect((await (await list(req)).json()).cases).toEqual(cases.map((row) => ({ ...row, photosVisible: true })));
     expect(await (await detail(req, context(22))).json()).toEqual({ ...cases[1], photosVisible: true });
@@ -187,10 +187,11 @@ describe("actual ortho route, proxy and canonical patient guard", () => {
     expect((await (await list(request())).json()).cases).toEqual([]);
   });
 
-  it.each(["assistant", "cashier", "accountant"] as const)("keeps the existing proxy prohibition for %s", async (role) => {
+  it.each(["reception", "assistant", "cashier", "accountant"] as const)("keeps the existing prohibition for %s", async (role) => {
     const req = request(role);
-    expect((await proxy(req)).status).toBe(403);
-    if (role !== "assistant") expect((await (await list(req)).json()).cases).toEqual([]);
+    if (role !== "assistant") expect((await proxy(req)).status).toBe(403);
+    if (role === "reception" || role === "assistant") expect((await list(req)).status).toBe(403);
+    else expect((await (await list(req)).json()).cases).toEqual([]);
     expect(patientHasVisitToday).not.toHaveBeenCalled();
   });
 

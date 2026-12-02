@@ -72,7 +72,7 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
 
   it("المعاينة تعرض السعر والمكافئ والمتبقي ولا تكتب شيئًا", async () => {
     const before = await db.query(`SELECT COUNT(*)::int AS n FROM expenses`);
-    const response = await post("/api/expenses/quote", h.sessions.reception, {
+    const response = await post("/api/expenses/quote", h.sessions.cashier, {
       category: "lab", partyId: labId, payableId: billId, amount: "26500", currency: "YER",
     });
     expect(response.status).toBe(200);
@@ -86,7 +86,7 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
 
   it("تأكيدٌ بافتراضات معاينةٍ لم تعد صحيحة ⇒ 409 stale_quote ولا يُكتب شيء", async () => {
     const before = await db.query(`SELECT COUNT(*)::int AS n FROM expenses`);
-    const response = await post("/api/expenses", h.sessions.reception, {
+    const response = await post("/api/expenses", h.sessions.cashier, {
       category: "lab", partyId: labId, payableId: billId, amount: "26500", currency: "YER",
       expected: { paymentExchangeRate: 1, payableExchangeRate: 999, payableSettledMinor: 5_000, payableRemainingBeforeMinor: 10_000 },
     });
@@ -97,7 +97,7 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
   });
 
   it("التسجيل يحفظ اللقطة كاملة ويُدقَّق بعملة الفاتورة والمخصوم", async () => {
-    const response = await post("/api/expenses", h.sessions.reception, {
+    const response = await post("/api/expenses", h.sessions.cashier, {
       category: "lab", partyId: labId, payableId: billId, amount: "26500", currency: "YER",
     });
     expect(response.status).toBe(201);
@@ -112,7 +112,7 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
   });
 
   it("٩٩٩٬٩٩٩ على المتبقي ⇒ 409 برسالة عربية ورمزٍ للواجهة", async () => {
-    const response = await post("/api/expenses", h.sessions.reception, {
+    const response = await post("/api/expenses", h.sessions.cashier, {
       category: "lab", partyId: labId, payableId: billId, amount: "999999", currency: "YER",
     });
     expect(response.status).toBe(409);
@@ -121,17 +121,20 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
     expect(payload.message).toContain("المتبقي");
   });
 
-  it("الاستقبال لا يعدّل السعر ولا يعلّم دفعةً مقدمة", async () => {
-    const rate = await post("/api/expenses", h.sessions.reception, {
+  it("الكاشير والاستقبال لا يعدّلان السعر ولا يعلّمان دفعةً مقدمة", async () => {
+    const rate = await post("/api/expenses", h.sessions.cashier, {
       category: "lab", partyId: labId, payableId: billId, amount: "10000", currency: "YER",
       payableExchangeRate: 540, rateOverrideReason: "سعر السوق",
     });
     expect(rate.status).toBe(403);
-    const prepay = await post("/api/expenses", h.sessions.reception, {
+    const prepay = await post("/api/expenses", h.sessions.cashier, {
       category: "supplier", partyId: supplierId, amount: "5000", currency: "YER",
       prepayment: true, prepaymentReason: "حجز",
     });
     expect(prepay.status).toBe(403);
+    expect((await post("/api/expenses", h.sessions.reception, {
+      category: "supplier", partyId: supplierId, amount: "5000", currency: "YER",
+    })).status).toBe(403);
   });
 
   it("المدير يعدّل السعر بسبب ⇒ يُحفظ في السند ويُدقَّق بسعر الإعدادات والمستعمل", async () => {
@@ -164,7 +167,7 @@ describe("فاتورة مختبر بالدولار تُسدَّد بالريال
 
 describe("رصيد المورد — امنع دائمًا فوق المستحق", () => {
   it("سند عادي فوق الرصيد ⇒ 409، والمدير بدفعةٍ مقدمة وسبب ⇒ 201 مدقَّقة", async () => {
-    const over = await post("/api/expenses", h.sessions.reception, {
+    const over = await post("/api/expenses", h.sessions.cashier, {
       category: "supplier", partyId: supplierId, amount: "5000", currency: "YER",
     });
     expect(over.status).toBe(409);

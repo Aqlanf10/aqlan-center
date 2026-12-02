@@ -45,15 +45,7 @@ it('restores the actual pre-HR archive on the current migration chain without in
   const result = await stagedRestore({ archivePath: join(directory, 'legacy.tar.gz'), targetUrl: fixture.sqlTarget.options.connectionString!, stagingDir: join(directory, 'legacy-documents') });
   expect(result.errors).toEqual([]); expect(result.validationErrors).toEqual([]); expect(result.ok).toBe(true);
   const source = await applicationRows(fixture.source), target = await applicationRows(fixture.sqlTarget);
-  for (const [table, values] of Object.entries(source)) {
-    if (table === 'patients') {
-      // 0080 adds only the initial CAS version; every original field stays exact.
-      const decode = (rows: unknown[]) => rows.map(row => JSON.parse((row as {value: string}).value));
-      expect(decode(target[table]), table).toEqual(decode(values).map(row => ({...row, patient_number_version: 1})));
-    } else expect(target[table], table).toEqual(values);
-  }
-  expect(target.retired_patient_numbers).toEqual([]);
-  expect(target.patient_numbering_policy).toEqual([]);
+  for (const [table, values] of Object.entries(source)) expect(target[table], table).toEqual(values);
   for (const [table, values] of Object.entries(target)) if (table.startsWith('hr_')) expect(values, table).toEqual([]);
   const next = await fixture.sqlTarget.query("INSERT INTO patients(patient_number,full_name) VALUES('AFTER-LEGACY','Synthetic next patient') RETURNING id");
   expect(Number(next.rows[0].id)).toBeGreaterThan(75000);
@@ -78,14 +70,10 @@ it('rolls back every restored data row on a late SQL failure, keeping append-onl
   const faultyArchive = tarGzBytes(parsed.order.map(name => ({ name, data: name === 'database.sql' ? faultySql : name === 'manifest.json' ? Buffer.from(JSON.stringify(manifest)) : parsed.entries.get(name)!.data })));
   const path = join(directory, 'late-failure.tar.gz');
   await writeFile(path, faultyArchive);
-  // Snapshot the current schema-owned seed before replay; it must survive exactly,
-  // while none of the archived application rows may survive the late failure.
-  await migrate(fixture.archiveTarget, { apply: true });
-  const beforeReplay = await applicationRows(fixture.archiveTarget);
-  const result = await stagedRestore({ archivePath: path, targetUrl: fixture.archiveTarget.options.connectionString!, stagingDir: join(directory, 'failed-documents'), allowNonEmptyTarget: true });
+  const result = await stagedRestore({ archivePath: path, targetUrl: fixture.archiveTarget.options.connectionString!, stagingDir: join(directory, 'failed-documents') });
   expect(result.validationErrors).toEqual([]); expect(result.ok).toBe(false); expect(result.readyForCutover).toBe(false);
   expect(result.errors.join(' ')).toContain('division by zero');
-  expect(await applicationRows(fixture.archiveTarget)).toEqual(beforeReplay);
+  for (const [table, values] of Object.entries(await applicationRows(fixture.archiveTarget))) expect(values, table).toEqual([]);
   expect((await fixture.archiveTarget.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual((await loadMigrationFiles()).map(file => file.version));
   expect((await fixture.archiveTarget.query("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O'")).rows).toEqual([]);
   expect((await fixture.archiveTarget.query('SHOW session_replication_role')).rows[0].session_replication_role).toBe('origin');

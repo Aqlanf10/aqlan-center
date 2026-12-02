@@ -5,9 +5,7 @@ import { requireSession } from "@/lib/session";
 import { ActiveVisitExists, addVisit, listTodayVisits, recordAudit, startVisitFromPlannedVisit } from "@/lib/db";
 import { listReceptionHandoffs } from "@/lib/reception-handoff-db";
 import { canReadReceptionHandoff, isHandoffDate } from "@/lib/reception-handoff";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE, canonicalVisitFailure } from "@/lib/canonical-patient-http";
-import { commandCanonicalArrival, parseCanonicalArrival, readCanonicalTodayVisits } from "@/lib/canonical-visits";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -17,23 +15,12 @@ function failed(message: string, status = 500) {
 }
 
 export async function GET(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    // Canonical identity (M2 slice 11): today's queue inside the actor's patient scope.
-    // The reception hand-off view is not canonical yet.
-    if (new URL(request.url).searchParams.size > 0) {
-      return NextResponse.json({ code: "view_not_canonical", message: "هذا العرض لم يُنقل بعد إلى الهوية الموحّدة." }, { status: 409, headers: NO_STORE });
-    }
-    try {
-      return NextResponse.json(await readCanonicalTodayVisits(selected.handle), { headers: NO_STORE });
-    } catch (error) {
-      return canonicalVisitFailure(error, "تعذّر تحميل قائمة اليوم. تحقق من الاتصال ثم أعد المحاولة.");
-    }
-  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "visits.view"))) {
+    return failed("لا تملك صلاحية عرض طابور الانتظار والزيارات.", 403);
   }
   const params = new URL(request.url).searchParams;
   if (params.has("view")) {
@@ -57,26 +44,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    // Canonical identity (M2 slice 11): arrival on visits.manage, patient inside the scope.
-    let canonicalBody: unknown;
-    try {
-      canonicalBody = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
-    } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-      return NextResponse.json({ code: "invalid_visit_input", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
-    }
-    try {
-      const input = parseCanonicalArrival(canonicalBody);
-      return NextResponse.json(await commandCanonicalArrival(selected.handle, input), { status: 201, headers: NO_STORE });
-    } catch (error) {
-      return canonicalVisitFailure(error, "تعذّر تسجيل المريض. أعد المحاولة.");
-    }
-  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  }
+  if (!(await hasLiveCapability(session, "visits.create"))) {
+    return failed("لا تملك صلاحية تسجيل وصول مريض وفتح زيارة.", 403);
   }
   let body: unknown;
   try {

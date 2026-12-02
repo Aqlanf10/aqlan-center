@@ -128,6 +128,7 @@ async function fixture(width: number) {
   const ids = [h.seeded.patientAId, h.seeded.patientBId];
   const allowedDocuments = new Set(ids.map(id => `${baseUrl}/patients/${id}?tab=account`));
   const background = (path: string) => path === "/api/visits" || path.startsWith("/api/visits/readiness?patientId=")
+    || (path.startsWith("/api/patients/") && path.includes("projection=appointments"))
     || ["/api/booking-requests?status=new", "/api/lab?summary=1", "/api/messages?unread=1"].includes(path);
   const json = (route: Route, value: unknown, status = 200) => route.fulfill({ status,
     contentType: "application/json", body: JSON.stringify(value) });
@@ -147,8 +148,17 @@ async function fixture(width: number) {
     for (const id of ids) {
       const prefix = `/api/patients/${id}`;
       if (target === prefix) { await json(route, { patient: patient(id), visits: [], appointments: [] }); return; }
+      if (target === prefix + "?projection=reception") {
+        await json(route, { id, fullName: patient(id).fullName, phone: null, patientNumber: patient(id).patientNumber }); return;
+      }
+      if (target === prefix + "?projection=reception-money") {
+        await json(route, { id, canCollect: true, openVisitId: null, balances: [], agreements: [], history: [], invoices: [], receipts: [], schedules: [], targets: { invoices: [], plans: [], openings: [] } }); return;
+      }
+      if (target === prefix + "?projection=appointments&view=upcoming") {
+        await json(route, { patientId: id, view: "upcoming", requestCursor: null, today: "2026-10-05", timeZone: "Asia/Aden", generatedAt: "2026-10-05T09:00:00.000Z", canRemind: true, appointments: [], nextCursor: null }); return;
+      }
       if (target === prefix + "/workflow") { await json(route, workflow(id)); return; }
-      if (target === prefix + "/ledger") { pending.push({ patientId: id, route }); return; }
+      if (target === prefix + "/ledger" || target === prefix + "/ledger?view=account") { pending.push({ patientId: id, route }); return; }
       if (target === prefix + "/treatment-financial-context") {
         if (financialReply?.patientId === id) await json(route, financialReply.body, financialReply.status);
         else financialPending.push({ patientId: id, route });
@@ -159,11 +169,6 @@ async function fixture(width: number) {
       // (INV-LEGACY) The historical-agreement panel is another independent Account sibling read.
       if (target === prefix + "/legacy-treatments") { await json(route, { agreements: [], access: { add: false, edit: false, void: false } }); return; }
       // Exact independent Account siblings. Unknown reads and every write still abort.
-      // The archive sibling reads even without management access. Keep readiness
-      // pending: no archive ownership, ready state, or permission is invented.
-      if (target === `/api/invoices/archive?patientId=${id}`) {
-        await json(route, { readiness: "migration_pending", invoices: [], archivedInvoices: [] }); return;
-      }
       if (target === prefix + "/historical-documents") { await json(route, { documents: [] }); return; }
       if (target === prefix + "/debt-repayments") { await json(route, { patientId: id, arrangements: [], targets: [] }); return; }
       if (target === prefix + "/documents") { await json(route, { documents: [], storageReady: false, storageMessage: null }); return; }

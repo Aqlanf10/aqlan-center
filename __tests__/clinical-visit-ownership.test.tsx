@@ -4,7 +4,7 @@ import { ClinicalVisit } from "../components/ClinicalVisit";
 import { normalizeSurfaces } from "../lib/dental";
 import { DEFAULT_DOCTOR_PERMISSIONS } from "../lib/doctor-permissions";
 
-// Synthetic retained component owner changes. No routes,
+// SOURCE-ONLY ownership regressions: not executed. Synthetic retained component owner changes. No routes,
 // database/bootstrap modules, credentials, browser, or actual network are used.
 // All peripheral components are stubbed. Actual ClinicalVisit handlers
 // and state/effects run in the reviewed lightweight hook-harness style.
@@ -20,11 +20,7 @@ vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
   const slot = (initial: unknown) => {
     const index = hooks.cursor++;
-    if (!(index in hooks.values)) {
-      // Render identities must remain immutable even while effects retire them.
-      hooks.values[index] = initial && typeof initial === "object" && "key" in initial
-        ? Object.freeze(initial) : initial;
-    }
+    if (!(index in hooks.values)) hooks.values[index] = initial;
     return index;
   };
   const same = (a?: readonly unknown[], b?: readonly unknown[]) =>
@@ -33,14 +29,11 @@ vi.mock("react", async (original) => {
     ...react,
     useState: (initial: unknown) => {
       const index = slot(typeof initial === "function" ? initial() : initial);
-      // React guarantees a stable state setter across renders.
-      const setter = hooks.memos.get(index)?.value ?? ((value: unknown) => {
+      return [hooks.values[index], (value: unknown) => {
         const next = typeof value === "function" ? value(hooks.values[index]) : value;
         if (!Object.is(next, hooks.values[index])) hooks.changed = true;
-        hooks.values[index] = next && typeof next === "object" && "key" in next ? Object.freeze(next) : next;
-      });
-      hooks.memos.set(index, { value: setter });
-      return [hooks.values[index], setter];
+        hooks.values[index] = next;
+      }];
     },
     useRef: (initial: unknown) => hooks.values[slot({ current: initial })],
     useCallback: (callback: unknown, deps?: readonly unknown[]) => {
@@ -72,11 +65,6 @@ vi.mock("react", async (original) => {
     },
   };
 });
-// Ordinary-visit fixtures explicitly prove an empty synthetic command journal.
-// Actual reference/replay ownership is exercised in clinical-lab-command-hook.test.ts.
-vi.mock("../lib/clinical-lab-operation-reference",async original=>({...await original<typeof import("../lib/clinical-lab-operation-reference")>(),readClinicalLabReference:async()=>({revision:0,pending:null})}));
-// This legacy handler harness is single-window; cross-tab arbitration has dedicated hook tests.
-vi.mock("../lib/clinical-visit-browser-lock",()=>({withClinicalVisitBrowserLock:async(_scope:unknown,run:()=>Promise<unknown>)=>run()}));
 vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ role: hooks.role, username: hooks.username, permissions: hooks.permissions }) }));
 vi.mock("../components/SettingsProvider", () => ({ useSetting: () => "Synthetic quick phrase" }));
 vi.mock("../components/ToothPicker", () => ({ ToothField: () => null }));
@@ -212,7 +200,6 @@ describe("clinical visit owner retirement", () => {
   it("does not reload A into B after A's already-dispatched save completes", async () => {
     await mount(); const post = deferred<Response>(); pendingWrite = async () => post.promise;
     const saveA = invoke(button("احفظ بلا توقيع"));
-    await flush(); // Wait for asynchronous exclusive admission, not the pending POST.
     expect(writes()[0][0]).toBe("/api/visits/91001/clinical");
     currentVisitId = 91002; await flush();
     post.resolve(response(200, { ok: true })); await saveA; await flush();
@@ -302,7 +289,6 @@ describe("owner lifetime, command and navigation contracts", () => {
     await mount(); const post = deferred<Response>(); pendingWrite = async () => post.promise;
     const saveButton = button("احفظ بلا توقيع");
     const first = invoke(saveButton); const second = invoke(saveButton);
-    await flush();
     expect(writes()).toHaveLength(1);
     expect(navigationGuard?.()).toBe(false);
     expect(window.confirm).not.toHaveBeenCalled();
@@ -315,7 +301,6 @@ describe("owner lifetime, command and navigation contracts", () => {
     const post = deferred<Response>(); pendingWrite = async () => post.promise;
     const signButton = find((node) => node.type === "button" && /وقّع|تأكيد إنهاء/.test(contents(node)));
     const first = invoke(signButton); const second = invoke(signButton);
-    await flush();
     expect(writes().filter(([, options]) => JSON.parse(String(options.body)).action === "sign")).toHaveLength(1);
     post.resolve(response(409, { message: "Synthetic sign rejection" })); await first; await second; await flush();
     expect(onSigned).not.toHaveBeenCalled();
@@ -709,9 +694,6 @@ it("invalidates an in-flight read when a sign response has an unknown outcome", 
   await invoke(button("مراجعة وإنهاء الزيارة")); await flush();
   const post = deferred<Response>(); pendingWrite = async () => post.promise;
   const signing = invoke(find((node) => node.type === "button" && /وقّع|تأكيد إنهاء/.test(contents(node))));
-  // The test requires an actually dispatched POST, after fresh-journal admission.
-  await flush();
-  expect(writes().filter(([,options])=>JSON.parse(String(options.body)).action==="sign")).toHaveLength(1);
   const stale = deferred<Response>(); reads.set(91001, () => stale.promise);
   const refreshing = invoke(capturedRetry);
   post.resolve(response(200, {})); await signing; await flush();

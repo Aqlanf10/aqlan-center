@@ -5,13 +5,13 @@ import { MANUAL_CASH_ENTRY_GUIDANCE } from "@/lib/manual-cash-entry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatMoney, parseAmount, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
-import { addDays, clinicDateString } from "@/lib/schedule";
+import { addDays } from "@/lib/schedule";
 import type { Account, AccountBalance, BalanceSheet, IncomeStatement } from "@/lib/accounting";
 import type { AccountLedgerRow, AccountPeriodSummary } from "@/lib/accounting-reports";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
 import { useSession } from "@/components/SessionProvider";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { useClinicToday } from "@/components/SettingsProvider";
 
 /**
  * الدفاتر المحاسبية.
@@ -48,6 +48,37 @@ interface LedgerFeed {
   closingBalanceMinor: number;
 }
 
+interface DailyTrialMonitor {
+  clinicDay: string;
+  checkedAt: string;
+  lastDailyCheckAt: string | null;
+  balanced: boolean;
+  entryCount: number;
+  summary: string;
+  dailyCheckRecorded: boolean;
+  adminAlerted: boolean;
+  currencies: {
+    currency: Currency;
+    debitMinor: number;
+    creditMinor: number;
+    differenceMinor: number;
+    sheetDifferenceMinor: number;
+    accountCount: number;
+    balanced: boolean;
+  }[];
+  anomalies: {
+    kind: string;
+    reference: string;
+    source: string;
+    date: string | null;
+    currency: Currency | null;
+    debitMinor: number | null;
+    creditMinor: number | null;
+    differenceMinor: number | null;
+    message: string;
+  }[];
+}
+
 const SOURCE_LABEL: Record<string, string> = {
   invoice: "فاتورة", payment: "قبض", refund: "استرداد",
   payable: "التزام", expense: "صرف", expense_void: "إبطال صرف", cash_diff: "فرق جرد", manual: "قيد يدوي",
@@ -61,7 +92,7 @@ export default function AccountingPage() {
   const readOnly = useSession()?.role === "accountant";
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting = CLINIC_BASE_CURRENCY;
-  const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
+  const today = useClinicToday();
   const monthStart = `${today.slice(0, 7)}-01`;
 
   const [from, setFrom] = useState(monthStart);
@@ -101,7 +132,46 @@ export default function AccountingPage() {
     }
   }, []);
 
+  const [monitor, setMonitor] = useState<DailyTrialMonitor | null>(null);
+  const [monitorRunning, setMonitorRunning] = useState(false);
+
+  const loadMonitor = useCallback(async () => {
+    try {
+      const endpoint = readOnly
+        ? "/api/accounting/trial-balance-check"
+        : "/api/accounting/trial-balance-check?ensureDaily=1";
+      const response = await fetch(endpoint, { cache: "no-store" });
+      if (!response.ok) return;
+      const payload = (await response.json()) as DailyTrialMonitor;
+      setMonitor(payload);
+    } catch {
+      // يبقى الفحص اليومي مستقلاً عن تحميل فترة التقرير
+    }
+  }, [readOnly]);
+
+  const runManualCheck = async () => {
+    setMonitorRunning(true);
+    try {
+      const response = await fetch("/api/accounting/trial-balance-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        setError(payload?.message ?? "تعذّر إجراء فحص توازن الميزانية.");
+        return;
+      }
+      setMonitor(payload as DailyTrialMonitor);
+      setError(null);
+    } catch {
+      setError("تعذّر إجراء فحص توازن الميزانية.");
+    } finally {
+      setMonitorRunning(false);
+    }
+  };
+
   useEffect(() => { void load(start, end); }, [start, end, load]);
+  useEffect(() => { void loadMonitor(); }, [loadMonitor]);
 
   useEffect(() => {
     if (tab !== "ledger") return;
@@ -178,6 +248,105 @@ export default function AccountingPage() {
 
       {error ? (
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
+      ) : null}
+
+      {monitor ? (
+        <section
+          data-testid="daily-trial-balance-monitor"
+          aria-label="الفحص اليومي التلقائي لتوازن الميزانية"
+          className={`mb-4 rounded-2xl border p-4 ${
+            monitor.balanced
+              ? "border-slate-200 bg-white"
+              : "border-red-300 bg-red-50/70"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className={`text-sm font-extrabold ${monitor.balanced ? "text-navy-900" : "text-red-800"}`}>
+                {monitor.balanced
+                  ? "الفحص اليومي لتوازن الميزانية: متوازن في جميع العملات"
+                  : "تنبيه رقابي: عدم توازن في القيود المحاسبية أو ميزان المراجعة"}
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">{monitor.summary}</p>
+              <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                <span>اليوم المحاسبي: {monitor.clinicDay}</span>
+                <span aria-hidden="true"> · </span>
+                <span>إجمالي القيود المفحوصة: {monitor.entryCount}</span>
+                {monitor.lastDailyCheckAt ? (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span>
+                      آخر تثبيت يومي:{" "}
+                      {new Date(monitor.lastDailyCheckAt).toLocaleTimeString("ar-YE", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </>
+                ) : null}
+              </p>
+            </div>
+            {!readOnly ? (
+              <button
+                type="button"
+                disabled={monitorRunning}
+                onClick={() => void runManualCheck()}
+                className="shrink-0 whitespace-nowrap rounded-xl border border-navy-800 bg-navy-900 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-navy-800 disabled:opacity-50"
+              >
+                {monitorRunning ? "جارٍ فحص التوازن…" : "فحص توازن الميزانية الآن"}
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3">
+            {monitor.currencies.map((item) => (
+              <div
+                key={item.currency}
+                className={`rounded-xl border px-3 py-2 text-xs ${
+                  item.balanced
+                    ? "border-slate-200 bg-slate-50/70 text-slate-700"
+                    : "border-red-300 bg-white text-red-800"
+                }`}
+              >
+                <div className="flex items-center justify-between font-bold">
+                  <span>{CURRENCY_LABEL[item.currency]}</span>
+                  <span>{item.balanced ? "متوازن" : "غير متوازن"}</span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                  مدين تراكمي: <bdi>{formatMoney(item.debitMinor, item.currency)}</bdi>
+                  <span aria-hidden="true"> · </span>
+                  دائن تراكمي: <bdi>{formatMoney(item.creditMinor, item.currency)}</bdi>
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {!monitor.balanced && monitor.anomalies.length > 0 ? (
+            <div className="mt-3 overflow-x-auto border-t border-red-200 pt-3">
+              <p className="mb-1.5 text-xs font-bold text-red-800">تفاصيل القيود والحسابات غير المتوازنة:</p>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-red-200 text-right font-bold text-red-700">
+                    <th className="py-1.5">المرجع</th>
+                    <th className="py-1.5">المصدر</th>
+                    <th className="py-1.5">العملة</th>
+                    <th className="py-1.5">البيان التشخيصي</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monitor.anomalies.map((anomaly, idx) => (
+                    <tr key={`${anomaly.reference}-${idx}`} className="border-b border-red-100 text-red-900">
+                      <td className="py-1.5 font-mono tabular-nums" dir="ltr">{anomaly.reference}</td>
+                      <td className="py-1.5">{SOURCE_LABEL[anomaly.source] ?? anomaly.source}</td>
+                      <td className="py-1.5">{anomaly.currency ? CURRENCY_LABEL[anomaly.currency] : "—"}</td>
+                      <td className="py-1.5">{anomaly.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

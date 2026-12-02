@@ -2,26 +2,11 @@ import { NextResponse } from "next/server";
 import { cancelProviderBlock } from "@/lib/db";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE, canonicalWaitingFailure } from "@/lib/canonical-patient-http";
-import { CanonicalProviderBlockRefusal, commandCanonicalProviderBlockCancel } from "@/lib/canonical-provider-blocks";
 
 export const dynamic = "force-dynamic";
 
 /** إلغاء الحجب — طيٌّ بختمٍ ومن طواه، لا محوٌ من السجلّ. */
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
-  /* M2 slice 25: appointments.schedule.manage inside the appointment scope; never the
-     legacy session. */
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") {
-    try {
-      return NextResponse.json(await commandCanonicalProviderBlockCancel(selected.handle, (await context.params).id), { headers: NO_STORE });
-    } catch (error) {
-      if (error instanceof CanonicalProviderBlockRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-      return canonicalWaitingFailure(error, "تعذّر إلغاء الحجب. أعد المحاولة.");
-    }
-  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

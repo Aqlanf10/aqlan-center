@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { countActiveAdmins, linkUserDoctor, listUsers, recordAudit, updateUser } from "@/lib/db";
-import { hashPassword, legacySessionEvidence } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { authorizeUserAccountMutation } from "@/lib/staff-access-server";
 import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
 import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
 
@@ -15,12 +16,6 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
-  }
-
-  const evidence=legacySessionEvidence(session);
-  if(!evidence)return NextResponse.json({message:"انتهت الجلسة. سجّل الدخول من جديد."},{status:401});
 
   const { id: rawId } = await context.params;
   const id = Number(rawId);
@@ -39,11 +34,19 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
    * لهم. والفكّ (null) يعيده إلى السلوك القديم — يرى الكل — حتى يُربط من جديد.
    */
   if (source.action === "link_doctor") {
+    const linkAuth = await authorizeUserAccountMutation({
+      actorSession: session,
+      targetUserId: id,
+      isChangingClinicianLink: true,
+    });
+    if (!linkAuth.ok) {
+      return NextResponse.json({ message: linkAuth.message }, { status: linkAuth.status });
+    }
     const rawParty = Number(source.partyId);
     const partyId = Number.isInteger(rawParty) && rawParty > 0 ? rawParty : null;
     const updated = await linkUserDoctor(id, partyId, {
       actor: session.username, actorRole: session.role, reason: "ربط حساب الطبيب بجهته",
-    }, {evidence});
+    });
     if (!updated) {
       return NextResponse.json(
         { message: "الجهة ليست طبيبًا فاعلًا، أو المستخدم غير موجود." },
@@ -57,6 +60,20 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       actor: session.username, actorRole: session.role,
     });
     return NextResponse.json(updated);
+  }
+
+  const mutationAuth = await authorizeUserAccountMutation({
+    actorSession: session,
+    targetUserId: id,
+    nextRole: typeof source.role === "string" ? source.role : undefined,
+    isDeactivating: typeof source.isActive === "boolean" && source.isActive === false,
+    isResettingPassword: typeof source.password === "string" && source.password.length > 0,
+  });
+  if (!mutationAuth.ok) {
+    return NextResponse.json({ message: mutationAuth.message }, { status: mutationAuth.status });
+  }
+  if (!mutationAuth.actor.isOwner && !isAdmin(session.role) && !mutationAuth.actor.effective["staff.profile.edit"] && !mutationAuth.actor.effective["staff.accounts.disable"]) {
+    return NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
   }
 
   const patch: {
@@ -127,7 +144,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       : null;
     const updated = await updateUser(id, patch, {
       actor: session.username, actorRole: session.role, reason: commissionReason,
-    }, {evidence});
+    });
     if (!updated) return NextResponse.json({ message: "المستخدم غير موجود." }, { status: 404 });
 
     /* تعديل الصلاحيات أو العمولة يُدوَّن بتدقيقٍ خاص به (صلاحيات الوكيل المساعد):

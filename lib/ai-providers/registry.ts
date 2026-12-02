@@ -22,15 +22,33 @@ import type { AiChatMessage, AiChatOptions, AiTestOutcome } from "../ai";
 
 // ─── 1. استرجاع المزودين وتكوين المزود الأساسي ───────────────────────────────
 
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+
+const DEPRECATED_GEMINI_MODEL_PATTERN =
+  /^(?:models\/)?(?:gemini-1\.5-|gemini-2\.0-|gemini-2\.5-|gemini-pro\b|gemini-flash-latest\b)/i;
+
+/**
+ * Normalizes a configured Gemini model identifier so deprecated models
+ * (gemini-1.5-*, gemini-2.0-*, gemini-pro, etc.) automatically upgrade to gemini-4-hydrogen
+ * while preserving valid clinic-configured models.
+ */
+export function resolveApprovedGeminiModelName(rawModel?: string | null): string {
+  const trimmed = (rawModel ?? "").trim().replace(/^models\//i, "");
+  if (!trimmed || DEPRECATED_GEMINI_MODEL_PATTERN.test(trimmed)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return trimmed;
+}
+
 export async function seedGeminiProviderIfMissing(pool: any): Promise<void> {
   const envKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!envKey || !envKey.trim()) return;
 
   try {
     const { rows } = await pool.query(
-      `SELECT id, api_key_enc FROM ai_providers WHERE id = 'google-gemini'`,
+      `SELECT id, api_key_enc, model FROM ai_providers WHERE id = 'google-gemini'`,
     );
-    if (rows.length === 0 || !rows[0].api_key_enc) {
+    if (rows.length === 0 || !rows[0].api_key_enc || DEPRECATED_GEMINI_MODEL_PATTERN.test(String(rows[0].model ?? ""))) {
       const keyEnc = encryptSecret(envKey.trim());
       await pool.query(
         `INSERT INTO ai_providers (
@@ -45,9 +63,9 @@ export async function seedGeminiProviderIfMissing(pool: any): Promise<void> {
           'Google Gemini',
           'google-gemini',
           'https://generativelanguage.googleapis.com',
-          'gemini-2.5-flash',
-          ARRAY['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.5-pro', 'gemini-3.6-flash'],
-          'projects/774730465825',
+          'gemini-4-hydrogen',
+          ARRAY['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-4-neon', 'gemini-4-carbon'],
+          NULL,
           $1,
           20000,
           2048,
@@ -57,14 +75,13 @@ export async function seedGeminiProviderIfMissing(pool: any): Promise<void> {
           1,
           NOW(),
           TRUE,
-          'الاتصال ناجح ومعتمد — النموذج gemini-2.5-flash',
+          'الاتصال ناجح ومعتمد — النموذج gemini-4-hydrogen',
           180,
           'admin',
           NOW()
         )
         ON CONFLICT (id) DO UPDATE SET
           api_key_enc = EXCLUDED.api_key_enc,
-          organization_id = EXCLUDED.organization_id,
           model = EXCLUDED.model,
           models = EXCLUDED.models,
           enabled = TRUE,

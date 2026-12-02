@@ -5,7 +5,7 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
  useState: (value: unknown) => { const n=state.cursor++; return [n===0?state.plans:n===1?false:value,vi.fn()]; },
  useMemo: (fn:()=>unknown)=>fn(), useCallback:(fn:unknown)=>fn, useEffect:()=>{},
 }));
-vi.mock('@/components/SettingsProvider',()=>({useClinicName:()=> 'Synthetic clinic',useSetting:()=>''}));
+vi.mock('@/components/SettingsProvider',()=>({useClinicName:()=> 'Synthetic clinic',useClinicToday:()=>'2026-01-15',useSetting:()=>''}));
 vi.mock('@/components/SessionProvider',()=>({useSession:()=>({role:state.role})}));
 vi.mock('@/components/PageHeader',()=>({PageHeader:()=>null}));
 import PlansPage from '../app/finance/plans/page';

@@ -4,8 +4,8 @@ import { CURRENCY_LABEL, formatMoney, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { formatClinicTimestamp } from "@/lib/clinic-clock";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton, ReprintMark } from "@/components/PrintButton";
-import { canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { receiptDocumentTitle } from "@/lib/receipt-provenance";
 import { ReceiptProvenance } from "@/components/ReceiptProvenance";
@@ -22,19 +22,47 @@ export const dynamic = "force-dynamic";
  * والسند يحمل **العملة المدفوعة وسعر الصرف ومكافئها**: مريضٌ دفع مئة دولار يجب أن
  * يرى في ورقته أنه دفع مئة دولار، لا رقمًا بالريال لا يعرف من أين جاء.
  */
-export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ReceiptPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ patientId?: string | string[] }>;
+}) {
   // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
   // مفتوحة لكل من يملك جلسة.
   const session = await requireSession();
-  if (!session || !canViewMoney(session.role)) notFound();
+  if (!session) notFound();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (
+    !liveAccess ||
+    (!liveAccess.effective["finance.receipts.print_own"] && !liveAccess.effective["finance.receipts.print_all"])
+  ) {
+    notFound();
+  }
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
+  const query = searchParams ? await searchParams : undefined;
+  const expected = typeof query?.patientId === "string" ? query.patientId : undefined;
+  if (
+    session.role === "reception" &&
+    !liveAccess.effective["finance.clinic_totals.view"] &&
+    (!expected || !/^[1-9]\d*$/.test(expected))
+  ) {
+    notFound();
+  }
+
   const [payment, settings] = await Promise.all([getPayment(id), getSettingsSafe()]);
   const printed = await printCount("receipt", id);
-  if (!payment) notFound();
+  if (!payment || (expected !== undefined && expected !== String(payment.patientId))) notFound();
+
+  // فصل طباعة سند الموظف عن طباعة سندات غيره على مستوى الخادم
+  if (!liveAccess.effective["finance.receipts.print_all"] && payment.createdBy !== session.username) {
+    notFound();
+  }
   const provenance = (await readReceiptProvenance([payment.id]))[payment.id];
 
   // (TD-05) الأساس دستوري من الكود.

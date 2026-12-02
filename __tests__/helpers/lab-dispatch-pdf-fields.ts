@@ -47,12 +47,7 @@ function visibleLines(page: LabDispatchPdfPage, block: LabDispatchPdfBlock): Pri
 function labelEquals(block: LabDispatchPdfBlock, expected: string[]): boolean {
   if (block.lines.length !== 1) return false;
   const words = [...block.lines[0]].sort((a, b) => b.xMin - a.xMin);
-  if (words.length === expected.length) return expected.every((word, index) => matchesPrintPdfWord(words[index].text, word));
-  // Native Chromium/Poppler can keep the terminal colon in its preceding Arabic
-  // word. Accept only that exact segmentation, in the same bounded RTL field.
-  return expected.at(-1) === ":" && words.length === expected.length - 1
-    && expected.slice(0, -2).every((word, index) => matchesPrintPdfWord(words[index].text, word))
-    && matchesPrintPdfWord(words.at(-1)!.text, `${expected.at(-2)}:`);
+  return words.length === expected.length && expected.every((word, index) => matchesPrintPdfWord(words[index].text, word));
 }
 
 /**
@@ -83,14 +78,13 @@ export function assertLabDispatchPdfFields(pages: LabDispatchPdfPage[], expected
   }), "complete service identifier in its labeled table cell");
   visibleLines(serviceField.page, serviceField.block);
 
-  const isLabLabel = (word: PrintPdfWord) => matchesPrintPdfWord(word.text, "المختبر") || matchesPrintPdfWord(word.text, "المختبر:");
-  const labField = only(blocks.filter(({ block }) => block.lines.flat().some(isLabLabel)), "lab label");
+  const labField = only(blocks.filter(({ block }) => block.lines.flat()
+    .some(word => matchesPrintPdfWord(word.text, "المختبر"))), "lab label");
   const labLines = visibleLines(labField.page, labField.block);
-  const label = labLines.flat().filter(isLabLabel);
+  const label = labLines.flat().filter(word => matchesPrintPdfWord(word.text, "المختبر"));
   const colon = labLines.flat().filter(word => compact(word.text) === ":");
   const phone = labLines.flat().filter(word => compact(word.text) === `(${expected.labPhone})`);
-  const attachedColon = label.length === 1 && matchesPrintPdfWord(label[0].text, "المختبر:");
-  if (label.length !== 1 || colon.length !== (attachedColon ? 0 : 1) || phone.length !== 1) throw new Error("PDF lab field label/phone boundary changed");
+  if (label.length !== 1 || colon.length !== 1 || phone.length !== 1) throw new Error("PDF lab field label/phone boundary changed");
   const ancillary = new Set([...label, ...colon, ...phone]);
   const identifier = labLines.flat().filter(word => !ancillary.has(word)).map(word => compact(word.text)).join("");
   if (identifier !== lab) throw new Error("PDF complete lab identifier mismatch inside labeled field");

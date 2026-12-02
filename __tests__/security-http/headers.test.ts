@@ -31,7 +31,7 @@ describe("رؤوس الأمن العامة", () => {
     expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     const permissions = response.headers.get("permissions-policy") ?? "";
     expect(permissions).toContain("microphone=(self)");
-    expect(permissions).toContain("camera=()");
+    expect(permissions).toContain("camera=(self)");
   });
 
   it("HSTS في الإنتاج بالقيمة المحافظة (بلا preload/includeSubDomains)", async () => {

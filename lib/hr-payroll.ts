@@ -1,4 +1,3 @@
-import { CommissionLabLineageError } from "./commission-lab-lineage";
 import { readOperationalEmployment } from "./hr-operational-employment";
 import { employmentPeriodReview } from "./hr-operational-employment-shared";
 import { explicitStaffFinancialParty } from "./hr-person-financial-identity";
@@ -57,9 +56,6 @@ async function withPayrollTransaction<T>(session: SessionPayload, authorize: HrP
   }); } catch (error) {
     // Preserve the existing payroll API error contract after the transaction
     // rolls back; identity conflicts are actionable refusals, not server faults.
-    if (error instanceof CommissionLabLineageError) {
-      throw new HrPayrollError(error.code, error.status, error.message);
-    }
     if (error instanceof IdentityPreviewError) {
       throw new HrPayrollError(error.status === 503 ? "identity_schema_unavailable" : "identity_conflict", error.status, error.message);
     }
@@ -613,7 +609,14 @@ export async function getHrReportSummary(): Promise<{
   staffSummary: {
     totalStaff: number;
     activeStaff: number;
+    suspendedStaff: number;
+    endedStaff: number;
     departmentBreakdown: Record<string, number>;
+    departmentActiveBreakdown: Record<string, number>;
+  };
+  contractsSummary: {
+    activeContractsCount: number;
+    draftContractsCount: number;
   };
   expiringContracts: Array<{
     id: string;
@@ -625,13 +628,16 @@ export async function getHrReportSummary(): Promise<{
   }>;
   attendanceExceptions: {
     date: string;
+    presentTodayCount: number;
     latePunchesCount: number;
     incompletePunchesCount: number;
+    pendingCorrectionsCount: number;
     totalOvertimeHours: number;
   };
   leaveSummary: {
     totalApprovedLeaves: number;
     pendingRequestsCount: number;
+    onLeaveTodayCount: number;
     consumedDaysThisYear: number;
   };
   payrollSummaryByCurrency: Array<{
@@ -646,19 +652,27 @@ export async function getHrReportSummary(): Promise<{
   // Database/session timezone and a midnight between queries cannot relabel 30 days as today.
   const day = clinicDateString(new Date(), CLINIC_TIME_ZONE);
 
-  const [staffRes, expiringRes, attRes, leaveRes, payrollRes] = await Promise.all([
+  const [staffRes, contractsAggRes, expiringRes, attRes, corrRes, leaveRes, payrollRes] = await Promise.all([
     withIsolation(pool, 'REPEATABLE READ', async client => {
       const staff = await client.query('SELECT id,department,work_status FROM hr_staff');
       const effective = await readOperationalEmployment(client, staff.rows.map(row => Number(row.id)));
-      const groups = new Map<string, { total: number; active: number; department: string; dept_count: number }>();
+      const groups = new Map<string, { total: number; active: number; suspended: number; ended: number; department: string; dept_count: number }>();
       for (const row of staff.rows) {
-        const group = groups.get(row.department) ?? { total: 0, active: 0, department: row.department, dept_count: 0 };
+        const group = groups.get(row.department) ?? { total: 0, active: 0, suspended: 0, ended: 0, department: row.department, dept_count: 0 };
         group.total++; group.dept_count++;
-        if (effective.forStaff({ id: Number(row.id), work_status: row.work_status }).status === 'active') group.active++;
+        const st = effective.forStaff({ id: Number(row.id), work_status: row.work_status }).status;
+        if (st === 'active') group.active++;
+        else if (st === 'suspended') group.suspended++;
+        else if (st === 'ended') group.ended++;
         groups.set(row.department, group);
       }
       return { rows: [...groups.values()] };
     }),
+    pool.query(`
+      SELECT COUNT(*) FILTER (WHERE status IN ('active', 'approved'))::int as active_contracts,
+             COUNT(*) FILTER (WHERE status IN ('draft', 'under_review'))::int as draft_contracts
+      FROM hr_contracts
+    `),
     pool.query(`
       SELECT c.id, c.staff_id, s.full_name as staff_name, c.contract_number, c.end_date::text AS end_date,
              (c.end_date - $1::date)::int as days_remaining
@@ -670,15 +684,21 @@ export async function getHrReportSummary(): Promise<{
       ORDER BY c.end_date ASC
     `, [day]),
     pool.query(`
-      SELECT COUNT(*) FILTER (WHERE status = 'late')::int as late_count,
+      SELECT COUNT(*) FILTER (WHERE status IN ('present', 'late'))::int as present_count,
+             COUNT(*) FILTER (WHERE status = 'late')::int as late_count,
              COUNT(*) FILTER (WHERE is_incomplete = true)::int as incomplete_count,
              COALESCE(SUM(overtime_minutes), 0)::bigint as total_overtime_mins
       FROM hr_attendance_records
       WHERE attendance_date = $1::date
     `, [day]),
     pool.query(`
+      SELECT COUNT(*) FILTER (WHERE status = 'pending')::int as pending_corrections
+      FROM hr_attendance_corrections
+    `),
+    pool.query(`
       SELECT COUNT(*) FILTER (WHERE status = 'approved')::int as approved_count,
              COUNT(*) FILTER (WHERE status = 'pending')::int as pending_count,
+             COUNT(*) FILTER (WHERE status = 'approved' AND $1::date BETWEEN start_date AND end_date)::int as on_leave_today,
              COALESCE(SUM(days_count) FILTER (WHERE status = 'approved' AND EXTRACT(YEAR FROM start_date) = EXTRACT(YEAR FROM $1::date)), 0)::numeric as consumed_days
       FROM hr_leave_requests
     `, [day]),
@@ -695,13 +715,25 @@ export async function getHrReportSummary(): Promise<{
 
   let totalStaff = 0;
   let activeStaff = 0;
+  let suspendedStaff = 0;
+  let endedStaff = 0;
   const deptMap: Record<string, number> = {};
+  const deptActiveMap: Record<string, number> = {};
 
   for (const r of staffRes.rows) {
     totalStaff += Number(r.dept_count);
-    if (r.active) activeStaff += Number(r.active);
+    activeStaff += Number(r.active ?? 0);
+    suspendedStaff += Number(r.suspended ?? 0);
+    endedStaff += Number(r.ended ?? 0);
     deptMap[r.department] = Number(r.dept_count);
+    deptActiveMap[r.department] = Number(r.active ?? 0);
   }
+
+  const cRow = contractsAggRes.rows[0] ?? {};
+  const contractsSummary = {
+    activeContractsCount: Number(cRow.active_contracts ?? 0),
+    draftContractsCount: Number(cRow.draft_contracts ?? 0),
+  };
 
   const expiringContracts = expiringRes.rows.map((r) => ({
     id: String(r.id),
@@ -713,10 +745,13 @@ export async function getHrReportSummary(): Promise<{
   }));
 
   const attRow = attRes.rows[0] ?? {};
+  const corrRow = corrRes.rows[0] ?? {};
   const attendanceExceptions = {
     date: day,
+    presentTodayCount: Number(attRow.present_count ?? 0),
     latePunchesCount: Number(attRow.late_count ?? 0),
     incompletePunchesCount: Number(attRow.incomplete_count ?? 0),
+    pendingCorrectionsCount: Number(corrRow.pending_corrections ?? 0),
     totalOvertimeHours: Math.round(Number(attRow.total_overtime_mins ?? 0) / 60),
   };
 
@@ -724,22 +759,45 @@ export async function getHrReportSummary(): Promise<{
   const leaveSummary = {
     totalApprovedLeaves: Number(lRow.approved_count ?? 0),
     pendingRequestsCount: Number(lRow.pending_count ?? 0),
+    onLeaveTodayCount: Number(lRow.on_leave_today ?? 0),
     consumedDaysThisYear: Number(lRow.consumed_days ?? 0),
   };
 
-  const payrollSummaryByCurrency = payrollRes.rows.map((r) => ({
-    currency: String(r.currency),
-    totalNetDue: Number(r.total_net),
-    totalDisbursed: Number(r.total_paid),
-    totalRemainingPayable: Number(r.total_remaining),
-  }));
+  const payrollByCurrencyMap = new Map<
+    string,
+    { totalNetDue: number; totalDisbursed: number; totalRemainingPayable: number }
+  >();
+  for (const r of payrollRes.rows) {
+    payrollByCurrencyMap.set(String(r.currency), {
+      totalNetDue: Number(r.total_net),
+      totalDisbursed: Number(r.total_paid),
+      totalRemainingPayable: Number(r.total_remaining),
+    });
+  }
+  const orderedCurrencies = ["YER", "SAR", "USD"];
+  for (const extraCurr of payrollByCurrencyMap.keys()) {
+    if (!orderedCurrencies.includes(extraCurr)) orderedCurrencies.push(extraCurr);
+  }
+  const payrollSummaryByCurrency = orderedCurrencies.map((currency) => {
+    const bucket = payrollByCurrencyMap.get(currency);
+    return {
+      currency,
+      totalNetDue: bucket?.totalNetDue ?? 0,
+      totalDisbursed: bucket?.totalDisbursed ?? 0,
+      totalRemainingPayable: bucket?.totalRemainingPayable ?? 0,
+    };
+  });
 
   return {
     staffSummary: {
       totalStaff,
       activeStaff,
+      suspendedStaff,
+      endedStaff,
       departmentBreakdown: deptMap,
+      departmentActiveBreakdown: deptActiveMap,
     },
+    contractsSummary,
     expiringContracts,
     attendanceExceptions,
     leaveSummary,

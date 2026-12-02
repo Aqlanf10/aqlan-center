@@ -21,3 +21,7 @@ backups/
 
 # Generated, allowlisted dependency security evidence
 .dependency-audit/
+
+# Local export archives
+*.zip
+*.tar.gz

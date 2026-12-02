@@ -38,7 +38,7 @@ vi.mock("react", async (original) => {
   };
 });
 vi.mock("../components/SessionProvider", () => ({ useSession: () => runtime.session }));
-vi.mock("../components/SettingsProvider", () => ({ useClinicName: () => "Synthetic clinic", useSetting: () => "" }));
+vi.mock("../components/SettingsProvider", () => ({ useClinicName: () => "Synthetic clinic", useClinicToday: () => "2026-10-03", useSetting: () => "" }));
 vi.mock("../components/PageHeader", () => ({ PageHeader: () => null }));
 vi.mock("../components/financeLinks", () => ({ financeLinks: () => [] }));
 vi.mock("../components/FinanceNavigation", () => ({ FinanceNavigation: () => null }));
@@ -49,6 +49,7 @@ vi.mock("../components/finance/QuickCollectModal", () => ({ QuickCollectModal: (
 vi.mock("../components/finance/CashShiftTab", () => ({ CashShiftTab: () => null }));
 vi.mock("../components/finance/CommissionsProfitabilityTab", () => ({ CommissionsProfitabilityTab: () => null }));
 vi.mock("../components/finance/AccountingReportsTab", () => ({ AccountingReportsTab: () => null }));
+vi.mock("../app/finance/ReceptionShift", () => ({ ReceptionShift: () => null }));
 vi.mock("../lib/reminders", () => ({ friendlyDateLong: (date: string) => date, toWhatsAppNumber: () => "" }));
 vi.mock("../lib/schedule", () => ({ clinicDateString: () => "2026-10-03" }));
 
@@ -61,7 +62,11 @@ function render(flushPassive = true): ReactNode {
   do {
     if (++rounds > 25) throw new Error("Synthetic page did not settle");
     hooks.cursor = 0; hooks.changed = false; runtime.current = hooks;
-    tree = FinancePage(); runtime.current = null;
+    tree = FinancePage();
+    if (tree && typeof tree === "object" && "type" in tree && typeof (tree as Element).type === "function") {
+      tree = ((tree as Element).type as (p: Record<string, unknown>) => ReactNode)((tree as Element).props);
+    }
+    runtime.current = null;
     hooks.layout.splice(0).forEach((effect) => effect());
     if (flushPassive) hooks.pending.splice(0).forEach((effect) => effect());
   } while (hooks.changed);
@@ -169,8 +174,13 @@ describe("actual finance page canonical lab read lifecycle", () => {
   });
   it.each(["doctor", "reception", "accountant", "cashier", "assistant", "logout"])("does not fetch privileged lab balances for %s, or retain them after downgrade", async (role) => {
     await ready(); runtime.session = role === "logout" ? null : { username: "restricted", role, permissions: { ...DEFAULT_DOCTOR_PERMISSIONS, canViewCostPrices: true } };
-    render(); await ready(); expect(state()).toEqual({ phase: "unavailable", data: null }); expect(balances()).toHaveLength(1);
-    expect(labs().labBalanceState).toEqual({ phase: "unavailable", data: null });
+    render(); await ready(); expect(balances()).toHaveLength(1);
+    if (role === "reception") {
+      expect(nodes(render()).find((item) => item.type === FinanceKpis)).toBeUndefined();
+    } else {
+      expect(state()).toEqual({ phase: "unavailable", data: null });
+      expect(labs().labBalanceState).toEqual({ phase: "unavailable", data: null });
+    }
   });
   it("aborts and ignores a late canonical completion after page unmount", async () => {
     const late = deferred<ReturnType<typeof response>>(); getBalances = () => late.promise; await ready();

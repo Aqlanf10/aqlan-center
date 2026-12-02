@@ -5,6 +5,7 @@ import { useHrNavigation, useHrStaffSelection } from "./HrNavigation";
 import { Modal } from "@/components/Modal";
 import type { SessionInfo } from "@/components/SessionProvider";
 import { newIdempotencyKey } from "@/lib/idempotency-key";
+import { confirmTopLevelOrInline } from "@/lib/hr-inline-dialog";
 import { readBoundedContractSaveReceipt, confirmsContractSave, snapshotContractSave, type ContractSaveAdmissionView, type ContractSaveAdmissionLease, type PendingContractSave } from "@/lib/hr-contract-save-receipt";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { clinicDateString } from "@/lib/schedule";
@@ -87,14 +88,6 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     const lease = saveAdmissionLease.current;
     return lease?.view === saveAdmission && lease.canAdmit() ? lease : undefined;
   };
-  const [observedAt, setObservedAt] = useState<number | null>(null);
-  useEffect(() => {
-    const update = () => setObservedAt(Date.now());
-    update();
-    const timer = setInterval(update, 60_000);
-    window.addEventListener("focus", update);
-    return () => { clearInterval(timer); window.removeEventListener("focus", update); };
-  }, []);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
@@ -134,7 +127,9 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   const [formClauses, setFormClauses] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [reviewedPending, setReviewedPending] = useState<string | null>(null);
+  const [confirmDiscardPending, setConfirmDiscardPending] = useState(false);
   const activeSave = useRef(pendingSave);
   const previousSave = useRef(pendingSave?.token);
   const saveBusy = submitting || pendingSave?.phase === "awaiting";
@@ -266,8 +261,8 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     e.preventDefault();
     const lease = currentSaveAdmission();
     if (!lease || activeSave.current || pendingSave || submitting) return;
-    if (!session || !formStaffId || !formTitle) { alert("يرجى تعبئة الحقول الإلزامية."); return; }
-    if ((formBaseSalary.trim() || formHourlyRate.trim()) && !formCurrency) { alert("اختر عملة المبلغ صراحةً."); return; }
+    if (!session || !formStaffId || !formTitle) { setSaveError("يرجى تعبئة الحقول الإلزامية."); return; }
+    if ((formBaseSalary.trim() || formHourlyRate.trim()) && !formCurrency) { setSaveError("اختر عملة المبلغ صراحةً."); return; }
     let request: PendingContractSave | undefined;
     let confirmed = false;
     setSubmitting(true);setSaveError(null);
@@ -327,6 +322,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     if (!selectedContract) return;
     if(!hrContractNextStatuses(contractDetails?.contract??selectedContract).includes(targetStatus))return;
     setSubmitting(true);
+    setActionError(null);
     try {
       const res = await fetch(`/api/hr/contracts/${selectedContract.id}`, {
         method: "PATCH",
@@ -343,12 +339,13 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
       }
       setStatusModalOpen(false);
       setStatusReason("");
+      setActionError(null);
       void loadContracts();
       if (contractDetails) {
         void openDetails(selectedContract);
       }
     } catch (err: any) {
-      alert(err.message || "حدث خطأ أثناء تغيير الحالة.");
+      setActionError(err.message || "حدث خطأ أثناء تغيير الحالة.");
     } finally {
       setSubmitting(false);
     }
@@ -358,6 +355,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     e.preventDefault();
     if (!selectedContract || !addendumTitle || !addendumContent) return;
     setSubmitting(true);
+    setActionError(null);
     try {
       const res = await fetch(`/api/hr/contracts/${selectedContract.id}`, {
         method: "POST",
@@ -377,10 +375,11 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
       setAddendumModalOpen(false);
       setAddendumTitle("");
       setAddendumContent("");
+      setActionError(null);
       void openDetails(selectedContract);
       void loadContracts();
     } catch (err: any) {
-      alert(err.message || "حدث خطأ أثناء إضافة الملحق.");
+      setActionError(err.message || "حدث خطأ أثناء إضافة الملحق.");
     } finally {
       setSubmitting(false);
     }
@@ -406,26 +405,76 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
         <p>{pendingSave.phase === "awaiting" ? "جارٍ انتظار إيصال حفظ العقد؛ لا تُعِد الإرسال." : createModalOpen ? "طلب حفظ العقد معلق للمراجعة." : "نتيجة حفظ العقد غير مؤكدة. قد يكون الحفظ تم؛ لا تُعِد الإرسال قبل مراجعة قائمة العقود."}</p>
         <p>الطلب محفوظ في ذاكرة صفحة الموارد البشرية لهذا المستخدم فقط. تغيير التبويب أو إغلاق نافذة العقد لا يمحوه، لكن تحديث الصفحة أو مغادرتها يفقده؛ راجع القائمة أولاً لتجنب التكرار.</p>
         <button type="button" onClick={reopenPendingSave} className="rounded-lg border px-3 py-2">عرض طلب الحفظ المعلق</button>
-        <button type="button" disabled={saveBusy} onClick={() => { setCreateModalOpen(false); setReviewedPending(pendingSave.token); void loadContracts(); }} className="rounded-lg border px-3 py-2 disabled:opacity-50">مراجعة قائمة العقود</button>
-        {reviewedPending === pendingSave.token && <button type="button" disabled={saveBusy} onClick={() => {
-          if (!currentSaveAdmission()) return;
-          if (!window.confirm("قد يكون طلب الحفظ السابق قد نُفّذ. بدء طلب جديد لا يتحقق من الطلب السابق وقد ينشئ عقدًا مكررًا. هل راجعت قائمة العقود وتريد بدء طلب مستقل؟")) return;
-          if (currentSaveAdmission() && onSettleSave(pendingSave.owner, pendingSave.token)) { activeSave.current = undefined; setReviewedPending(null); setSaveError(null); setCreateModalOpen(false); setEditingDraft(null); }
-        }} className="rounded-lg border px-3 py-2">بدء طلب جديد بعد المراجعة</button>}
+        <button type="button" disabled={saveBusy} onClick={() => { setCreateModalOpen(false); setReviewedPending(pendingSave.token); setConfirmDiscardPending(false); void loadContracts(); }} className="rounded-lg border px-3 py-2 disabled:opacity-50">مراجعة قائمة العقود</button>
+        {reviewedPending === pendingSave.token && !confirmDiscardPending && (
+          <button
+            type="button"
+            disabled={saveBusy}
+            onClick={() => {
+              if (!currentSaveAdmission()) return;
+              const check = confirmTopLevelOrInline(
+                "قد يكون طلب الحفظ السابق قد نُفّذ. بدء طلب جديد لا يتحقق من الطلب السابق وقد ينشئ عقدًا مكررًا. هل راجعت قائمة العقود وتريد بدء طلب مستقل؟",
+              );
+              if (check === "inline") {
+                setConfirmDiscardPending(true);
+                return;
+              }
+              if (check && currentSaveAdmission() && onSettleSave(pendingSave.owner, pendingSave.token)) {
+                activeSave.current = undefined;
+                setReviewedPending(null);
+                setConfirmDiscardPending(false);
+                setSaveError(null);
+                setCreateModalOpen(false);
+                setEditingDraft(null);
+              }
+            }}
+            className="rounded-lg border px-3 py-2"
+          >
+            بدء طلب جديد بعد المراجعة
+          </button>
+        )}
+        {reviewedPending === pendingSave.token && confirmDiscardPending && (
+          <div className="mt-2 space-y-2 rounded-lg border border-amber-400 bg-white p-3 text-xs text-navy-900">
+            <p className="font-bold">قد يكون طلب الحفظ السابق قد نُفّذ. بدء طلب جديد لا يتحقق من الطلب السابق وقد ينشئ عقدًا مكررًا. هل راجعت قائمة العقود وتريد بدء طلب مستقل؟</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={saveBusy}
+                onClick={() => {
+                  if (!currentSaveAdmission()) return;
+                  if (currentSaveAdmission() && onSettleSave(pendingSave.owner, pendingSave.token)) {
+                    activeSave.current = undefined;
+                    setReviewedPending(null);
+                    setConfirmDiscardPending(false);
+                    setSaveError(null);
+                    setCreateModalOpen(false);
+                    setEditingDraft(null);
+                  }
+                }}
+                className="rounded-lg bg-navy-800 px-3 py-1.5 font-bold text-white"
+              >
+                نعم، بدء طلب مستقل
+              </button>
+              <button type="button" onClick={() => setConfirmDiscardPending(false)} className="rounded-lg border border-navy-200 px-3 py-1.5 font-semibold text-navy-700">
+                تراجع
+              </button>
+            </div>
+          </div>
+        )}
       </div>}
       {/* Stats bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm">
           <div className="text-xs font-semibold text-navy-500">إجمالي العقود</div>
-          <div className="mt-1 text-2xl font-bold text-navy-800">{contracts.length}</div>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-navy-800">{contracts.length}</div>
         </div>
         <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 shadow-sm">
           <div className="text-xs font-semibold text-emerald-700">العقود السارية</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-800">{activeCount}</div>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">{activeCount}</div>
         </div>
         <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 shadow-sm">
           <div className="text-xs font-semibold text-amber-700">مسودات وقيد المراجعة</div>
-          <div className="mt-1 text-2xl font-bold text-amber-800">{draftCount}</div>
+          <div className="mt-1 text-2xl font-bold tabular-nums text-amber-800">{draftCount}</div>
         </div>
         <div className="flex items-center justify-end">
           <button
@@ -508,9 +557,9 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             <tbody className="divide-y divide-navy-100">
               {filteredContracts.map((c) => {
                 const isExpiringSoon =
-                  c.endDate && observedAt !== null &&
-                  new Date(c.endDate).getTime() - observedAt < 30 * 24 * 3600 * 1000 &&
-                  new Date(c.endDate).getTime() > observedAt;
+                  c.endDate &&
+                  new Date(c.endDate).getTime() - Date.now() < 30 * 24 * 3600 * 1000 &&
+                  new Date(c.endDate).getTime() > Date.now();
 
                 return (
                   <tr key={c.id} className="transition hover:bg-navy-50/40">
@@ -576,8 +625,6 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                         </button>
                         <a
                           href={`/print/hr/contracts/${c.id}`}
-                          target="_blank"
-                          rel="noreferrer"
                           className="rounded-lg border border-navy-200 px-2 py-1 text-xs text-navy-600 transition hover:bg-navy-100"
                           title="طباعة العقد"
                         >
@@ -929,8 +976,6 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             <div className="flex justify-between border-t border-navy-100 pt-3">
               <a
                 href={`/print/hr/contracts/${contractDetails.contract.id}`}
-                target="_blank"
-                rel="noreferrer"
                 className="rounded-xl border border-navy-200 px-4 py-2 text-xs font-semibold text-navy-700 hover:bg-navy-50"
               >
                 طباعة العقد الرسمي
@@ -949,9 +994,10 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
 
       {/* Add Addendum Modal */}
       {addendumModalOpen && (
-        <Modal alignTop onClose={() => setAddendumModalOpen(false)}>
+        <Modal alignTop onClose={() => { setAddendumModalOpen(false); setActionError(null); }}>
           <form onSubmit={handleAddAddendum} className="mx-auto w-full min-w-0 max-w-3xl rounded-2xl border border-navy-100 bg-white p-4 shadow-raised sm:p-5 [overflow-wrap:anywhere] [&_div]:min-w-0 [&_fieldset]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 space-y-3">
             <h3 className="text-base font-bold text-navy-900">إضافة ملحق للعقد</h3>
+            {actionError && <p role="alert" className="rounded-lg bg-rose-50 p-2.5 text-xs font-semibold text-rose-700">{actionError}</p>}
             <div>
               <label className="mb-1 block text-xs font-semibold text-navy-700">عنوان الملحق *</label>
               <input
@@ -1010,9 +1056,10 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
 
       {/* Status Transition Modal */}
       {statusModalOpen && selectedContract && (
-        <Modal alignTop onClose={() => setStatusModalOpen(false)}>
+        <Modal alignTop onClose={() => { setStatusModalOpen(false); setActionError(null); }}>
           <div className="mx-auto w-full min-w-0 max-w-3xl rounded-2xl border border-navy-100 bg-white p-4 shadow-raised sm:p-5 [overflow-wrap:anywhere] [&_div]:min-w-0 [&_fieldset]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 space-y-3">
             <h3 className="text-base font-bold text-navy-900">تغيير حالة العقد</h3>
+            {actionError && <p role="alert" className="rounded-lg bg-rose-50 p-2.5 text-xs font-semibold text-rose-700">{actionError}</p>}
             <div>
               <label className="mb-1 block text-xs font-semibold text-navy-700">الحالة الجديدة *</label>
               <select

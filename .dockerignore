@@ -16,6 +16,20 @@ README.md
 Dockerfile
 .dockerignore
 
+# بيانات التطوير المحلية، مرفقات الاستديو المؤقتة، وتقارير المراجعة والاختبار
+# (ليست مطلوبة لبناء الصورة أو تشغيل خادم الإنتاج).
+.data
+docs
+coverage
+test-results
+playwright-report
+.settings-ui-artifacts
+public/assets/aistudio
+bun.lock
+*.log
+*.zip
+*.tar.gz
+
 # Generated operator artifact is rebuilt from source inside Docker.
 .preflight
 .preflight-build-*

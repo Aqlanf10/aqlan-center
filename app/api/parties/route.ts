@@ -18,6 +18,17 @@ export async function GET(request: Request) {
   const kind = new URL(request.url).searchParams.get("kind");
   try {
     const parties = await listParties(isPartyKind(kind) ? kind : undefined);
+    if (session.role === "reception") {
+      return NextResponse.json(
+        parties.map(({ id, name, kind: partyKind, isActive }) => ({
+          id,
+          name,
+          kind: partyKind,
+          isActive,
+        })),
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     if (!isAdmin(session.role)) {
       return NextResponse.json(
         parties.map((p) => {

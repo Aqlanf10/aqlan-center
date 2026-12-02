@@ -1,8 +1,5 @@
 "use client";
 
-import { useReturnBookingContext } from "@/components/useReturnBookingContext";
-import { useNearbyBooking } from "@/components/useNearbyBooking";
-
 import { useEffect, useId, useRef, useState } from "react";
 import {
   SHIFTS, SHIFT_LABEL, WEEKDAYS, WEEKDAY_LABEL,
@@ -14,6 +11,8 @@ import type { AppointmentService } from "@/lib/appointment-services";
 import { FOLLOWUP_SERVICE_REVIEW_MESSAGE, isPeriodicFollowupService } from "@/lib/ortho-booking-intent";
 import type { DoctorSlot } from "@/lib/appointment-availability";
 import { parseDoctorAvailabilityResponse } from "@/lib/appointment-availability-contract";
+import { useReturnBookingContext } from "./useReturnBookingContext";
+import type { ReturnBookingSource } from "@/lib/return-booking-source";
 
 function tomorrow() {
   const d = new Date();
@@ -39,6 +38,8 @@ export function QuickAppointmentModal({
   patientId,
   patientName,
   bookingIntent,
+  returnBookingSource,
+  onOpenCaseResponsibility,
   isOpen,
   onClose,
   onSuccess,
@@ -47,6 +48,9 @@ export function QuickAppointmentModal({
   patientName?: string;
   /** Explicit entry-point intent; ordinary quick booking retains its defaults. */
   bookingIntent?: "ortho_follow_up";
+  /** Authoritative case/session source binding follow-up calendar to currently responsible clinician. */
+  returnBookingSource?: ReturnBookingSource | null;
+  onOpenCaseResponsibility?: (target: { kind: "clinical" | "ortho"; id: number }) => void;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
@@ -87,9 +91,14 @@ export function QuickAppointmentModal({
   const [selectedServiceId, setSelectedServiceId] = useState<number | undefined>();
   const [chairs, setChairs] = useState(0);
   const [chairNo, setChairNo] = useState<string>("");
-  const isReturnBooking = appointmentType === "follow_up" || services.some(service => service.id === selectedServiceId && isPeriodicFollowupService(service));
-  const returnContext = useReturnBookingContext({ patientId: selectedPatientId, enabled: isOpen && isReturnBooking, locked: busy });
-  const effectiveDoctorId = isReturnBooking ? returnContext.verified?.doctorId : selectedDoctorId;
+  const hasReturnSource = Boolean(returnBookingSource);
+  const returnCtx = useReturnBookingContext({
+    patientId: selectedPatientId,
+    source: returnBookingSource ?? null,
+    enabled: Boolean(hasReturnSource && isOpen),
+    locked: busy,
+  });
+  const effectiveDoctorId = hasReturnSource ? returnCtx.verified?.doctorId : selectedDoctorId;
   const chairForAvailability = services.find((service) => service.id === selectedServiceId)?.requiresChair === false
     ? "" : chairNo;
   const isNewPatientForBooking = !selectedPatientId || newPatientCreated;
@@ -109,7 +118,6 @@ export function QuickAppointmentModal({
   const [overrideReason, setOverrideReason] = useState("");
   /* الرفض بلا وجهةٍ يعني مريضًا ضاع. فمن رُدّ يُكتب في قائمة الانتظار من
      اللوحة نفسها التي ردّته — لا من شاشةٍ أخرى يُنسى الانتقال إليها. */
-  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, isOpen, newPatientCreated || !selectedPatientId ? patientQuery : selectedPatientId, date, time, duration, appointmentType, note, selectedDoctorId, selectedServiceId, chairNo, overrideReason, returnContext.fingerprint]));
   const [waitingBusy, setWaitingBusy] = useState(false);
   const [waitingNote, setWaitingNote] = useState<string | null>(null);
   /* خطوةُ التفضيلات — تُفتح بالضغط على «أضِف إلى قائمة الانتظار».
@@ -295,7 +303,7 @@ export function QuickAppointmentModal({
         body: JSON.stringify({
           patientId: targetPatient,
           serviceId: selectedServiceId || undefined,
-          doctorId: selectedDoctorId || undefined,
+          doctorId: effectiveDoctorId || undefined,
           /* اليوم الذي طلبه المريض هو أبكر ما يقبله — لا يُفترض عنه مدىً أوسع. */
           earliestDate: date || undefined,
           durationMinutes: Number(duration) || undefined,
@@ -326,7 +334,10 @@ export function QuickAppointmentModal({
       setError(FOLLOWUP_SERVICE_REVIEW_MESSAGE);
       return;
     }
-    if (!returnContext.ready || !returnContext.isCurrent()) { setError("اختر الحالة وتحقق من الطبيب المسؤول الحالي قبل حجز المراجعة."); return; }
+    if (hasReturnSource && (!returnCtx.ready || !returnCtx.isCurrent())) {
+      setError("يرجى التحقق من الطبيب المسؤول الحالي للحالة قبل تأكيد الموعد.");
+      return;
+    }
     const name = (patientQuery || selectedPatientName).trim();
     if (!selectedPatientId && !name) {
       setError("يرجى اختيار مريض أو كتابة اسم المريض الجديد.");
@@ -374,29 +385,43 @@ export function QuickAppointmentModal({
         }
       }
 
-      const res = await bookingFetch("/api/appointments", {
+      const appointmentBody: Record<string, unknown> = {
+        patientId: targetId,
+        date,
+        time,
+        durationMinutes: Number(duration) || 30,
+        serviceId: selectedServiceId || undefined,
+        appointmentType: appointmentType || undefined,
+        bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
+        ...(hasReturnSource ? {} : { doctorId: selectedDoctorId || undefined }),
+        note: note.trim() || undefined,
+        chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
+        isNewPatient,
+        overrideReason: overrideReason.trim() || undefined,
+        ...(hasReturnSource ? returnCtx.payload : {}),
+      };
+
+      const res = await fetch("/api/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientId: targetId,
-          date,
-          time,
-          durationMinutes: Number(duration) || 30,
-          serviceId: selectedServiceId || undefined,
-          appointmentType: appointmentType || undefined,
-          bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
-          note: note.trim() || undefined,
-          doctorId: isReturnBooking ? undefined : selectedDoctorId || undefined,
-          ...returnContext.payload,
-          chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
-          isNewPatient,
-          overrideReason: overrideReason.trim() || undefined,
-        }),
+        body: JSON.stringify(appointmentBody),
       });
 
       const data = await res.json().catch(() => null);
-      if (!res.ok) returnContext.handleRejection(data);
       if (res.status === 409 && data) {
+        const code = typeof data.code === "string" ? data.code : "";
+        const isResponsibilityConflict =
+          hasReturnSource &&
+          (code.startsWith("return_source_") ||
+            code.startsWith("responsibility_") ||
+            code === "ortho_booking_source_changed" ||
+            code === "return_booking_source_changed");
+        if (isResponsibilityConflict) {
+          returnCtx.handleRejection(data);
+          setConflict(null);
+          setError(String(data.message ?? "تغيّر الطبيب المسؤول للحالة. يرجى المراجعة قبل إعادة التأكيد."));
+          return;
+        }
         /* ليس خطأ إدخال: اليوم ممتلئ. تُعرض الأسباب والبديل، ويُفتح حقل السبب
            لمن يملك الصلاحية — ولا يُغلق النموذج فيفقد ما كُتب فيه. */
         setWaitingNote(null);
@@ -450,7 +475,6 @@ export function QuickAppointmentModal({
 
   return (
     <Modal onClose={onClose} labelledBy={`${formId}-title`} busy={busy} initialFocus="input">
-      {nearbyBookingDialog}
       {/* Include conflict/override and search-result controls as well as the form.
           Native disabling prevents pointer and keyboard edits during both writes. */}
       <fieldset
@@ -831,27 +855,39 @@ export function QuickAppointmentModal({
             </select>
           </div>
 
-          {isReturnBooking ? returnContext.view : (
-          <div>
-            <label htmlFor={`${formId}-doctor`} className="mb-1 flex items-center justify-between text-xs font-bold text-slate-700">
-              <span>الطبيب المعالج</span>
-              <span className="text-[10px] text-slate-600">لحساب العمولات والمتابعة السريرية</span>
-            </label>
-            <select
-                id={`${formId}-doctor`}
-              value={selectedDoctorId ?? ""}
-              onChange={(e) => setSelectedDoctorId(e.target.value ? Number(e.target.value) : undefined)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold outline-none focus:border-navy-800"
-            >
-              <option value="">-- بدون تحديد طبيب معين --</option>
-              {doctors.map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  د. {doc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
+          {hasReturnSource ? (
+            <div>
+              {returnCtx.view}
+              {onOpenCaseResponsibility && !returnCtx.verified && returnCtx.verified === null && returnBookingSource?.kind === "ortho_case" ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenCaseResponsibility({ kind: "ortho", id: returnBookingSource.id })}
+                  className="mt-1 text-xs font-bold text-navy-800 underline"
+                >
+                  فتح إعداد مسؤولية حالة التقويم
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div>
+              <label htmlFor={`${formId}-doctor`} className="mb-1 flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>الطبيب المعالج</span>
+                <span className="text-[10px] text-slate-600">لحساب العمولات والمتابعة السريرية</span>
+              </label>
+              <select
+                  id={`${formId}-doctor`}
+                value={selectedDoctorId ?? ""}
+                onChange={(e) => setSelectedDoctorId(e.target.value ? Number(e.target.value) : undefined)}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold outline-none focus:border-navy-800"
+              >
+                <option value="">-- بدون تحديد طبيب معين --</option>
+                {doctors.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    د. {doc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           {effectiveDoctorId && (
@@ -946,7 +982,7 @@ export function QuickAppointmentModal({
             </button>
             <button
               type="submit"
-              disabled={busy || needsFollowupService || !returnContext.ready}
+              disabled={busy || needsFollowupService || (hasReturnSource && !returnCtx.ready)}
               className="flex-1 rounded-xl bg-navy-800 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50"
             >
               {busy ? "جارٍ الحجز…" : "تأكيد الحجز"}

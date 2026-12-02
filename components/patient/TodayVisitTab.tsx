@@ -5,8 +5,6 @@ import {
   CURRENCIES, CURRENCY_LABEL, formatMoney, type Currency,
 } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
-import { clinicDateString } from "@/lib/schedule";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { ClinicalVisit } from "../ClinicalVisit";
 import { CollectPaymentModal } from "../CollectPaymentModal";
 import { CheckoutExtras, isCheckoutWalkout } from "./CheckoutExtras";
@@ -34,6 +32,7 @@ function OwnedTodayVisitTab({
   visits,
   canCollect,
   requestedCheckoutVisitId = null,
+  currentVisitId = null,
   onVisitStarted,
   onChanged,
   onOpenTabletMode,
@@ -48,6 +47,7 @@ function OwnedTodayVisitTab({
   visits: { id: number; arrivedAt: string; status: string; chair: number | null }[];
   canCollect: boolean;
   requestedCheckoutVisitId?: number | null;
+  currentVisitId?: number | null;
   onVisitStarted: () => void;
   onChanged: () => void;
   onOpenTabletMode?: () => void;
@@ -90,7 +90,7 @@ function OwnedTodayVisitTab({
     dueRecommendation: CheckoutDueRecommendation | null;
     financialSummary: CheckoutCurrencyLine[] | null;
     sessionsCompleted: number;
-    nextPlannedVisit: { id: number; title: string; sequence: number; durationMinutes: number; suggestedDate?: string | null; afterDays?: number | null; remainingWork?: string | null; durationWarning?: string | null } | null;
+    nextPlannedVisit: { id: number; title: string; sequence: number; durationMinutes: number; suggestedDate?: string | null; afterDays?: number | null } | null;
     labOrdersCreated: number;
     materialsDeducted: number;
   } | null>(null);
@@ -119,7 +119,7 @@ function OwnedTodayVisitTab({
     if (!canCollect) return;
     try {
       const response = await fetch(visitId === null
-        ? `/api/patients/${patientId}/workflow` : `/api/visits/${visitId}/walkout`,
+        ? `/api/patients/${patientId}/workflow` : `/api/visits/${visitId}/walkout?patientId=${patientId}`,
         { cache: "no-store", signal: request.signal });
       if (!response.ok) throw new Error("Financial read failed");
       const payload: unknown = await response.json();
@@ -288,13 +288,11 @@ function OwnedTodayVisitTab({
       && source.invoiceId === checkout?.invoiceId && source.currency === invoiceCurrency && source.remainingMinor === checkout?.remainingMinor) : null;
   // Never give a scheduled/aggregate recommendation to the old invoice or
   // untargeted modal. Only the exact ordinary visit invoice remains inline.
-  const checkoutInvoiceId = checkout?.invoiceId;
-  const checkoutRemainingMinor = checkout?.remainingMinor;
   const presetInvoice = useMemo(
-    () => inlineSource && checkoutInvoiceId && checkoutRemainingMinor !== undefined && checkoutRemainingMinor > 0
-      ? { id: checkoutInvoiceId, baseCurrency: invoiceCurrency }
+    () => inlineSource && checkout?.invoiceId && checkout.remainingMinor > 0
+      ? { id: checkout.invoiceId, baseCurrency: invoiceCurrency }
       : null,
-    [checkoutInvoiceId, checkoutRemainingMinor, invoiceCurrency, inlineSource],
+    [checkout?.invoiceId, checkout?.remainingMinor, invoiceCurrency, inlineSource],
   );
   const todayInvoice = presetInvoice && checkout ? [{
     id: checkout.invoiceId as number,
@@ -310,7 +308,11 @@ function OwnedTodayVisitTab({
         className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
         <h2 className="text-sm font-extrabold">تحصيل الزيارة #{requestedCheckoutVisitId} · {patientName}</h2>
         <p className="mt-1 text-xs text-slate-600">هذه الزيارة محددة من الاستقبال؛ الأرصدة الحالية من الدفتر، ولا يغيّر التوقيع اتفاق المريض أو رصيده السابق.</p>
-        {openVisit && openVisit.id !== requestedCheckoutVisitId ? <p className="mt-1 text-xs font-bold text-amber-800">توجد زيارة قائمة أخرى #{openVisit.id} لهذا المريض. التحصيل هنا يخص الزيارة المحددة أعلاه.</p> : null}
+        {(openVisit && openVisit.id !== requestedCheckoutVisitId) || (currentVisitId !== null && currentVisitId !== requestedCheckoutVisitId) ? (
+          <p className="mt-1 text-xs font-bold text-amber-800">
+            توجد زيارة قائمة أخرى #{openVisit?.id ?? currentVisitId} لهذا المريض. التحصيل هنا يخص الزيارة المحددة أعلاه.
+          </p>
+        ) : null}
         <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold">
           <a href="/" className="underline">العودة إلى الاستقبال</a>
           <a href={`/patients/${patientId}?tab=today`} className="underline">فتح مساحة الزيارة الحالية</a>
@@ -416,7 +418,7 @@ function OwnedTodayVisitTab({
           <p className="text-sm font-bold text-slate-600">{summary ? "لا زيارة قائمة اليوم" : "تعذّر التحقق من الزيارة القائمة"}</p>
           {summary && summary.plannedVisits.length > 0 ? (
             <p className="mt-1 text-xs text-slate-500">
-              ابدأ الجلسة المخطَّطة «{summary.plannedVisits[0].remainingWork ?? summary.plannedVisits[0].title}» من تبويب الملخص —
+              ابدأ الجلسة المخطَّطة «{summary.plannedVisits[0].title}» من تبويب الملخص —
               أو ابدأ زيارةً حرّة:
             </p>
           ) : (
@@ -583,20 +585,17 @@ function OwnedTodayVisitTab({
             collected={collected}
             suggestedDate={checkout.nextPlannedVisit?.suggestedDate ?? null}
             durationMinutes={checkout.nextPlannedVisit?.durationMinutes ?? null}
-            durationWarning={checkout.nextPlannedVisit?.durationWarning ?? null}
             onChanged={() => { onChanged(); void loadCurrentBalances(); }}
           />
 
           {checkout.nextPlannedVisit ? (
             <div className="mt-3 rounded-xl border border-navy-200 bg-white px-3 py-2.5">
               <p className="text-xs font-extrabold text-navy-900">
-                العمل المتبقي المقترح: {checkout.nextPlannedVisit.remainingWork ?? checkout.nextPlannedVisit.title}
+                الجلسة القادمة المقترحة: {checkout.nextPlannedVisit.title}
                 <span className="mr-2 font-normal text-slate-500">
-                  · {checkout.nextPlannedVisit.durationWarning ? "المدة الأصلية: " : ""}{checkout.nextPlannedVisit.durationMinutes} دقيقة
+                  · {checkout.nextPlannedVisit.durationMinutes} دقيقة
                 </span>
               </p>
-              {checkout.nextPlannedVisit.remainingWork ? <p className="mt-1 text-[11px] text-slate-500">العنوان الأصلي: {checkout.nextPlannedVisit.title}</p> : null}
-              {checkout.nextPlannedVisit.durationWarning ? <p className="mt-1 text-xs font-bold text-amber-800">{checkout.nextPlannedVisit.durationWarning}</p> : null}
               {checkout.nextPlannedVisit.suggestedDate ? (
                 <p className="mt-1 text-xs font-bold text-emerald-800">
                   الموعد المقترح: {friendlyDateLong(checkout.nextPlannedVisit.suggestedDate)}
@@ -641,7 +640,7 @@ function OwnedTodayVisitTab({
             {previousVisits.map((visit) => (
               <li key={visit.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 px-3 py-2">
                 <span className="text-xs font-bold text-navy-900">
-                  {friendlyDateLong(clinicDateString(new Date(visit.arrivedAt), summary?.timeZone ?? CLINIC_ZONE_FALLBACK))}
+                  {friendlyDateLong(visit.arrivedAt.slice(0, 10))}
                 </span>
                 {/* (LIVE-1) سجل الزيارة (ولو قديمة) في صفحتها السريرية — لوحة اليوم لا تعرض إلا زيارات اليوم. */}
                 <a

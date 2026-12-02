@@ -9,112 +9,20 @@ import { CLINIC_TIME_ZONE, getPlan, getSettings, recordPlanInstallment, setPlanS
 import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/lib/idempotency-key";
-import { canHandleMoney } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
-import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
-import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
-import { CanonicalPlanInstallmentOutcome, CanonicalPlanRefusal, commandCanonicalPlanCollection, commandCanonicalPlanStatus } from "@/lib/canonical-plan-writes";
-import type { SimilarCollectionReview } from "@/lib/similar-collection";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
-/** The legacy instalment writer's refusals, answered identically on both runtimes. */
-function installmentReasonResponse(reason: string, planCurrency: string, recoveryInvoiceIds?: number[], headers?: HeadersInit): NextResponse {
-  const init = (status: number) => ({ status, ...(headers ? { headers } : {}) });
-  if (reason === "issued_installment_recovery_required" || reason === "installment_recovery_review_required") {
-    return NextResponse.json({
-      reason,
-      message: reason === "issued_installment_recovery_required"
-        ? "يوجد قسط مُصدر عُكس قبضه. اختر إعادة تحصيل الفاتورة الأصلية من الحساب؛ لا تُصدر قسطًا جديدًا."
-        : "يوجد قسط مُصدر يحتاج مراجعة ربطه قبل التحصيل. راجع المدير؛ لا تُصدر فاتورة بديلة.",
-      ...(recoveryInvoiceIds ? { recoveryInvoiceIds } : {}),
-    }, init(409));
-  }
-  if (reason === "plan_financial_history_requires_review") {
-    return NextResponse.json({ reason, message: "الخطة تحتوي علاجًا ذا سجل مالي أو اتفاق تاريخي؛ لا تُصدر قسطًا جديدًا له. اختر الفاتورة القائمة أو الرصيد السابق وراجع الربط المالي." }, init(409));
-  }
-  if (reason === "inactive_plan") return NextResponse.json({ message: "الخطة غير جارية — لا يمكن تسجيل تحصيل جديد عليها." }, init(409));
-  if (reason === "idempotency_conflict") return NextResponse.json({ message: "مفتاح الإعادة مستعمل بعملية مختلفة — مفتاح واحد لعملية واحدة." }, init(409));
-  if (reason === "cross_currency_not_supported") {
-    return NextResponse.json({ message: `القسط بعملةٍ مختلفة عن عملة الخطة (${planCurrency}) غير مدعوم — حصّل بعملة الاتفاق نفسها.` }, init(409));
-  }
-  return NextResponse.json({ message: "لا توجد وردية مفتوحة. افتح الوردية من شاشة الصندوق أولًا." }, init(409));
-}
-
-type CollectionInput = { idempotencyKey: string; currency: Currency; amountMinor: number; method: "cash" | "transfer"; note: string | null; similarityReview: SimilarCollectionReview };
-/** The collection's request key as the legacy route reads it, before the plan is looked up. */
-function parseCollectionKey(request: Request, headers?: HeadersInit): string | NextResponse {
-  const init = (status: number) => ({ status, ...(headers ? { headers } : {}) });
-  /* (FIN-1) مفتاح الإعادة كما في /api/payments: انقطاع الرد ثم ضغطٌ ثانٍ على «تحصيل» يُعيد
-     السند الأول لا يُنشئ ثانيًا. */
-  const idempotencyKeyRaw = request.headers.get("idempotency-key");
-  const idempotencyKey = idempotencyKeyRaw && idempotencyKeyRaw.trim() ? idempotencyKeyRaw.trim() : null;
-  if (!idempotencyKey) {
-    return NextResponse.json(
-      { reason: "idempotency_key_required", message: "مفتاح الإعادة (Idempotency-Key) مطلوب للتحصيل. أعد إرسال الطلب المحفوظ بالمفتاح نفسه." },
-      init(400),
-    );
-  }
-  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
-    return NextResponse.json(
-      { message: "مفتاح الإعادة (Idempotency-Key) غير صالح: ٨–١٢٨ محرفًا من حروف وأرقام و . _ : -" },
-      init(400),
-    );
-  }
-  return idempotencyKey;
-}
-/** The collection's fields as the legacy route reads them, after the plan is looked up
- * (currency, amount, method, note, similar-collection review); a refusal is the legacy response. */
-function parseCollectionFields(request: Request, source: Record<string, unknown>, idempotencyKey: string, headers?: HeadersInit): CollectionInput | NextResponse {
-  const init = (status: number) => ({ status, ...(headers ? { headers } : {}) });
-  const currency = source.currency;
-  if (!isCurrency(currency)) return NextResponse.json({ message: "اختر العملة." }, init(400));
-  const amountMinor = parseAmount(String(source.amount ?? ""), currency);
-  if (amountMinor === null || amountMinor === 0) return NextResponse.json({ message: "اكتب مبلغًا أكبر من صفر." }, init(400));
-  const method = source.method === "transfer" ? "transfer" : "cash";
-  const note = typeof source.note === "string" && source.note.trim() ? source.note.trim().slice(0, 300) : null;
-  const similarityReview = parseSimilarCollectionReviewHeader(request.headers.get(SIMILAR_COLLECTION_REVIEW_HEADER));
-  if (!similarityReview) return NextResponse.json({ message: "مراجعة السندات المشابهة المرسلة غير صالحة. أعد فتح نافذة التحصيل." }, init(400));
-  return { idempotencyKey, currency, amountMinor, method, note, similarityReview };
-}
-
-/** M2 slice 94b (G4-4, G4-8): the collection on a plan by finance.payments.collect. */
-async function canonicalCollection(request: Request, context: { params: Promise<{ id: string }> }, session: Parameters<typeof commandCanonicalPlanCollection>[0]) {
-  const planId = Number((await context.params).id);
-  if (!Number.isInteger(planId) || planId <= 0) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400, headers: NO_STORE });
-  let body: unknown;
-  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
-  }
-  const key = parseCollectionKey(request, NO_STORE);
-  if (key instanceof NextResponse) return key;
-  const input = parseCollectionFields(request, (body ?? {}) as Record<string, unknown>, key, NO_STORE);
-  if (input instanceof NextResponse) return input;
-  try {
-    const result = await commandCanonicalPlanCollection(session, planId, input);
-    return NextResponse.json(result.body, { status: result.body.replayed ? 200 : 201, headers: NO_STORE });
-  } catch (error) {
-    if (error instanceof CanonicalPlanInstallmentOutcome) return installmentReasonResponse(error.reason, error.planCurrency, error.recoveryInvoiceIds, NO_STORE);
-    if (error instanceof CanonicalPlanRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-    if (error instanceof SimilarCollectionReviewRequired) return NextResponse.json(similarCollectionRefusal(error), { status: 409, headers: NO_STORE });
-    if (isRetiredCollectionKey(error)) return NextResponse.json(retiredCollectionRefusal(), { status: 409, headers: NO_STORE });
-    if (error instanceof DebtRepaymentError) return NextResponse.json({ message: error.message, code: error.code }, { status: error.code === "unauthorized" ? 403 : error.code === "invalid" ? 400 : 409, headers: NO_STORE });
-    return canonicalPatientReadFailure(error, "تعذّر تسجيل القسط. أعد المحاولة.");
-  }
-}
-
 /** تسجيل قسط: فاتورة بقيمته ودفعة عليها في معاملة واحدة. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") return canonicalCollection(request, context, selected.handle);
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  if (!(await hasLiveCapability(session, "finance.payments.collect"))) {
     return NextResponse.json({ message: "التحصيل للإدارة والاستقبال." }, { status: 403 });
   }
 
@@ -130,8 +38,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
-  const key = parseCollectionKey(request);
-  if (key instanceof NextResponse) return key;
+  /* (FIN-1) مفتاح الإعادة كما في /api/payments: انقطاع الرد ثم ضغطٌ ثانٍ على «تحصيل» يُعيد
+     السند الأول لا يُنشئ ثانيًا. */
+  const idempotencyKeyRaw = request.headers.get("idempotency-key");
+  const idempotencyKey = idempotencyKeyRaw && idempotencyKeyRaw.trim() ? idempotencyKeyRaw.trim() : null;
+  if (!idempotencyKey) {
+    return NextResponse.json(
+      { reason: "idempotency_key_required", message: "مفتاح الإعادة (Idempotency-Key) مطلوب للتحصيل. أعد إرسال الطلب المحفوظ بالمفتاح نفسه." },
+      { status: 400 },
+    );
+  }
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    return NextResponse.json(
+      { message: "مفتاح الإعادة (Idempotency-Key) غير صالح: ٨–١٢٨ محرفًا من حروف وأرقام و . _ : -" },
+      { status: 400 },
+    );
+  }
 
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const plan = await getPlan(planId, today);
@@ -139,9 +61,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   // The writer checks status under the plan lock, after successful-key replay.
   // Rejecting here would break retries of receipts issued before plan closure.
 
-  const input = parseCollectionFields(request, source, key);
-  if (input instanceof NextResponse) return input;
-  const { idempotencyKey, currency, amountMinor, method, note, similarityReview } = input;
+  const currency = source.currency;
+  if (!isCurrency(currency)) {
+    return NextResponse.json({ message: "اختر العملة." }, { status: 400 });
+  }
+  const amountMinor = parseAmount(String(source.amount ?? ""), currency);
+  if (amountMinor === null || amountMinor === 0) {
+    return NextResponse.json({ message: "اكتب مبلغًا أكبر من صفر." }, { status: 400 });
+  }
+
+  const method = source.method === "transfer" ? "transfer" : "cash";
+  const note = typeof source.note === "string" && source.note.trim()
+    ? source.note.trim().slice(0, 300) : null;
+  const similarityReview = parseSimilarCollectionReviewHeader(request.headers.get(SIMILAR_COLLECTION_REVIEW_HEADER));
+  if (!similarityReview) return NextResponse.json({ message: "مراجعة السندات المشابهة المرسلة غير صالحة. أعد فتح نافذة التحصيل." }, { status: 400 });
 
   try {
     if (plan.approvedAgreement) {
@@ -167,7 +100,39 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       amountMinor, currency, baseCurrency: base, exchangeRate, method, note,
       createdBy: session.username, actorRole: session.role, idempotencyKey, similarityReview,
     });
-    if ("reason" in result) return installmentReasonResponse(result.reason, plan.baseCurrency, "recoveryInvoiceIds" in result ? result.recoveryInvoiceIds : undefined);
+    if ("reason" in result && (result.reason === "issued_installment_recovery_required" || result.reason === "installment_recovery_review_required")) {
+      return NextResponse.json({
+        reason: result.reason,
+        message: result.reason === "issued_installment_recovery_required"
+          ? "يوجد قسط مُصدر عُكس قبضه. اختر إعادة تحصيل الفاتورة الأصلية من الحساب؛ لا تُصدر قسطًا جديدًا."
+          : "يوجد قسط مُصدر يحتاج مراجعة ربطه قبل التحصيل. راجع المدير؛ لا تُصدر فاتورة بديلة.",
+        ...("recoveryInvoiceIds" in result ? { recoveryInvoiceIds: result.recoveryInvoiceIds } : {}),
+      }, { status: 409 });
+    }
+    if ("reason" in result && result.reason === "plan_financial_history_requires_review") {
+      return NextResponse.json({ reason: result.reason, message: "الخطة تحتوي علاجًا ذا سجل مالي أو اتفاق تاريخي؛ لا تُصدر قسطًا جديدًا له. اختر الفاتورة القائمة أو الرصيد السابق وراجع الربط المالي." }, { status: 409 });
+    }
+    if ("reason" in result && result.reason === "inactive_plan") {
+      return NextResponse.json({ message: "الخطة غير جارية — لا يمكن تسجيل تحصيل جديد عليها." }, { status: 409 });
+    }
+    if ("reason" in result && result.reason === "idempotency_conflict") {
+      return NextResponse.json(
+        { message: "مفتاح الإعادة مستعمل بعملية مختلفة — مفتاح واحد لعملية واحدة." },
+        { status: 409 },
+      );
+    }
+    if ("reason" in result && result.reason === "cross_currency_not_supported") {
+      return NextResponse.json(
+        { message: `القسط بعملةٍ مختلفة عن عملة الخطة (${plan.baseCurrency}) غير مدعوم — حصّل بعملة الاتفاق نفسها.` },
+        { status: 409 },
+      );
+    }
+    if ("reason" in result) {
+      return NextResponse.json(
+        { message: "لا توجد وردية مفتوحة. افتح الوردية من شاشة الصندوق أولًا." },
+        { status: 409 },
+      );
+    }
     // إعادةٌ لسندٍ سُجّل سابقًا: 200 لا 201 — كما في /api/payments.
     return NextResponse.json(result, { status: result.replayed ? 200 : 201 });
   } catch (error) {
@@ -178,32 +143,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   }
 }
 
-/** M2 slice 94b (G4-8): the plan status by clinical.plans.edit inside the patient scope. */
-async function canonicalStatus(request: Request, context: { params: Promise<{ id: string }> }, session: Parameters<typeof commandCanonicalPlanStatus>[0]) {
-  const planId = Number((await context.params).id);
-  if (!Number.isInteger(planId) || planId <= 0) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400, headers: NO_STORE });
-  let body: unknown;
-  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
-  }
-  const status = (body as Record<string, unknown>)?.status;
-  if (status !== "active" && status !== "completed" && status !== "cancelled") return NextResponse.json({ message: "حالة غير معروفة." }, { status: 400, headers: NO_STORE });
-  const rawReason = (body as Record<string, unknown>)?.reason;
-  const reason = typeof rawReason === "string" ? rawReason.trim().slice(0, 300) : "";
-  try { return NextResponse.json(await commandCanonicalPlanStatus(session, planId, status, reason || null), { headers: NO_STORE }); }
-  catch (error) {
-    if (error instanceof CanonicalPlanRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
-    return canonicalPatientReadFailure(error, "تعذّر تنفيذ الإجراء.");
-  }
-}
-
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const selected = await selectRequestStaffEnvelope();
-  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
-  if (selected.kind === "canonical") return canonicalStatus(request, context, selected.handle);
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (
+    !liveAccess ||
+    !liveAccess.effective["clinical.plans.edit"] ||
+    (session.role === "doctor" && liveAccess.overrides["clinical.plans.edit"] !== true)
+  ) {
     return NextResponse.json({ message: "خطط العلاج للإدارة والاستقبال." }, { status: 403 });
   }
 

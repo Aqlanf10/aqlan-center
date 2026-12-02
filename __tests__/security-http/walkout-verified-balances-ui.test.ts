@@ -43,7 +43,7 @@ afterAll(async () => { await browser?.close(); });
 describe("built patient walkout verifies balances for reception", () => {
   it("reopens adjustment-only work with 180000, keeps currencies separate, and contains read failures", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 1100 }, locale: "ar-YE", serviceWorkers: "block" });
-    const [name, ...value] = h.sessions.reception.cookie.split("=");
+    const [name, ...value] = h.sessions.admin.cookie.split("=");
     await context.addCookies([{ name, value: value.join("="), url: baseUrl }]);
     const unexpected: string[] = [], errors: string[] = [], writes: string[] = [];
     let paidInvoice = false;
@@ -65,7 +65,7 @@ describe("built patient walkout verifies balances for reception", () => {
         await json(route, paymentAttempts.length === 1 ? { message: "Synthetic retry" } : {
           id: 98785, receiptNumber: "SYNTHETIC-RECEIPT-98785", patientId, kind: "payment", amountMinor,
           currency: submitted.currency, invoiceId: null, planId: null, openingCurrency: submitted.openingCurrency ?? null, method: "cash", note: null,
-          createdBy: "secreception", shiftId: 1, createdAt: "2026-10-14T09:00:00Z", baseCurrency: "YER",
+          createdBy: "secadmin", shiftId: 1, createdAt: "2026-10-14T09:00:00Z", baseCurrency: "YER",
           baseAmountMinor: toBaseAmount(amountMinor, submitted.currency, "YER", exchangeRate), exchangeRate, idempotencyKey: request.headers()["idempotency-key"],
         }, paymentAttempts.length === 1 ? 500 : 200);
         return; // Synthetic fulfillment; no payment request reaches the application server.
@@ -107,12 +107,6 @@ describe("built patient walkout verifies balances for reception", () => {
         expect(isTreatmentFinancialContext(body, patientId)).toBe(true);
         await json(route, body);
       }
-      // Exact read-only owner lookup: synthetic walkout has no verified care
-      // context, so booking remains unavailable without inventing authority.
-      else if (method === "GET" && path === `/api/patients/${patientId}/return-booking-context`
-        && url.search === `?kind=visit&sourceId=${visitId}`) {
-        await json(route, { ok: false, code: "return_source_missing", message: "اختر الحالة المقصودة قبل حجز موعد المراجعة." }, 409);
-      }
       else if (path === `/api/patients/${patientId}/legacy`) await json(route, { treatments: [], orphanPayments: [] });
       else if (path === `/api/patients/${patientId}/legacy-treatments`) await json(route, { agreements: [], canVoid: false });
       else if (path === "/api/services") await json(route, []);
@@ -151,20 +145,14 @@ describe("built patient walkout verifies balances for reception", () => {
         if (fault === "amount") (body.checkout.current as { YER: unknown }).YER = "0";
         if (fault === "foreign") body.patientId++;
         await json(route, body);
-      }
-      // Exact independent Account sibling: the invoice archive list re-reads with every ledger
-      // refresh. Keep readiness pending: no archive ownership, ready state or permission is invented.
-      else if (method === "GET" && path === "/api/invoices/archive" && url.search === `?patientId=${patientId}`) {
-        await json(route, { readiness: "migration_pending", invoices: [], archivedInvoices: [] });
-      }
-      else if (path === `/api/patients/${patientId}/historical-documents`) await json(route, { documents: [] });
+      } else if (path === `/api/patients/${patientId}/historical-documents`) await json(route, { documents: [] });
       else if (path === `/api/patients/${patientId}/debt-repayments`) await json(route, { patientId, arrangements: [], targets: [] });
       else if (path === "/api/visits/readiness") await json(route, { visit: null });
       else if (path === "/api/visits") await json(route, []);
       else if (path === "/api/booking-requests") await json(route, []);
       else if (path === "/api/lab") await json(route, { late: 0 });
       else if (path === "/api/messages") await json(route, { unread: 0, urgent: 0 });
-      else if (path === "/api/auth/me") await json(route, { username: "secreception", role: "reception" });
+      else if (path === "/api/auth/me") await json(route, { username: "secadmin", role: "admin" });
       else if (path.startsWith("/api/") || path.startsWith("/print/")) {
         unexpected.push(`${method} ${path}`); await json(route, {}, 404);
       } else await route.continue();

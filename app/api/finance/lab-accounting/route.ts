@@ -13,7 +13,7 @@ import {
   STANDARD_LAB_PAYABLE_ACCOUNTS,
   getAccountName,
 } from "@/lib/accounting";
-import { canViewMoney, isAdmin } from "@/lib/roles";
+import { canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -24,8 +24,11 @@ const denied = () =>
 export async function GET() {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "حسابات المختبرات للإدارة والمصرح لهم بالمالية فقط." }, { status: 403 });
+  if (!canViewFinancialReports(session.role)) {
+    return NextResponse.json(
+      { message: "حسابات المختبرات للإدارة والمحاسبة فقط." },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   try {

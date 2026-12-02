@@ -21,7 +21,6 @@ import {
 } from "@/lib/patient";
 
 import { toWhatsAppNumber } from "@/lib/reminders";
-import { PatientNumberEditor } from "@/components/patient/PatientNumberEditor";
 import { PatientLedger } from "@/components/PatientLedger";
 import { LegacyHistory } from "@/components/LegacyHistory";
 import { ClinicalVisit } from "@/components/ClinicalVisit";
@@ -52,6 +51,7 @@ import { PatientFamilyPanel } from "@/components/PatientFamilyPanel";
 import { isRestrictedRole } from "@/lib/role-routes";
 import { hasPatientFinancialActivity, type PatientWorkflowFinancialBucket } from "@/lib/patient-agreement-summary";
 import { PatientAppointmentsPanel } from "@/components/patient/PatientAppointmentsPanel";
+import { canShowPrescriptionHistory, PatientPrescriptionHistory, usePatientPrescriptionHistory } from "@/components/patient/PatientPrescriptionHistory";
 import { SummaryTab, type WorkflowSummary } from "@/components/patient/SummaryTab";
 import { TodayVisitTab } from "@/components/patient/TodayVisitTab";
 import { readCheckoutVisitRequest, type CheckoutVisitRequest } from "@/lib/checkout-visit-request";
@@ -60,8 +60,7 @@ import { useDismissibleDetails } from "@/components/useDismissibleDetails";
 import { CLINIC_BASE_CURRENCY, CURRENCY_LABEL, formatMoney, type Currency } from "@/lib/money";
 import { nextStep } from "@/lib/workflow";
 import { useSession } from "@/components/SessionProvider";
-import { CanonicalPatientProfile } from "@/components/patient/CanonicalPatientProfile";
-import { useSetting } from "@/components/SettingsProvider";
+import { useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { isAdmin, canViewMoney, canHandleMoney } from "@/lib/roles";
 import { readPatientAccountHeader } from "@/lib/patient-account-header";
 import TreatmentFinancialContext from "@/components/TreatmentFinancialContext";
@@ -71,6 +70,7 @@ import {
 } from "@/lib/patient-navigation";
 
 import { useClinicalNavigationContext, readVerifiedClinicalContext, clinicalNavigationVerificationMode } from "@/components/useClinicalNavigationContext";
+import { ReceptionWorkspace } from "./ReceptionWorkspace";
 
 
 interface PatientFile {
@@ -82,9 +82,9 @@ interface PatientFile {
 /**
  * ملف المريض — رحلةٌ واحدة لا دليلُ تبويبات (المواصفة §٣-٥).
  *
- * خمسة تبويبات فقط: **الملخص** (ما المطلوب الآن؟)، **العلاج** (المخطط والخطة
+ * تبويبات الملف: **الملخص** (ما المطلوب الآن؟)، **العلاج** (المخطط والخطة
  * والتقويم والمعمل)، **زيارة اليوم** (مساحة الطبيب)، **الحساب** (الرصيد
- * والحركات)، **الأشعة والملفات** (الأشعة والمستندات والسيفالو). وكل ما كان تبويبًا
+ * والحركات)، **الوصفات الطبية** (الوصفات المحفوظة)، و**الأشعة والملفات** (الأشعة والمستندات والسيفالو). وكل ما كان تبويبًا
  * مستقلًّا — المواعيد، الزيارات القديمة، المستهلكات — يظهر داخل مكانه الطبيعي.
  *
  * التقويم والأشعة دائمان في الظهور: التقويم قسمٌ ثابت في «العلاج» يعرض زر
@@ -102,6 +102,7 @@ const TABS: [Tab, string, string][] = [
   ["treatment", "العلاج", "🦷"],
   ["today", "زيارة اليوم", "🪑"],
   ["account", "الحساب", "💳"],
+  ["prescriptions", "الوصفات الطبية", "℞"],
   ["files", "الأشعة والملفات", "🗂️"],
 ];
 
@@ -118,18 +119,68 @@ export const TREATMENT_SUBTABS: { id: TreatmentSubTab; title: string; icon: stri
   { id: "materials", title: "المستهلكات", icon: "📦", desc: "المواد والأدوات المصروفة للمريض" },
 ];
 
+function serializeSearchQuery(query?: Record<string, string | string[] | undefined>): string {
+  if (!query) return "";
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(key, item);
+    } else if (typeof value === "string") {
+      params.append(key, value);
+    }
+  }
+  const str = params.toString();
+  return str ? `?${str}` : "";
+}
+
 export default function PatientFilePage({ params, searchParams }: {
   params: Promise<{ id: string }>;
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = use(params);
   const query = searchParams ? use(searchParams) : undefined;
-  // الهوية الموحّدة (M2): ملفٌّ من قراءةٍ واحدة مُسقطة؛ لا يُستدعى أي مسارٍ لم يُنقل بعد.
-  if (useSession()?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} />;
-  return <PatientFileWorkspace key={id} id={id} checkoutVisitRequest={readCheckoutVisitRequest(query?.checkoutVisit)} />;
+  return (
+    <PatientFileEntry
+      key={id}
+      id={id}
+      initialSearch={serializeSearchQuery(query)}
+      checkoutVisitRequest={readCheckoutVisitRequest(query?.checkoutVisit)}
+    />
+  );
 }
 
-function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checkoutVisitRequest: CheckoutVisitRequest }) {
+function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
+  id: string;
+  initialSearch: string;
+  checkoutVisitRequest: CheckoutVisitRequest;
+}) {
+  const session = useSession();
+  const effectiveSearch = initialSearch || (typeof window !== "undefined" ? window.location.search : "");
+  if (session?.role === "reception") {
+    const loc = readPatientLocation(effectiveSearch);
+    return (
+      <ReceptionWorkspace
+        id={Number(id)}
+        checkout={checkoutVisitRequest}
+        accountTab={loc.tab === "account"}
+        todayTab={loc.tab === "today"}
+      />
+    );
+  }
+  return (
+    <PatientFileWorkspace
+      id={id}
+      initialSearch={effectiveSearch}
+      checkoutVisitRequest={checkoutVisitRequest}
+    />
+  );
+}
+
+function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
+  id: string;
+  initialSearch: string;
+  checkoutVisitRequest: CheckoutVisitRequest;
+}) {
   const router = useRouter();
   const session = useSession();
   const admin = isAdmin(session?.role);
@@ -155,38 +206,35 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   const [showProfitability, setShowProfitability] = useState(false);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const { ref: moreMenuRef, onKeyDown: onMoreMenuKeyDown, onSummaryClick: onMoreSummaryClick, onActionClick: onMoreActionClick } = useDismissibleDetails(moreOpen, setMoreOpen);
+  const moreMenu = useDismissibleDetails(moreOpen, setMoreOpen);
   const [patientDetailsOpen, setPatientDetailsOpen] = useState(false);
   const alertScope = patientAlertScope(Number(id), session);
-  const alertOwner = useMemo(() => ({ scope: alertScope }), [alertScope]);
-  // Render identity is immutable; synchronous command/lifetime facts belong to refs.
-  const liveAlertOwner = useRef<typeof alertOwner | null>(null);
-  const confirmedAlertSnapshot = useRef<{ owner: typeof alertOwner; alert: ConfirmedPatientAlert } | null>(null);
+  const alertOwner = useMemo(() => ({ scope: alertScope, active: false, revision: 0,
+    confirmed: undefined as ConfirmedPatientAlert | undefined }), [alertScope]);
   const [confirmedAlert, setConfirmedAlert] = useState<{ owner: typeof alertOwner; alert: ConfirmedPatientAlert }>();
   const [fileOwner, setFileOwner] = useState<typeof alertOwner | null>(null);
   const [summaryOwner, setSummaryOwner] = useState<typeof alertOwner | null>(null);
-  const [summarySnapshotOwner, setSummarySnapshotOwner] = useState<typeof alertOwner | null>(null);
+  const summarySnapshotOwner = useRef<typeof alertOwner | null>(null);
   const workflowAuthority = useRef<{ owner: typeof alertOwner; ready: boolean } | null>(null);
   const acceptedFileOwner = useRef<typeof alertOwner | null>(null);
   const file = fileOwner === alertOwner ? fileSnapshot : null;
   const summary = summaryOwner === alertOwner ? summarySnapshot : null;
   // Same-owner editor state survives ordinary refresh failure, without display/action authority.
   const accountHeader = readPatientAccountHeader(summary?.financial, summary?.canSeeFinancial === true && workflowState === "ready");
-  const retainedSummary = summarySnapshotOwner === alertOwner ? summarySnapshot : null;
+  const retainedSummary = summarySnapshotOwner.current === alertOwner ? summarySnapshot : null;
   const draftVisit = retainedSummary?.openVisit ?? null;
-  const workflowIsCurrent = useCallback(() => liveAlertOwner.current === alertOwner
+  const workflowIsCurrent = useCallback(() => alertOwner.active
     && workflowAuthority.current?.owner === alertOwner && workflowAuthority.current.ready, [alertOwner]);
   const loadSequence = useRef(0);
   const retireLoads = useCallback(() => { ++loadSequence.current; }, []);
   useLayoutEffect(() => {
-    liveAlertOwner.current = alertOwner;
-    return () => { if (liveAlertOwner.current === alertOwner) liveAlertOwner.current = null; retireLoads(); };
+    alertOwner.active = true;
+    return () => { alertOwner.active = false; retireLoads(); };
   }, [alertOwner, retireLoads]);
   const confirmPatientAlert = (value: string | null) => {
-    if (liveAlertOwner.current !== alertOwner) return false;
-    const previous = confirmedAlertSnapshot.current;
-    const saved = { scope: alertOwner.scope, revision: (previous?.owner === alertOwner ? previous.alert.revision : 0) + 1, value };
-    confirmedAlertSnapshot.current = { owner: alertOwner, alert: saved };
+    if (!alertOwner.active) return false;
+    const saved = { scope: alertOwner.scope, revision: ++alertOwner.revision, value };
+    alertOwner.confirmed = saved;
     setConfirmedAlert({ owner: alertOwner, alert: saved });
     setFile((previous) => previous?.patient.id === Number(id)
       ? { ...previous, patient: { ...previous.patient, medicalAlert: value } } : previous);
@@ -216,14 +264,35 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   const [merging, setMerging] = useState(false);
   const [mergeMessage, setMergeMessage] = useState<string | null>(null);
 
-  const [location, setLocation] = useState<PatientLocation>(() =>
-    readPatientLocation(typeof window === "undefined" ? "" : window.location.search));
+  const [location, setLocation] = useState<PatientLocation>(() => readPatientLocation(initialSearch));
+  const [cephTabRequested, setCephTabRequested] = useState(() => new URLSearchParams(initialSearch).get("tab") === "ceph");
+  const [orthoStudioOpen, setOrthoStudioOpen] = useState(() => new URLSearchParams(initialSearch).get("orthoStudio") === "1");
+  const [OrthoStudioComponent, setOrthoStudioComponent] = useState<React.ComponentType<{
+    patientId: number;
+    context?: typeof clinicalContext.context;
+    onContextChange?: (context: NonNullable<typeof clinicalContext.context>) => unknown;
+    onOpenAccount?: () => unknown;
+    onClinicalChange?: () => void;
+  }> | null>(null);
+  useEffect(() => {
+    if (!orthoStudioOpen) return;
+    let cancelled = false;
+    void import("@/components/OrthoCoreStudioHost").then((mod) => {
+      if (!cancelled) setOrthoStudioComponent(() => mod.OrthoCoreStudioHost);
+    });
+    return () => { cancelled = true; };
+  }, [orthoStudioOpen]);
   const contextAuthority = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
   const clinicalContext = useClinicalNavigationContext(Number(id), location.context, !!location.contextError, contextAuthority, clinicalNavigationVerificationMode(session, location.tab));
   const [contextNavigationError, setContextNavigationError] = useState<string | null>(null);
   const contextRequest = useRef(0);
   const tab = location.tab;
   const treatmentSubTab = location.sub;
+  const canViewPrescriptionHistory = canShowPrescriptionHistory(session?.role);
+  const prescriptionHistory = usePatientPrescriptionHistory(
+    canViewPrescriptionHistory && (tab === "summary" || tab === "prescriptions") ? file?.patient.id ?? null : null,
+    alertScope,
+  );
   const compactWorkspace = tab === "today" || tab === "treatment" || tab === "account";
   const endoDraft = useRef(false);
   const endoLeaveGuard = useRef<(() => boolean) | null>(null);
@@ -235,23 +304,23 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   const [treatmentEntryRequest, setTreatmentEntryRequest] = useState<{ owner: typeof alertOwner; key: number } | null>(null);
   const trackAccountGuard = useCallback((guard: () => boolean) => {
     const lease = { guard, owner: alertOwner };
-    if (liveAlertOwner.current === alertOwner) accountLeaveGuard.current = lease;
+    if (alertOwner.active) accountLeaveGuard.current = lease;
     return () => { if (accountLeaveGuard.current === lease) accountLeaveGuard.current = null; };
   }, [alertOwner]);
   const orthoLeaveGuard = useRef<{ guard: () => boolean; owner: typeof alertOwner } | null>(null);
   const trackCasesGuard = useCallback((guard: () => boolean) => {
     const lease = { guard, owner: alertOwner };
-    if (liveAlertOwner.current === alertOwner) casesLeaveGuard.current = lease;
+    if (alertOwner.active) casesLeaveGuard.current = lease;
     return () => { if (casesLeaveGuard.current === lease) casesLeaveGuard.current = null; };
   }, [alertOwner]);
   const trackPlansGuard = useCallback((guard: () => boolean) => {
     const lease = { guard, owner: alertOwner };
-    if (liveAlertOwner.current === alertOwner) plansLeaveGuard.current = lease;
+    if (alertOwner.active) plansLeaveGuard.current = lease;
     return () => { if (plansLeaveGuard.current === lease) plansLeaveGuard.current = null; };
   }, [alertOwner]);
   const trackOrthoGuard = useCallback((guard: () => boolean) => {
     const lease = { guard, owner: alertOwner };
-    if (liveAlertOwner.current === alertOwner) orthoLeaveGuard.current = lease;
+    if (alertOwner.active) orthoLeaveGuard.current = lease;
     return () => { if (orthoLeaveGuard.current === lease) orthoLeaveGuard.current = null; };
   }, [alertOwner]);
   const navigation = useRef<ReturnType<typeof createPatientNavigation> | null>(null);
@@ -263,17 +332,21 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
       canLeave: () => {
         if (clinicalLeaveGuard.current && !clinicalLeaveGuard.current()) return false;
         const account = accountLeaveGuard.current;
-        if (account && liveAlertOwner.current === account.owner && !account.guard()) return false;
+        if (account?.owner.active && !account.guard()) return false;
         const cases = casesLeaveGuard.current;
-        if (cases && liveAlertOwner.current === cases.owner && !cases.guard()) return false;
+        if (cases?.owner.active && !cases.guard()) return false;
         const plans = plansLeaveGuard.current;
-        if (plans && liveAlertOwner.current === plans.owner && !plans.guard()) return false;
+        if (plans?.owner.active && !plans.guard()) return false;
         const ortho = orthoLeaveGuard.current;
-        if (ortho && liveAlertOwner.current === ortho.owner && !ortho.guard()) return false;
+        if (ortho?.owner.active && !ortho.guard()) return false;
         return endoLeaveGuard.current ? endoLeaveGuard.current()
           : !endoDraft.current || window.confirm("هناك عمل علاج جذور غير محفوظ. هل تريد تجاهله؟");
       },
-      onChange: (next) => { ++contextRequest.current; setLocation(next); },
+      onChange: (next) => {
+        ++contextRequest.current;
+        setLocation(next);
+        setCephTabRequested(new URLSearchParams(window.location.search).get("tab") === "ceph");
+      },
     });
     navigation.current = controller;
     return () => { controller.dispose(); navigation.current = null; };
@@ -285,28 +358,28 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   };
   const openClinicalContext = async (context: ClinicalNavigationContext, target?: string) => {
     if (session?.role === "assistant" && context.patientId !== undefined && context.patientId !== Number(id)) return false;
-    if (liveAlertOwner.current !== alertOwner || fileOwner !== alertOwner || file?.patient.id !== Number(id)) return false;
+    if (!alertOwner.active || fileOwner !== alertOwner || file?.patient.id !== Number(id)) return false;
     const ticket = ++contextRequest.current;
     const capturedOwner = alertOwner;
     setContextNavigationError(null);
     try {
       const accepted = await readVerifiedClinicalContext(Number(id), { ...context, patientId: Number(id) }, undefined, clinicalNavigationVerificationMode(session, target ?? location.tab));
-      if (liveAlertOwner.current !== capturedOwner || ticket !== contextRequest.current) return false;
+      if (!capturedOwner.active || ticket !== contextRequest.current) return false;
       const destination = patientDestination(target ?? (session?.role === "assistant" ? "today" : accepted.sub), { ...location, contextError: undefined }, accepted.context);
       return navigation.current?.navigate(destination) ?? false;
     } catch {
-      if (liveAlertOwner.current === capturedOwner && ticket === contextRequest.current) setContextNavigationError("تعذّر فتح العلاج المحدد. لم يتم اختيار حالة بديلة.");
+      if (capturedOwner.active && ticket === contextRequest.current) setContextNavigationError("تعذّر فتح العلاج المحدد. لم يتم اختيار حالة بديلة.");
       return false;
     }
   };
   const canStartTreatmentEntry = summary?.canSeeFinancial === true && !!session && canHandleMoney(session.role);
   const openExistingAccount = () => {
-    if (liveAlertOwner.current !== alertOwner || fileOwner !== alertOwner || file?.patient.id !== Number(id) || !summary?.canSeeFinancial) return false;
+    if (!alertOwner.active || fileOwner !== alertOwner || file?.patient.id !== Number(id) || !summary?.canSeeFinancial) return false;
     // Review existing sources without opening a new invoice/agreement chooser.
     return goTo("account");
   };
   const openTreatmentEntry = () => {
-    if (liveAlertOwner.current !== alertOwner || fileOwner !== alertOwner || file?.patient.id !== Number(id) || !canStartTreatmentEntry) return false;
+    if (!alertOwner.active || fileOwner !== alertOwner || file?.patient.id !== Number(id) || !canStartTreatmentEntry) return false;
     // The same controller asks every current clinical draft owner before leaving.
     const accepted = goTo("account");
     if (accepted) setTreatmentEntryRequest({ owner: alertOwner, key: ++treatmentEntrySequence.current });
@@ -328,13 +401,12 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
 
   /** طلبان لا خمسة: ملخص الرحلة يغني عن تحميل كل وحدة بكامل تفاصيلها (§٤٨). */
   const load = useCallback(async (workflowOnly = false) => {
-    if (liveAlertOwner.current !== alertOwner || (workflowOnly && acceptedFileOwner.current !== alertOwner)) return;
+    if (!alertOwner.active || (workflowOnly && acceptedFileOwner.current !== alertOwner)) return;
     workflowAuthority.current = { owner: alertOwner, ready: false };
     setSummaryOwner(null); setWorkflowState("loading");
     const sequence = ++loadSequence.current;
-    const startingAlert = confirmedAlertSnapshot.current;
-    const startedRevision = startingAlert?.owner === alertOwner ? startingAlert.alert.revision : 0;
-    const current = () => liveAlertOwner.current === alertOwner && sequence === loadSequence.current;
+    const startedRevision = alertOwner.revision;
+    const current = () => alertOwner.active && sequence === loadSequence.current;
     let denied = false;
     const read = async (url: string) => {
       const response = await fetch(url, { cache: "no-store" });
@@ -361,9 +433,8 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
         if (!patientRes.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
         if (payload?.patient?.id !== Number(id)) throw new Error("تعذّر التحقق من سياق المريض.");
         // A read begun before a confirmed save cannot restore its editable warning.
-        const confirmed = confirmedAlertSnapshot.current;
-        if (confirmed?.owner === alertOwner && startedRevision !== confirmed.alert.revision) {
-          payload.patient.medicalAlert = confirmed.alert.value;
+        if (startedRevision !== alertOwner.revision && alertOwner.confirmed) {
+          payload.patient.medicalAlert = alertOwner.confirmed.value;
         }
         setFile(payload as PatientFile);
         setFileOwner(alertOwner); acceptedFileOwner.current = alertOwner;
@@ -401,7 +472,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
           assessmentCases: projections.assessmentCases,
           legacyCases: projections.legacyCases,
         });
-        setSummarySnapshotOwner(alertOwner);
+        summarySnapshotOwner.current = alertOwner;
         workflowAuthority.current = { owner: alertOwner, ready: true };
         setSummaryOwner(alertOwner); setWorkflowState("ready");
       }
@@ -418,7 +489,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
   }, [id, alertOwner]);
 
   const refreshWorkflow = useCallback(() => {
-    if (liveAlertOwner.current === alertOwner && acceptedFileOwner.current === alertOwner) void load(true);
+    if (alertOwner.active && acceptedFileOwner.current === alertOwner) void load(true);
   }, [alertOwner, load]);
   useEffect(() => {
     void load();
@@ -461,10 +532,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
     }
   };
 
-  const today = useMemo(
-    () => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK),
-    [],
-  );
+  const today = useClinicToday();
 
   /*
    * الزر الرئيسي واحد — والنظام يختاره من حالة المريض (§٤):
@@ -558,49 +626,46 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
     .map((w) => w[0])
     .join("");
 
-  // Presentation is pure data; navigation/ref authority is consulted only by the click handler.
-  const primaryAction = (() => {
+  const workflowAction = (() => {
     if (tab === "today" && checkoutVisitRequest !== null) {
       return typeof checkoutVisitRequest === "number" ? {
-        label: `عرض تحصيل الزيارة #${checkoutVisitRequest}`, kind: "checkout" as const,
+        label: `عرض تحصيل الزيارة #${checkoutVisitRequest}`,
+        run: () => document.getElementById("requested-visit-checkout")?.scrollIntoView({ behavior: "smooth", block: "start" }), primary: true,
       } : null;
     }
     if (!step) return null;
     switch (step.kind) {
       case "continue_visit":
-        return { label: "استكمال زيارة اليوم", kind: step.kind };
+        return { label: "استكمال زيارة اليوم", run: () => setTab("today"), primary: true };
       case "start_today_visit":
-        return { label: "بدء زيارة اليوم", kind: step.kind };
+        return { label: "بدء زيارة اليوم", run: () => void startTodayVisit(), primary: true };
       case "collect_payment":
-        return summary?.canSeeFinancial ? { label: "تحصيل دفعة", kind: step.kind } : null;
+        return summary?.canSeeFinancial
+          ? { label: "تحصيل دفعة", run: () => setShowCollect(true), primary: true }
+          : null;
       case "clinical_assessment": {
+        /* (INV-LINK D) علاجٌ مفوترٌ ينتظر تقييم الطبيب — يفتح مكانه في التخصص لا «إنشاء خطة». */
         const pending = summary?.assessmentCases?.find((one) => one.id === step.targetId);
         const specialty = pending?.specialty ?? "";
         const label = specialty in SPECIALTY_LABEL ? SPECIALTY_LABEL[specialty as keyof typeof SPECIALTY_LABEL] : "";
-        return { label: `بدء التقييم السريري${label ? ` — ${label}` : ""}`, kind: step.kind, specialty };
+        return {
+          label: `بدء التقييم السريري${label ? ` — ${label}` : ""}`,
+          run: () => {
+            setTab("treatment");
+            setTreatmentSubTab(specialty === "orthodontics" ? "ortho" : specialty === "endodontics" ? "endo" : "cases");
+          },
+          primary: true,
+        };
       }
       case "schedule_next_visit":
-        return { label: "حجز الجلسة القادمة", kind: step.kind };
+        return { label: "حجز الجلسة القادمة", run: () => setTab("summary"), primary: true };
       default:
         return null;
     }
   })();
-  const runPrimaryAction = () => {
-    if (!primaryAction || !workflowIsCurrent()) return;
-    switch (primaryAction.kind) {
-      case "checkout":
-        document.getElementById("requested-visit-checkout")?.scrollIntoView({ behavior: "smooth", block: "start" });
-        break;
-      case "continue_visit": setTab("today"); break;
-      case "start_today_visit": void startTodayVisit(); break;
-      case "collect_payment": setShowCollect(true); break;
-      case "clinical_assessment":
-        setTab("treatment");
-        setTreatmentSubTab(primaryAction.specialty === "orthodontics" ? "ortho" : primaryAction.specialty === "endodontics" ? "endo" : "cases");
-        break;
-      case "schedule_next_visit": setTab("summary"); break;
-    }
-  };
+  const primaryAction = workflowAction ? { ...workflowAction, run: () => {
+    if (workflowIsCurrent()) workflowAction.run();
+  } } : null;
   const DetailsHeading = compactWorkspace ? "h2" : "h1";
 
   // Clinical warnings remain visible independently of the optional details disclosure.
@@ -668,7 +733,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
           </div>
         ) : undefined}
         primaryAction={compactWorkspace && primaryAction ? (
-          <button type="button" onClick={runPrimaryAction} disabled={busyAction}
+          <button type="button" onClick={primaryAction.run} disabled={busyAction}
             className="rounded-lg bg-brand-orange px-3 py-2 text-xs font-extrabold text-white disabled:opacity-50" data-testid="patient-primary-action">
             {primaryAction.label}
           </button>
@@ -812,7 +877,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
             {!compactWorkspace && primaryAction ? (
               <button
                 type="button"
-                onClick={runPrimaryAction}
+                onClick={primaryAction.run}
                 disabled={busyAction}
                 className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-opacity hover:opacity-90 disabled:opacity-50"
               >
@@ -873,12 +938,12 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
             </button>
 
             {/* القائمة المنسدلة: المزيد */}
-            <details ref={moreMenuRef} className="relative" open={moreOpen} onKeyDown={onMoreMenuKeyDown} data-testid="patient-more-actions">
-              <summary onClick={onMoreSummaryClick} aria-expanded={moreOpen} aria-controls="patient-more-actions-panel"
+            <details ref={moreMenu.ref} className="relative" open={moreOpen} onKeyDown={moreMenu.onKeyDown} data-testid="patient-more-actions">
+              <summary onClick={moreMenu.onSummaryClick} aria-expanded={moreOpen} aria-controls="patient-more-actions-panel"
                 className="cursor-pointer list-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50">
                 المزيد ⋯
               </summary>
-              <div id="patient-more-actions-panel" onClick={onMoreActionClick}
+              <div id="patient-more-actions-panel" onClick={moreMenu.onActionClick}
                 className="absolute end-0 z-20 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
                 {whatsApp ? (
                   <a href={`https://wa.me/${whatsApp}`} target="_blank" rel="noopener"
@@ -1048,9 +1113,6 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
         </p>
       ) : null}
 
-      {/* Separate identity command; owner-keyed to discard stale patient/session requests. */}
-      {admin ? <div className="mb-4"><PatientNumberEditor key={alertScope} patientId={patient.id} onChanged={() => void load()} /></div> : null}
-
       {editing ? (
         <PatientEditor
           patient={patient}
@@ -1088,9 +1150,10 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
         patientPhone={patient.phone}
       />
 
-      {/* خمسة تبويبات لا أحد عشر */}
+      {/* تبويبات داخل ملف المريض */}
       <div className={`${compactWorkspace ? "mb-2 flex-nowrap overflow-x-auto gap-1" : "mb-4 flex-wrap gap-1.5"} flex items-center border-b border-slate-200 pb-2`} aria-label="أقسام ملف المريض">
         {TABS.map(([key, title, icon]) => {
+          if (key === "prescriptions" && !canViewPrescriptionHistory) return null;
           const isSelected = tab === key;
           const badge =
             key === "today" && summary?.openVisit ? " ●" : "";
@@ -1130,6 +1193,11 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
         </p>
       ) : null}
       {tab === "summary" ? <PatientAppointmentsPanel patientId={patient.id} /> : null}
+      {tab === "summary" && canViewPrescriptionHistory ? (
+        <div className="mb-4">
+          <PatientPrescriptionHistory patientId={patient.id} {...prescriptionHistory} openHistory={() => setTab("prescriptions")} />
+        </div>
+      ) : null}
       {/* محتوى التبويب — كل وحدة تحمّل بياناتها عند فتحها (§٤٨) */}
       {contextNavigationError ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">{contextNavigationError}</p> : null}
       {!clinicalContext.ready && (tab === "treatment" || tab === "today") ? (
@@ -1256,7 +1324,32 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
               <AssessmentBanner cases={summary?.assessmentCases ?? []} specialty="orthodontics"
                 hint="بعد تقييم الطبيب، افتح حالة التقويم بالنطاق المطابق. ربط السجل السريري لا يثبت التغطية المالية؛ راجع حالة الفاتورة وبند العلاج قبل التوقيع." />
               <LegacyCaseBanner cases={summary?.legacyCases ?? []} specialty="orthodontics" />
-              <PatientOrtho onOpenTreatmentEntry={canStartTreatmentEntry ? openTreatmentEntry : undefined} onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined} patientId={patient.id} context={clinicalContext.context ?? (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "ceph" ? { patientId: patient.id, pillar: "diagnostics" } : undefined)} onContextChange={(context) => openClinicalContext(context, "ortho")} onClinicalChange={refreshWorkflow} onNavigationGuardChange={trackOrthoGuard} />
+              <PatientOrtho onOpenTreatmentEntry={canStartTreatmentEntry ? openTreatmentEntry : undefined} onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined} patientId={patient.id} context={clinicalContext.context ?? (cephTabRequested ? { patientId: patient.id, pillar: "diagnostics" } : undefined)} onContextChange={(context) => openClinicalContext(context, "ortho")} onClinicalChange={refreshWorkflow} onNavigationGuardChange={trackOrthoGuard} />
+              <div className="mt-4 rounded-2xl border border-navy-200 bg-white p-3 shadow-card print:hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-navy-900">
+                    مساحة تقويم الأسنان المتقدمة (OrthoCore Studio — ١٠ محطات سريرية وقياس سيفالومتري وثلاثي الأبعاد)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOrthoStudioOpen((prev) => !prev)}
+                    className="rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-navy-800"
+                  >
+                    {orthoStudioOpen ? "إخفاء استوديو OrthoCore المتقدم" : "فتح استوديو OrthoCore المتقدم"}
+                  </button>
+                </div>
+                {orthoStudioOpen && OrthoStudioComponent ? (
+                  <div className="mt-3">
+                    <OrthoStudioComponent
+                      patientId={patient.id}
+                      context={clinicalContext.context}
+                      onContextChange={(context) => openClinicalContext(context, "ortho")}
+                      onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined}
+                      onClinicalChange={refreshWorkflow}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </section>
           )}
 
@@ -1284,7 +1377,7 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
               <PatientCases onOpenTreatmentEntry={canStartTreatmentEntry ? openTreatmentEntry : undefined} patientId={patient.id} context={clinicalContext.context} onOpenClinicalContext={openClinicalContext} canWrite={session?.role === "doctor" || admin}
                 onNavigationGuardChange={trackCasesGuard}
                 onOpenOrtho={(context) => {
-                  if (liveAlertOwner.current !== alertOwner || fileOwner !== alertOwner || file?.patient.id !== Number(id)) return false;
+                  if (!alertOwner.active || fileOwner !== alertOwner || file?.patient.id !== Number(id)) return false;
                   return openClinicalContext(context, "ortho");
                 }} />
             </section>
@@ -1386,6 +1479,9 @@ function PatientFileWorkspace({ id, checkoutVisitRequest }: { id: string; checko
 
           <LegacyHistory patientId={patient.id} />
         </>
+      ) : tab === "prescriptions" ? (
+        canViewPrescriptionHistory ? <PatientPrescriptionHistory patientId={patient.id} {...prescriptionHistory} />
+          : <p role="alert" className="rounded-xl border border-slate-200 bg-white p-4 text-sm">تعذّر الوصول إلى الوصفات المحفوظة.</p>
       ) : (
         <div className="space-y-4">
           <section aria-label="الأشعة والمستندات">
