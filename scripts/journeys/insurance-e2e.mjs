@@ -100,7 +100,7 @@ async function seedTestAccounts() {
   );
   await db.query(
     `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
-     SELECT 1, id, 'owner-v1', 'insurance-e2e'
+     SELECT 1, id, 'owner-v1', 'operator:isolated-insurance-e2e'
        FROM users WHERE username = $1
      ON CONFLICT (singleton_id) DO NOTHING`,
     [ADMIN_USER],

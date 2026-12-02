@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "./verified-owner-binding";
 import { createHash } from "node:crypto";
 import type { SessionPayload } from "./auth";
 import * as dbModule from "./db";
@@ -102,8 +103,6 @@ interface RawUserAccessRow {
   appointment_scope: string | null;
   profile_updated_at: Date | string | null;
   updated_by_username: string | null;
-  bound_owner_user_id?: number | null;
-  bound_owner_binding_version?: string | null;
 }
 
 const VALID_SCOPES = new Set<string>(["none", "own", "all"]);
@@ -191,13 +190,6 @@ function computeAuthorizationFingerprint(input: {
   return `staff-v1:${createHash("sha256").update(JSON.stringify(material)).digest("hex")}`;
 }
 
-/**
- * يحدد المالك الموثّق وسياق الثقة الخاص به (TrustedOwnerContext من lib/staff-capabilities.ts):
- * 1) إن ضُبط CLINIC_OWNER_USER_ID في البيئة بقيمة صالحة، فهو المرجع غير القابل للتعديل.
- * 2) وإلا يُقرأ من جدول staff_owner_bindings (صف وحيد singleton_id = 1).
- * 3) عند التشغيل الأول على قاعدة قائمة بلا سجل مالك، يُثبّت أول حساب مدير نشط
- *    (ORDER BY id ASC LIMIT 1) مرةً واحدة فقط — فلا يتحول أي مدير يُنشأ لاحقًا إلى مالك.
- */
 function safeDbExport<K extends keyof typeof dbModule>(key: K): (typeof dbModule)[K] | undefined {
   try {
     return dbModule[key];
@@ -227,62 +219,8 @@ async function resolveQueryExecutor(client?: DbClient): Promise<DbClient | DbPoo
 }
 
 export async function resolveVerifiedOwnerBinding(client?: DbClient): Promise<VerifiedOwnerBinding | null> {
-  const envOwner = Number(process.env.CLINIC_OWNER_USER_ID ?? "");
-  if (Number.isSafeInteger(envOwner) && envOwner > 0) {
-    const bindingVersion = "env:owner-v1";
-    return {
-      ownerUserId: envOwner,
-      bindingVersion,
-      context: ownerContextFromTrustedBinding({ ownerUserId: envOwner, bindingVersion }),
-    };
-  }
-
-  const executor = await resolveQueryExecutor(client);
-
-  const existing = await executor.query<{ owner_user_id: number; binding_version?: string | null }>(
-    `SELECT owner_user_id, binding_version FROM staff_owner_bindings WHERE singleton_id = 1 LIMIT 1`,
-  );
-  if (existing.rows[0]?.owner_user_id) {
-    const ownerUserId = Number(existing.rows[0].owner_user_id);
-    const bindingVersion =
-      typeof existing.rows[0].binding_version === "string" &&
-      /^[A-Za-z0-9._:-]{1,128}$/.test(existing.rows[0].binding_version)
-        ? existing.rows[0].binding_version
-        : "owner-v1";
-    return {
-      ownerUserId,
-      bindingVersion,
-      context: ownerContextFromTrustedBinding({ ownerUserId, bindingVersion }),
-    };
-  }
-
-  const earliestAdmin = await executor.query<{ id: number; username: string }>(
-    `SELECT id, username FROM users WHERE role = 'admin' AND is_active = true ORDER BY id ASC LIMIT 1`,
-  );
-  const firstAdmin = earliestAdmin.rows[0];
-  if (!firstAdmin) return null;
-
-  await executor.query(
-    `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
-     VALUES (1, $1, 'owner-v1', $2)
-     ON CONFLICT (singleton_id) DO NOTHING`,
-    [firstAdmin.id, "bootstrap:earliest_admin"],
-  );
-
-  const reread = await executor.query<{ owner_user_id: number; binding_version?: string | null }>(
-    `SELECT owner_user_id, binding_version FROM staff_owner_bindings WHERE singleton_id = 1 LIMIT 1`,
-  );
-  const ownerUserId = reread.rows[0]?.owner_user_id ? Number(reread.rows[0].owner_user_id) : Number(firstAdmin.id);
-  const bindingVersion =
-    typeof reread.rows[0]?.binding_version === "string" &&
-    /^[A-Za-z0-9._:-]{1,128}$/.test(reread.rows[0].binding_version)
-      ? reread.rows[0].binding_version
-      : "owner-v1";
-  return {
-    ownerUserId,
-    bindingVersion,
-    context: ownerContextFromTrustedBinding({ ownerUserId, bindingVersion }),
-  };
+  const binding = await readExplicitOwner(await resolveQueryExecutor(client));
+  return binding ? { ...binding, context: ownerContextFromTrustedBinding(binding) } : null;
 }
 
 export async function resolveVerifiedOwnerUserId(client?: DbClient): Promise<number | null> {
@@ -371,45 +309,11 @@ const SELECT_USER_ACCESS_SQL = `
          p.patient_scope,
          p.appointment_scope,
          p.updated_at AS profile_updated_at,
-         p.updated_by_username,
-         sob.owner_user_id AS bound_owner_user_id,
-         sob.binding_version AS bound_owner_binding_version
+         p.updated_by_username
     FROM users u
     LEFT JOIN parties prt ON prt.id = u.party_id
     LEFT JOIN staff_access_profiles p ON p.user_id = u.id
-    LEFT JOIN staff_owner_bindings sob ON sob.singleton_id = 1
 `;
-
-function ownerBindingFromJoinedRow(row: RawUserAccessRow | undefined): VerifiedOwnerBinding | null {
-  const envOwner = Number(process.env.CLINIC_OWNER_USER_ID ?? "");
-  if (Number.isSafeInteger(envOwner) && envOwner > 0) {
-    const bindingVersion = "env:owner-v1";
-    return {
-      ownerUserId: envOwner,
-      bindingVersion,
-      context: ownerContextFromTrustedBinding({ ownerUserId: envOwner, bindingVersion }),
-    };
-  }
-  if (!row || !Object.prototype.hasOwnProperty.call(row, "bound_owner_user_id")) {
-    return null;
-  }
-  const boundId = row.bound_owner_user_id !== null && row.bound_owner_user_id !== undefined
-    ? Number(row.bound_owner_user_id)
-    : 0;
-  if (!Number.isSafeInteger(boundId) || boundId <= 0) {
-    return null;
-  }
-  const bindingVersion =
-    typeof row.bound_owner_binding_version === "string" &&
-    /^[A-Za-z0-9._:-]{1,128}$/.test(row.bound_owner_binding_version)
-      ? row.bound_owner_binding_version
-      : "owner-v1";
-  return {
-    ownerUserId: boundId,
-    bindingVersion,
-    context: ownerContextFromTrustedBinding({ ownerUserId: boundId, bindingVersion }),
-  };
-}
 
 export async function loadUserStaffAccessById(
   userId: number,
@@ -420,7 +324,7 @@ export async function loadUserStaffAccessById(
   const result = await executor.query<RawUserAccessRow>(`${SELECT_USER_ACCESS_SQL} WHERE u.id = $1 LIMIT 1`, [userId]);
   const row = result.rows[0];
   if (!row) return null;
-  const ownerBinding = ownerBindingFromJoinedRow(row) ?? (await resolveVerifiedOwnerBinding(client));
+  const ownerBinding = await resolveVerifiedOwnerBinding(client);
   return buildSnapshot(row, ownerBinding);
 }
 
@@ -428,7 +332,7 @@ export async function listAllStaffAccessSnapshots(client?: DbClient): Promise<Li
   const executor = await resolveQueryExecutor(client);
   const result = await executor.query<RawUserAccessRow>(`${SELECT_USER_ACCESS_SQL} ORDER BY u.is_active DESC, u.id ASC`);
   if (result.rows.length === 0) return [];
-  const ownerBinding = ownerBindingFromJoinedRow(result.rows[0]) ?? (await resolveVerifiedOwnerBinding(client));
+  const ownerBinding = await resolveVerifiedOwnerBinding(client);
   const list: LiveStaffAccessSnapshot[] = [];
   for (const row of result.rows) {
     const snap = buildSnapshot(row, ownerBinding);

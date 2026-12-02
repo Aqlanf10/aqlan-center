@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "./verified-owner-binding";
 import crypto from "node:crypto";
 import * as dbMod from "./db";
 import type { SessionPayload as SessionInfo } from "./auth";
@@ -64,11 +65,11 @@ export async function lookupUserOwnership(userKey: string | number): Promise<{
     id: number;
     username: string;
     role: string;
-    is_owner?: boolean;
+    is_active: boolean;
   }>(
-    `SELECT id, username, role, COALESCE(is_owner, FALSE) AS is_owner
+    `SELECT id, username, role, is_active
        FROM users
-      WHERE id = $1 OR LOWER(username) = LOWER($2)
+      WHERE id = $1 OR ($1 = -1 AND LOWER(username) = LOWER($2))
       LIMIT 1`,
     [asInt, keyStr],
   );
@@ -80,14 +81,15 @@ export async function lookupUserOwnership(userKey: string | number): Promise<{
     id: String(rows[0].id),
     username: rows[0].username,
     role: mapClinicRoleToOrthoRole(rows[0].role),
-    isOwner: Boolean(rows[0].is_owner),
+    isOwner: rows[0].is_active && rows[0].role === "admin" && (await readExplicitOwner(pool))?.ownerUserId === rows[0].id,
   };
 }
 
 export async function isSessionTrueOwner(session: SessionInfo): Promise<boolean> {
   if (session.role !== "admin") return false;
-  const info = await lookupUserOwnership(session.userId ?? session.username);
-  return info.found && info.isOwner;
+  if (!Number.isSafeInteger(session.userId) || Number(session.userId) <= 0) return false;
+  const info = await lookupUserOwnership(Number(session.userId));
+  return info.found && info.isOwner && info.username.toLowerCase() === session.username.toLowerCase();
 }
 
 export async function listActiveOrthoRules(): Promise<OrthoPermissionRule[]> {

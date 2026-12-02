@@ -677,3 +677,17 @@ accounts without a custom profile row. Neither this listing nor CI authorizes a
 Production rollout.
 
 
+
+Trial release: migration 0095 no longer grants ownership according to account order.
+Fresh installs record the new file digest. The exact previously released digest
+`eca0ea806e0d69ae68b6796afa0f93e597e5cc936b6bb32d0aa58a54eaa7e86e`
+remains recognized on startup and by the migrator, without replaying the migration
+or changing its registry row. Status and exact-file preflight intentionally still
+show the historical checksum difference. Unexpected digests remain blocked.
+
+No web request or startup event can enroll an owner. An explicit operator-configured
+`CLINIC_OWNER_USER_ID` is authoritative; otherwise only a database singleton with
+a recognized operator/owner-proof/verified attestation is eligible. Unrecognized,
+blank, demo-in-hosted and inferred bindings are not erased or promoted; they
+require separate operator review. The historical `users.is_owner` bit is not
+authorization. No accounts or grants are rewritten as part of this change.

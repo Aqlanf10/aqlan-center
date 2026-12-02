@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "@/lib/verified-owner-binding";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getPool, listUsers } from "@/lib/db";
@@ -33,18 +34,13 @@ export async function GET() {
     return NextResponse.json({ message: "إدارة خصوصية التقويم للمالك الحقيقي أو المفوَّضين رسميًا فقط." }, { status: 403 });
   }
 
-  const [rules, delegations, auditLogs, users, ownerRows] = await Promise.all([
+  const [rules, delegations, auditLogs, users, ownerBinding] = await Promise.all([
     listAllOrthoRules(300),
     listActiveOrthoDelegations(),
     listOrthoPrivacyAuditLogs(120),
     listUsers().catch(() => []),
-    getPool()
-      .query<{ id: number }>(`SELECT id FROM users WHERE is_owner = TRUE`)
-      .then((r) => r.rows)
-      .catch(() => [] as Array<{ id: number }>),
+    readExplicitOwner(getPool()),
   ]);
-
-  const ownerIds = new Set(ownerRows.map((r) => r.id));
 
   const staff = users.map((u) => ({
     id: String(u.id),
@@ -52,9 +48,9 @@ export async function GET() {
     full_name_ar: u.displayName || u.username,
     full_name_en: u.displayName || u.username,
     role: toOrthoRole(u.role),
-    is_owner: ownerIds.has(u.id),
-    title_ar: ownerIds.has(u.id) ? "المالك (Owner)" : u.role === "admin" ? "مدير (Manager)" : u.role,
-    title_en: ownerIds.has(u.id) ? "Owner" : u.role === "admin" ? "Manager" : u.role,
+    is_owner: (u.isActive && u.role === "admin" && ownerBinding?.ownerUserId === u.id),
+    title_ar: (u.isActive && u.role === "admin" && ownerBinding?.ownerUserId === u.id) ? "المالك (Owner)" : u.role === "admin" ? "مدير (Manager)" : u.role,
+    title_en: (u.isActive && u.role === "admin" && ownerBinding?.ownerUserId === u.id) ? "Owner" : u.role === "admin" ? "Manager" : u.role,
   }));
 
   return NextResponse.json({

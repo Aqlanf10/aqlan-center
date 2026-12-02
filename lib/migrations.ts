@@ -91,6 +91,16 @@ export const MIGRATION_ADVISORY_LOCK_KEY = parseInt(
   16,
 );
 
+/** Compatibility only with the byte-exact previously released 0095. Never replay or
+ * relabel the historical migration, and never accept an unrecognized file digest.
+ * db:status/preflight intentionally still disclose the different historical digest. */
+export function isKnownLegacy0095(file: MigrationFile, row: Pick<AppliedMigrationRow, "version" | "name" | "checksum" | "adopted">): boolean {
+  return file.version === "0095" && row.version === file.version && row.name === file.name &&
+    file.name === "ortho_privacy_permissions" && file.filename === "0095_ortho_privacy_permissions.sql" && !row.adopted &&
+    file.checksum === "20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667" &&
+    row.checksum === "eca0ea806e0d69ae68b6796afa0f93e597e5cc936b6bb32d0aa58a54eaa7e86e";
+}
+
 /** Register additive runtime extensions under the very same lock and per-file
  * transaction as the CLI migrator. Legacy runtime DDL remains unregistered:
  * startup must not replay historical financial/data backfills merely to add HR.
@@ -106,7 +116,7 @@ export async function applyRuntimeMigrationFiles(pool: DbPool, files: MigrationF
       for (const file of files) {
         if (createHash('sha256').update(file.sql).digest('hex') !== file.checksum) throw new Error(`RUNTIME_MIGRATION_SOURCE_MISMATCH: ${file.version}`);
         const row = applied.find(item => item.version === file.version);
-        if (row && (row.name !== file.name || row.checksum !== file.checksum || row.adopted)) {
+        if (row && (row.name !== file.name || (row.checksum !== file.checksum && !isKnownLegacy0095(file, row)) || row.adopted)) {
           throw new Error(`RUNTIME_MIGRATION_REGISTRY_MISMATCH: ${file.version}`);
         }
       }
@@ -394,7 +404,7 @@ async function migrateHoldingLock(
     if (applied.some((row) => row.version === file.version)) {
       // مطبَّقة سابقًا: تحقق البصمة — أي تعديل لملفٍ مرَّ تطبيقه يوقف كل شيء.
       const row = applied.find((entry) => entry.version === file.version);
-      if (row && row.checksum !== file.checksum) {
+      if (row && row.checksum !== file.checksum && !isKnownLegacy0095(file, row)) {
         throw new Error(
           `بصمة الهجرة ${file.version} لا تطابق المسجَّلة — الملف عُدِّل بعد التطبيق. `
           + "استعد الملف الأصلي أو اكتب هجرة جديدة؛ لا يُعدَّل ما طُبِّق أبدًا.",
