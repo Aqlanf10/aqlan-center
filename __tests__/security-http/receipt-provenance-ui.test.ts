@@ -126,7 +126,9 @@ describe("receipt provenance through existing authorized read routes", () => {
       if (role !== "admin") expect(body.receiptRemaining).toBeUndefined();
       const shift = await authedGet("/api/shifts", h.sessions[role]);
       expect(shift.status).toBe(200);
-      assertProjection(await shift.json() as Feed);
+      const shiftBody = await shift.json() as Feed;
+      if (role === "reception") expect(shiftBody.payments).toBeUndefined();
+      else assertProjection(shiftBody);
     }
     for (const role of ["doctorA", "doctorB", "portalA", "portalB"] as const) {
       for (const path of [`/api/patients/${patientId}/ledger`, "/api/shifts", `/print/receipt/${original.id}`]) {

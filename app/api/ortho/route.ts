@@ -67,11 +67,7 @@ export async function GET(request: Request) {
     if (!orthoPerms.isOwner && !orthoPerms.permissions["ortho.module.access"]) {
       return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403 });
     }
-    if (
-      !orthoPerms.isOwner &&
-      !orthoPerms.permissions["ortho.data.read"] &&
-      !orthoPerms.permissions["ortho.data.blind_create"]
-    ) {
+    if (!orthoPerms.isOwner && !orthoPerms.permissions["ortho.data.read"]) {
       return NextResponse.json({ message: "لا تملك صلاحية قراءة سجلات تقويم الأسنان." }, { status: 403 });
     }
 

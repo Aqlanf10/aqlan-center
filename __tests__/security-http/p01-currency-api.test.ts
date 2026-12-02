@@ -169,11 +169,16 @@ describe("P-01 على HTTP: /api/finance/debts صفٌّ لكل (مريض × عم
     expect(report.status).toBe(403);
   });
 
-  it("والاستقبال — من يقبض المال — يقرأ المديونية (200)", async () => {
-    const response = await fetch(`${baseUrl}/api/finance/debts`, {
+  it("المحاسب يقرأ المديونية الإجمالية (200) والاستقبال محجوب عن إجماليات العيادة (403)", async () => {
+    const allowed = await fetch(`${baseUrl}/api/finance/debts`, {
+      headers: { Cookie: h.sessions.accountant.cookie },
+      redirect: "manual",
+    });
+    expect(allowed.status).toBe(200);
+    const reception = await fetch(`${baseUrl}/api/finance/debts`, {
       headers: { Cookie: h.sessions.reception.cookie },
       redirect: "manual",
     });
-    expect(response.status).toBe(200);
+    expect(reception.status).toBe(403);
   });
 });

@@ -125,17 +125,18 @@ describe("(PAT-3) PUT /api/patients/[id]/photo", () => {
     }
   });
 
-  it("refuses a document of another patient and finance roles", async () => {
+  it("refuses a document of another patient and non-clinical/finance roles", async () => {
     const { rows: [other] } = await db.query<{ id: number }>(
       `INSERT INTO patients (patient_number, full_name) VALUES ($1, 'آخر') RETURNING id`, [`IDH2-${Date.now()}`]);
     const { rows: [document] } = await db.query<{ id: number }>(
       `INSERT INTO patient_documents (patient_id, kind, title, mime_type, size_bytes, sha256, storage_key, uploaded_by)
        VALUES ($1, 'photo', 'صورة', 'image/jpeg', 10, repeat('b', 64), 'k/' || gen_random_uuid(), 'x') RETURNING id`, [other.id]);
-    const foreign = await authedMutation(`/api/patients/${patientId}/photo`, h.sessions.reception, "PUT", JSON.stringify({ documentId: document.id }));
+    const foreign = await authedMutation(`/api/patients/${patientId}/photo`, h.sessions.admin, "PUT", JSON.stringify({ documentId: document.id }));
     expect(foreign.status).toBe(404);
     expect((await foreign.json() as { message: string }).message).toMatch(arabic);
+    expect((await authedMutation(`/api/patients/${patientId}/photo`, h.sessions.reception, "PUT", JSON.stringify({ documentId: null }))).status).toBe(403);
     expect((await authedMutation(`/api/patients/${patientId}/photo`, h.sessions.cashier, "PUT", JSON.stringify({ documentId: null }))).status).toBe(403);
-    const own = await authedMutation(`/api/patients/${other.id}/photo`, h.sessions.reception, "PUT", JSON.stringify({ documentId: document.id }));
+    const own = await authedMutation(`/api/patients/${other.id}/photo`, h.sessions.admin, "PUT", JSON.stringify({ documentId: document.id }));
     expect(own.status).toBe(200);
     expect(await own.json()).toMatchObject({ photoDocumentId: document.id });
   });

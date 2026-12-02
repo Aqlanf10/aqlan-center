@@ -185,7 +185,7 @@ export function HrStaffPanel() {
         <select
           value={statusFilter}
           onChange={(event) => setStatusFilter(event.target.value)}
-          aria-label="حالة العمل"
+          aria-label="تصفية حسب الوضع الوظيفي"
           className="rounded-xl border border-navy-200 bg-white px-3 py-2 text-sm"
         >
           <option value="all">كل حالات العمل</option>

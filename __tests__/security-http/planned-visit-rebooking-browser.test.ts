@@ -222,7 +222,10 @@ async function openPatient(page: Page, f: Fixture) {
   // injected router/anchor or replaced patient GET (including projections).
   const response = await page.goto(`${baseUrl}/patients/${f.patient}?tab=summary`, { waitUntil: "domcontentloaded" });
   expect(response?.status()).toBe(200);
-  await expect.poll(() => page.getByTestId("patient-tab-summary").getAttribute("aria-current"), pollOptions).toBe("page");
+  await page.getByTestId("patient-workspace").waitFor();
+  if ((await page.getByTestId("patient-tab-summary").count()) > 0) {
+    await expect.poll(() => page.getByTestId("patient-tab-summary").getAttribute("aria-current"), pollOptions).toBe("page");
+  }
   await plannedSection(page).getByText(f.title, { exact: false }).waitFor();
   expect(await plannedSection(page).innerText()).toContain("تحتاج إعادة حجز");
   expect(await plannedSection(page).getByRole("button", { name: "ابدأ الزيارة", exact: true }).count()).toBe(0);

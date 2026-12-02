@@ -82,7 +82,7 @@
  * document unchanged, including when this CSS chunk remains in the browser. */
 @page aqlan-daily-clinic-close {
   size: A4 landscape;
-  margin: 10mm;
+  margin: 10.5mm 10mm;
 }
 
 @media print {

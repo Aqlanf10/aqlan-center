@@ -266,6 +266,22 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
 
   const [location, setLocation] = useState<PatientLocation>(() => readPatientLocation(initialSearch));
   const [cephTabRequested, setCephTabRequested] = useState(() => new URLSearchParams(initialSearch).get("tab") === "ceph");
+  const [orthoStudioOpen, setOrthoStudioOpen] = useState(() => new URLSearchParams(initialSearch).get("orthoStudio") === "1");
+  const [OrthoStudioComponent, setOrthoStudioComponent] = useState<React.ComponentType<{
+    patientId: number;
+    context?: typeof clinicalContext.context;
+    onContextChange?: (context: NonNullable<typeof clinicalContext.context>) => unknown;
+    onOpenAccount?: () => unknown;
+    onClinicalChange?: () => void;
+  }> | null>(null);
+  useEffect(() => {
+    if (!orthoStudioOpen) return;
+    let cancelled = false;
+    void import("@/components/OrthoCoreStudioHost").then((mod) => {
+      if (!cancelled) setOrthoStudioComponent(() => mod.OrthoCoreStudioHost);
+    });
+    return () => { cancelled = true; };
+  }, [orthoStudioOpen]);
   const contextAuthority = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
   const clinicalContext = useClinicalNavigationContext(Number(id), location.context, !!location.contextError, contextAuthority, clinicalNavigationVerificationMode(session, location.tab));
   const [contextNavigationError, setContextNavigationError] = useState<string | null>(null);
@@ -1309,6 +1325,31 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
                 hint="بعد تقييم الطبيب، افتح حالة التقويم بالنطاق المطابق. ربط السجل السريري لا يثبت التغطية المالية؛ راجع حالة الفاتورة وبند العلاج قبل التوقيع." />
               <LegacyCaseBanner cases={summary?.legacyCases ?? []} specialty="orthodontics" />
               <PatientOrtho onOpenTreatmentEntry={canStartTreatmentEntry ? openTreatmentEntry : undefined} onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined} patientId={patient.id} context={clinicalContext.context ?? (cephTabRequested ? { patientId: patient.id, pillar: "diagnostics" } : undefined)} onContextChange={(context) => openClinicalContext(context, "ortho")} onClinicalChange={refreshWorkflow} onNavigationGuardChange={trackOrthoGuard} />
+              <div className="mt-4 rounded-2xl border border-navy-200 bg-white p-3 shadow-card print:hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-navy-900">
+                    مساحة تقويم الأسنان المتقدمة (OrthoCore Studio — ١٠ محطات سريرية وقياس سيفالومتري وثلاثي الأبعاد)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setOrthoStudioOpen((prev) => !prev)}
+                    className="rounded-xl bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-navy-800"
+                  >
+                    {orthoStudioOpen ? "إخفاء استوديو OrthoCore المتقدم" : "فتح استوديو OrthoCore المتقدم"}
+                  </button>
+                </div>
+                {orthoStudioOpen && OrthoStudioComponent ? (
+                  <div className="mt-3">
+                    <OrthoStudioComponent
+                      patientId={patient.id}
+                      context={clinicalContext.context}
+                      onContextChange={(context) => openClinicalContext(context, "ortho")}
+                      onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined}
+                      onClinicalChange={refreshWorkflow}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </section>
           )}
 

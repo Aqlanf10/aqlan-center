@@ -83,7 +83,8 @@ async function open(who: "doctorA" | "reception"): Promise<{ context: BrowserCon
   await context.addCookies([{ name, value: value.join("="), url: baseUrl }]);
   const page = await context.newPage();
   await page.goto(`${baseUrl}/patients/${patientId}?tab=treatment&sub=endo`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("patient-endo").waitFor();
+  if (who === "doctorA") await page.getByTestId("patient-endo").waitFor();
+  else await page.getByTestId("patient-workspace").waitFor();
   return { context, page };
 }
 
@@ -317,13 +318,24 @@ describe("ENDO-4 — endodontic chairside journey", () => {
     }
   });
 
-  it("reception reads the record but has no write controls; and no money appears anywhere", async () => {
+  it("withholds clinical endodontic workspace and write API from reception while keeping money absent", async () => {
     const { context, page } = await open("reception");
-    expect(await page.getByTestId("endo-strip").innerText()).toContain("مكتمل");
+    expect(await page.getByTestId("patient-endo").count()).toBe(0);
+    expect(await page.getByTestId("endo-strip").count()).toBe(0);
     expect(await page.getByTestId("endo-new").count()).toBe(0);
     expect(await page.getByTestId("endo-record").count()).toBe(0);
     expect(await page.getByTestId("endo-complete").count()).toBe(0);
-    expect(await page.getByTestId("patient-endo").innerText()).not.toMatch(/ريال|YER|SAR|USD/);
+    expect(await page.locator("body").innerText()).not.toContain("تاج تجريبي");
+    const readRes = await page.request.get(`${baseUrl}/api/patients/${patientId}/endo`);
+    expect(readRes.status()).toBe(200);
+    const readText = await readRes.text();
+    expect(readText).toContain('"status":"completed"');
+    expect(readText).not.toMatch(/ريال|YER|SAR|USD/);
+    const writeRes = await page.request.post(`${baseUrl}/api/patients/${patientId}/endo`, {
+      headers: { Origin: baseUrl },
+      data: { toothCode: 36, caseId: 1 },
+    });
+    expect(writeRes.status()).toBe(403);
     await context.close();
   });
 

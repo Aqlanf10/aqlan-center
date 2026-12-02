@@ -109,6 +109,21 @@ const PUBLIC_API = new Set([
  */
 const PUBLIC_API_PREFIXES = ["/api/messages/voice/", "/api/messages/file/", "/api/webhooks/"];
 
+function isPublicStaticAsset(pathname: string, method: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  return (
+    pathname === "/manifest.webmanifest"
+    || pathname === "/display-app.webmanifest"
+    || pathname === "/sw.js"
+    || pathname === "/offline.html"
+    || pathname.startsWith("/icons/")
+    || pathname === "/logo.png"
+    || pathname === "/logo-white.png"
+    || pathname === "/logo-icon.png"
+    || pathname === "/favicon.png"
+  );
+}
+
 /** الطلبات التي تغيّر حالة — حارس الـmutations يشملها كلها. */
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -289,7 +304,12 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   const { pathname } = request.nextUrl;
   // العام يبقى عامًّا: الدخول بمستخدمٍ آخر على الجهاز نفسه، وشاشة الصالة، والفحص —
   // لا يمنعها كوكي كاشيرٍ قائم (القائمة تضيّق ما وراء الجلسة لا ما قبلها).
-  if (PUBLIC_PATHS.has(pathname) || PUBLIC_API.has(pathname) || pathname.startsWith("/portal/")) return null;
+  if (
+    PUBLIC_PATHS.has(pathname)
+    || PUBLIC_API.has(pathname)
+    || pathname.startsWith("/portal/")
+    || isPublicStaticAsset(pathname, request.method)
+  ) return null;
   const cookieToken = request.cookies.get(SESSION_COOKIE)?.value;
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
@@ -393,8 +413,9 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
     const clinicalMedia = /^\/api\/(?:ortho|ceph|patients\/[^/]+\/(?:photo|ceph))(?:\/|$)/.test(pathname);
     const operationalReport = pathname === "/api/reports" || pathname === "/api/reports/saved";
     const bookingRead = ["GET", "HEAD"].includes(request.method)
-      && (pathname === "/api/ortho/followups" || /^\/api\/ortho\/\d+\/return-booking$/.test(pathname));
-    const agreementLink = request.method === "PATCH" && /^\/api\/ortho\/\d+$/.test(pathname);
+      && (pathname === "/api/ortho/followups" || pathname === "/api/ortho/billing-decisions" || /^\/api\/ortho\/\d+\/return-booking$/.test(pathname));
+    const agreementLink = (request.method === "PATCH" && /^\/api\/ortho\/\d+$/.test(pathname))
+      || (request.method === "POST" && /^\/api\/ortho\/adjustments\/\d+\/billing-decision$/.test(pathname));
     if ((clinicFinance && !operationalReport) || dailyTransactions || (clinicalMedia && !bookingRead && !agreementLink)) {
       return NextResponse.json({ message: RESTRICTED_ROUTE_DENIED }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
     }
@@ -483,16 +504,7 @@ export async function proxy(request: NextRequest) {
   // أصول التثبيت: بيان التطبيق وعامله وصفحة الانقطاع وأيقوناته. المتصفح يطلبها
   // قبل الدخول أصلًا — حجزها خلف الجلسة يكسر التثبيت كله. وهي ملفات عامة
   // لا تقرأ ولا تكتب شيئًا.
-  if (pathname === "/manifest.webmanifest" || pathname === "/display-app.webmanifest" || pathname === "/sw.js"
-    || pathname === "/offline.html" || pathname.startsWith("/icons/")) {
-    return securedNext(request);
-  }
-
-  // ملفات الشعار: شاشة الدخول نفسها تحمل الشعار، ومن يفتح النظام لأول مرة
-  // لا يملك جلسة بعد — فحجزها خلف الجلسة يكسر أول شاشة يراها كل من يدخل.
-  // صور ثابتة بلا أي قراءة بيانات.
-  if (pathname === "/logo.png" || pathname === "/logo-white.png"
-    || pathname === "/logo-icon.png" || pathname === "/favicon.png") {
+  if (isPublicStaticAsset(pathname, request.method)) {
     return securedNext(request);
   }
 

@@ -22,6 +22,8 @@ import {
 } from "@/lib/expenses";
 import { friendlyDateLong } from "@/lib/reminders";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { useSession } from "@/components/SessionProvider";
+import { pageVisibleToRole } from "@/lib/role-routes";
 
 export interface ShiftData {
   id: number;
@@ -153,6 +155,17 @@ export function CashShiftTab({
   closing,
   setClosing,
 }: CashShiftTabProps) {
+  const session = useSession();
+  const canOpenPatientProfile = pageVisibleToRole(
+    session?.role,
+    "/patients/1",
+    session?.permissions?.financeAccess,
+  );
+  const canOpenReconciliation = session?.role !== "reception" && pageVisibleToRole(
+    session?.role,
+    "/finance/reconciliation",
+    session?.permissions?.financeAccess,
+  );
   // نماذج الإدخال
   const [opening, setOpening] = useState(emptyAmounts);
   const [counted, setCounted] = useState(emptyAmounts);
@@ -726,12 +739,19 @@ export function CashShiftTab({
                         ? receiptDocumentTitle(payment.kind, receiptProvenanceFor(receiptProvenance, payment.id, payment.amountMinor, payment.kind, payment.receiptNumber))
                         : "قبض"}
                     </span>
-                    <Link
-                      href={`/patients/${payment.patientId}`}
-                      className="text-xs font-black text-navy-900 hover:text-brand-orange underline decoration-slate-200 hover:decoration-brand-orange"
-                    >
-                      {payment.patientName}
-                    </Link>
+                    {canOpenPatientProfile ? (
+                      <Link
+                        href={`/patients/${payment.patientId}`}
+                        prefetch={false}
+                        className="text-xs font-black text-navy-900 hover:text-brand-orange underline decoration-slate-200 hover:decoration-brand-orange"
+                      >
+                        {payment.patientName}
+                      </Link>
+                    ) : (
+                      <span className="text-xs font-black text-navy-900">
+                        {payment.patientName}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 font-mono">
                     سند #{payment.receiptNumber} · {payment.method === "cash" ? "نقدًا" : "تحويل"}
@@ -843,12 +863,15 @@ export function CashShiftTab({
             <h3 className="text-xs font-black text-navy-900">
               سجل الورديات السابقة المغلقة
             </h3>
-            <Link
-              href="/finance/reconciliation"
-              className="text-xs font-bold text-brand-blue hover:underline"
-            >
-              سجل المطابقة الكامل والتسويات ↗
-            </Link>
+            {canOpenReconciliation ? (
+              <Link
+                href="/finance/reconciliation"
+                prefetch={false}
+                className="text-xs font-bold text-brand-blue hover:underline"
+              >
+                سجل المطابقة الكامل والتسويات ↗
+              </Link>
+            ) : null}
           </div>
 
           <div className="grid gap-2 sm:grid-cols-2">

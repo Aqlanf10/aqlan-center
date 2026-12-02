@@ -10,7 +10,7 @@ import { parseRecoveryIntent } from "@/lib/reversed-installment-recovery";
 import { isCurrency, parseAmount, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
-import { hasLiveCapability } from "@/lib/staff-access-server";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/lib/idempotency-key";
@@ -25,8 +25,10 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) {
-    if (session.role === "reception") {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess) return denied();
+  if (!liveAccess.effective["finance.clinic_totals.view"] && liveAccess.role !== "cashier") {
+    if (liveAccess.role === "reception") {
       return NextResponse.json(
         { message: "مقبوضات المركز اليومية غير متاحة للاستقبال؛ استخدم حساب المريض." },
         { status: 403, headers: { "Cache-Control": "private, no-store" } },

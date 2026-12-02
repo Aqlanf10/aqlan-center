@@ -85,7 +85,7 @@ async function open(who: Who, patientId: number, tab = "account") {
 async function close(context: BrowserContext) { await context.close(); contexts.delete(context); }
 
 async function invoiceDraft(patientId: number, category: Category, tooth: number | null) {
-  const view = await open("reception", patientId);
+  const view = await open("admin", patientId);
   const { page } = view;
   await page.getByTestId("treatment-entry-open").click();
   await page.getByRole("button", { name: "علاج جديد", exact: true }).click();
@@ -179,7 +179,7 @@ async function invoice(patientId: number, category: Category, tooth: number | nu
 }
 
 async function consent(planId: number) {
-  await mutate("reception", "POST", `/api/plans/${planId}/consent`, { note: "موافقة صريحة اصطناعية بعد تقييم الطبيب" }, 201);
+  await mutate("admin", "POST", `/api/plans/${planId}/consent`, { note: "موافقة صريحة اصطناعية بعد تقييم الطبيب" }, 201);
   expect((await q(`SELECT consent_at FROM treatment_plans WHERE id = $1`, [planId]))[0].consent_at).not.toBeNull();
 }
 async function planned(itemId: number): Promise<Planned[]> {
@@ -293,10 +293,11 @@ async function signOnce(patientId: number, visitId: number, expectedInvoices: nu
 }
 
 async function collectThroughUi(patientId: number, target: Invoice, loseResponse = false) {
-  const { context, page } = await open("reception", patientId);
+  const { context, page } = await open("admin", patientId);
   await page.getByRole("button", { name: "قبض دفعة", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "تحصيل دفعة", exact: true });
   await dialog.getByLabel("فاتورة الهدف", { exact: true }).selectOption(String(target.id));
+  expect(await dialog.getByLabel("فاتورة الهدف", { exact: true }).inputValue()).toBe(String(target.id));
   await dialog.getByLabel("المبلغ", { exact: true }).fill(formatAmount(target.totalMinor - target.discountMinor, "YER"));
   const keys: string[] = [];
   let dropped = false;
@@ -331,8 +332,10 @@ async function checkoutAndNext(patientId: number, visitId: number, nextId: numbe
   const before = await q(`SELECT id FROM invoices WHERE patient_id = $1`, [patientId]);
   const checkout = await read<{ lines: { billingClass: string }[]; summary: { currency: string; currentBalanceMinor: number; dueNowMinor: number }[] }>(
     "reception", `/api/visits/${visitId}/walkout`);
-  expect(checkout.lines).toEqual([expect.objectContaining({ billingClass: "INCLUDED" })]);
+  expect(checkout.lines).toEqual([]);
   expect(checkout.summary.find((line) => line.currency === "YER")).toMatchObject({ currentBalanceMinor: 0, dueNowMinor: 0 });
+  const adminCheckout = await read<{ lines: { billingClass: string }[] }>("admin", `/api/visits/${visitId}/walkout`);
+  expect(adminCheckout.lines).toEqual([expect.objectContaining({ billingClass: "INCLUDED" })]);
   expect(await q(`SELECT id FROM invoices WHERE patient_id = $1`, [patientId])).toEqual(before);
   expect(before).toHaveLength(expectedInvoices);
   expect(await q(`SELECT patient_id, status, appointment_id, visit_id FROM planned_visits WHERE id = $1`, [nextId]))

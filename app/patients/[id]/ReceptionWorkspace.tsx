@@ -27,7 +27,10 @@ function useReceptionRead<T extends { id: number }>(id: number, projection: stri
         const response = await fetch(`/api/patients/${id}?projection=${projection}`, {
           cache: "no-store", signal: controller.signal,
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) {
+          await response.text().catch(() => "");
+          throw new Error();
+        }
         const data: T = await response.json();
         if (data?.id !== id) throw new Error();
         if (!controller.signal.aborted) setResult({ version, data });
@@ -51,8 +54,8 @@ function ExternalUpload({ id }: { id: number }) {
     setBusy(true); setNotice("");
     try {
       const response = await fetch(`/api/patients/${id}/documents`, { method: "POST", body: new FormData(form) });
+      const body = await response.json().catch(() => null);
       if (!response.ok) {
-        const body = await response.json().catch(() => null);
         setNotice(body?.message ?? "تعذّر رفع المستند.");
         return;
       }
@@ -148,8 +151,8 @@ function ReceptionPlannedVisits({ patient, todayTab, version, refresh }: { patie
     try {
       const response = await fetch("/api/visits", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ patientId: id, patientName: patient.fullName, note: "دخول مباشر من ملف المريض" }) });
+      const result = await response.json().catch(() => null);
       if (!response.ok) {
-        const result = await response.json().catch(() => null);
         setError(result?.message ?? "تعذّر تسجيل الزيارة.");
       }
     } catch {
@@ -186,12 +189,12 @@ export function ReceptionWorkspace({ id, checkout, accountTab, todayTab }: { tod
   const [appointmentsVersion, setAppointmentsVersion] = useState(0);
   const response = useReceptionRead<Card>(id, "reception", version);
   const patient = response?.data;
-  if (!patient) return <div className={panel}>{response?.error ? <>
+  if (!patient) return <main className={panel}>{response?.error ? <>
     <p role="alert">تعذّر فتح ملف الاستقبال.</p>
     <button className={action} onClick={() => setVersion(value => value + 1)}>إعادة المحاولة</button>
     <a href="/patients">دليل المرضى</a>
-  </> : "جارٍ تحميل ملف الاستقبال…"}</div>;
-  return <div data-testid="patient-workspace" dir="rtl" className="mx-auto max-w-4xl space-y-4 p-4">
+  </> : "جارٍ تحميل ملف الاستقبال…"}</main>;
+  return <main data-testid="patient-workspace" dir="rtl" className="mx-auto max-w-4xl space-y-4 p-4">
     <header className={panel}>
       <a className="text-sm underline" href="/patients">دليل المرضى والتسجيل</a>
       <h1 className="text-xl font-bold">{patient.fullName}</h1>
@@ -207,11 +210,11 @@ export function ReceptionWorkspace({ id, checkout, accountTab, todayTab }: { tod
     {accountTab && checkout === null
       ? <PatientLedger patientId={id} onNavigationGuardChange={registerGuard} onClinicalChange={() => setLedgerVersion(value => value + 1)} />
       : <a className={action} href={`/patients/${id}?tab=account`}>فتح فواتير المريض واتفاقاته</a>}
-    <PatientAppointmentsPanel key={appointmentsVersion} patientId={id} />
+    {checkout === null && <PatientAppointmentsPanel key={appointmentsVersion} patientId={id} />}
     {checkout === null && !accountTab && <ReceptionPlannedVisits patient={patient} todayTab={todayTab} version={appointmentsVersion}
       refresh={() => setAppointmentsVersion(value => value + 1)} />}
     <ExternalUpload id={id} />
     {booking && <QuickAppointmentModal patientId={id} patientName={patient.fullName} isOpen onClose={() => setBooking(false)}
       onSuccess={() => { setBooking(false); setAppointmentsVersion(value => value + 1); }} />}
-  </div>;
+  </main>;
 }

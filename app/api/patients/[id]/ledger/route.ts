@@ -58,9 +58,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       hasLivePool = false;
     }
     if (session.role === "reception" && hasLivePool) {
-      const expanded = new URL(_request.url).searchParams.get("view") === "account";
       const [account, settings, installmentRecovery, arrangements, insurance] = await Promise.all([
-        readReceptionPatientAccount(id, expanded),
+        readReceptionPatientAccount(id, true),
         getSettings().catch(() => null),
         patientReversedInstallmentRecoveries(id),
         listLegacyBalanceArrangements(id, today),
@@ -86,49 +85,18 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
         legacyOpeningPositions: account.legacyOpeningPositions,
         legacyArrangementAccess: { manage: true },
       };
-      if (expanded && account.invoiceWorkspace) {
-        const ledger = account.invoiceWorkspace;
-        const receiptProvenance = await readReceiptProvenance(ledger.payments.map((p) => p.id));
-        return NextResponse.json(
-          {
-            ...ledger,
-            receiptProvenance,
-            ...legacy,
-            insurance,
-            openingAccess,
-            clinicTimeZone: CLINIC_TIME_ZONE,
-            installmentRecovery,
-            opening: ledger.openings.find((r) => r.currency === CLINIC_BASE_CURRENCY) ?? null,
-          },
-          { headers: { "Cache-Control": "private, no-store" } },
-        );
-      }
-      const selectable = new Set(account.targets.invoices.map((i) => i.id));
+      const ledger = account.invoiceWorkspace!;
+      const receiptProvenance = await readReceiptProvenance(ledger.payments.map((p) => p.id));
       return NextResponse.json(
         {
+          ...ledger,
+          receiptProvenance,
           ...legacy,
           insurance,
+          openingAccess,
           clinicTimeZone: CLINIC_TIME_ZONE,
           installmentRecovery,
-          openingAccess,
-          openings: account.openings,
-          opening: account.openings.find((r) => r.currency === CLINIC_BASE_CURRENCY) ?? null,
-          invoices: account.invoices
-            .filter((i) => selectable.has(i.id))
-            .map((i) => ({
-              id: i.id,
-              invoiceNumber: i.number,
-              totalMinor: i.netMinor,
-              discountMinor: 0,
-              baseCurrency: i.currency,
-              status: i.status,
-            })),
-          plans: account.targets.plans.map((p) => ({
-            id: p.id,
-            title: `اتفاق #${p.id}`,
-            baseCurrency: p.currency,
-            status: "active",
-          })),
+          opening: ledger.openings.find((r) => r.currency === CLINIC_BASE_CURRENCY) ?? null,
         },
         { headers: { "Cache-Control": "private, no-store" } },
       );

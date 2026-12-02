@@ -220,8 +220,17 @@
   margin-bottom: 0.3rem;
 }
 
-.dayLabel {
+.dayField {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dayLabel {
+  display: inline-flex;
   gap: 0.75rem;
   align-items: center;
   flex-wrap: wrap;
@@ -230,7 +239,8 @@
   color: var(--brand-navy);
 }
 
-.dayLabel input {
+.dayLabel input,
+.dayInput {
   min-height: 44px;
   min-width: 0;
   max-width: 100%;
@@ -244,7 +254,8 @@
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.dayLabel input:focus {
+.dayLabel input:focus,
+.dayInput:focus {
   background: white;
   border-color: var(--brand-navy-link);
 }
@@ -1085,6 +1096,19 @@
   }
   .operationalFacts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .recordCard {
+    padding: 0.85rem 0.95rem;
+  }
+  .recordDetails {
+    padding-top: 0.5rem;
+    margin-top: 0.5rem;
+    line-height: 1.6;
+  }
+  .factList {
+    gap: 0.45rem;
+    margin-top: 0.65rem;
+    padding-top: 0.6rem;
   }
   .factList > div {
     flex-wrap: wrap;

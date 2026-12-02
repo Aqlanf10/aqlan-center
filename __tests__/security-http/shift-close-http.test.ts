@@ -38,11 +38,11 @@ afterAll(async () => {
   await db?.end();
 });
 
-const close = (body: unknown) => authedMutation("/api/shifts", h.sessions.reception, "PATCH", JSON.stringify(body));
+const close = (body: unknown) => authedMutation("/api/shifts", h.sessions.cashier, "PATCH", JSON.stringify(body));
 
 describe("إقفال الوردية — جردٌ أعمى وفرقٌ لا يُقفَل بلا سبب", () => {
   it("GET يعرض الدرج بالقاعدة الواحدة (نقدٌ فقط)", async () => {
-    const response = await fetch(`${baseUrl}/api/shifts`, { headers: { cookie: h.sessions.reception.cookie } });
+    const response = await fetch(`${baseUrl}/api/shifts`, { headers: { cookie: h.sessions.cashier.cookie } });
     expect(response.status).toBe(200);
     const payload = await response.json();
     expect(payload.drawer?.expected).toBeTruthy();
@@ -76,13 +76,15 @@ describe("إقفال الوردية — جردٌ أعمى وفرقٌ لا يُق
     expect((audit.details["الفرق"] as Record<string, number>).YER).toBe(777);
   });
 
-  it("تقرير الإقفال (Z) يُطبع للاستقبال ولا يُفتح للطبيب", async () => {
-    const ok = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.reception.cookie } });
+  it("تقرير الإقفال (Z) يُطبع للكاشير ولا يُفتح للطبيب أو الاستقبال", async () => {
+    const ok = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.cashier.cookie } });
     expect(ok.status).toBe(200);
     const html = await ok.text();
     expect(html).toContain("تقرير إقفال الوردية");
     expect(html).toContain("مبلغ زائد تركه مريض");
     const denied = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.doctorA.cookie } });
     expect(denied.status).toBe(404);
+    const receptionDenied = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.reception.cookie }, redirect: "manual" });
+    expect(receptionDenied.status).toBe(307);
   });
 });

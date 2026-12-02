@@ -4,6 +4,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { projectPlannedVisitRebooking } from "@/lib/planned-visit-projection";
 import { CLINIC_TIME_ZONE, getPool, listPatientPlannedVisits } from "@/lib/db";
 import { canAccessPatient, canViewPatientMoney } from "@/lib/patient-access";
+import type { LiveStaffAccessSnapshot } from "@/lib/staff-access-server";
 import { readReceptionPatientAccount } from "@/lib/reception-patient-account";
 import { canHandleMoney } from "@/lib/roles";
 import { patientAppointmentId } from "@/lib/patient-appointments-contract";
@@ -22,7 +23,12 @@ async function activeVisit(id: number, today: string) {
   return rows[0];
 }
 
-export async function receptionRead(request: Request, session: SessionPayload, rawId: string) {
+export async function receptionRead(
+  request: Request,
+  session: SessionPayload,
+  rawId: string,
+  preResolvedAccess?: LiveStaffAccessSnapshot | null,
+) {
   const params = new URL(request.url).searchParams;
   const mode = params.get("projection");
   const id = patientAppointmentId(rawId);
@@ -31,7 +37,15 @@ export async function receptionRead(request: Request, session: SessionPayload, r
   if (session.role !== "reception") return json({ message: "هذه الواجهة للاستقبال." }, 403);
   const missing = () => json({ message: "الملف غير متاح." }, 404);
   try {
-    if (!await canAccessPatient(session, id)) return missing();
+    const allowedPatient = preResolvedAccess
+      ? (preResolvedAccess.isActive &&
+          (preResolvedAccess.isOwner || preResolvedAccess.patientScope === "all"
+            ? true
+            : preResolvedAccess.patientScope === "none"
+              ? false
+              : await canAccessPatient(session, id)))
+      : await canAccessPatient(session, id);
+    if (!allowedPatient) return missing();
     const pool = getPool();
     if (mode === "reception") {
       const { rows: [row] } = await pool.query<DeskPatient>(
@@ -53,7 +67,13 @@ export async function receptionRead(request: Request, session: SessionPayload, r
       });
       return json({ id, plannedVisits, openVisitId: patient.openVisitId, today, timeZone: CLINIC_TIME_ZONE });
     }
-    if (!await canViewPatientMoney(session, id)) return json({ message: "الرصيد غير متاح." }, 403);
+    const allowedMoney = preResolvedAccess
+      ? (Boolean(preResolvedAccess.effective["finance.patient_balance.view"]) &&
+          (preResolvedAccess.patientScope === "own"
+            ? await canAccessPatient(session, id, "canViewPatientPayments")
+            : true))
+      : await canViewPatientMoney(session, id);
+    if (!allowedMoney) return json({ message: "الرصيد غير متاح." }, 403);
     const patient = await activeVisit(id, clinicDateString(new Date(), CLINIC_TIME_ZONE));
     if (!patient) return missing();
     const account = await readReceptionPatientAccount(id);

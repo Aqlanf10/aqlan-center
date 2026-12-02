@@ -79,7 +79,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (!liveAccess.effective["patients.view"] && !liveAccess.effective["finance.patient_balance.view"]) {
       return NextResponse.json({ message: "لا تملك صلاحية عرض بيانات المريض." }, { status: 403, headers: privateHeaders });
     }
-    return receptionRead(_request, session, rawId);
+    return receptionRead(_request, session, rawId, liveAccess);
   }
   const id = readId(rawId);
   if (id === null) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: privateHeaders });
@@ -224,8 +224,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
     }
     if (session.role === "reception") {
-      const { id: patientId, fullName, patientNumber, phone } = updated;
-      return NextResponse.json({ id: patientId, fullName, patientNumber, phone }, { headers: { "Cache-Control": "private, no-store" } });
+      const { id: patientId, fullName, patientNumber, phone, email, preferredChannel, flags, referralSource, referredBy } = updated;
+      return NextResponse.json(
+        { id: patientId, fullName, patientNumber, phone, email, preferredChannel, flags, referralSource, referredBy },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
     }
     return NextResponse.json(updated);
   } catch {

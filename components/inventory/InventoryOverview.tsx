@@ -888,7 +888,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               className="inline-flex items-center gap-1.5 rounded-xl bg-navy-800 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-navy-900 whitespace-nowrap shrink-0"
             >
               {showAdd ? <X className="h-3.5 w-3.5" /> : <PackagePlus className="h-3.5 w-3.5" />}
-              {showAdd ? "إغلاق النموذج" : "+ إضافة مادة جديدة للمخزن"}
+              {showAdd ? "✕ إغلاق النموذج" : "+ إضافة مادة جديدة للمخزن"}
             </button>
           ) : null}
         </div>
@@ -1124,7 +1124,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
       {showAdd && workspaceView === "stock" ? (
         <form onSubmit={addItem} className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-extrabold text-navy-900">إضافة مادة أو مستهلك جديد للمخزن</h3>
+            <h3 className="text-sm font-extrabold text-navy-900">+ إضافة مادة / مستهلك جديد للمخزن</h3>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-500">قالب جاهز:</span>
               <select

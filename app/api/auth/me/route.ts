@@ -11,10 +11,8 @@ export async function GET() {
     return NextResponse.json({ message: "غير مسجل الدخول." }, { status: 401 });
   }
 
-  const [user, liveAccess] = await Promise.all([
-    findUserByUsername(session.username).catch(() => null),
-    resolveLiveStaffAccess(session).catch(() => null),
-  ]);
+  const user = await findUserByUsername(session.username).catch(() => null);
+  const liveAccess = await resolveLiveStaffAccess(session).catch(() => null);
 
   return NextResponse.json({
     username: session.username,

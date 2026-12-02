@@ -60,7 +60,8 @@ export function OperationalOverviewPanel() {
     key: string;
     data: OperationalOverview | null;
     error: string | null;
-  }>({ key: "", data: null, error: null });
+    defaultDay: string;
+  }>({ key: "", data: null, error: null, defaultDay: "" });
   const [stale, setStale] = useState(false);
   const sequence = useRef(0);
   const initialDay = useRef("");
@@ -106,11 +107,11 @@ export function OperationalOverviewPanel() {
         if (!verified) throw new Error("تعذّر التحقق من نتيجة القراءة. أعد المحاولة.");
         if (request === sequence.current && !controller.signal.aborted) {
           initialDay.current = verified.day;
-          setRead({ key: requestKey, data: verified, error: null });
+          setRead({ key: requestKey, data: verified, error: null, defaultDay: verified.day });
         }
       } catch (failure) {
         if (request !== sequence.current || (controller.signal.aborted && !timedOut)) return;
-        setRead({
+        setRead((prev) => ({
           key: requestKey,
           data: null,
           error: timedOut
@@ -118,7 +119,8 @@ export function OperationalOverviewPanel() {
             : failure instanceof Error
               ? failure.message
               : "تعذّر تحميل المراجعة التشغيلية. أعد المحاولة.",
-        });
+          defaultDay: prev.defaultDay,
+        }));
       } finally {
         clearTimeout(timeout);
       }
@@ -165,12 +167,15 @@ export function OperationalOverviewPanel() {
         الحالة الحالية لأحداث اليوم المختار؛ ليست قائمة بكل المتابعات المتراكمة.
       </p>
       <div className="mt-4 flex flex-wrap items-end gap-4">
-        <label className={styles.dayLabel} htmlFor="operational-day">
-          يوم الموعد / اكتمال الإحالة
+        <div className={styles.dayField}>
+          <label className={styles.dayLabel} htmlFor="operational-day">
+            يوم الموعد / اكتمال الإحالة
+          </label>
           <input
             id="operational-day"
             type="date"
-            value={day || initialDay.current || data?.day || ""}
+            className={styles.dayInput}
+            value={day || read.defaultDay || ""}
             onChange={(event) => {
               initialDay.current = "";
               setDay(event.target.value);
@@ -178,7 +183,7 @@ export function OperationalOverviewPanel() {
             }}
             aria-describedby="operational-scope"
           />
-        </label>
+        </div>
         <fieldset className="min-w-0">
           <legend className={styles.eyebrow}>نوع السجلات</legend>
           <div className={styles.pillGroup}>

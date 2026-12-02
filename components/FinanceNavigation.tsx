@@ -92,6 +92,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
                       <Link
                         key={link.href}
                         href={link.href}
+                        prefetch={false}
                         className={`block rounded-lg px-2 py-1 text-xs font-semibold transition-colors ${
                           isCurrent
                             ? "bg-navy-900 text-white shadow-xs font-bold"
@@ -114,6 +115,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
                 <Link
                   key={link.href}
                   href={link.href}
+                  prefetch={false}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
                     isCurrent
                       ? "bg-navy-900 text-white shadow-xs"

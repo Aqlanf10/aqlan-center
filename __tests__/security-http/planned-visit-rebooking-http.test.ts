@@ -107,8 +107,16 @@ async function noReplacement(f: Fixture) {
   expect((await db.query("SELECT appointment_id FROM planned_visits WHERE id = $1", [f.planned])).rows[0].appointment_id).toBe(f.old);
 }
 async function projection(f: Fixture, session: Session, canRebook: boolean) {
-  for (const endpoint of ["workflow", "plans"]) {
-    const response = await authedGet(`/api/patients/${f.patient}/${endpoint}`, session);
+  const paths = session.cookie === h.sessions.reception.cookie
+    ? [`/api/patients/${f.patient}?projection=reception-booking`]
+    : [`/api/patients/${f.patient}/workflow`, `/api/patients/${f.patient}/plans`];
+  if (session.cookie === h.sessions.reception.cookie) {
+    for (const clinical of ["workflow", "plans"]) {
+      expect((await authedGet(`/api/patients/${f.patient}/${clinical}`, session)).status).toBe(403);
+    }
+  }
+  for (const path of paths) {
+    const response = await authedGet(path, session);
     expect(response.status).toBe(200);
     const payload = await response.json() as { plannedVisits: { id: number; appointmentStatus: string; canRebook: boolean; rebookGeneration: string }[] };
     const visit = payload.plannedVisits.find(visit => visit.id === f.planned)!;

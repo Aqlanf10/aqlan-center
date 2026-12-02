@@ -253,15 +253,13 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     }
   }, [adminRole]);
 
-  // يقتصر الفحص على غرفة القيادة حيث يُعرض ميزان المراجعة أصلًا؛ بقية الصفحات
-  // لا تطرق مسارًا ماليًا إضافيًا في الخلفية (الفحص اليومي الفعلي مجدول على الخادم).
-  const trialBalanceSurface = pathname === "/executive";
+  const onTrialBalanceRoute = pathname.startsWith("/finance/accounting") || pathname.startsWith("/executive");
   useEffect(() => {
-    if (bare || !session || !adminRole || !trialBalanceSurface) return;
+    if (bare || !session || !adminRole || !onTrialBalanceRoute) return;
     void loadTrialBalanceAlert();
     const timer = setInterval(() => { void loadTrialBalanceAlert(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, session, adminRole, trialBalanceSurface, loadTrialBalanceAlert]);
+  }, [bare, session, adminRole, onTrialBalanceRoute, loadTrialBalanceAlert]);
 
   // عودة سلاح البانر: نزول العاجلة إلى الصفر يعني أن أحدهم فتحها وقرأها.
   useEffect(() => {
@@ -270,7 +268,6 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const showUrgentBanner = badges.urgentMessages > 0 && !urgentDismissed;
   const showTrialBalanceBanner = adminRole
-    && trialBalanceSurface
     && trialAlert !== null
     && trialAlert.anomalyFingerprint !== dismissedTrialFingerprint;
 
@@ -306,6 +303,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               aria-current={isActive(item.href) ? "page" : undefined}
               className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
                 isActive(item.href)
@@ -342,11 +340,11 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                   {ROLE_LABEL[session.role as Role] ?? session.role}
                 </p>
               </div>
-              <Link href="/account" aria-label="حسابي — تغيير كلمة المرور"
+              <Link href="/account" prefetch={false} aria-label="حسابي — تغيير كلمة المرور"
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="حسابي — تغيير كلمة المرور">
                 <Icon name="user" className="h-4 w-4" />
               </Link>
-              <Link href="/login" aria-label="شاشة الدخول"
+              <Link href="/login" prefetch={false} aria-label="شاشة الدخول"
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="تبديل الحساب / تسجيل الدخول">
                 <Icon name="logout" className="h-4 w-4" />
               </Link>
@@ -371,6 +369,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             </p>
             <Link
               href="/messages"
+              prefetch={false}
               className="shrink-0 rounded-xl bg-white px-3.5 py-1.5 text-xs font-black text-danger-700 transition-colors hover:bg-danger-50"
             >
               فتح الرسائل
@@ -398,6 +397,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             </p>
             <Link
               href="/finance/accounting"
+              prefetch={false}
               className="shrink-0 whitespace-nowrap rounded-xl bg-white px-3.5 py-1.5 text-xs font-bold text-red-800 transition-colors hover:bg-red-50"
             >
               مراجعة الدفاتر الآن
@@ -589,7 +589,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           </button>
         </div>
 
-        <main className="flex-1">{children}</main>
+        <div className="flex-1">{children}</div>
       </div>
 
       {/* النوافذ العائمة العالمية */}
@@ -646,6 +646,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}
                 className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700"
               >
                 <Icon name={item.icon} className="h-[18px] w-[18px] shrink-0" />
@@ -661,7 +662,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="link" className="h-[18px] w-[18px] shrink-0" /> صفحة حجز المرضى
             </a>
-            <Link href="/account"
+            <Link href="/account" prefetch={false}
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="user" className="h-[18px] w-[18px] shrink-0" /> حسابي وكلمة المرور
             </Link>
@@ -673,6 +674,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
               aria-label={item.mobileLabel ? `${item.mobileLabel}: ${item.label}` : undefined}
               aria-current={isActive(item.href) ? "page" : undefined}
               className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold ${

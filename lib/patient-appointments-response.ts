@@ -42,7 +42,7 @@ export async function patientAppointmentsResponse(request: Request, session: Ses
             doctorId: a.doctorId,
             doctorName: a.doctorName,
             reminderSentAt: a.reminderSentAt,
-            cancelReason: null,
+            cancelReason: a.cancelReason,
             note: null,
           }))
         : result.appointments,
