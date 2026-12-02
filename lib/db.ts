@@ -2270,12 +2270,6 @@ export function ensureSchema(): Promise<void> {
       await getPool().query(
         `UPDATE users SET role = 'reception' WHERE role = 'receptionist'`,
       );
-      await getPool().query(
-        `UPDATE users
-            SET is_owner = TRUE
-          WHERE id = (SELECT MIN(id) FROM users WHERE role = 'admin')
-            AND NOT EXISTS (SELECT 1 FROM users WHERE is_owner = TRUE)`,
-      );
 
       /*
        * زرع دليل الخدمات الافتراضي — مرةً واحدة في عمر القاعدة.

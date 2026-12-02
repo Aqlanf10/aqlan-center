@@ -62,6 +62,7 @@ beforeAll(async () => {
      RETURNING id`,
   );
   sovereignOwnerId = Number(ownerInsert.rows[0]!.id);
+  vi.stubEnv("CLINIC_OWNER_USER_ID", String(sovereignOwnerId));
 
   const managerInsert = await pool.query<{ id: number }>(
     `INSERT INTO users (username, display_name, password_hash, role, is_active, is_owner)
@@ -72,6 +73,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await db.resetPoolForTesting();
   await rm(tempAuthorityDir, { recursive: true, force: true });
 });

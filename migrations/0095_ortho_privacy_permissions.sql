@@ -5,10 +5,7 @@
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS is_owner BOOLEAN NOT NULL DEFAULT FALSE;
 
-UPDATE users
-   SET is_owner = TRUE
- WHERE id = (SELECT MIN(id) FROM users WHERE role = 'admin')
-   AND NOT EXISTS (SELECT 1 FROM users WHERE is_owner = TRUE);
+-- Ownership is attested separately; a role, account order or legacy flag is not evidence.
 
 CREATE TABLE IF NOT EXISTS ortho_permission_rules (
   id TEXT PRIMARY KEY,
