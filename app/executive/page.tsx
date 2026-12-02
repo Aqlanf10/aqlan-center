@@ -139,8 +139,8 @@ export function ExecutiveWorkspace() {
         {section === "team" && <Team />}
         {section === "finance" && (
           <div className={styles.stack}>
-            <TrialBalanceCard />
             <FinancialOverview />
+            <TrialBalanceCard />
           </div>
         )}
       </main>
