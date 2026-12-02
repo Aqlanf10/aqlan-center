@@ -2,6 +2,13 @@ import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickAppointmentModal } from "../components/QuickAppointmentModal";
 
+vi.mock("../components/useReturnBookingContext", () => ({
+  useReturnBookingContext: () => ({
+    ready: true, verified: null, fingerprint: null, view: null,
+    refresh: () => {}, handleRejection: () => {}, intrinsicPayload: {}, payload: {}, isCurrent: () => true,
+  }),
+}));
+
 // Exercise the real component's rendered handlers and state across renders.
 // This repository has no DOM unit-test dependency. Effects are intentionally
 // excluded here; the built-app browser journey covers actual clicks and dialogs.

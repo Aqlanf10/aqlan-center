@@ -222,6 +222,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/patients/[id]/prescriptions": { GET: CLINICAL },
   "/api/patients/[id]/problems": { GET: CLINIC, POST: CLINICAL },
   "/api/patients/[id]/referrals": { GET: CLINIC, POST: CLINICAL },
+  "/api/patients/[id]/return-booking-context": { GET: CLINIC },
   "/api/patients/[id]/timeline": { GET: CLINIC },
   "/api/patients/[id]/vitals": { GET: CLINIC, POST: CLINIC },
   "/api/patients/[id]/workflow": { GET: ["admin", "reception", "doctor", "assistant"] },

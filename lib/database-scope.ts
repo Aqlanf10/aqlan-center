@@ -91,7 +91,7 @@ export function assertCorrectDatabaseProject(
   const scope = databaseProjectScope(environment);
   if (scope === "unconfigured-project") {
     throw new Error(
-      "تم إيقاف الاتصال بقاعدة البيانات: يجب ضبط AQLAN_TRIAL_RAILWAY_PROJECT_ID وAQLAN_TRIAL_DATABASE_NAME صراحةً لتشغيل بيئة التجارب.",
+      "تم إيقاف الاتصال بقاعدة البيانات: يجب ضبط مشروع التجارب AQLAN_TRIAL_RAILWAY_PROJECT_ID وAQLAN_TRIAL_DATABASE_NAME صراحةً لتشغيل بيئة التجارب.",
     );
   }
   if (scope === "wrong-project") {

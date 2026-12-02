@@ -2,6 +2,13 @@ import type { DependencyList, EffectCallback, ReactElement, ReactNode } from "re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickAppointmentModal } from "../components/QuickAppointmentModal";
 
+vi.mock("../components/useReturnBookingContext", () => ({
+  useReturnBookingContext: () => ({
+    ready: true, verified: null, fingerprint: null, view: null,
+    refresh: () => {}, handleRejection: () => {}, intrinsicPayload: {}, payload: {}, isCurrent: () => true,
+  }),
+}));
+
 // Tests only. Run the real component's state, effects, cleanup and rendered event
 // handlers with manually committed React hooks. No DOM/window, app, API route,
 // database, bootstrap, or live fetch is imported/executed.
