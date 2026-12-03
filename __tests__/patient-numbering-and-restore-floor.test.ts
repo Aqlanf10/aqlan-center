@@ -62,6 +62,17 @@ beforeAll(async () => {
      RETURNING id`,
   );
   sovereignOwnerId = Number(ownerInsert.rows[0]!.id);
+  // Use the same persisted binding as the guarded live route. The legacy
+  // is_owner column alone does not establish owner authority.
+  await pool.query(
+    `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
+       VALUES (1, $1, 'numbering-fixture-v1', 'synthetic-test')
+     ON CONFLICT (singleton_id) DO UPDATE SET
+       owner_user_id = EXCLUDED.owner_user_id,
+       binding_version = EXCLUDED.binding_version,
+       verified_by = EXCLUDED.verified_by`,
+    [sovereignOwnerId],
+  );
 
   const managerInsert = await pool.query<{ id: number }>(
     `INSERT INTO users (username, display_name, password_hash, role, is_active, is_owner)
