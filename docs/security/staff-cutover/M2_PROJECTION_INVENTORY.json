@@ -38,7 +38,9 @@
   "role !== \"doctor\""
  ],
  "/api/documents/[id]": [
-  "isAdmin("
+  "isAdmin(",
+  "role !== \"admin\"",
+  "role !== \"doctor\""
  ],
  "/api/executive": [
   "isAdmin(",

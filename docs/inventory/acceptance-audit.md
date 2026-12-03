@@ -1,6 +1,6 @@
 # Acceptance audit — 69 scenarios
 
-Complete integrated scenarios executed: **0/69**. Subset evidence below is not a full acceptance claim. Finance/clinical integration is deferred until invoice stabilization and coordinated ownership; no migration number chosen.
+At the original audit, complete integrated scenarios executed: **0/69**. Subset evidence below is not a full acceptance claim. Finance/clinical integration is deferred until invoice stabilization and coordinated ownership; no migration number chosen.
 
 Columns separate **Implemented**, **Pure tested** (Node 22 `vitest` unit/contract: 134/134 in procurement + custody domain suites), **PG tested** (PostgreSQL 18.6 fixture suite status: `PG18-verified` across 32/32 passing tests in `inventory-procurement-store.test.ts` and `inventory-custody-transfer.test.ts`), **HTTP/browser tested** (`prior-browser-verified` where executed in prior checkpoint `659f61d2`, `HTTP-verified` for `order.amend` / `hold_for_order_amendment` / error sanitization), and **Integrated accepted** (`no` for all 69 until shared migrations and finance/clinical adapters are integrated; financial settlement ledger (`D`), historical quarantine exit lifecycle, and full per-event audit allowlist remain explicitly deferred).
 
@@ -27,7 +27,7 @@ Columns separate **Implemented**, **Pure tested** (Node 22 `vitest` unit/contrac
 | P19 | partial (inventory side) | yes | PG18-verified | prior-browser-verified | no | UI displays match issues and price difference; deviations remain review with no financial posting. | Variance approval/posting policy deferred with financial ownership. |
 | P20 | partial (domain) | yes | no | no | no | Immutable FX arithmetic only; old supplier-payment regressions separately passed. | Procurement payable integration plus full cross-currency payment E2E has not run. |
 | P21 | no | no | no | no | no | No procurement advance allocation implemented. | Shared supplier advance allocation writer, permission/FX and cash-conservation E2E. |
-| P22 | no | no | no | no | no | No procurement supplier return/reversal writer implemented. | Independent stock/debt/cash return documents using existing finance writers. |
+| P22 | partial | — | PG18.7 verified | Chromium, 390 px | partial | Supplier credit against a posted invoice, scoped to a matched receipt and accepted lot. After payment, 10 ordered / 6 invoiced / 400 paid / 1 returned leaves 5 in stock and 100 due. Replaying the credit preserves cash. The Arabic panel submits a stock return and updates the payable. [Evidence and limits](../security/staff-cutover/CANDIDATE_READINESS.md) | Excess credit, a vendor receivable and any subsequent cash refund require separate evidence. |
 | P23 | partial (domain) | yes | no | no | no | Exact minor-unit apportionment, shipping/discount and stable rounding unit tests. | Persist cumulative allocation approval and verify final payable charges. |
 | P24 | partial (domain) | yes | no | no | no | Historical valuation is not silently repriced by new modules. | Invoice-after-consumption adjustment adapter/audit and commission-owner review. |
 | P25 | partial (domain) | yes | no | no | no | Existing inventory concurrency regression passed; new FEFO planner only. | Shared manual/automatic usage identity and locked allocation writer. |
