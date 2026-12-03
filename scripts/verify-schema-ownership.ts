@@ -125,8 +125,11 @@ export async function withGeneratedDatabasePair<T>(
   } finally {
     for (const [name,originalIdentity] of owned) {
       try {
-        if (await identity(name)!==originalIdentity) throw new Error("SCHEMA_OWNERSHIP_DATABASE_IDENTITY_CHANGED");
-        await maintenance.query(`DROP DATABASE ${quoteGeneratedDatabase(name)}`);
+        if (await identity(name) === originalIdentity) {
+          await maintenance.query(`DROP DATABASE ${quoteGeneratedDatabase(name)}`);
+        } else {
+          cleanupFailures.push(new Error("SCHEMA_OWNERSHIP_DATABASE_IDENTITY_CHANGED"));
+        }
       } catch (error) {
         cleanupFailures.push(error);
       }

@@ -167,11 +167,22 @@ it.each([390, 1280])("browser: scoped read at %ipx mounts only the canonical fee
 it("HTTP: canonical sessions cannot turn the legacy print/export/report routes into a detail bypass", async () => {
   for (const key of ["own", "reader", "owner"] as const) {
     const login = await journey.login(key);
-    for (const path of [`/print/receipt/${outsidePayment}`, "/api/export?type=payments"]) {
-      const response = await journey.api(path, login.cookie);
-      expect([401, 403, 404, 307]).toContain(response.status);
-      expect(await response.text()).not.toMatch(/SYN-HIDDEN|SYN-OWN-RECEIPT/);
+    for (const payment of [ownPayment, outsidePayment]) {
+      const receipt = await journey.api(`/print/receipt/${payment}`, login.cookie);
+      const visible = key === "owner" || (key === "own" && payment === ownPayment);
+      const html = await receipt.text();
+      if (visible) {
+        expect(receipt.status).toBe(200);
+        expect(html).toContain(payment === ownPayment ? "SYN-OWN-RECEIPT" : "SYN-HIDDEN-RECEIPT");
+        expect(html).not.toContain(payment === ownPayment ? "SYN-HIDDEN-RECEIPT" : "SYN-OWN-RECEIPT");
+      } else {
+        expect(receipt.status).toBe(404);
+        expect(html).not.toMatch(/SYN-HIDDEN|SYN-OWN-RECEIPT/);
+      }
     }
+    const exported = await journey.api("/api/export?type=payments", login.cookie);
+    expect([401, 403, 404, 307]).toContain(exported.status);
+    expect(await exported.text()).not.toMatch(/SYN-HIDDEN|SYN-OWN-RECEIPT/);
     // GET /api/expenses (M2 slice 97) and GET /api/reports (M2 slice 104) are reviewed canonical
     // reads gated on finance.expenses.view and reports.financial.view respectively; shift grants never open them.
     for (const path of ["/api/expenses", "/api/reports"]) {
