@@ -4,39 +4,34 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getSettings, ratesFromSettings, recordExpense } from "@/lib/db";
 import { parseExpenseRequest, refusalStatus } from "@/lib/expense-request";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
+import { isAdmin } from "@/lib/roles";
 import { refusalMessage } from "@/lib/supplier-payments";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * (P0-2) معاينة سند الصرف قبل تأكيده — الحساب نفسه الذي يُسجِّل (recordExpense
- * بـquoteOnly) بلا أي كتابة: سعر الصرف المستعمل، والمكافئ الذي سيُخصم من الفاتورة،
- * والمتبقي بعده، ورصيد الجهة. فما يراه المستخدم هو ما سيُحفظ حرفيًّا.
- */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.expenses.create"],
+    forbiddenMessage: "معاينة وتسجيل سندات الصرف تتطلب صلاحية تسجيل المصروفات.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
+
   if (session.role === "reception") {
     return NextResponse.json(
       { message: "المصروفات غير متاحة للاستقبال." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
-  }
-  if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.createExpenses)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والكاشير." }, { status: 403 });
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
     const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const settingsRates = ratesFromSettings(await getSettings());
   const parsed = parseExpenseRequest((body ?? {}) as Record<string, unknown>, settingsRates, isAdmin(session.role));
-  if (!parsed.ok) return NextResponse.json({ message: parsed.message }, { status: parsed.status });
+  if (!parsed.ok) return NextResponse.json({ message: parsed.message }, { status: parsed.status, headers: NO_STORE_HEADERS });
   const value = parsed.value;
   try {
     const { reason, quote } = await recordExpense({
@@ -49,15 +44,18 @@ export async function POST(request: Request) {
       prepaymentReason: value.prepaymentReason,
       quoteOnly: true,
     });
-    return NextResponse.json({
-      ok: reason === null,
-      code: reason,
-      message: reason ? refusalMessage(reason, quote) : null,
-      status: reason ? refusalStatus(reason) : 200,
-      quote,
-      settingsRates,
-    });
+    return NextResponse.json(
+      {
+        ok: reason === null,
+        code: reason,
+        message: reason ? refusalMessage(reason, quote) : null,
+        status: reason ? refusalStatus(reason) : 200,
+        quote,
+        settingsRates,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر حساب المعاينة. أعد المحاولة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حساب المعاينة. أعد المحاولة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

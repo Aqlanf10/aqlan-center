@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  ClipboardCheck,
   Clock,
   Lock,
   RefreshCw,
@@ -15,9 +16,10 @@ import {
   Shield,
   ShieldCheck,
   UserCheck,
+  UserCog,
   Users,
 } from "lucide-react";
-import { ROLE_LABEL, type Role } from "@/lib/roles";
+import { ROLE_LABEL, ROLES, type Role } from "@/lib/roles";
 import {
   ACTION_KIND_LABEL_AR,
   APPOINTMENT_SCOPE_LABEL_AR,
@@ -34,6 +36,7 @@ import {
   type StaffModuleCapability,
   type StaffModuleId,
 } from "@/lib/staff-modules";
+import type { StaffCutoverReadinessReport } from "@/lib/staff-cutover-readiness";
 
 export interface StaffAccessListItem {
   id: number;
@@ -82,6 +85,29 @@ interface AuditEntryPayload {
   createdAt: string;
 }
 
+interface StaffAccountPayload {
+  userId: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  isActive: boolean;
+  partyId: number | null;
+  isOwner: boolean;
+  hasDelegation: boolean;
+}
+
+interface StaffAccountConflictState {
+  displayName: string;
+  isActive: boolean;
+  role: Role;
+  partyId: number | null;
+}
+
+interface DoctorOption {
+  id: number;
+  name: string;
+}
+
 interface StaffAccessPanelProps {
   staffList: StaffAccessListItem[];
   initialSelectedUserId: number;
@@ -112,16 +138,39 @@ export function StaffAccessPanel({
   const [selectedUserId, setSelectedUserId] = useState<number>(initialSelectedUserId);
   const [staffSearch, setStaffSearch] = useState("");
   const [capabilitySearch, setCapabilitySearch] = useState("");
-  const [activeSubView, setActiveSubView] = useState<"permissions" | "audit">("permissions");
+  const [activeSubView, setActiveSubView] = useState<"permissions" | "account" | "audit" | "readiness">("permissions");
 
   const [actor, setActor] = useState<StaffAccessSnapshotPayload | null>(null);
   const [target, setTarget] = useState<StaffAccessSnapshotPayload | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntryPayload[]>([]);
+  const [readinessReport, setReadinessReport] = useState<StaffCutoverReadinessReport | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
 
   const [draftCaps, setDraftCaps] = useState<CapabilityMap | null>(null);
   const [draftPatientScope, setDraftPatientScope] = useState<StaffAccessScope>("none");
   const [draftAppointmentScope, setDraftAppointmentScope] = useState<StaffAccessScope>("none");
   const [reason, setReason] = useState("");
+
+  // Staff Account Editor state (HANDOFF §5.5 Item A / Slice 85-86)
+  const [accountState, setAccountState] = useState<StaffAccountPayload | null>(null);
+  const [accountDoctors, setAccountDoctors] = useState<DoctorOption[]>([]);
+  const [accountCanEditProfile, setAccountCanEditProfile] = useState(false);
+  const [accountCanToggleActive, setAccountCanToggleActive] = useState(false);
+  const [accountCanChangeRoleOrClinician, setAccountCanChangeRoleOrClinician] = useState(false);
+  const [draftDisplayName, setDraftDisplayName] = useState("");
+  const [draftIsActive, setDraftIsActive] = useState(true);
+  const [draftRole, setDraftRole] = useState<Role>("reception");
+  const [draftPartyId, setDraftPartyId] = useState<string>("");
+  const [accountReason, setAccountReason] = useState("");
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountConflict, setAccountConflict] = useState<StaffAccountConflictState | null>(null);
+
+  // Owner-only Ortho "No Charge" Policy state (Owner Decision 6629149113)
+  const [orthoNoChargeEnabled, setOrthoNoChargeEnabled] = useState<boolean>(false);
+  const [orthoNoChargeVersion, setOrthoNoChargeVersion] = useState<string | null>(null);
+  const [orthoPolicyReason, setOrthoPolicyReason] = useState("");
+  const [orthoPolicySaving, setOrthoPolicySaving] = useState(false);
+  const [orthoPolicyLoaded, setOrthoPolicyLoaded] = useState(false);
 
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
     patients: true,
@@ -139,6 +188,45 @@ export function StaffAccessPanel({
     setSelectedUserId(initialSelectedUserId);
   }, [initialSelectedUserId]);
 
+  const loadAccountState = useCallback(async (userId: number) => {
+    setAccountConflict(null);
+    try {
+      const res = await fetch(`/api/staff-access/${userId}/account`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.account) {
+        const acc = data.account as StaffAccountPayload;
+        setAccountState(acc);
+        setDraftDisplayName(acc.displayName);
+        setDraftIsActive(acc.isActive);
+        setDraftRole(acc.role);
+        setDraftPartyId(acc.partyId != null ? String(acc.partyId) : "");
+        setAccountDoctors(Array.isArray(data.doctors) ? (data.doctors as DoctorOption[]) : []);
+        setAccountCanEditProfile(Boolean(data.canEditProfile));
+        setAccountCanToggleActive(Boolean(data.canToggleActive));
+        setAccountCanChangeRoleOrClinician(Boolean(data.canChangeRoleOrClinician));
+        setAccountReason("");
+      }
+    } catch {
+      // Non-blocking: permissions view remains usable even if account sub-fetch fails
+    }
+  }, []);
+
+  const loadOwnerOrthoPolicy = useCallback(async () => {
+    try {
+      const res = await fetch("/api/settings", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
+        setOrthoNoChargeEnabled(data["ortho.case_doctor_no_charge"] === "true");
+        setOrthoNoChargeVersion(
+          (data.__versions as Record<string, string | null> | undefined)?.["ortho.case_doctor_no_charge"] ?? null,
+        );
+        setOrthoPolicyLoaded(true);
+      }
+    } catch {
+      // Ignored for non-owner or unavailable settings
+    }
+  }, []);
+
   const loadTarget = useCallback(async (userId: number) => {
     setLoading(true);
     setError(null);
@@ -150,19 +238,45 @@ export function StaffAccessPanel({
         throw new Error(payload?.message ?? "تعذّر تحميل صلاحيات الموظف.");
       }
       const nextTarget = payload.staff as StaffAccessSnapshotPayload;
-      setActor((payload.actor as StaffAccessSnapshotPayload) ?? null);
+      const nextActor = (payload.actor as StaffAccessSnapshotPayload) ?? null;
+      setActor(nextActor);
       setTarget(nextTarget);
       setDraftCaps({ ...nextTarget.effective });
       setDraftPatientScope(nextTarget.patientScope);
       setDraftAppointmentScope(nextTarget.appointmentScope);
       setAuditEntries(Array.isArray(payload.audit) ? (payload.audit as AuditEntryPayload[]) : []);
       setReason("");
+      void loadAccountState(userId);
+      if (nextActor?.isOwner) {
+        void loadOwnerOrthoPolicy();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّر تحميل صلاحيات الموظف.");
     } finally {
       setLoading(false);
     }
+  }, [loadAccountState, loadOwnerOrthoPolicy]);
+
+  const loadReadinessReport = useCallback(async () => {
+    setReadinessLoading(true);
+    try {
+      const res = await fetch("/api/staff-access/readiness", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as StaffCutoverReadinessReport;
+        setReadinessReport(data);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setReadinessLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    if (activeSubView === "readiness" && !readinessReport && !readinessLoading) {
+      void loadReadinessReport();
+    }
+  }, [activeSubView, readinessReport, readinessLoading, loadReadinessReport]);
 
   useEffect(() => {
     if (selectedUserId > 0) {
@@ -359,6 +473,127 @@ export function StaffAccessPanel({
     void loadTarget(conflictSnapshot.userId);
   };
 
+  const handleSaveAccount = async () => {
+    if (!accountState || accountSaving) return;
+    const changes: Record<string, unknown> = {};
+    const expectedState = {
+      displayName: accountState.displayName,
+      isActive: accountState.isActive,
+      role: accountState.role,
+      partyId: accountState.partyId,
+    };
+
+    const cleanName = draftDisplayName.trim();
+    if (cleanName !== accountState.displayName) {
+      changes.displayName = cleanName;
+    }
+    if (draftIsActive !== accountState.isActive) {
+      changes.isActive = draftIsActive;
+    }
+    if (draftRole !== accountState.role) {
+      changes.role = draftRole;
+    }
+    const nextPartyId = draftPartyId.trim() === "" ? null : Number(draftPartyId);
+    if (nextPartyId !== accountState.partyId) {
+      changes.partyId = nextPartyId;
+    }
+
+    if (Object.keys(changes).length === 0) return;
+    if (accountReason.trim().length < 3) {
+      setError("اكتب سبب تعديل الحساب (3 أحرف على الأقل) ليُسجّل في التدقيق.");
+      return;
+    }
+
+    setAccountSaving(true);
+    setError(null);
+    setSuccess(null);
+    setAccountConflict(null);
+    try {
+      const response = await fetch(`/api/staff-access/${accountState.userId}/account`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          changes,
+          expectedState,
+          reason: accountReason.trim(),
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (response.status === 409 && payload?.current) {
+        setAccountConflict(payload.current as StaffAccountConflictState);
+        setError(payload.message ?? "تغيّر أحد حقول الحساب من مستخدم آخر قبل لحظات.");
+        return;
+      }
+      if (!response.ok || !payload?.account) {
+        setError(payload?.message ?? "تعذّر حفظ تعديلات الحساب.");
+        return;
+      }
+      const updated = payload.account as StaffAccountPayload;
+      setAccountState(updated);
+      setDraftDisplayName(updated.displayName);
+      setDraftIsActive(updated.isActive);
+      setDraftRole(updated.role);
+      setDraftPartyId(updated.partyId != null ? String(updated.partyId) : "");
+      setAccountReason("");
+      setSuccess(
+        payload.sessionsRevoked
+          ? `تم تحديث حساب ${updated.displayName} وإبطال جميع جلساته النشطة فورًا.`
+          : `تم تحديث بيانات حساب ${updated.displayName} وتسجيل التغيير في سجل التدقيق.`,
+      );
+      void loadTarget(updated.userId);
+      if (onSaved) await onSaved();
+    } catch {
+      setError("تعذّر الاتصال بالخادم. لم تُحفظ تعديلات الحساب.");
+    } finally {
+      setAccountSaving(false);
+    }
+  };
+
+  const handleSaveOrthoNoChargePolicy = async (nextValue: boolean) => {
+    if (!actor?.isOwner || orthoPolicySaving) return;
+    if (orthoPolicyReason.trim().length < 3) {
+      setError("يلزم كتابة سبب التغيير (3 أحرف على الأقل) لتعديل سياسة قرارات التقويم بلا رسوم.");
+      return;
+    }
+    setOrthoPolicySaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const bodyPayload = {
+        "ortho.case_doctor_no_charge": nextValue ? "true" : "false",
+        __versions: { "ortho.case_doctor_no_charge": orthoNoChargeVersion },
+        __reason: orthoPolicyReason.trim(),
+      };
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyPayload),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(payload?.message ?? "تعذّر حفظ سياسة التقويم.");
+        if (response.status === 409) {
+          void loadOwnerOrthoPolicy();
+        }
+        return;
+      }
+      setOrthoNoChargeEnabled(payload?.["ortho.case_doctor_no_charge"] === "true");
+      setOrthoNoChargeVersion(
+        (payload?.__versions as Record<string, string | null> | undefined)?.["ortho.case_doctor_no_charge"] ?? null,
+      );
+      setOrthoPolicyReason("");
+      setSuccess(
+        nextValue
+          ? "تم تفعيل سياسة قرار «بلا رسوم» لطبيب الحالة المسؤول مع التوثيق الإلزامي."
+          : "تم إيقاف سياسة «بلا رسوم» للأطباء — أصبح القرار محصورًا بالمالك الموثّق فقط.",
+      );
+    } catch {
+      setError("تعذّر الاتصال بالخادم لحفظ السياسة.");
+    } finally {
+      setOrthoPolicySaving(false);
+    }
+  };
+
   const isSearchingCaps = capabilitySearch.trim().length > 0;
 
   return (
@@ -404,6 +639,18 @@ export function StaffAccessPanel({
             </button>
             <button
               type="button"
+              onClick={() => setActiveSubView("account")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition-colors ${
+                activeSubView === "account"
+                  ? "bg-white text-navy-900 shadow-xs"
+                  : "text-slate-600 hover:text-navy-900"
+              }`}
+            >
+              <UserCog className="h-3.5 w-3.5" />
+              <span>إدارة الحساب</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveSubView("audit")}
               className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition-colors ${
                 activeSubView === "audit"
@@ -417,6 +664,20 @@ export function StaffAccessPanel({
                 ({auditEntries.length})
               </span>
             </button>
+            {actor?.isOwner || actor?.effective["audit.view"] ? (
+              <button
+                type="button"
+                onClick={() => setActiveSubView("readiness")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition-colors ${
+                  activeSubView === "readiness"
+                    ? "bg-white text-navy-900 shadow-xs"
+                    : "text-slate-600 hover:text-navy-900"
+                }`}
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                <span>جاهزية الحوكمة</span>
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -698,9 +959,297 @@ export function StaffAccessPanel({
                     </div>
                   )}
                 </div>
+              ) : activeSubView === "readiness" ? (
+                /* M0-M5 Governance Cutover Readiness Sub-View */
+                <div className="space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-navy-900">
+                        جاهزية حوكمة الهوية الموحّدة (M0–M5)
+                      </h4>
+                      <p className="mt-0.5 text-slate-500">
+                        تقييم حيّ للضوابط المفعّلة محليًا، وحدود الهجرات المحجوزة، والقرارات المعلّقة قبل أي انتقال إلى Staging.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadReadinessReport()}
+                      disabled={readinessLoading}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${readinessLoading ? "animate-spin" : ""}`} />
+                      <span>تحديث الفحص</span>
+                    </button>
+                  </div>
+
+                  {readinessReport ? (
+                    <>
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-amber-950">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-black">حكم الإطلاق الإنتاجي: غير جاهز بعد (NOT_READY_FOR_PRODUCTION)</span>
+                          <span className="font-mono text-[11px] text-amber-800">
+                            {readinessReport.stats.registeredApiRoutes} مسار · {readinessReport.stats.liveCapabilitiesCount} صلاحية
+                          </span>
+                        </div>
+                        <p className="mt-1 leading-relaxed text-amber-900">
+                          الضوابط المحلية مفعّلة ومختبرة، ويبقى النشر الإنتاجي محجوبًا حتى استكمال بوابات PostgreSQL 18 وCI وتجربة المالك العملية على Staging.
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                          <div className="font-bold text-navy-900">سياج تهيئة النظام القديم (D1)</div>
+                          <p className="mt-1 text-slate-600">
+                            {readinessReport.safeguards.d1LegacyInitFence.implemented ? "مفعّل" : "غير مفعّل"} — يرفض أي DDL أو بذر عند نشاط حجز الاستعادة.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                          <div className="font-bold text-navy-900">حظر الاسترداد وحراس الاستعادة (R5 / H2–H4)</div>
+                          <p className="mt-1 text-slate-600">
+                            عملية recover خارج الكتالوج الحي ({readinessReport.safeguards.r5RecoveryRefusal.recoverAbsentFromCatalog ? "مؤكّد" : "تحذير"}) · مرحلة البيئة: {readinessReport.safeguards.h2ToH4RestoreGuards.currentPhase}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                          <div className="font-bold text-navy-900">محرر الحساب وأثر العمولات (البند A)</div>
+                          <p className="mt-1 text-slate-600">
+                            تزامن CAS على الحقول + تدقيق ذرّي + تحديث سجل عمولات الطبيب في المعاملة نفسها عند تغيير الربط.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                          <div className="font-bold text-navy-900">الربط لكل حساب (B2 / Claims v3)</div>
+                          <p className="mt-1 text-slate-600">
+                            نموذج معزول ومختبر خارج المسار الحي — تفعيل المخطط مؤجل للمرحلة {readinessReport.safeguards.itemBClaimsV3.liveActivationMilestone}.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                        <h5 className="font-bold text-navy-900">تقدم المراحل (M0–M5)</h5>
+                        <div className="mt-2.5 divide-y divide-slate-100">
+                          {readinessReport.milestones.map((m) => (
+                            <div key={m.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                              <div>
+                                <span className="font-mono font-bold text-navy-900">{m.id}</span>
+                                <span className="mx-1.5 text-slate-300">|</span>
+                                <span className="font-bold text-slate-800">{m.titleAr}</span>
+                                <p className="mt-0.5 text-slate-500">{m.summaryAr}</p>
+                              </div>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                  m.status === "verified_local"
+                                    ? "bg-emerald-50 text-emerald-800"
+                                    : m.status === "in_progress"
+                                      ? "bg-blue-50 text-blue-800"
+                                      : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {m.status === "verified_local"
+                                  ? "متحقق محليًا"
+                                  : m.status === "in_progress"
+                                    ? "قيد الاستكمال"
+                                    : "بانتظار بوابة خارجية"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                          <h5 className="font-bold text-navy-900">أرقام الهجرات المحجوزة</h5>
+                          <div className="mt-2 space-y-2">
+                            {readinessReport.migrationReservations.map((entry) => (
+                              <div key={entry.range} className="rounded-lg bg-slate-50 p-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono font-bold text-navy-900">{entry.range}</span>
+                                  <span className="text-[11px] font-semibold text-slate-600">{entry.ownerAr}</span>
+                                </div>
+                                <p className="mt-1 text-slate-500">{entry.policyAr}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                          <h5 className="font-bold text-navy-900">قرارات سياسات مفتوحة للمالك</h5>
+                          <div className="mt-2 space-y-2">
+                            {readinessReport.openOwnerDecisions.map((item) => (
+                              <div key={item.id} className="rounded-lg border border-amber-100 bg-amber-50/40 p-2.5">
+                                <div className="font-bold text-amber-950">{item.slice}</div>
+                                <p className="mt-1 text-slate-700">{item.questionAr}</p>
+                                <p className="mt-1 text-[11px] text-slate-500">{item.currentBehaviorAr}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-slate-500">
+                      {readinessLoading ? "جارٍ تحميل تقرير جاهزية الحوكمة..." : "تعذّر تحميل تقرير الجاهزية."}
+                    </div>
+                  )}
+                </div>
+              ) : activeSubView === "account" ? (
+                /* Staff Account Editor Sub-View (HANDOFF §5.5 Item A) */
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-navy-900">
+                        إدارة حساب {target.displayName}
+                      </h4>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        التعديل محكوم بتحقق التزامن على مستوى كل حقل (CAS) وتسجيل تدقيق ذري؛ تعطيل الحساب أو تغيير الدور أو ربط الطبيب يبطل جلساته فورًا.
+                      </p>
+                    </div>
+                    {accountState && !accountState.isActive ? (
+                      <span className="rounded-md bg-red-100 px-2.5 py-1 text-[11px] font-bold text-red-800">
+                        حساب معطّل
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {accountConflict ? (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900"
+                    >
+                      <span>تغيّر أحد حقول الحساب من مستخدم آخر قبل الحفظ (409). أعد التحميل قبل المتابعة.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (accountState) {
+                            setAccountState({ ...accountState, ...accountConflict });
+                            void loadAccountState(accountState.userId);
+                          }
+                          setDraftDisplayName(accountConflict.displayName);
+                          setDraftIsActive(accountConflict.isActive);
+                          setDraftRole(accountConflict.role);
+                          setDraftPartyId(accountConflict.partyId != null ? String(accountConflict.partyId) : "");
+                          setAccountConflict(null);
+                          setError(null);
+                        }}
+                        className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-red-800 hover:bg-red-50"
+                      >
+                        تحديث القيم الحالية
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {accountState ? (
+                    <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/40 p-4 text-xs">
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div>
+                          <label htmlFor="staff-account-display-name" className="mb-1 block text-[11px] font-bold text-slate-600">
+                            الاسم الظاهر
+                          </label>
+                          <input
+                            id="staff-account-display-name"
+                            type="text"
+                            value={draftDisplayName}
+                            disabled={!accountCanEditProfile || target.isOwner}
+                            onChange={(e) => setDraftDisplayName(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-navy-900 outline-none focus:border-brand-blue disabled:bg-slate-100 disabled:text-slate-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label htmlFor="staff-account-status" className="mb-1 block text-[11px] font-bold text-slate-600">
+                            حالة الحساب
+                          </label>
+                          <select
+                            id="staff-account-status"
+                            value={draftIsActive ? "active" : "inactive"}
+                            disabled={!accountCanToggleActive || target.isOwner || actor?.userId === target.userId}
+                            onChange={(e) => setDraftIsActive(e.target.value === "active")}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-900 outline-none focus:border-brand-blue disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            <option value="active">نشط (يسمح بتسجيل الدخول)</option>
+                            <option value="inactive">معطّل (يبطل الجلسات فورًا)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label htmlFor="staff-account-role" className="mb-1 block text-[11px] font-bold text-slate-600">
+                            الدور الوظيفي (للمالك الموثّق فقط)
+                          </label>
+                          <select
+                            id="staff-account-role"
+                            value={draftRole}
+                            disabled={!accountCanChangeRoleOrClinician || target.isOwner || actor?.userId === target.userId}
+                            onChange={(e) => setDraftRole(e.target.value as Role)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-900 outline-none focus:border-brand-blue disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            {ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {ROLE_LABEL[r]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label htmlFor="staff-account-party" className="mb-1 block text-[11px] font-bold text-slate-600">
+                            ربط هوية الطبيب (للمالك الموثّق فقط)
+                          </label>
+                          <select
+                            id="staff-account-party"
+                            value={draftPartyId}
+                            disabled={!accountCanChangeRoleOrClinician || target.isOwner}
+                            onChange={(e) => setDraftPartyId(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-900 outline-none focus:border-brand-blue disabled:bg-slate-100 disabled:text-slate-400"
+                          >
+                            <option value="">غير مرتبط بطبيب</option>
+                            {accountDoctors.map((doc) => (
+                              <option key={doc.id} value={String(doc.id)}>
+                                {doc.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-3">
+                        <input
+                          type="text"
+                          value={accountReason}
+                          onChange={(e) => setAccountReason(e.target.value)}
+                          placeholder="سبب تعديل الحساب (إلزامي — 3 أحرف على الأقل)"
+                          disabled={target.isOwner}
+                          className="min-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-brand-blue disabled:bg-slate-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveAccount()}
+                          disabled={accountSaving || target.isOwner}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-4 py-2 text-xs font-extrabold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{accountSaving ? "جارٍ الحفظ…" : "حفظ تعديلات الحساب"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-xs text-slate-500">
+                      جارٍ تحميل تفاصيل الحساب الإدارية…
+                    </div>
+                  )}
+                </div>
               ) : (
                 /* Permissions Editor Sub-View */
                 <div className="space-y-5">
+                  {/* Slice 86 Governance Clarity Note */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-[11px] leading-relaxed text-slate-600">
+                    <p className="font-bold text-navy-900">قواعد الفصل الحوكمي المطبّقة على الخادم:</p>
+                    <p className="mt-1">
+                      • <strong className="text-slate-800">عرض الفواتير</strong> (<code>finance.invoices.view</code>) مستقل عن{" "}
+                      <strong className="text-slate-800">عرض رصيد المريض وكشف العائلة المالي</strong> (<code>finance.patient_balance.view</code>).
+                    </p>
+                    <p className="mt-0.5">
+                      • <strong className="text-slate-800">نقل مسؤولية الحالة بين الأطباء</strong> وسياسة{" "}
+                      <strong className="text-slate-800">قرار «بلا رسوم» في التقويم</strong> محجوزان للمالك الموثّق فقط مع سبب مكتوب وتدقيق ذري.
+                    </p>
+                  </div>
                   {/* Search & Scope Controls */}
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <div className="relative md:col-span-1">
@@ -964,6 +1513,53 @@ export function StaffAccessPanel({
                       </div>
                     ) : null}
                   </div>
+
+                  {/* Verified Owner Only: Ortho "No Charge" Policy Control (Owner Decision 6629149113) */}
+                  {actor?.isOwner && orthoPolicyLoaded ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 text-xs">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 font-black text-navy-900">
+                            <ShieldCheck className="h-4 w-4 text-amber-700" />
+                            <span>سياسة التقويم: السماح لطبيب الحالة بقرار «بلا رسوم» (للمالك فقط)</span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                            الافتراضي مغلق (محصور بالمالك الموثّق). عند تفعيل هذه السياسة يُسمح للطبيب المسؤول عن الحالة (فقط، وبوجود صلاحية تعديل التقويم) باختيار «بلا رسوم» مع سبب مكتوب وتدقيق إلزامي.
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-bold ${
+                            orthoNoChargeEnabled
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {orthoNoChargeEnabled ? "مفعّلة لطبيب الحالة" : "مغلقة (المالك فقط)"}
+                        </span>
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={orthoPolicyReason}
+                          onChange={(e) => setOrthoPolicyReason(e.target.value)}
+                          placeholder="سبب تغيير السياسة (إلزامي — 3 أحرف على الأقل)"
+                          className="min-w-[200px] flex-1 rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-brand-blue"
+                        />
+                        <button
+                          type="button"
+                          disabled={orthoPolicySaving}
+                          onClick={() => void handleSaveOrthoNoChargePolicy(!orthoNoChargeEnabled)}
+                          className="rounded-lg bg-navy-900 px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+                        >
+                          {orthoPolicySaving
+                            ? "جارٍ الحفظ…"
+                            : orthoNoChargeEnabled
+                              ? "إيقاف (حصر بالمالك)"
+                              : "تفعيل لطبيب الحالة"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {/* Review Changes Before Saving */}
                   {canEditTarget && diff.totalChanges > 0 ? (

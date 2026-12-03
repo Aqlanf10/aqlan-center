@@ -6,11 +6,17 @@ import { getOrthoAssessment, appendOrthoAssessment } from "@/lib/ortho-assessmen
 import { ensureSchema, getPool } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 export const dynamic = "force-dynamic";
 async function scope(context: JourneyRouteContext, write: boolean) {
   const session = await requireSession();
   if (!session) return { ok: false as const, response: journeyRouteError(401, "session_expired") };
-  if (!["admin", "doctor", "reception"].includes(session.role) || write && session.role === "reception") {
+  const live = await resolveLiveStaffAccess(session);
+  if (!live || !live.isActive) return { ok: false as const, response: journeyRouteError(401, "session_expired") };
+  const allowed = live.isOwner || (write
+    ? live.effective["clinical.ortho.view"] && live.effective["clinical.ortho.edit"]
+    : live.effective["clinical.ortho.view"] || session.role === "reception");
+  if (!allowed || (write && session.role === "reception")) {
     return { ok: false as const, response: journeyRouteError(403, "clinical_access_denied") };
   }
   const orthoCaseId = routeId((await context.params).id);

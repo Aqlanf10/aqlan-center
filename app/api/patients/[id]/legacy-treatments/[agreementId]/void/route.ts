@@ -4,12 +4,11 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getLegacyVoidPreview, voidLegacyTreatment } from "@/lib/legacy-treatment-db";
 import { LEGACY_TREATMENT_MESSAGE, LEGACY_TREATMENT_STATUS, type LegacyVoidRefusal } from "@/lib/legacy-treatment";
 import { isLegacyVoidMode, parseLegacyVoidRequest } from "@/lib/legacy-treatment-void";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string; agreementId: string }> };
-const headers = { "Cache-Control": "private, no-store" };
+const headers = NO_STORE_HEADERS;
 const refused = (reason: LegacyVoidRefusal) => NextResponse.json(
   { reason, message: LEGACY_TREATMENT_MESSAGE[reason] }, { status: LEGACY_TREATMENT_STATUS[reason], headers });
 const idsFrom = (params: { id: string; agreementId: string }) => {
@@ -21,9 +20,10 @@ const idsFrom = (params: { id: string; agreementId: string }) => {
 
 /** Read-only financial preview; no role expansion and no guessed agreement-to-receipt allocation. */
 export async function GET(request: Request, context: Context) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
-  if (!isAdmin(session.role)) return refused("void_forbidden");
+  const guard = await requireLiveGovernanceAccess();
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!hasAnyLiveCap(actor, ["settings.finance.edit"])) return refused("void_forbidden");
   const ids = idsFrom(await context.params);
   if (!ids) return refused("bad_void_request");
   const modes = new URL(request.url).searchParams.getAll("mode");
@@ -40,9 +40,10 @@ export async function GET(request: Request, context: Context) {
 
 /** Both modes retain existing isAdmin authority; only explicit manager_authorized can use the reviewed exception. */
 export async function POST(request: Request, context: Context) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
-  if (!isAdmin(session.role)) return refused("void_forbidden");
+  const guard = await requireLiveGovernanceAccess();
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!hasAnyLiveCap(actor, ["settings.finance.edit"])) return refused("void_forbidden");
   const ids = idsFrom(await context.params);
   if (!ids) return refused("bad_void_request");
   let body: unknown;

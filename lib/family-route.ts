@@ -1,21 +1,24 @@
 import { NextResponse } from "next/server";
 import type { FamilyWriteFailure, PatientFamilyRecord } from "@/lib/db";
-import { canEditFamilies, familyViewOf } from "@/lib/family-view";
+import { familyViewOf } from "@/lib/family-view";
 import { json } from "@/lib/case-route";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 /**
- * (PAT-4) حارس مسارات العائلات: الكتابة للمدير والاستقبال وحدهما، وكل رفضٍ برسالة عربية بلا
- * تفاصيل داخلية. الكاشير والمحاسب خارج هذه المسارات أصلًا (قائمة السماح عند الباب) — يطبعان
- * كشف العائلة المالي فقط.
+ * (PAT-4 / Slice 72) حارس مسارات العائلات: الكتابة تتطلب صلاحية `patients.edit` الحيّة (أو المالك)،
+ * وكل رفضٍ برسالة عربية بلا تفاصيل داخلية مع `Cache-Control: private, no-store`.
  */
 type Session = NonNullable<Awaited<ReturnType<typeof requireSession>>>;
 
 export async function familyWriter(): Promise<{ ok: true; session: Session } | { ok: false; response: NextResponse }> {
   const session = await requireSession();
   if (!session) return { ok: false, response: json("انتهت الجلسة. سجّل الدخول من جديد.", 401) };
-  if (!canEditFamilies(session.role)) {
-    return { ok: false, response: json("ربط العائلات وضامنها للاستقبال والإدارة.", 403) };
+  const liveAccess = await resolveLiveStaffAccess(session).catch(() => null);
+  const allowed = Boolean(liveAccess && liveAccess.isActive && (liveAccess.isOwner || liveAccess.effective["patients.edit"]));
+  if (!allowed) {
+    return { ok: false, response: json("ربط العائلات وضامنها يتطلب صلاحية تعديل ملفات المرضى.", 403) };
   }
   return { ok: true, session };
 }
@@ -30,12 +33,12 @@ const FAILURES: Record<FamilyWriteFailure, [string, number]> = {
 
 export function familyFailure(reason: FamilyWriteFailure): NextResponse {
   const [message, status] = FAILURES[reason];
-  return json(message, status);
+  return NextResponse.json({ message }, { status, headers: NO_STORE_HEADERS });
 }
 
-/** بعد الكتابة: العائلة كما يراها الكاتب (المدير/الاستقبال يرون كل شيء). */
+/** بعد الكتابة: العائلة كما يراها الكاتب وفق صلاحياته الحيّة مع منع التخزين المؤقت. */
 export async function familyResponse(session: Session, record: PatientFamilyRecord, status = 200): Promise<NextResponse> {
   const view = await familyViewOf(session, record);
-  if (!view.ok) return json("تعذّر عرض العائلة.", 500);
-  return NextResponse.json(view.view, { status });
+  if (!view.ok) return NextResponse.json({ message: "تعذّر عرض العائلة." }, { status: 500, headers: NO_STORE_HEADERS });
+  return NextResponse.json(view.view, { status, headers: NO_STORE_HEADERS });
 }

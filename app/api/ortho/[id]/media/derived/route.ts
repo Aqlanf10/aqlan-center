@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { MESSAGES_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { CLINIC_TIME_ZONE, getOrthoCase, getPool, recordAudit } from "@/lib/db";
 import { putFile, removeFileByKey } from "@/lib/files";
@@ -14,6 +13,7 @@ import {
   resolveActiveVisitIdForPatient,
   type SqlQueryable,
 } from "@/lib/ortho-adjustment-photos-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +36,12 @@ function extractAdjId(raw?: string | number | null): number | null {
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية تحرير الصور السريرية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const caseId = Number(id);
   if (!Number.isInteger(caseId) || caseId <= 0) {
@@ -256,7 +260,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         adjustmentId: verifiedAdjustmentId,
         url: `/api/documents/${documentId}`,
       },
-      { status: 201 },
+      { status: 201, headers: NO_STORE_HEADERS },
     );
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

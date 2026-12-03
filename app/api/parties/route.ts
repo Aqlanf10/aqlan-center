@@ -4,21 +4,23 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createParty, listParties, recordAudit } from "@/lib/db";
 import { PARTY_AUDIT_FIELDS, auditSnapshot } from "@/lib/audit-diff";
 import { isPartyKind } from "@/lib/expenses";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS, omitKeys } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess();
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+
   const kind = new URL(request.url).searchParams.get("kind");
   try {
     const parties = await listParties(isPartyKind(kind) ? kind : undefined);
-    if (session.role === "reception") {
+    const canSeeAllCommissions = actor.isOwner || actor.effective["finance.commissions.view_all"] === true;
+    const canSeeOwnCommission = actor.isOwner || actor.effective["finance.commissions.view_own"] === true;
+    const ownPartyId = actor.clinicianPartyId ?? session.partyId ?? null;
+
+    if (session.role === "reception" && !canSeeAllCommissions) {
       return NextResponse.json(
         parties.map(({ id, name, kind: partyKind, isActive }) => ({
           id,
@@ -26,51 +28,54 @@ export async function GET(request: Request) {
           kind: partyKind,
           isActive,
         })),
-        { headers: { "Cache-Control": "private, no-store" } },
+        { headers: NO_STORE_HEADERS },
       );
     }
-    if (!isAdmin(session.role)) {
+    if (!canSeeAllCommissions) {
       return NextResponse.json(
         parties.map((p) => {
-          if (p.kind === "doctor" && p.id !== session.partyId) {
-            return { ...p, commissionPercent: 0 };
+          if (p.kind === "doctor" && !(canSeeOwnCommission && ownPartyId !== null && p.id === ownPartyId)) {
+            return omitKeys(p as unknown as Record<string, unknown>, ["commissionPercent"]);
           }
           return p;
         }),
+        { headers: NO_STORE_HEADERS },
       );
     }
-    return NextResponse.json(parties);
+    return NextResponse.json(parties, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل الجهات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الجهات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  // نسبة العمولة تحكم ما يُصرف للأطباء شهريًا، فإنشاء الجهات وتعديلها للمدير وحده.
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة الجهات للمدير وحده." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["settings.finance.edit"],
+    forbiddenMessage: "إدارة الجهات تتطلب صلاحية الإعدادات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin") {
+    return NextResponse.json({ message: "إدارة الجهات للمدير وحده." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
   const name = typeof source.name === "string" ? source.name.trim() : "";
   if (!name || name.length > 120) {
-    return NextResponse.json({ message: "اكتب اسم الجهة." }, { status: 400 });
+    return NextResponse.json({ message: "اكتب اسم الجهة." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   if (!isPartyKind(source.kind)) {
-    return NextResponse.json({ message: "اختر نوع الجهة." }, { status: 400 });
+    return NextResponse.json({ message: "اختر نوع الجهة." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const percentRaw = Number(String(source.commissionPercent ?? 0).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)));
-  // نسبة فوق المئة أو سالبة تعني عمولة تفوق قيمة العمل نفسه — خطأ إدخال لا سياسة.
   if (!Number.isFinite(percentRaw) || percentRaw < 0 || percentRaw > 100) {
-    return NextResponse.json({ message: "النسبة بين 0 و100." }, { status: 400 });
+    return NextResponse.json({ message: "النسبة بين 0 و100." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const phone = typeof source.phone === "string" && source.phone.trim()
@@ -83,15 +88,14 @@ export async function POST(request: Request) {
       { name, kind: source.kind, phone, commissionPercent: percentRaw, note },
       { actor: session.username, actorRole: session.role, reason: "إنشاء جهة" },
     );
-    // (P1-4) إنشاء الجهة نفسه يُدقَّق (سجلّ النسبة الزمني لا يغني عنه لغير الأطباء).
     await recordAudit({
       action: "party.create",
       entity: "party", entityId: party.id, entityLabel: party.name,
       details: auditSnapshot(party as unknown as Record<string, unknown>, PARTY_AUDIT_FIELDS),
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(party, { status: 201 });
+    return NextResponse.json(party, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الجهة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حفظ الجهة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

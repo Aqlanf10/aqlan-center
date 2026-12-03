@@ -2,17 +2,13 @@ import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { deleteDisplayAnnouncement, recordAudit, updateDisplayAnnouncement } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { parseAnnouncementId, validateAnnouncementPatch } from "@/lib/waiting-room";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
-const adminOnly = () =>
-  NextResponse.json({ message: "إدارة إعلانات الشاشة للمدير وحده." }, { status: 403 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * إعلان واحد — تعديلٌ جزئي أو حذف.
@@ -25,9 +21,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) return adminOnly();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة إعلانات الشاشة لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await params;
   const announcementId = parseAnnouncementId(id);
@@ -66,7 +65,7 @@ export async function PATCH(
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ announcement });
+    return jsonNoStore({ announcement });
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ التعديل. أعد المحاولة." }, { status: 500 });
   }
@@ -76,9 +75,12 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) return adminOnly();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة إعلانات الشاشة لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await params;
   const announcementId = parseAnnouncementId(id);
@@ -98,7 +100,7 @@ export async function DELETE(
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ removed: true });
+    return jsonNoStore({ removed: true });
   } catch {
     return NextResponse.json({ message: "تعذّر حذف الإعلان. أعد المحاولة." }, { status: 500 });
   }

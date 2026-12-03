@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { patientTimeline } from "@/lib/db";
-import { canHandleMoney } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, omitKeys, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { canAccessPatient } from "@/lib/patient-access";
 import type { TimelineEvent } from "@/lib/workflow";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const idFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -20,16 +22,14 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
  * الفواتير والدفعات (§٣٦): الأثر في الخادم لا في الشاشة.
  */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({ anyOf: ["patients.view", "clinical.record.view", "appointments.view"] });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
   const patientId = await idFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم ملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم ملف غير صالح." }, 400);
 
-  // عزل الطبيب (§٣٩): مرضاه فقط — والفحص في الخادم بشكل قاطع.
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
 
   const limitRaw = Number(new URL(request.url).searchParams.get("limit") ?? 60);
@@ -37,15 +37,22 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
   try {
     const events = await patientTimeline(patientId, limit);
-    const maySeeFinancial = canHandleMoney(session.role);
-    const scoped: TimelineEvent[] = maySeeFinancial
+    const maySeeFinancial = hasAnyLiveCap(actor, [
+      "finance.patient_balance.view",
+      "finance.invoices.view",
+      "finance.payments.collect",
+    ]);
+    const scoped: Array<TimelineEvent | Omit<TimelineEvent, "amountMinor" | "currency">> = maySeeFinancial
       ? events
       : events.map((event) =>
           event.kind === "invoice" || event.kind === "payment"
-            ? { ...event, amountMinor: null, currency: null, title: event.kind === "invoice" ? "فاتورة" : "دفعة" }
+            ? {
+                ...omitKeys(event, ["amountMinor", "currency"]),
+                title: event.kind === "invoice" ? "فاتورة" : "دفعة",
+              }
             : event,
         );
-    return NextResponse.json({ events: scoped, canSeeFinancial: maySeeFinancial });
+    return jsonNoStore({ events: scoped, canSeeFinancial: maySeeFinancial });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الخط الزمني." }, { status: 500 });
   }

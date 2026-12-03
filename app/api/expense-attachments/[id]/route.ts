@@ -1,36 +1,32 @@
 import { NextResponse } from "next/server";
 import { getExpenseAttachment } from "@/lib/db";
 import { readFileByKey } from "@/lib/files";
-import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * (P3-6) عرض مرفق سند صرف — بجلسةٍ مالية لا برابطٍ عام، كالمستندات تمامًا:
- * المتصفّح يعرف رقم المرفق فقط، ومفتاح التخزين لا يخرج إليه.
- */
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!canReadExpenseVoucher(session)) {
-    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["finance.expenses.view", "finance.expenses.create", "reports.financial.view"],
+    forbiddenMessage: "لا تملك صلاحية الوصول إلى سندات الصرف.",
+  });
+  if (!gate.ok) return gate.response;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم المرفق غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم المرفق غير صالح." }, 400);
   }
   try {
     const found = await getExpenseAttachment(id);
-    if (!found) return NextResponse.json({ message: "المرفق غير موجود." }, { status: 404 });
+    if (!found) return jsonNoStore({ message: "المرفق غير موجود." }, 404);
     const bytes = await readFileByKey(found.storageKey);
     if (!bytes) {
-      return NextResponse.json(
+      return jsonNoStore(
         { message: "وصف المرفق موجود وملفّه مفقود من التخزين. راجع القرص الملحق." },
-        { status: 410 },
+        410,
       );
     }
     const download = new URL(request.url).searchParams.get("download") === "1";
@@ -40,7 +36,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         "Content-Type": found.attachment.mimeType,
         "Content-Length": String(bytes.length),
         "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`,
-        "Cache-Control": "private, no-store",
+        ...NO_STORE_HEADERS,
         "X-Content-Type-Options": "nosniff",
       },
     });

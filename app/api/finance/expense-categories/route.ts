@@ -14,19 +14,19 @@ import {
   ExpenseCategoryConflictError,
 } from "@/lib/db";
 import { STANDARD_EXPENSE_ACCOUNTS } from "@/lib/accounting";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { expenseCatalogueAccess, projectExpenseCategories } from "@/lib/expense-catalogue-visibility";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 export async function GET(request: NextRequest) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.expenses.view", "finance.expenses.create", "settings.finance.edit"],
+    forbiddenMessage: "لا تملك صلاحية عرض دليل بنود المصروفات.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const user = session.role === "doctor"
     ? await findUserByUsername(session.username).catch(() => null)
     : null;
@@ -61,12 +61,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role) && session.role !== "accountant") {
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit", "finance.clinic_totals.view"],
+    forbiddenMessage: "إدارة بنود المصروفات تتطلب صلاحية الإعدادات المالية أو المحاسبة.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin" && session.role !== "accountant") {
     return NextResponse.json(
       { message: "هذا الإجراء يتطلب صلاحية المدير العام أو المحاسب." },
-      { status: 403 },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -157,12 +161,16 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role) && session.role !== "accountant") {
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit", "finance.clinic_totals.view"],
+    forbiddenMessage: "تعديل بنود المصروفات يتطلب صلاحية الإعدادات المالية أو المحاسبة.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin" && session.role !== "accountant") {
     return NextResponse.json(
       { message: "هذا الإجراء يتطلب صلاحية المدير العام أو المحاسب." },
-      { status: 403 },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -240,12 +248,16 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role) && session.role !== "accountant") {
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit", "finance.clinic_totals.view"],
+    forbiddenMessage: "حذف بنود المصروفات يتطلب صلاحية الإعدادات المالية أو المحاسبة.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin" && session.role !== "accountant") {
     return NextResponse.json(
       { message: "هذا الإجراء يتطلب صلاحية المدير العام أو المحاسب." },
-      { status: 403 },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
 

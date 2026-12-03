@@ -1,28 +1,26 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { addTaskLink, canUseTasks, isTaskLinkKind, removeTaskLink } from "@/lib/hr";
-import { requireSession } from "@/lib/session";
+import { addTaskLink, isTaskLinkKind, removeTaskLink } from "@/lib/hr";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * ربط المهمة بسجلٍّ موجود (مريض/أمر مختبر/بند مخزون): الوصول إلى السجل يُفحص
  * هنا على الخادم بصلاحيات سجلّه الأصلي — الربط لا يمنح وصولًا ولا يفتح سجلًا.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم المهمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم المهمة غير صالح." }, 400);
   }
 
   let body: unknown;
@@ -40,24 +38,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   try {
     const result = await addTaskLink(id, source.linkKind, linkId, session);
-    if (!result.ok) return NextResponse.json({ message: result.error }, { status: result.status });
-    return NextResponse.json(result.value, { status: 201 });
+    if (!result.ok) return jsonNoStore({ message: result.error }, result.status);
+    return jsonNoStore(result.value, 201);
   } catch {
-    return NextResponse.json({ message: "تعذّر إنشاء الرابط." }, { status: 500 });
+    return jsonNoStore({ message: "فشل إنشاء الرابط." }, 500);
   }
 }
 
 /** فكّ رابطٍ بعينه عن المهمة. */
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم المهمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم المهمة غير صالح." }, 400);
   }
   const url = new URL(request.url);
   const linkId = Number(url.searchParams.get("linkId"));
@@ -66,8 +62,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   }
   try {
     const result = await removeTaskLink(id, linkId, session);
-    if (!result.ok) return NextResponse.json({ message: result.error }, { status: result.status });
-    return NextResponse.json({ ok: true });
+    if (!result.ok) return jsonNoStore({ message: result.error }, result.status);
+    return jsonNoStore({ ok: true });
   } catch {
     return NextResponse.json({ message: "تعذّر فكّ الرابط." }, { status: 500 });
   }

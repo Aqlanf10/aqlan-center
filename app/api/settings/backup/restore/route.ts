@@ -5,12 +5,13 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireBackupAdminReadOnly } from "@/lib/backupReadOnly";
 import { isValidBackupArchiveId, resolveBackupDirectory } from "@/lib/backupVolume";
 import { runAdminRestoreDrill } from "@/lib/restore/admin";
-import { isAdmin } from "@/lib/roles";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const noStore = (body: unknown, status: number): NextResponse =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(request: Request) {
   const auth = await requireBackupAdminReadOnly();
@@ -20,8 +21,9 @@ export async function POST(request: Request) {
       auth.reason === "users-unreadable" ? 503 : 401,
     );
   }
-  if (!isAdmin(auth.session.role)) {
-    return noStore({ message: "استعادة النسخ الاحتياطية للمدير وحده." }, 403);
+  const actor = await resolveLiveStaffAccess(auth.session).catch(() => null);
+  if (!actor || !actor.isActive || !actor.isOwner) {
+    return noStore({ message: "استعادة النسخ الاحتياطية للمالك الموثّق وحده." }, 403);
   }
 
   let body: unknown;

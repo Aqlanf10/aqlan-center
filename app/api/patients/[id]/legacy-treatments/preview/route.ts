@@ -4,9 +4,8 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { CLINIC_TIME_ZONE, getSettings } from "@/lib/db";
 import { previewLegacyTreatment } from "@/lib/legacy-treatment-db";
 import { LEGACY_TREATMENT_MESSAGE, parseLegacyTreatmentRequest } from "@/lib/legacy-treatment";
-import { openingBalanceAccess } from "@/lib/opening-access";
 import { clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { hasAnyLiveCap, NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -18,15 +17,25 @@ export const dynamic = "force-dynamic";
  * الرفض المتوقَّع يعود 200 بسببٍ ورسالة عربية (المعاينة تحذّر؛ الحفظ يرفض فعلًا تحت الأقفال).
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit", "finance.invoices.create", "finance.payments.collect"],
+    forbiddenMessage: "تسجيل العلاج السابق للنظام ورصيده يتطلب صلاحية مالية مخوّلة.",
+  });
+  if (!gate.ok) return gate.response;
+  const { actor } = gate;
   const settings = await getSettings().catch(() => null);
-  const access = openingBalanceAccess(session.role, settings?.["finance.reception_adds_opening_balance"] === "true");
-  if (!access.add) {
-    return NextResponse.json({ message: "تسجيل العلاج السابق للنظام ورصيده للمدير والاستقبال المخوَّل." }, { status: 403 });
+  const canEditOpening = hasAnyLiveCap(actor, ["settings.finance.edit"]);
+  const canAddOpening = canEditOpening || settings?.["finance.reception_adds_opening_balance"] === "true";
+  if (!canAddOpening) {
+    return NextResponse.json(
+      { message: "تسجيل العلاج السابق للنظام ورصيده للمدير والاستقبال المخوَّل." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
   const patientId = Number((await context.params).id);
-  if (!Number.isInteger(patientId) || patientId <= 0) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+  if (!Number.isInteger(patientId) || patientId <= 0) {
+    return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
+  }
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
@@ -40,14 +49,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!parsed.ok) return NextResponse.json({ message: parsed.message }, { status: 400 });
 
   try {
-    const result = await previewLegacyTreatment({ patientId, request: parsed.value, canEditOpening: access.edit });
+    const result = await previewLegacyTreatment({ patientId, request: parsed.value, canEditOpening });
     if (!result.ok) {
-      if (result.reason === "no_patient") return NextResponse.json({ message: LEGACY_TREATMENT_MESSAGE.no_patient }, { status: 404 });
+      if (result.reason === "no_patient") return NextResponse.json({ message: LEGACY_TREATMENT_MESSAGE.no_patient }, { status: 404, headers: NO_STORE_HEADERS });
       return NextResponse.json({ refusal: result.reason, refusalMessage: LEGACY_TREATMENT_MESSAGE[result.reason], preview: null },
-        { headers: { "Cache-Control": "no-store" } });
+        { headers: NO_STORE_HEADERS });
     }
     return NextResponse.json({ refusal: null, refusalMessage: null, replayed: result.replayed, preview: result.preview },
-      { headers: { "Cache-Control": "no-store" } });
+      { headers: NO_STORE_HEADERS });
   } catch {
     return NextResponse.json({ message: "تعذّرت معاينة تسجيل العلاج السابق. أعد المحاولة." }, { status: 500 });
   }

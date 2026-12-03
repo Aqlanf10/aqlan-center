@@ -6,14 +6,12 @@ import {
   CONSENT_CHANNEL_LABEL, MANUAL_CONSENT_SOURCES, isConsentChannel, parseConsentMode, type ConsentSource,
 } from "@/lib/patient-identity";
 import { canAccessPatient } from "@/lib/patient-access";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () => NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
-/** تسجيل الموافقة للإدارة والاستقبال — من يتعامل مع المريض على الهاتف وفي الاستقبال. */
-const RECORDERS = new Set(["admin", "reception"]);
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const value = Number((await context.params).id);
@@ -22,51 +20,56 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 
 /** (PAT-3) موافقات التواصل: الحالة لكل قناة، ووضع المركز، والسجل المؤرَّخ. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({ anyOf: ["patients.view", "patients.edit", "appointments.view"] });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
   try {
     const [history, states, settings] = await Promise.all([
       listContactConsents(patientId), contactConsentStates([patientId]), getSettingsSafe(),
     ]);
-    return NextResponse.json({
+    return jsonNoStore({
       mode: parseConsentMode(settings["messaging.consent_mode"]),
       states: states.get(patientId),
       history,
-      canRecord: RECORDERS.has(session.role),
+      canRecord: hasAnyLiveCap(actor, ["patients.edit", "appointments.create"]),
     });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل موافقات التواصل." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل موافقات التواصل." }, 500);
   }
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!RECORDERS.has(session.role)) {
-    return NextResponse.json({ message: "تسجيل موافقة التواصل للإدارة والاستقبال." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.edit", "appointments.create"],
+    forbiddenMessage: "تسجيل موافقة التواصل للإدارة والاستقبال.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
+  if (!(await canAccessPatient(session, patientId))) {
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
+  }
   let body: Record<string, unknown>;
   try {
     const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
     body = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   if (!isConsentChannel(body.channel)) {
-    return NextResponse.json({ message: "اختر القناة: واتساب أو رسائل نصية أو بريد." }, { status: 400 });
+    return jsonNoStore({ message: "اختر القناة: واتساب أو رسائل نصية أو بريد." }, 400);
   }
   if (typeof body.granted !== "boolean") {
-    return NextResponse.json({ message: "حدّد: موافق أو غير موافق." }, { status: 400 });
+    return jsonNoStore({ message: "حدّد: موافق أو غير موافق." }, 400);
   }
   if (!MANUAL_CONSENT_SOURCES.includes(body.source as ConsentSource)) {
-    return NextResponse.json({ message: "حدّد كيف أُخذت الموافقة: في المركز، هاتفيًّا، إقرار مكتوب، أو البوابة." }, { status: 400 });
+    return jsonNoStore({ message: "حدّد كيف أُخذت الموافقة: في المركز، هاتفيًّا، إقرار مكتوب، أو البوابة." }, 400);
   }
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 300) || null : null;
   try {
@@ -74,14 +77,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       patientId, channel: body.channel, granted: body.granted, source: body.source as ConsentSource,
       note, actor: session.username,
     });
-    if (!saved) return NextResponse.json({ message: "المريض غير موجود." }, { status: 404 });
+    if (!saved) return jsonNoStore({ message: "المريض غير موجود." }, 404);
     await recordAudit({
       action: "patient.contact_consent", entity: "patient", entityId: patientId,
       details: { القناة: CONSENT_CHANNEL_LABEL[saved.channel], الموافقة: saved.granted ? "منح" : "سحب", المصدر: saved.source },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(saved, { status: 201 });
+    return jsonNoStore(saved, 201);
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الموافقة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ الموافقة." }, 500);
   }
 }

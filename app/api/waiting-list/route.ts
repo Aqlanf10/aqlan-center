@@ -13,9 +13,12 @@ import {
   PERIODS, SHIFTS, URGENCIES, normalizeWeekdays,
   type ContactEvent, type PreferredPeriod, type PreferredShift, type WaitingUrgency,
 } from "@/lib/waiting-list";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
@@ -32,10 +35,12 @@ const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
  * فيه كلُّ بابٍ يفتح مكانًا، لا نسخةٌ في كلّ شاشة.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.view", "patients.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على قائمة الانتظار.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const params = new URL(request.url).searchParams;
   try {
     const raw = await listWaitingEntries({
@@ -65,7 +70,7 @@ export async function GET(request: Request) {
     const date = params.get("date") ?? "";
     const time = params.get("time") ?? "";
     if (!DATE_PATTERN.test(date) || !TIME_PATTERN.test(time)) {
-      return NextResponse.json({ entries, history });
+      return jsonNoStore({ entries, history });
     }
 
     const requestedDuration = Number(params.get("durationMinutes"));
@@ -85,8 +90,8 @@ export async function GET(request: Request) {
         ? requestedAppointment : null,
     }, { session });
 
-    if (!match) return NextResponse.json({ entries, history });
-    return NextResponse.json({
+    if (!match) return jsonNoStore({ entries, history });
+    return jsonNoStore({
       entries,
       history,
       slot: match.slot,
@@ -108,10 +113,12 @@ export async function GET(request: Request) {
  * يحمي الملفّ الطبيّ — لا فحصُ «هل معه جلسة».
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.create", "appointments.edit"],
+    forbiddenMessage: "غير مصرّح لك بإضافة مريض إلى قائمة الانتظار.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try {
@@ -178,8 +185,8 @@ export async function POST(request: Request) {
     }, { actor: session.username, actorRole: session.role });
 
     return result.ok
-      ? NextResponse.json(result.entry, { status: 201 })
-      : NextResponse.json({ message: result.message }, { status: 409 });
+      ? jsonNoStore(result.entry, 201)
+      : jsonNoStore({ message: result.message }, 409);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الانتظار. أعد المحاولة." }, { status: 500 });
   }

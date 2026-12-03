@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { CLINIC_TIME_ZONE, getOrthoCase } from "@/lib/db";
 import { guardPatient } from "@/lib/case-route";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 import { clinicDateString } from "@/lib/schedule";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -10,7 +12,7 @@ import { appendOrthoTreatmentStrategy, getOrthoTreatmentStrategy } from "@/lib/o
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 const jsonError = (message: string, status: number, code?: string) =>
-  NextResponse.json({ message, ...(code ? { code } : {}) }, { status });
+  NextResponse.json({ message, ...(code ? { code } : {}) }, { status, headers: NO_STORE_HEADERS });
 const idOf = (raw: string | null): number | null => {
   if (!raw || !/^[1-9]\d*$/.test(raw)) return null;
   const id = Number(raw);
@@ -18,12 +20,15 @@ const idOf = (raw: string | null): number | null => {
 };
 
 async function scope(context: Context, write: boolean) {
-  // Authenticate and reject non-clinical writers before disclosing case existence.
-  // Keep the canonical patient guard and transaction-time authority checks below.
   const session = await requireSession();
   if (!session) return { ok: false as const, response: jsonError("انتهت الجلسة. سجّل الدخول من جديد.", 401) };
-  if (write && session.role !== "doctor" && session.role !== "admin") {
-    return { ok: false as const, response: jsonError("الحالات التخصصية وقائمة المشاكل يكتبها الطبيب — الاستقبال يطّلع عليها فقط.", 403) };
+  const live = await resolveLiveStaffAccess(session);
+  if (!live || !live.isActive) return { ok: false as const, response: jsonError("انتهت الجلسة أو أُوقف الحساب.", 401) };
+  const allowed = live.isOwner || (write
+    ? live.effective["clinical.ortho.view"] && live.effective["clinical.ortho.edit"]
+    : live.effective["clinical.ortho.view"] || session.role === "reception");
+  if (!allowed || (write && session.role !== "doctor" && session.role !== "admin")) {
+    return { ok: false as const, response: jsonError("الحالات التخصصية وقائمة المشاكل تتطلب صلاحية التقويم الفعّالة.", 403) };
   }
   const orthoCaseId = idOf((await context.params).id);
   if (!orthoCaseId) return { ok: false as const, response: jsonError("رقم الحالة غير صالح.", 400) };

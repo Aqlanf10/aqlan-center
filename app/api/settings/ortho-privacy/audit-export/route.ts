@@ -1,18 +1,22 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { ensureSchema, recordAudit } from "@/lib/db";
 import { getHydratedOrthoWorkspace } from "@/lib/ortho-workspace-db";
 import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 import { buildDeterministicEduCaseCode } from "@/lib/orthocore/aqlanAiEngine";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "reports.clinical.view", "reports.export"],
+    forbiddenMessage: "لا تملك صلاحية تصدير أو طباعة تقارير التقويم.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: {
     caseId?: number | null;
@@ -165,5 +169,5 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     anonymizedCaseCode: anonymized ? anonymizedCaseCode : undefined,
-  });
+  }, { headers: NO_STORE_HEADERS });
 }

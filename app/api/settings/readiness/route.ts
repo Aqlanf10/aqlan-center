@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
-import { isAdmin } from "@/lib/roles";
 import { getPool, getSettingsSafe } from "@/lib/db";
 import { SETTING_DEFAULTS } from "@/lib/settings";
 import { probeStorageReadiness } from "@/lib/storage-readiness";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export interface ReadinessCheck {
   id: string;
@@ -19,10 +21,17 @@ export interface ReadinessCheck {
 }
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session || !isAdmin(session.role)) {
-    return NextResponse.json({ message: "غير مصرّح." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["audit.view", "settings.view"],
+    forbiddenMessage: "غير مصرّح.",
+  });
+  if (!gate.ok) return gate.response;
+  const { actor } = gate;
+  const canSeeFxRates = hasAnyLiveCap(actor, [
+    "settings.finance.edit",
+    "reports.financial.view",
+    "finance.clinic_totals.view",
+  ]);
 
   const checks: ReadinessCheck[] = [];
 
@@ -121,7 +130,9 @@ export async function GET() {
         id: "exchange_rates",
         category: "finance",
         title: "أسعار صرف العملات الأجنبية (السعودي والدولار)",
-        description: `ما زالت القيمة الافتراضية من يوم التثبيت مستخدمة (1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي). راجِعها واحفظ سعر اليوم.`,
+        description: canSeeFxRates
+          ? `ما زالت القيمة الافتراضية من يوم التثبيت مستخدمة (1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي). راجِعها واحفظ سعر اليوم.`
+          : "ما زالت القيمة الافتراضية من يوم التثبيت مستخدمة. يلزم مراجعتها وحفظ سعر اليوم.",
         status: "warn",
         actionHref: "/settings",
         actionLabel: "تحديث الأسعار",
@@ -131,7 +142,9 @@ export async function GET() {
         id: "exchange_rates",
         category: "finance",
         title: "أسعار صرف العملات الأجنبية (السعودي والدولار)",
-        description: `آخر تحديثٍ لسعر الصرف منذ ${oldestAge} يومًا (الحد ${maxAgeDays}). 1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي.`,
+        description: canSeeFxRates
+          ? `آخر تحديثٍ لسعر الصرف منذ ${oldestAge} يومًا (الحد ${maxAgeDays}). 1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي.`
+          : `آخر تحديثٍ لسعر الصرف منذ ${oldestAge} يومًا (الحد ${maxAgeDays}).`,
         status: "warn",
         actionHref: "/settings",
         actionLabel: "تحديث الأسعار",
@@ -141,7 +154,9 @@ export async function GET() {
         id: "exchange_rates",
         category: "finance",
         title: "أسعار صرف العملات الأجنبية (السعودي والدولار)",
-        description: `مضبوطة ومحدَّثة: 1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي.`,
+        description: canSeeFxRates
+          ? `مضبوطة ومحدَّثة: 1 ر.س = ${sarRate} ر.ي ، 1 $ = ${usdRate} ر.ي.`
+          : "أسعار الصرف مضبوطة ومحدَّثة.",
         status: "pass",
         actionHref: "/settings",
         actionLabel: "تحديث الأسعار",
@@ -321,7 +336,7 @@ export async function GET() {
       });
     }
 
-    return NextResponse.json({
+    return jsonNoStore({
       checks,
       summary: {
         total: checks.length,

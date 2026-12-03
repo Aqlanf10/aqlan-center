@@ -1,21 +1,25 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { recordAudit } from "@/lib/db";
 import {
   applyOrthoPrivacyPresetDb,
   logOrthoPrivacyAudit,
 } from "@/lib/ortho-privacy-db";
 import type { OrthoSubjectType } from "@/lib/orthocore/orthoPermissions";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const ALLOWED_PRESETS = new Set(["blind_photo_assistant", "hide_ortho_module", "standard_doctor", "reset_subject"]);
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["staff.permissions.edit"],
+    forbiddenMessage: "تطبيق قوالب خصوصية التقويم يتطلب صلاحية إدارة الصلاحيات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: { subjectType?: OrthoSubjectType; subjectKey?: string; preset?: string; reason?: string };
   try {
@@ -64,5 +68,5 @@ export async function POST(request: Request) {
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
 }

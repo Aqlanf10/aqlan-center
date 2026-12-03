@@ -4,11 +4,11 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { canAccessPatient } from "@/lib/patient-access";
 import { validateIntake } from "@/lib/portal";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const NO_STORE = { "Cache-Control": "no-store" };
+const NO_STORE = NO_STORE_HEADERS;
 
 /**
  * سجل الاستمارات الصحية كما قالها المريض — الأحدث أولًا.
@@ -17,23 +17,27 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * إلى تشخيص. والسجل إضافيّ: الطاقم يدوّن تحديثًا نسخةً جديدة (POST)، ولا مسار يعدّل
  * نسخةً سابقة أو يحذفها.
  */
-async function guard(context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return { error: NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE }) };
-  }
+async function guard(context: { params: Promise<{ id: string }> }, write = false) {
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: write ? ["patients.edit", "clinical.record.edit"] : ["patients.view", "clinical.record.view"],
+    forbiddenMessage: write
+      ? "غير مصرّح لك بتحديث الاستمارة الصحية لهذا المريض."
+      : "غير مصرّح لك بالاطلاع على الاستمارة الصحية لهذا المريض.",
+  });
+  if (!gate.ok) return { error: gate.response };
+  const { session } = gate;
   const patientId = Number((await context.params).id);
   if (!Number.isInteger(patientId) || patientId <= 0) {
     return { error: NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE }) };
   }
-  if (!(await canAccessPatient(session, patientId))) {
+  if (!(await canAccessPatient(session, patientId, write ? "canEditPatient" : undefined))) {
     return { error: NextResponse.json({ message: "غير مصرّح لك بالاطلاع على هذا الملف." }, { status: 403, headers: NO_STORE }) };
   }
   return { session, patientId };
 }
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const checked = await guard(context);
+  const checked = await guard(context, false);
   if ("error" in checked) return checked.error;
   try {
     return NextResponse.json({ forms: await listIntakeForms(checked.patientId) }, { headers: NO_STORE });
@@ -43,7 +47,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const checked = await guard(context);
+  const checked = await guard(context, true);
   if ("error" in checked) return checked.error;
   let body: unknown;
   try {

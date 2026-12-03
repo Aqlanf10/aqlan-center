@@ -1,26 +1,29 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { addDays, clinicDateString } from "@/lib/schedule";
 import { readDoctorDailySchedule, resolveScheduleDate, type DoctorDailySchedule } from "@/lib/doctor-daily-schedule";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 const json = (body: unknown, status = 200) => NextResponse.json(body, {
-  status, headers: { "Cache-Control": "private, no-store" },
+  status, headers: NO_STORE_HEADERS,
 });
 
 /** Personal account only. No client-selected doctor, even with broader appointments permission. */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  if (session.role !== "doctor" && session.role !== "admin") return json({ message: "هذا الجدول لحساب الطبيب فقط." }, 403);
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["appointments.view"],
+    anyOf: ["clinical.record.view", "clinical.ortho.view", "settings.view"],
+    forbiddenMessage: "هذا الجدول لحساب الطبيب فقط.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   const params = new URL(request.url).searchParams;
   if ([...params.keys()].some((key) => key !== "date") || params.getAll("date").length > 1) {
     return json({ message: "لا يمكن اختيار طبيب آخر من الجدول الشخصي." }, 400);
   }
-  // requireSession refreshes partyId from the active user record, not the request/token claim.
-  const doctorId = session.partyId;
+  const doctorId = actor.partyId ?? session.partyId;
   if (!Number.isSafeInteger(doctorId) || !doctorId || doctorId <= 0) return json({ message: "الحساب غير مرتبط بطبيب نشط." }, 403);
   const now = new Date();
   const requestDate = params.get("date") ?? "today";

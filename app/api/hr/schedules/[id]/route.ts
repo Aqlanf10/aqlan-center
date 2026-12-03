@@ -3,39 +3,35 @@ import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canManageStaff } from "@/lib/hr";
 import {
   getWorkScheduleById,
   updateWorkSchedule,
   type UpdateScheduleInput,
 } from "@/lib/hr-contracts-attendance";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role !== "admin" && session.role !== "reception") {
-    return NextResponse.json({ message: "عرض الدوام والحضور وإدارته للمدير والاستقبال فقط." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.directory.view", "hr.attendance.manage", "hr.staff.manage"],
+    forbiddenMessage: "عرض الدوام والحضور يتطلب صلاحية الموارد البشرية.",
+  });
+  if (!guard.ok) return guard.response;
 
   const { id } = await params;
   try {
     const schedule = await getWorkScheduleById(id);
     if (!schedule) {
-      return NextResponse.json({ message: "الجدول غير موجود." }, { status: 404 });
+      return NextResponse.json({ message: "الجدول غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
     }
-    return NextResponse.json(schedule);
+    return NextResponse.json(schedule, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("Failed to get schedule:", error);
-    return NextResponse.json({ message: "تعذّر جلب جدول العمل." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر جلب جدول العمل." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -43,11 +39,12 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageStaff(session.role)) {
-    return NextResponse.json({ message: "إدارة جداول العمل للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.attendance.manage", "hr.staff.manage"],
+    forbiddenMessage: "إدارة جداول العمل تتطلب صلاحية إدارة الدوام أو الطاقم.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id } = await params;
   let body: unknown;
@@ -56,19 +53,23 @@ export async function PATCH(
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const payload = (body ?? {}) as UpdateScheduleInput;
 
   try {
     const updated = await updateWorkSchedule(id, payload, session);
-    return NextResponse.json(updated);
-  } catch (error: any) {
+    return NextResponse.json(updated, { headers: NO_STORE_HEADERS });
+  } catch (error: unknown) {
     console.error("Failed to update work schedule:", error);
+    const message = error instanceof Error && error.message ? error.message : "تعذّر تعديل جدول العمل.";
     return NextResponse.json(
-      { message: error?.message || "تعذّر تعديل جدول العمل." },
-      { status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400 }
+      { message },
+      {
+        status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400,
+        headers: NO_STORE_HEADERS,
+      }
     );
   }
 }

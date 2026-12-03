@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createProviderBlock, listProviderBlocks } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -17,35 +19,31 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  * ومحرّك السعة يقرؤه فيمنع الحجز قبل أن يُوعَد المريض لا بعده.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({ anyOf: ["appointments.view", "appointments.create", "appointments.edit"] });
+  if (!gate.ok) return gate.response;
   const params = new URL(request.url).searchParams;
   const providerId = Number(params.get("providerId"));
   const date = params.get("date") ?? "";
   if (!Number.isInteger(providerId) || providerId <= 0) {
-    return NextResponse.json({ message: "حدّد الطبيب." }, { status: 400 });
+    return jsonNoStore({ message: "حدّد الطبيب." }, 400);
   }
   if (!DATE_PATTERN.test(date)) {
-    return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "تاريخ غير صالح." }, 400);
   }
   try {
-    return NextResponse.json({ blocks: await listProviderBlocks(providerId, date) });
+    return jsonNoStore({ blocks: await listProviderBlocks(providerId, date) });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الحجب." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  /* حجبُ طبيبٍ يُغلق ساعاتٍ على مرضى — قرارُ إدارةٍ لا قرارُ من يجلس على الاستقبال. */
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حجب أوقات الأطباء للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit", "hr.attendance.manage"],
+    forbiddenMessage: "حجب أوقات الأطباء للمدير وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try {
@@ -77,8 +75,8 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     });
     return result.ok
-      ? NextResponse.json({ id: result.id }, { status: 201 })
-      : NextResponse.json({ message: result.message }, { status: 400 });
+      ? jsonNoStore({ id: result.id }, 201)
+      : jsonNoStore({ message: result.message }, 400);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الحجب. أعد المحاولة." }, { status: 500 });
   }

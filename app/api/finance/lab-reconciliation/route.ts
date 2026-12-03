@@ -7,7 +7,6 @@ import { refusalStatus } from "@/lib/expense-request";
 import { rateOf, refusalMessage, type SupplierPaymentRefusal } from "@/lib/supplier-payments";
 import { addDays, clinicDateString } from "@/lib/schedule";
 import { canViewFinancialReports, isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
 import {
   buildBatchSettlementNote,
   detectLabAppointmentMismatches,
@@ -16,36 +15,30 @@ import {
 } from "@/lib/lab-reconciliation";
 import { LAB_BALANCE_VIEW, projectLabBalanceOverview } from "@/lib/lab-balance-overview";
 import type { Currency } from "@/lib/money";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 const privateJson = (body: unknown, status = 200) => NextResponse.json(body, {
-  status, headers: { "Cache-Control": "private, no-store" },
+  status, headers: NO_STORE_HEADERS,
 });
 
 export async function GET(request: Request) {
-  const session = await requireSession();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.clinic_totals.view", "reports.financial.view"],
+    forbiddenMessage: "مطابقة المختبرات المالية تتطلب صلاحية إجماليات العيادة أو التقارير المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   const { searchParams } = new URL(request.url);
-  if (!session) return privateJson({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  // Financial reconciliation includes laboratory costs, supplier balances and patient-linked
-  // order details. Do not rely on the HTTP proxy: reject unauthorized roles before ANY DB read.
-  // Reception must keep patient-specific collection access through separate APIs only.
   if (!canViewFinancialReports(session.role)) {
     return privateJson({ message: "مطابقة المختبرات المالية متاحة للإدارة والمحاسبة فقط." }, 403);
   }
-  // The accountant capability is owner-configurable. Enforce it at this handler,
-  // not only in the proxy: a direct/legacy caller must not bypass the grant.
-  // requireSession() supplies a normalized, version-checked financeAccess.
   if (session.role === "accountant" && session.financeAccess?.viewReconciliation !== true) {
     return privateJson({ message: "مطابقة المختبرات خارج الصلاحيات المالية الممنوحة." }, 403);
   }
   if (searchParams.has("view")) {
-    // Financial ledger admission is stricter than legacy reconciliation reads. The
-    // existing proxy/capability gates still apply; no role is granted access here.
-    if (!isAdmin(session.role)) return privateJson({ message: "أرصدة المختبرات متاحة للمدير فقط." }, 403);
+    if (!actor.isOwner && !isAdmin(session.role)) return privateJson({ message: "أرصدة المختبرات متاحة للمدير فقط." }, 403);
     if (searchParams.getAll("view").length !== 1 || searchParams.get("view") !== LAB_BALANCE_VIEW
       || [...searchParams.keys()].some((key) => key !== "view")) {
       return privateJson({ message: "نمط قراءة أرصدة المختبرات غير صالح." }, 400);
@@ -149,13 +142,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json(
-      { message: "اعتماد التسويات وسندات الصرف للمدير وحده." },
-      { status: 403 },
-    );
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.expenses.create", "finance.clinic_totals.view"],
+    forbiddenMessage: "اعتماد تسويات المختبرات وسندات الصرف يتطلب صلاحية الصرف والإجماليات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && !isAdmin(session.role)) {
+    return privateJson({ message: "اعتماد التسويات وسندات الصرف للمدير وحده." }, 403);
   }
 
   let body: unknown;

@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
 import { contentMatchesMimeType } from "@/lib/magic-bytes";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { CLINIC_TIME_ZONE, getOrthoCase, recordAudit, recordDocument } from "@/lib/db";
 import { putFile } from "@/lib/files";
 import { clinicDateString } from "@/lib/schedule";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
 import { resolveActiveVisitIdForPatient } from "@/lib/ortho-adjustment-photos-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -59,8 +59,12 @@ export function detectVerifiedOrthoMediaExtension(filename: string, mime: string
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية رفع الصور أو الأشعة.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const caseId = Number(id);
   if (!Number.isInteger(caseId) || caseId <= 0) {
@@ -201,6 +205,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       size: stored.sizeBytes,
       deduplicated: stored.deduplicated,
     },
-    { status: 201 },
+    { status: 201, headers: NO_STORE_HEADERS },
   );
 }

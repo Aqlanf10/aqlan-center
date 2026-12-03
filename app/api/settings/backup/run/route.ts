@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "@/lib/roles";
 import { requireBackupAdminReadOnly } from "@/lib/backupReadOnly";
 import { runVerifiedManualBackup } from "@/lib/manual-backup";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -27,20 +28,19 @@ export const dynamic = "force-dynamic";
  */
 
 const noStore = (body: unknown, status: number): NextResponse =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST() {
   const auth = await requireBackupAdminReadOnly();
   if (!auth.ok) {
-    // الجلسة الغائبة أو الحساب المُبدَّل رفضٌ مصادقة عادي (401 كما كان) —
-    // أما جدول users غير المقروء ففشلٌ مغلق (503): لا جلسة ولا إصلاح ضمني.
     return noStore(
       { message: auth.reason === "users-unreadable" ? "المصادقة غير متاحة الآن — يلزم تدخّل يدوي." : "سجّل الدخول من جديد." },
       auth.reason === "users-unreadable" ? 503 : 401,
     );
   }
-  if (!isAdmin(auth.session.role)) {
-    return noStore({ message: "نسخ «الآن» اليدوي للمدير وحده." }, 403);
+  const actor = await resolveLiveStaffAccess(auth.session).catch(() => null);
+  if (!actor || !actor.isActive || !actor.isOwner) {
+    return noStore({ message: "نسخ «الآن» اليدوي للمالك الموثّق وحده." }, 403);
   }
 
   const result = await runVerifiedManualBackup();

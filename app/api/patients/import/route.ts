@@ -5,10 +5,12 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { CLINIC_TIME_ZONE, allPatientCandidates, commitPatientImport, findPatientImport } from "@/lib/db";
 import { classifyImportRows, importSummary, looksLikeBrokenEncoding, parseCsv, type ImportRow } from "@/lib/patient-import";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * (P1-5) استيراد مرضى المركز القديم من ملف Excel محفوظ CSV.
@@ -33,13 +35,12 @@ function publicRow(row: ImportRow) {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "استيراد المرضى للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "استيراد المرضى للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try {
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
       if (classified.rows.length === 0) {
         return NextResponse.json({ message: classified.problems[0] ?? "الملف غير صالح.", problems: classified.problems }, { status: 400 });
       }
-      return NextResponse.json({
+      return jsonNoStore({
         fileSha256,
         alreadyImported: previous,
         problems: classified.problems,
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
 
     // الحفظ يطلب البصمة التي عاينها الموظف: ملفٌ تغيّر بعد المعاينة لا يُحفظ بمعاينةٍ قديمة.
     if (body.fileSha256 !== fileSha256) {
-      return NextResponse.json({ message: "تغيّر الملف بعد المعاينة. عاينه من جديد قبل الاستيراد." }, { status: 409 });
+      return jsonNoStore({ message: "تغيّر الملف بعد المعاينة. عاينه من جديد قبل الاستيراد." }, 409);
     }
     const result = await commitPatientImport({
       rows, fileSha256, fileName, today,
@@ -92,16 +93,16 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     });
     if (!result.ok && result.reason === "already_imported") {
-      return NextResponse.json({ message: "هذا الملف استُورد من قبل — لا يُستورد مرتين.", alreadyImported: { at: result.at, actor: result.actor } }, { status: 409 });
+      return jsonNoStore({ message: "هذا الملف استُورد من قبل — لا يُستورد مرتين.", alreadyImported: { at: result.at, actor: result.actor } }, 409);
     }
     if (!result.ok) {
-      return NextResponse.json({ message: result.problems[0] ?? "الملف غير صالح.", problems: result.problems }, { status: 400 });
+      return jsonNoStore({ message: result.problems[0] ?? "الملف غير صالح.", problems: result.problems }, 400);
     }
-    return NextResponse.json({
+    return jsonNoStore({
       created: result.created,
       summary: importSummary(result.rows),
-    }, { status: 201 });
+    }, 201);
   } catch {
-    return NextResponse.json({ message: "تعذّر الاستيراد. لم يُحفظ شيء — أعد المحاولة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر الاستيراد. لم يُحفظ شيء — أعد المحاولة." }, 500);
   }
 }

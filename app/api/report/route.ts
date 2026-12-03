@@ -10,17 +10,25 @@ import {
 } from "@/lib/db";
 import { dayReport, tomorrowLoad } from "@/lib/report";
 import { addDays, clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [
+      "reports.operational.view",
+      "appointments.view",
+      "visits.view",
+      "clinical.record.view",
+      "clinical.ortho.view",
+    ],
+    forbiddenMessage: "عرض التقرير اليومي ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const requested = new URL(request.url).searchParams.get("date") ?? today;
   const date = DATE_PATTERN.test(requested) ? requested : today;
@@ -29,6 +37,10 @@ export async function GET(request: Request) {
   try {
     const settings = await getSettings();
     const chairs = chairCount(settings);
+    const scopedDoctorId =
+      actor.patientScope !== "all" && typeof actor.partyId === "number" && actor.partyId > 0
+        ? actor.partyId
+        : null;
     const [visits, appointments, nextDay, lab, plannedToday] = await Promise.all([
       listVisitsByDate(date),
       listAppointmentsByDate(date),
@@ -36,15 +48,9 @@ export async function GET(request: Request) {
       labCounts({ mode: "workflow", today }),
       /*
        * لوحة اليوم (§٢٦): ما المخطَّط لهذا اليوم — زيارات مخطَّطة مجدولة، وبنود
-       * «مخطَّط لليوم» من الخطط النشطة. مدخلٌ واحد يفتح منه الطبيب عمل يومه.
-       * والطبيب المربوط يرى لوحته هو (§٣٩).
+       * «مخطَّط لليوم» من الخطط النشطة. والطبيب المقيد يرى لوحته هو (§٣٩).
        */
-      todayPlannedVisits(
-        date,
-        session.role === "doctor" && typeof session.partyId === "number" && session.partyId > 0
-          ? session.partyId
-          : null,
-      ),
+      todayPlannedVisits(date, scopedDoctorId),
     ]);
 
     return NextResponse.json({
@@ -59,8 +65,8 @@ export async function GET(request: Request) {
       lab,
       chairs,
       plannedToday,
-    });
+    }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل التقرير." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل التقرير." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

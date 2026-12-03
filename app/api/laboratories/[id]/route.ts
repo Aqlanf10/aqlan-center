@@ -3,21 +3,23 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { deleteLaboratory, getLaboratory, recordAudit, updateLaboratory } from "@/lib/db";
 import { isCurrency, type Currency } from "@/lib/money";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { toWhatsAppNumber } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(
   _request: Request,
   props: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.orders.view", "lab.orders.create", "lab.pricing.view"],
+    forbiddenMessage: "عرض بيانات المختبرات غير متاح لصلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
   const params = await props.params;
   const id = Number(params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -40,11 +42,12 @@ export async function PATCH(
   request: Request,
   props: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة المختبرات للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.pricing.edit", "settings.operational.edit"],
+    forbiddenMessage: "إدارة المختبرات للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const params = await props.params;
   const id = Number(params.id);
@@ -168,11 +171,12 @@ export async function DELETE(
   _request: Request,
   props: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة المختبرات للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.pricing.edit", "settings.operational.edit"],
+    forbiddenMessage: "إدارة المختبرات للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const params = await props.params;
   const id = Number(params.id);

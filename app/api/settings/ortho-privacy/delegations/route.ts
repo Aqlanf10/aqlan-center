@@ -1,22 +1,20 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { recordAudit } from "@/lib/db";
 import { createOrthoDelegationDb, logOrthoPrivacyAudit } from "@/lib/ortho-privacy-db";
 import { isOrthoPermissionKey, type OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
-  if (session.role !== "admin") {
-    return NextResponse.json(
-      { message: "إنشاء تفويضات خصوصية التقويم محصور بإدارة المركز." },
-      { status: 403 },
-    );
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["staff.permissions.edit"],
+    forbiddenMessage: "إنشاء تفويضات خصوصية التقويم محصور بإدارة المركز المخوّلة.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   let body: {
     delegateUserId?: string;
@@ -30,7 +28,7 @@ export async function POST(request: Request) {
   try {
     body = await readJsonBody<typeof body>(request, SETTINGS_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const delegateUserId = (body.delegateUserId || "").trim();
@@ -38,7 +36,10 @@ export async function POST(request: Request) {
   const reason = (body.reason || "").trim();
 
   if (!delegateUserId || keys.length === 0 || reason.length < 3) {
-    return NextResponse.json({ message: "المستخدم المفوَّض ومفاتيح الصلاحية وسبب التفويض مطلوبة." }, { status: 400 });
+    return NextResponse.json(
+      { message: "المستخدم المفوَّض ومفاتيح الصلاحية وسبب التفويض مطلوبة." },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
   }
 
   const created = await createOrthoDelegationDb({
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
   });
 
   if (!created.ok) {
-    return NextResponse.json({ message: created.message }, { status: created.status });
+    return NextResponse.json({ message: created.message }, { status: created.status, headers: NO_STORE_HEADERS });
   }
 
   await logOrthoPrivacyAudit({
@@ -76,5 +77,5 @@ export async function POST(request: Request) {
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true, id: created.id }, { status: 201 });
+  return NextResponse.json({ ok: true, id: created.id }, { status: 201, headers: NO_STORE_HEADERS });
 }

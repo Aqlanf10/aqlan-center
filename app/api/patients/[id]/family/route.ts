@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { familyIdOfPatient } from "@/lib/db";
 import { idOf, json } from "@/lib/case-route";
-import { buildFamilyView, canEditFamilies } from "@/lib/family-view";
+import { buildFamilyView } from "@/lib/family-view";
 import { canAccessPatient } from "@/lib/patient-access";
-import { requireSession } from "@/lib/session";
+import { hasAnyLiveCap, NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +12,12 @@ export const dynamic = "force-dynamic";
  * والأرصدة بحسب `buildFamilyView`. `family: null` = بلا عائلة.
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return json("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.view", "clinical.record.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على عائلة هذا المريض.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
   const patientId = idOf((await params).id);
   if (!patientId) return json("رقم المريض غير صالح.", 400);
   if (!(await canAccessPatient(session, patientId).catch(() => false))) {
@@ -22,12 +26,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const familyId = await familyIdOfPatient(patientId);
     if (familyId === undefined) return json("لا يوجد مريض بهذا الرقم.", 404);
-    const canEdit = canEditFamilies(session.role);
-    if (familyId === null) return NextResponse.json({ family: null, canEdit });
+    const canEdit = hasAnyLiveCap(actor, ["patients.edit"]);
+    if (familyId === null) return NextResponse.json({ family: null, canEdit }, { headers: NO_STORE_HEADERS });
     const result = await buildFamilyView(session, familyId);
-    if (!result.ok) return NextResponse.json({ family: null, canEdit });
-    return NextResponse.json({ family: result.view, canEdit });
+    if (!result.ok) return NextResponse.json({ family: null, canEdit }, { headers: NO_STORE_HEADERS });
+    return NextResponse.json({ family: result.view, canEdit }, { headers: NO_STORE_HEADERS });
   } catch {
-    return json("تعذّر تحميل عائلة المريض.", 500);
+    return json("فشل تحميل عائلة المريض.", 500);
   }
 }

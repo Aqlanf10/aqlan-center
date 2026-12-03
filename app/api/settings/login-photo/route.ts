@@ -1,20 +1,21 @@
 import { NextResponse } from "next/server";
 import { readStoredSettings, saveSettingsAudited } from "@/lib/db";
-import { requireSession } from "@/lib/session";
-import { canManageCategory } from "@/lib/settings-permissions";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { bodyErrorResponse, readBoundedFormData, readJsonBody } from "@/lib/http-body";
 import { LOGIN_PHOTO_ASSET, LOGIN_PHOTO_BODY_BYTES, LOGIN_PHOTO_KEYS, LOGIN_PHOTO_MAX_BYTES,
   LOGIN_PHOTO_VISIBLE, loginPhotoVersions, parseLoginPhotoAsset } from "@/lib/login-photo";
 import { readVerifiedLoginPhoto, storeLoginPhoto, validateLoginPhotoBytes } from "@/lib/login-photo-server";
 
 export const dynamic = "force-dynamic";
-const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+const headers = { ...NO_STORE_HEADERS, "X-Content-Type-Options": "nosniff" };
 const fail = (message: string, status: number) => NextResponse.json({ message }, { status, headers });
 async function actor() {
-  const session = await requireSession();
-  if (!session) return { error: fail("انتهت الجلسة. سجّل الدخول من جديد.", 401) } as const;
-  if (!canManageCategory(session.role, "branding")) return { error: fail("تعديل صورة الدخول يحتاج صلاحية إدارة الهوية.", 403) } as const;
-  return { session } as const;
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "تعديل صورة الدخول يحتاج صلاحية إدارة الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return { error: gate.response } as const;
+  return { session: gate.session } as const;
 }
 async function snapshot() {
   const stored = await readStoredSettings();

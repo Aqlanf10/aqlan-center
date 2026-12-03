@@ -141,6 +141,8 @@ export interface SettingDefinition {
   systemLocked?: boolean;
   /** يُطلب سببٌ عند التغيير — للسياسات الحسّاسة. والخادم يفرضه لا الشاشة وحدها. */
   requiresReason?: boolean;
+  /** محجوز للمالك الموثّق وحده — لا يغيّره حتى المدير غير المالك. */
+  ownerOnly?: boolean;
 }
 
 const def = (d: SettingDefinition): SettingDefinition => d;
@@ -338,6 +340,13 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     scope: "clinic", sensitivity: "normal", permission: "settings.manage",
     help: "أرقام الخدمات التي يعني تفوترها فوترة الشدّة نفسها، مفصولة بفواصل. فارغ = خدمة الدليل «شدّة تقويم (زيارة)».",
     impact: "يحدد متى تُعدّ شدّة خارج العقد «فوتِرت» تلقائيًا عند التوقيع؛ لا يغيّر سعرًا ولا فاتورة." }),
+  def({ key: "ortho.case_doctor_no_charge", keywords: ["شدّة", "تقويم", "بلا رسوم", "مجاني", "طبيب", "مالك", "no charge", "ortho"],
+    category: "ortho", label: "السماح لطبيب الحالة المسؤول بقرار «بلا رسوم» للشدّة", type: "BOOLEAN",
+    defaultValue: SETTING_DEFAULTS["ortho.case_doctor_no_charge"], order: 10,
+    scope: "clinic", sensitivity: "normal", permission: "settings.manage_permissions",
+    requiresReason: true, ownerOnly: true,
+    help: "قرار المالك (6629149113): مغلق افتراضيًا. محجوز للمالك الموثّق وحده ولا يغيّره مدير غير مالك.",
+    impact: "مغلقًا: قرار «بلا رسوم» للمالك الموثّق وحده. مفعّلًا: يُسمح لطبيب الحالة المسؤول الذي يملك صلاحية تعديل التقويم بتسجيل «بلا رسوم» بسبب مكتوب يُدقَّق." }),
   def({ key: "followup.proposal_days", keywords: ["عرض", "خطة", "متابعة", "استشارة", "proposal", "follow"],
     category: "patient_workflow",
     label: "متابعة عرض العلاج بعد", type: "DURATION_DAYS", min: 1, max: 90,

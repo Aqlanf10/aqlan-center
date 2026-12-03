@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { type Dispatch, type MutableRefObject, type SetStateAction, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   SHIFTS, SHIFT_LABEL, WEEKDAYS, WEEKDAY_LABEL,
   type PreferredShift, type Weekday,
@@ -32,6 +32,65 @@ interface PatientMatch {
 function periodicFollowupService(services: AppointmentService[]) {
   const matches = services.filter(isPeriodicFollowupService);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+type ReturnBookingCtx = ReturnType<typeof useReturnBookingContext>;
+type ReturnBookingSummary = { ready: boolean; doctorId?: number };
+
+function ReturnBookingContextBridge({
+  patientId,
+  source,
+  enabled,
+  locked,
+  ctxRef,
+  onStateChange,
+  onOpenCaseResponsibility,
+}: {
+  patientId?: number;
+  source: ReturnBookingSource;
+  enabled: boolean;
+  locked: boolean;
+  ctxRef: MutableRefObject<ReturnBookingCtx | null>;
+  onStateChange: Dispatch<SetStateAction<ReturnBookingSummary>>;
+  onOpenCaseResponsibility?: (target: { kind: "clinical" | "ortho"; id: number }) => void;
+}) {
+  const returnCtx = useReturnBookingContext({ patientId, source, enabled, locked });
+
+  useLayoutEffect(() => {
+    ctxRef.current = returnCtx;
+    return () => {
+      if (ctxRef.current === returnCtx) ctxRef.current = null;
+    };
+  });
+
+  useEffect(() => {
+    const nextReady = returnCtx.ready;
+    const nextDoctorId = returnCtx.verified?.doctorId;
+    onStateChange((prev) =>
+      prev.ready === nextReady && prev.doctorId === nextDoctorId
+        ? prev
+        : { ready: nextReady, doctorId: nextDoctorId },
+    );
+  }, [onStateChange, returnCtx.ready, returnCtx.verified?.doctorId]);
+
+  useEffect(() => () => {
+    onStateChange({ ready: false, doctorId: undefined });
+  }, [onStateChange]);
+
+  return (
+    <div>
+      {returnCtx.view}
+      {onOpenCaseResponsibility && returnCtx.verified === null && source.kind === "ortho_case" ? (
+        <button
+          type="button"
+          onClick={() => onOpenCaseResponsibility({ kind: "ortho", id: source.id })}
+          className="mt-1 text-xs font-bold text-navy-800 underline"
+        >
+          فتح إعداد مسؤولية حالة التقويم
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function QuickAppointmentModal({
@@ -92,13 +151,12 @@ export function QuickAppointmentModal({
   const [chairs, setChairs] = useState(0);
   const [chairNo, setChairNo] = useState<string>("");
   const hasReturnSource = Boolean(returnBookingSource);
-  const returnCtx = useReturnBookingContext({
-    patientId: selectedPatientId,
-    source: returnBookingSource ?? null,
-    enabled: Boolean(hasReturnSource && isOpen),
-    locked: busy,
+  const returnCtxRef = useRef<ReturnBookingCtx | null>(null);
+  const [returnCtxState, setReturnCtxState] = useState<ReturnBookingSummary>({
+    ready: false,
+    doctorId: undefined,
   });
-  const effectiveDoctorId = hasReturnSource ? returnCtx.verified?.doctorId : selectedDoctorId;
+  const effectiveDoctorId = hasReturnSource ? returnCtxState.doctorId : selectedDoctorId;
   const chairForAvailability = services.find((service) => service.id === selectedServiceId)?.requiresChair === false
     ? "" : chairNo;
   const isNewPatientForBooking = !selectedPatientId || newPatientCreated;
@@ -334,7 +392,8 @@ export function QuickAppointmentModal({
       setError(FOLLOWUP_SERVICE_REVIEW_MESSAGE);
       return;
     }
-    if (hasReturnSource && (!returnCtx.ready || !returnCtx.isCurrent())) {
+    const activeReturnCtx = returnCtxRef.current;
+    if (hasReturnSource && (!activeReturnCtx || !activeReturnCtx.ready || !activeReturnCtx.isCurrent())) {
       setError("يرجى التحقق من الطبيب المسؤول الحالي للحالة قبل تأكيد الموعد.");
       return;
     }
@@ -393,13 +452,16 @@ export function QuickAppointmentModal({
         serviceId: selectedServiceId || undefined,
         appointmentType: appointmentType || undefined,
         bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
-        ...(hasReturnSource ? {} : { doctorId: selectedDoctorId || undefined }),
         note: note.trim() || undefined,
         chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
         isNewPatient,
         overrideReason: overrideReason.trim() || undefined,
-        ...(hasReturnSource ? returnCtx.payload : {}),
       };
+      if (hasReturnSource) {
+        Object.assign(appointmentBody, activeReturnCtx?.payload ?? {});
+      } else {
+        appointmentBody.doctorId = selectedDoctorId || undefined;
+      }
 
       const res = await fetch("/api/appointments", {
         method: "POST",
@@ -417,7 +479,7 @@ export function QuickAppointmentModal({
             code === "ortho_booking_source_changed" ||
             code === "return_booking_source_changed");
         if (isResponsibilityConflict) {
-          returnCtx.handleRejection(data);
+          (returnCtxRef.current ?? activeReturnCtx)?.handleRejection(data);
           setConflict(null);
           setError(String(data.message ?? "تغيّر الطبيب المسؤول للحالة. يرجى المراجعة قبل إعادة التأكيد."));
           return;
@@ -855,19 +917,16 @@ export function QuickAppointmentModal({
             </select>
           </div>
 
-          {hasReturnSource ? (
-            <div>
-              {returnCtx.view}
-              {onOpenCaseResponsibility && !returnCtx.verified && returnCtx.verified === null && returnBookingSource?.kind === "ortho_case" ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenCaseResponsibility({ kind: "ortho", id: returnBookingSource.id })}
-                  className="mt-1 text-xs font-bold text-navy-800 underline"
-                >
-                  فتح إعداد مسؤولية حالة التقويم
-                </button>
-              ) : null}
-            </div>
+          {returnBookingSource ? (
+            <ReturnBookingContextBridge
+              patientId={selectedPatientId}
+              source={returnBookingSource}
+              enabled={isOpen}
+              locked={busy}
+              ctxRef={returnCtxRef}
+              onStateChange={setReturnCtxState}
+              onOpenCaseResponsibility={onOpenCaseResponsibility}
+            />
           ) : (
             <div>
               <label htmlFor={`${formId}-doctor`} className="mb-1 flex items-center justify-between text-xs font-bold text-slate-700">
@@ -982,7 +1041,7 @@ export function QuickAppointmentModal({
             </button>
             <button
               type="submit"
-              disabled={busy || needsFollowupService || (hasReturnSource && !returnCtx.ready)}
+              disabled={busy || needsFollowupService || (hasReturnSource && !returnCtxState.ready)}
               className="flex-1 rounded-xl bg-navy-800 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50"
             >
               {busy ? "جارٍ الحجز…" : "تأكيد الحجز"}

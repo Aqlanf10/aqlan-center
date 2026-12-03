@@ -3,8 +3,6 @@ import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canManageStaff } from "@/lib/hr";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { clinicDateString } from "@/lib/schedule";
 import {
@@ -12,18 +10,16 @@ import {
   listWorkSchedules,
   type CreateScheduleInput,
 } from "@/lib/hr-contracts-attendance";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role !== "admin" && session.role !== "reception") {
-    return NextResponse.json({ message: "عرض الدوام والحضور وإدارته للمدير والاستقبال فقط." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.directory.view", "hr.attendance.manage", "hr.staff.manage"],
+    forbiddenMessage: "عرض الدوام والحضور يتطلب صلاحية الموارد البشرية.",
+  });
+  if (!guard.ok) return guard.response;
 
   const url = new URL(request.url);
   const staffId = url.searchParams.get("staffId") || undefined;
@@ -32,19 +28,20 @@ export async function GET(request: Request) {
 
   try {
     const schedules = await listWorkSchedules({ staffId, isDefault });
-    return NextResponse.json(schedules);
+    return NextResponse.json(schedules, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("Failed to list schedules:", error);
-    return NextResponse.json({ message: "تعذّر تحميل جداول العمل." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل جداول العمل." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageStaff(session.role)) {
-    return NextResponse.json({ message: "إدارة جداول العمل للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.attendance.manage", "hr.staff.manage"],
+    forbiddenMessage: "إدارة جداول العمل تتطلب صلاحية إدارة الدوام أو الطاقم.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   let body: unknown;
   try {
@@ -52,7 +49,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const raw = (body ?? {}) as {
@@ -77,7 +74,7 @@ export async function POST(request: Request) {
   if (!raw.name) {
     return NextResponse.json(
       { message: "يرجى تحديد مسمى الجدول." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE_HEADERS }
     );
   }
 
@@ -104,13 +101,16 @@ export async function POST(request: Request) {
 
   try {
     const schedule = await createWorkSchedule(scheduleInput, session);
-    return NextResponse.json(schedule, { status: 201 });
+    return NextResponse.json(schedule, { status: 201, headers: NO_STORE_HEADERS });
   } catch (error: unknown) {
     console.error("Failed to create work schedule:", error);
     const message = error instanceof Error && error.message ? error.message : "تعذّر إنشاء جدول العمل.";
     return NextResponse.json(
       { message },
-      { status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400 }
+      {
+        status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400,
+        headers: NO_STORE_HEADERS,
+      }
     );
   }
 }

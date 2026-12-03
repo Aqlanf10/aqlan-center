@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { testAiConnection } from "@/lib/ai";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * اختبار اتصال حقيقي بمزوّد الذكاء الاصطناعي.
@@ -18,11 +17,12 @@ const denied = () =>
  * في الإعدادات وتُسجَّل في التدقيق بلا أي قيمة حسّاسة.
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "اختبار الاتصال للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "اختبار الاتصال للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown = null;
   try { body = await readJsonBody(request, SETTINGS_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
 
   try {
     const outcome = await testAiConnection({ apiKey }, session.username, session.role);
-    return NextResponse.json(outcome);
+    return jsonNoStore(outcome);
   } catch {
     return NextResponse.json(
       { ok: false, message: "تعذّر تنفيذ الاختبار — تحقق من الإعدادات والاتصال." },

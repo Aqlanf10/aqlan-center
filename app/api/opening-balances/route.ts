@@ -4,16 +4,14 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { CLINIC_TIME_ZONE, OpeningBalanceChanged, OpeningBalanceExists, OpeningCorrectionRefused, clearPatientOpeningBalance, previewOpeningCorrection, getPatientOpeningBalance, getSettings, isPeriodLocked, listOpeningBalanceHistory, listOpeningBalances, recordAudit, setPatientOpeningBalance } from "@/lib/db";
 import { parseAmount, CLINIC_BASE_CURRENCY, isCurrency } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
-import { canViewFinancialReports, isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
-import { openingBalanceAccess } from "@/lib/opening-access";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * الأرصدة الافتتاحية — تعديلها وحذفها **للمدير وحده**.
@@ -23,13 +21,14 @@ const denied = () =>
  * النظام؛ فالاستقبال — إن فعّله الإعداد `finance.reception_adds_opening_balance` —
  * **يضيف** رصيدًا لعملةٍ لا رصيد للمريض بها، باسمه في السجل والتدقيق، ولا يعدّل ولا يحذف.
  */
-const forbidden = () =>
-  NextResponse.json({ message: "الأرصدة الافتتاحية للمدير وحده." }, { status: 403 });
+const FORBIDDEN_MSG = "الأرصدة الافتتاحية للمدير وحده.";
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canViewFinancialReports(session.role)) return forbidden();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["reports.financial.view", "finance.clinic_totals.view", "settings.finance.edit"],
+    forbiddenMessage: FORBIDDEN_MSG,
+  });
+  if (!guard.ok) return guard.response;
 
   const search = new URL(request.url).searchParams;
   // (FIN-INT legacy) Dry run of a correction or deletion: the exact rule the write applies. Nothing is written.
@@ -77,11 +76,22 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit", "finance.invoices.create", "finance.payments.collect"],
+    forbiddenMessage: FORBIDDEN_MSG,
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   const settings = await getSettings().catch(() => null);
-  const access = openingBalanceAccess(session.role, settings?.["finance.reception_adds_opening_balance"] === "true");
-  if (!access.add) return forbidden();
+  const canEditOpening = hasAnyLiveCap(actor, ["settings.finance.edit"]);
+  const receptionAllowed = settings?.["finance.reception_adds_opening_balance"] === "true";
+  const access = canEditOpening
+    ? { add: true, edit: true }
+    : {
+        add: receptionAllowed && hasAnyLiveCap(actor, ["finance.invoices.create", "finance.payments.collect"]),
+        edit: false,
+      };
+  if (!access.add) return jsonNoStore({ message: FORBIDDEN_MSG }, 403);
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
@@ -163,9 +173,12 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) return forbidden();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: FORBIDDEN_MSG,
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const params = new URL(request.url).searchParams;
   const patientId = Number(params.get("patientId"));

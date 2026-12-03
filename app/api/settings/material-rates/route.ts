@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getSettings, listMaterialRates, setMaterialRate } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { parseRateBp } from "@/lib/materialRate";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * نسب إهلاك المواد لكل تخصص — قراءة للجميع، كتابةٌ للمدير وحده.
@@ -17,13 +19,20 @@ export const dynamic = "force-dynamic";
  * الأطباء، فلا تُكتب إلا بيد المالك.
  */
 export async function GET() {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: [
+      "settings.finance.edit",
+      "inventory.value.view",
+      "reports.financial.view",
+      "finance.commissions.view_all",
+      "finance.commissions.view_own",
+    ],
+    forbiddenMessage: "نسب إهلاك المواد محصورة بأصحاب الصلاحية المالية أو العمولات.",
+  });
+  if (!gate.ok) return gate.response;
   try {
     const settings = await getSettings();
-    return NextResponse.json({
+    return jsonNoStore({
       rates: await listMaterialRates(),
       applied: settings["finance.commission_material_rate"] === "on",
     });
@@ -33,13 +42,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "نسب إهلاك المواد للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "تعديل نسب إهلاك المواد لصاحب صلاحية الإعدادات المالية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try { body = (await readJsonBody<Record<string, unknown>>(request, SETTINGS_BODY_LIMIT_BYTES)); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
@@ -59,8 +67,8 @@ export async function POST(request: Request) {
 
   try {
     const result = await setMaterialRate({ category, rateBp, actor: session.username });
-    if (!result.ok) return NextResponse.json({ message: result.message }, { status: 400 });
-    return NextResponse.json({ ok: true });
+    if (!result.ok) return jsonNoStore({ message: result.message }, 400);
+    return jsonNoStore({ ok: true });
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ النسبة." }, { status: 500 });
   }

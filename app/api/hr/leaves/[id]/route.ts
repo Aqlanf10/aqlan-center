@@ -3,35 +3,33 @@ import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import {
   decideLeaveRequest,
   listLeaveRequests,
 } from "@/lib/hr-contracts-attendance";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess();
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id } = await params;
   try {
     const list = await listLeaveRequests({}, session);
     const found = list.find((item) => item.id === Number(id));
     if (!found) {
-      return NextResponse.json({ message: "طلب الإجازة غير موجود." }, { status: 404 });
+      return NextResponse.json({ message: "طلب الإجازة غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
     }
-    return NextResponse.json(found);
+    return NextResponse.json(found, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("Failed to get leave request:", error);
-    return NextResponse.json({ message: "تعذّر جلب طلب الإجازة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر جلب طلب الإجازة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -39,10 +37,13 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.attendance.manage", "hr.staff.manage"],
+    forbiddenMessage: "قرار الإجازة يتطلب صلاحية إدارة الدوام أو الطاقم.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
-  if (session.role !== "admin") return NextResponse.json({message:"قرار الإجازة للمدير وحده."},{status:403});
   const { id } = await params;
   let body: unknown;
   try {
@@ -50,7 +51,7 @@ export async function PATCH(
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   const payload = (body ?? {}) as {
@@ -59,7 +60,7 @@ export async function PATCH(
   };
 
   if (!payload.status) {
-    return NextResponse.json({ message: "يرجى تحديد القرار (قبول أو رفض أو إلغاء)." }, { status: 400 });
+    return NextResponse.json({ message: "يرجى تحديد القرار (قبول أو رفض أو إلغاء)." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   try {
@@ -69,12 +70,16 @@ export async function PATCH(
       payload.decisionNotes || "تحديث حالة الإجازة",
       session
     );
-    return NextResponse.json(updated);
-  } catch (error: any) {
+    return NextResponse.json(updated, { headers: NO_STORE_HEADERS });
+  } catch (error: unknown) {
     console.error("Failed to decide leave request:", error);
+    const message = error instanceof Error && error.message ? error.message : "تعذّر اتخاذ قرار بشأن الإجازة.";
     return NextResponse.json(
-      { message: error?.message || "تعذّر اتخاذ قرار بشأن الإجازة." },
-      { status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400 }
+      { message },
+      {
+        status: error instanceof HrWorkforceMutationError || error instanceof IdentityPreviewError ? error.status : 400,
+        headers: NO_STORE_HEADERS,
+      }
     );
   }
 }

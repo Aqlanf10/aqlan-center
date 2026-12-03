@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { fillProvisionalServicePrices, listServices, recordAudit } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { provisionalFills } from "@/lib/provisionalPrices";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * ملء الأسعار التخمينية — **للتجربة وحدها، وتُوسَم بذلك في كل موضع تُرى فيه**.
@@ -14,13 +16,12 @@ export const dynamic = "force-dynamic";
  * قراره. وتعديلُ السعر بيد المالك لاحقًا يمسح الوسم — لأنّه حينها قرارُه.
  */
 export async function POST() {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "التسعير التخميني للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "التسعير التخميني للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   try {
     const services = await listServices(true);
     const fills = provisionalFills(services.map((service) => ({

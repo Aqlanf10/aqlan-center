@@ -3,11 +3,13 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { listServices, priceServiceBatch, recordAudit } from "@/lib/db";
 import { parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { readPriceBatch } from "@/lib/servicePricing";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * تسعير الأعمال دفعةً واحدة — **الخطوة التي تفصل المركز عن بدء التشغيل**.
@@ -18,20 +20,19 @@ export const dynamic = "force-dynamic";
  * لا شيء منها: رقمٌ خاطئ في سطرٍ واحد يردّها كلَّها باسم صاحبه.
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "تسعير الدليل للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "تسعير الدليل للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   const entries = (body as Record<string, unknown>)?.entries;
   if (!Array.isArray(entries)) {
-    return NextResponse.json({ message: "لا أسعار في الطلب." }, { status: 400 });
+    return jsonNoStore({ message: "لا أسعار في الطلب." }, 400);
   }
 
   // (TD-05) العملة الأساسية دستورية من الكود — لا إعدادٌ يبدّلها.
@@ -45,11 +46,11 @@ export async function POST(request: Request) {
     nameOf,
   );
   if (!batch.ok) {
-    return NextResponse.json({ message: batch.message }, { status: 400 });
+    return jsonNoStore({ message: batch.message }, 400);
   }
   try {
     const result = await priceServiceBatch(batch.prices, session.username);
-    if (!result.ok) return NextResponse.json({ message: result.message }, { status: 400 });
+    if (!result.ok) return jsonNoStore({ message: result.message }, 400);
     // (P1-4) الدفعة سطرُ تدقيقٍ واحد يحمل كل سعرٍ قبل وبعد.
     const priceOf = new Map(services.map((service) => [service.id, service.priceMinor]));
     await recordAudit({
@@ -62,8 +63,8 @@ export async function POST(request: Request) {
       },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json({ updated: result.updated });
+    return jsonNoStore({ updated: result.updated });
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الدفعة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ الدفعة." }, 500);
   }
 }

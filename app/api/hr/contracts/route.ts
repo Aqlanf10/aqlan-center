@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canManageStaff } from "@/lib/hr";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import {
   createContract,
   HrContractMutationError,
@@ -16,15 +15,17 @@ import type {
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-const forbidden = () =>
-  NextResponse.json({ message: "إدارة العقود للمدير وحده." }, { status: 403 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+
+const FORBIDDEN_MSG = "إدارة العقود للمدير وحده.";
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.staff.manage", "hr.payroll.manage"],
+    forbiddenMessage: FORBIDDEN_MSG,
+  });
+  if (!guard.ok) return guard.response;
 
   const url = new URL(request.url);
   const staffIdStr = url.searchParams.get("staffId");
@@ -35,17 +36,20 @@ export async function GET(request: Request) {
 
   try {
     const contracts = await listContracts({ staffId, status, templateKind });
-    return NextResponse.json(contracts);
+    return jsonNoStore(contracts);
   } catch (error) {
     console.error("Failed to list contracts:", error);
-    return NextResponse.json({ message: "تعذّر تحميل العقود." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل العقود." }, 500);
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["hr.staff.manage", "hr.payroll.manage"],
+    forbiddenMessage: FORBIDDEN_MSG,
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   let body: unknown;
   try {
@@ -53,14 +57,14 @@ export async function POST(request: Request) {
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
 
   const payload = (body ?? {}) as Record<string, unknown>;
   if (!payload.staffId || !payload.title || !payload.startDate) {
-    return NextResponse.json(
+    return jsonNoStore(
       { message: "يرجى تعبئة الحقول الإلزامية: الموظف، المسمى، وتاريخ البدء." },
-      { status: 400 }
+      400
     );
   }
 
@@ -90,13 +94,13 @@ export async function POST(request: Request) {
       notes: payload.notes ? String(payload.notes) : null,
     };
     const contract = await createContract(input, session);
-    return NextResponse.json(contract, { status: 201 });
+    return jsonNoStore(contract, 201);
   } catch (error: unknown) {
     console.error("Failed to create contract:", error);
     const message = error instanceof Error && error.message ? error.message : "تعذّر إنشاء العقد.";
-    return NextResponse.json(
+    return jsonNoStore(
       { message },
-      { status: error instanceof HrContractMutationError ? error.status : 400 }
+      error instanceof HrContractMutationError ? error.status : 400
     );
   }
 }

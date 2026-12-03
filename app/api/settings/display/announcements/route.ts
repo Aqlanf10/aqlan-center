@@ -7,14 +7,13 @@ import {
   listDisplayAnnouncements,
   recordAudit,
 } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { validateAnnouncementInput } from "@/lib/waiting-room";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * إعلانات شاشة الصالة — القائمة والإضافة.
@@ -24,27 +23,29 @@ const denied = () =>
  * لكل من يعرف كلمة السر أن يقولها. نفس حدود إعدادات النظام كلها.
  */
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.view", "appointments.view", "visits.view"],
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
 
   try {
-    // أول فتحٍ للإعدادات بعد النشر يُرحِّل الخانة القديمة إن بقيت — والقارئ
-    // هنا مديرٌ معروف فيُسجَّل الترحيل في سجل التدقيق باسمه.
-    if (isAdmin(session.role)) {
+    if (hasAnyLiveCap(actor, ["settings.operational.edit"])) {
       await ensureDisplayAnnouncementsMigrated({ username: session.username, role: session.role });
     }
-    return NextResponse.json({ announcements: await listDisplayAnnouncements() });
+    return jsonNoStore({ announcements: await listDisplayAnnouncements() });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الإعلانات." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة إعلانات الشاشة للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة إعلانات الشاشة لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try {
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ announcement }, { status: 201 });
+    return jsonNoStore({ announcement }, 201);
   } catch (error) {
     if (error instanceof Error && error.message === "ANNOUNCEMENTS_LIMIT") {
       return NextResponse.json(

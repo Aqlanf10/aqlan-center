@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { ensureSchema, findUserByUsername, getPool, schedulePlannedVisit } from "@/lib/db";
+import { ensureSchema, getPool, schedulePlannedVisit } from "@/lib/db";
 import { loadCapacityContext, resolveService } from "@/lib/capacity-context";
 import type { CapacityVerdict } from "@/lib/capacity";
-import { actorCanOverride, judgeBookingInDay, recordCapacityOverride } from "@/lib/book-appointment";
-import { requireSession } from "@/lib/session";
+import { judgeBookingInDay, recordCapacityOverride } from "@/lib/book-appointment";
 import { canAccessPatient } from "@/lib/patient-access";
+import { hasAnyLiveCap, NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{2}:\d{2}$/;
@@ -21,10 +24,12 @@ const TIME_PATTERN = /^\d{2}:\d{2}$/;
  * والكتابة تمرّ من قفل اليوم الذرّي نفسه الذي يمرّ عليه كل حجز.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.create", "appointments.edit", "clinical.plans.edit"],
+    forbiddenMessage: "غير مصرّح لك بجدولة جلسات الخطط العلاجية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
 
   const { id } = await context.params;
   const plannedVisitId = Number(id);
@@ -66,11 +71,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       serviceId: Number(source.serviceId) > 0 ? Number(source.serviceId) : null,
       appointmentType: typeof source.appointmentType === "string" ? source.appointmentType : null,
     });
-    const actorUser = await findUserByUsername(session.username).catch(() => null);
-    const canOverride = actorCanOverride({
-      username: session.username, role: session.role, channel: "visit",
-      canOverrideCapacity: actorUser?.permissions?.canOverrideCapacity === true,
-    });
+    const canOverride = hasAnyLiveCap(actor, ["appointments.override_capacity"]);
     const overrideReason = typeof source.overrideReason === "string"
       ? source.overrideReason.trim().slice(0, 300) : "";
     /* التجاوز يُلتقط هنا ليُسجَّل بعد نجاح الكتابة — لا يُهمل كما كان. */
@@ -97,12 +98,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           actor: session.username, actorRole: session.role, channel: "visit",
         });
       }
-      return NextResponse.json(
-        { appointmentId: result.appointmentId, title: result.title }, { status: 201 },
+      return jsonNoStore(
+        { appointmentId: result.appointmentId, title: result.title }, 201,
       );
     }
     if (result.reason === "conflict") {
-      return NextResponse.json(result.conflict, { status: 409 });
+      return jsonNoStore(result.conflict, 409);
     }
     const messages: Record<string, string> = {
       not_found: "الزيارة المخطَّطة غير موجودة.",

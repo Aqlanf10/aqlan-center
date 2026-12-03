@@ -6,7 +6,7 @@ import { agreementPricedService, checkInvoiceAuthority, formatPriceOverrides, ty
 import { foreignRatesFromSettings } from "@/lib/service-pricing";
 import { canHandleMoney } from "@/lib/roles";
 import { CLINIC_BASE_CURRENCY, parseAmount } from "@/lib/money";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 import type { BillingRule } from "@/lib/plans";
 
 export const dynamic = "force-dynamic";
@@ -24,11 +24,8 @@ export const dynamic = "force-dynamic";
  * صريحًا بعملة الخطة نفسها، والخادم يرفض بدونه — حماية الواجهة لا تكفي.
  */
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 const forbidden = () =>
-  NextResponse.json({ message: "خطط العلاج للإدارة والاستقبال." }, { status: 403 });
+  NextResponse.json({ message: "خطط العلاج تتطلب صلاحية تعديل خطط العلاج." }, { status: 403, headers: NO_STORE_HEADERS });
 
 const planIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -74,14 +71,18 @@ async function doctorBlockedForPlan(session: { username: string; role: string; p
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.plans.edit", "finance.invoices.create"],
+    forbiddenMessage: "إضافة بنود خطة العلاج تتطلب صلاحية تعديل خطط العلاج.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const planId = await planIdFrom(context);
-  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400 });
+  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   const doctorBlocked = await doctorBlockedForPlan(session, planId);
-  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403 });
+  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403, headers: NO_STORE_HEADERS });
   if (session.role !== "doctor" && !canHandleMoney(session.role)) return forbidden();
 
   let body: unknown;
@@ -198,14 +199,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 /** تحديث بند خطة: توزيع الجلسات — الزيارة المخطَّطة وقاعدة الفوترة والجلسات
  * والطبيب والملاحظة. تنظيميٌ لا مالي: لا يغيّر السعر ولا الكمية ولا الحالة. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.plans.edit", "finance.invoices.create"],
+    forbiddenMessage: "تعديل بنود خطة العلاج يتطلب صلاحية تعديل خطط العلاج.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const planId = await planIdFrom(context);
-  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400 });
+  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   const doctorBlocked = await doctorBlockedForPlan(session, planId);
-  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403 });
+  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403, headers: NO_STORE_HEADERS });
   if (session.role !== "doctor" && !canHandleMoney(session.role)) return forbidden();
 
   let body: unknown;
@@ -242,14 +247,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.plans.edit", "finance.invoices.create"],
+    forbiddenMessage: "حذف بنود خطة العلاج يتطلب صلاحية تعديل خطط العلاج.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const planId = await planIdFrom(context);
-  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400 });
+  if (!planId) return NextResponse.json({ message: "رقم الخطة غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   const doctorBlocked = await doctorBlockedForPlan(session, planId);
-  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403 });
+  if (doctorBlocked) return NextResponse.json({ message: doctorBlocked }, { status: 403, headers: NO_STORE_HEADERS });
   if (session.role !== "doctor" && !canHandleMoney(session.role)) return forbidden();
 
   const itemId = Number(new URL(request.url).searchParams.get("itemId"));

@@ -12,9 +12,14 @@ import {
   type ContactChannel, type ContactOutcome, type PreferredPeriod, type PreferredShift,
   type WaitingUrgency,
 } from "@/lib/waiting-list";
-import { requireSession } from "@/lib/session";
+import { hasAnyLiveCap, NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
+
+type LiveGateOk = Extract<Awaited<ReturnType<typeof requireLiveGovernanceAccess>>, { ok: true }>;
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
@@ -26,12 +31,12 @@ const TIME_PATTERN = /^\d{1,2}:\d{2}$/;
  * الاتصال به ولا ملاحظاتها.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const guard = await authorize(context);
+  const guard = await authorize(context, false);
   if ("response" in guard) return guard.response;
 
   try {
     const events = await listWaitingContactEvents(guard.id);
-    return NextResponse.json({ entry: guard.entry, events });
+    return jsonNoStore({ entry: guard.entry, events });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل سجلّ الاتصال." }, { status: 500 });
   }
@@ -49,9 +54,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
  * صفَّه ولو نادى المسار مباشرةً. **إخفاءُ الزر في الشاشة ليس تفويضًا.**
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const guard = await authorize(context);
+  const guard = await authorize(context, true);
   if ("response" in guard) return guard.response;
-  const { id, session } = guard;
+  const { id, session, liveActor } = guard;
 
   let body: Record<string, unknown>;
   try {
@@ -181,13 +186,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         username: session.username,
         role: session.role,
         doctorPartyId: user?.partyId ?? null,
-        /* صلاحيةُ التجاوز تُقرأ من المستخدم في الخادم — لا من الطلب. */
-        canOverrideCapacity: user?.permissions?.canOverrideCapacity === true,
+        /* صلاحيةُ التجاوز تُقرأ من الصلاحيات الحيّة — لا من الطلب. */
+        canOverrideCapacity: hasAnyLiveCap(liveActor, ["appointments.override_capacity"]),
         channel: "ui",
       });
 
       if (result.ok) {
-        return NextResponse.json({
+        return jsonNoStore({
           ok: true,
           appointment: result.appointment,
           entry: result.entry,
@@ -255,39 +260,43 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
  */
 async function authorize(
   context: { params: Promise<{ id: string }> },
+  write = false,
 ): Promise<
   | { response: NextResponse }
   | {
       id: number;
-      session: NonNullable<Awaited<ReturnType<typeof requireSession>>>;
+      session: LiveGateOk["session"];
+      liveActor: LiveGateOk["actor"];
       entry: NonNullable<Awaited<ReturnType<typeof getWaitingEntry>>>;
     }
 > {
-  const session = await requireSession();
-  if (!session) {
-    return {
-      response: NextResponse.json(
-        { message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 },
-      ),
-    };
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: write ? ["appointments.edit", "appointments.create"] : ["appointments.view", "patients.view"],
+    forbiddenMessage: write
+      ? "غير مصرّح لك بتعديل قائمة الانتظار."
+      : "غير مصرّح لك بالاطلاع على قائمة الانتظار.",
+  });
+  if (!gate.ok) {
+    return { response: gate.response };
   }
+  const { session, actor: liveActor } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
     return {
-      response: NextResponse.json({ message: "رقم الانتظار غير صالح." }, { status: 400 }),
+      response: jsonNoStore({ message: "رقم الانتظار غير صالح." }, 400),
     };
   }
   const entry = await getWaitingEntry(id).catch(() => null);
   if (!entry) {
     return {
-      response: NextResponse.json({ message: "الانتظار غير موجود." }, { status: 404 }),
+      response: jsonNoStore({ message: "الانتظار غير موجود." }, 404),
     };
   }
   if (!(await canAccessPatient(session, entry.patientId))) {
     return {
-      response: NextResponse.json({ message: "الانتظار غير موجود." }, { status: 404 }),
+      response: jsonNoStore({ message: "الانتظار غير موجود." }, 404),
     };
   }
-  return { id, session, entry };
+  return { id, session, liveActor, entry };
 }

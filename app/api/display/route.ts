@@ -87,8 +87,8 @@ export async function GET() {
       announcements,
       welcomeText: `مرحبًا بكم في ${settings["clinic.name"]}`,
       tagline: settings["display.tagline"] || DEFAULT_TAGLINE,
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return NextResponse.json({ message: "تعذّر التحميل." }, { status: 503 });
+    return NextResponse.json({ message: "تعذّر التحميل." }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

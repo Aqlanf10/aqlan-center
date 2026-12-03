@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { getPool, listUsers } from "@/lib/db";
 import {
   listActiveOrthoDelegations,
@@ -14,6 +13,7 @@ import {
   OWNER_ONLY_PERMISSIONS,
 } from "@/lib/orthocore/orthoPermissions";
 import type { UserRole } from "@/lib/orthocore/types";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -25,12 +25,16 @@ function toOrthoRole(role: string): UserRole {
 }
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const guard = await requireLiveGovernanceAccess();
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const resolved = await resolveSessionOrthoPermissions(session);
   if (!resolved.canManagePrivacy) {
-    return NextResponse.json({ message: "إدارة خصوصية التقويم للمالك الحقيقي أو المفوَّضين رسميًا فقط." }, { status: 403 });
+    return NextResponse.json(
+      { message: "إدارة خصوصية التقويم للمالك الحقيقي أو المفوَّضين رسميًا فقط." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
 
   const [rules, delegations, auditLogs, users, ownerRows] = await Promise.all([
@@ -67,5 +71,5 @@ export async function GET() {
     scopeTypes: ORTHO_SCOPE_TYPES,
     fieldMatrixCatalog: ORTHO_FIELD_PERMISSION_MATRIX,
     ownerOnlyKeys: Array.from(OWNER_ONLY_PERMISSIONS),
-  });
+  }, { headers: NO_STORE_HEADERS });
 }

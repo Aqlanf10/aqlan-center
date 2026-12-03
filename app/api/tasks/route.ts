@@ -7,18 +7,21 @@ import {
   canUseTasks, createTask, isTaskPriority, listTasks, type TaskListFilters, type HrTaskWriteAuthorizer,
 } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 /** قائمة المهام كما يراها سائلها — الخصوصية تُبنى في WHERE على الخادم. */
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!canUseTasks(session.role) || !liveAccess?.isActive) {
+    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const url = new URL(request.url);
   const status = url.searchParams.get("status");
@@ -38,9 +41,9 @@ export async function GET(request: Request) {
     scope: url.searchParams.get("scope") === "team" ? "team" : "mine",
   };
   try {
-    return NextResponse.json({...await listTasks(session, filters), timeZone: CLINIC_TIME_ZONE});
+    return NextResponse.json({ ...await listTasks(session, filters), timeZone: CLINIC_TIME_ZONE }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المهام." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل المهام." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -48,8 +51,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!canUseTasks(session.role) || !liveAccess?.isActive) {
+    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   let body: unknown;
@@ -106,19 +110,22 @@ export async function POST(request: Request) {
   try {
     const authorize: HrTaskWriteAuthorizer = Object.assign(async (client: Parameters<HrTaskWriteAuthorizer>[0]) => {
       const live = await requireSession(client);
-      return !!live && live.userId === session.userId && live.username === session.username
-        && live.role === session.role && canUseTasks(live.role);
+      if (!live || live.userId !== session.userId || live.username !== session.username || live.role !== session.role || !canUseTasks(live.role)) {
+        return false;
+      }
+      const snapshot = await resolveLiveStaffAccess(live, client);
+      return Boolean(snapshot?.isActive);
     }, { isCurrent: () => session.expiresAt >= Date.now() });
     const result = await createTask({ title, description, isPrivate, priority: priorityInput, dueAt, plannedFor, assigneeStaffId, clientRequestId }, session, authorize);
     if (!result.ok) return NextResponse.json({ message: result.error,
       ...([400, 401, 403, 404].includes(result.status) ? { creationRefusal: {
         clientRequestId, username: session.username, role: session.role, noWrite: true,
       } } : {}),
-    }, { status: result.status });
+    }, { status: result.status, headers: NO_STORE_HEADERS });
     return NextResponse.json({ ...result.value, creationReceipt: {
       clientRequestId, username: session.username, role: session.role,
-    } }, { status: 201 });
+    } }, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر إنشاء المهمة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر إنشاء المهمة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

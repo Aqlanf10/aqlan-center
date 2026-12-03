@@ -3,9 +3,14 @@ import { SESSION_COOKIE, readSessionToken, sessionCredentialVersion, type Sessio
 import { sessionPermissionVersion } from "./auth";
 import { financeAccessFor } from "./finance-permissions";
 import { findUserByUsername, type DbClient } from "./db";
+import { isSessionRevoked } from "./session-revocation";
+import { checkSessionDuringRestore } from "./restore-protocol";
 
 async function currentSession(payload: SessionPayload | null, client?: DbClient): Promise<SessionPayload | null> {
   if (!payload?.credentialVersion) return null;
+  if (isSessionRevoked(payload)) return null;
+  const restoreCheck = checkSessionDuringRestore({ session: payload, isLegacyCookie: true });
+  if (!restoreCheck.allowed) return null;
   const user = client ? await findUserByUsername(payload.username, client) : await findUserByUsername(payload.username);
   if (client && payload.expiresAt < Date.now()) return null;
   if (!user || !user.isActive || user.id !== payload.userId

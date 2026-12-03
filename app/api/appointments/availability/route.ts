@@ -3,9 +3,9 @@ import { MAX_DURATION, MIN_DURATION } from "@/lib/appointment-services";
 import { doctorAvailabilitySuggestions } from "@/lib/appointment-availability-advisory";
 import { readDoctorAvailabilityAdvisory } from "@/lib/doctor-availability-advisory";
 import { loadCapacityContext, loadProviderBlockWindows, resolveService } from "@/lib/capacity-context";
-import { CLINIC_TIME_ZONE, findUserByUsername, getParty, listAppointmentsByDate } from "@/lib/db";
+import { CLINIC_TIME_ZONE, getParty, listAppointmentsByDate } from "@/lib/db";
 import { clinicDateString, toMinutes } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -17,11 +17,12 @@ const validDate = (date: string): boolean => {
 
 /** اقتراحات قراءة فقط؛ لا أسماء مرضى أو بيانات موارد بشرية أو ضمان حجز. */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (session.role !== "admin" && session.role !== "reception" && session.role !== "doctor") {
-    return NextResponse.json({ message: "عرض مواعيد الأطباء ليس من صلاحيتك." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.view"],
+    forbiddenMessage: "عرض مواعيد الأطباء ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
   const params = new URL(request.url).searchParams;
   const date = params.get("date") ?? "";
   const doctorId = Number(params.get("doctorId"));
@@ -34,18 +35,15 @@ export async function GET(request: Request) {
     || !Number.isInteger(durationMinutes) || durationMinutes < MIN_DURATION || durationMinutes > MAX_DURATION
     || (serviceId !== null && (!Number.isInteger(serviceId) || serviceId <= 0))
     || (chairNo !== null && (!Number.isInteger(chairNo) || chairNo <= 0))) {
-    return NextResponse.json({ message: "حدّد طبيبًا وتاريخًا ومدة صحيحة." }, { status: 400 });
+    return NextResponse.json({ message: "حدّد طبيبًا وتاريخًا ومدة صحيحة." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   try {
-    if (session.role === "doctor") {
-      const user = await findUserByUsername(session.username);
-      if (user?.partyId !== doctorId) {
-        return NextResponse.json({ message: "يمكنك عرض أوقاتك فقط." }, { status: 403 });
-      }
+    if (actor.patientScope !== "all" && actor.partyId !== doctorId) {
+      return NextResponse.json({ message: "يمكنك عرض أوقاتك فقط." }, { status: 403, headers: NO_STORE_HEADERS });
     }
     const doctor = await getParty(doctorId);
     if (!doctor || doctor.kind !== "doctor" || !doctor.isActive) {
-      return NextResponse.json({ message: "الطبيب غير متاح للحجز." }, { status: 404 });
+      return NextResponse.json({ message: "الطبيب غير متاح للحجز." }, { status: 404, headers: NO_STORE_HEADERS });
     }
     const [context, service, appointments, blocks, roster] = await Promise.all([
       loadCapacityContext(), resolveService({ serviceId, appointmentType }),
@@ -53,7 +51,7 @@ export async function GET(request: Request) {
       readDoctorAvailabilityAdvisory(doctorId, date, CLINIC_TIME_ZONE),
     ]);
     if (chairNo !== null && chairNo > context.chairs) {
-      return NextResponse.json({ message: "الكرسي المختار غير موجود." }, { status: 400 });
+      return NextResponse.json({ message: "الكرسي المختار غير موجود." }, { status: 400, headers: NO_STORE_HEADERS });
     }
     const now = new Date();
     const clinicTime = new Intl.DateTimeFormat("en-GB", {
@@ -63,8 +61,8 @@ export async function GET(request: Request) {
         date, doctorId, durationMinutes, service, context, appointments, blocks,
         chairNo, isNewPatient, roster, timeZone: CLINIC_TIME_ZONE,
         today: clinicDateString(now, CLINIC_TIME_ZONE), nowMinutes: toMinutes(clinicTime) ?? 0,
-    }), { headers: { "Cache-Control": "private, no-store" } });
+    }), { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر التحقق من أوقات الطبيب." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر التحقق من أوقات الطبيب." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

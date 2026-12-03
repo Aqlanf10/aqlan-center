@@ -1,23 +1,27 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readBoundedBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { recordAudit } from "@/lib/db";
 import {
   logOrthoPrivacyAudit,
   resolveSessionOrthoPermissions,
   revokeOrthoPermissionRuleDb,
 } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["staff.permissions.edit"],
+    forbiddenMessage: "غير مصرّح بإلغاء قواعد الخصوصية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const resolved = await resolveSessionOrthoPermissions(session);
   if (!resolved.canManagePrivacy) {
-    return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   const { id } = await context.params;
@@ -58,5 +62,5 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
 }

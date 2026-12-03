@@ -4,16 +4,21 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { messagingChannelWithSecret, recordChannelTest, recordMessageDelivery } from "@/lib/db";
 import { isChannel } from "@/lib/messaging-channels";
 import { sendOutbound } from "@/lib/messaging-send";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/** (MSG-1) إرسال رسالة اختبار عبر قناة — ولو قبل تفعيلها — وتسجيل نتيجته في القناة. للمدير وحده. */
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+
+/** (MSG-1) إرسال رسالة اختبار عبر قناة — ولو قبل تفعيلها — وتسجيل نتيجته في القناة. للمالك وحده. */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!isAdmin(session.role)) return NextResponse.json({ message: "اختبار القنوات للمدير وحده." }, { status: 403 });
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "اختبار القنوات للمالك الموثّق وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   let body: Record<string, unknown>;
   try {
     const raw = await readJsonBody(request, SETTINGS_BODY_LIMIT_BYTES);
@@ -34,8 +39,8 @@ export async function POST(request: Request) {
     );
     await recordChannelTest(channel, result.ok, result.ok ? "نجح الاختبار" : result.message);
     return result.ok
-      ? NextResponse.json({ ok: true })
-      : NextResponse.json({ ok: false, message: result.message }, { status: result.status });
+      ? jsonNoStore({ ok: true })
+      : jsonNoStore({ ok: false, message: result.message }, result.status);
   } catch {
     return NextResponse.json({ message: "تعذّر اختبار القناة." }, { status: 500 });
   }

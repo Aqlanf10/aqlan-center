@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { getOrthoCase, getPatient, recordAudit } from "@/lib/db";
 import { createOrGetDraftAdjustment } from "@/lib/ortho-adjustment-photos-db";
 import { resolveSessionOrthoPermissions, logOrthoPrivacyAudit } from "@/lib/ortho-privacy-db";
 import { clinicDateString } from "@/lib/schedule";
 import * as dbMod from "@/lib/db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +17,12 @@ export const dynamic = "force-dynamic";
  * BEFORE chairside photos are captured/uploaded, linked to the real active visit when present.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية إنشاء مسودة جلسة شدّة أو رفع صورها.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await context.params;
   const caseId = Number(id);
@@ -132,6 +134,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       isDraft: result.isDraft,
       performingDoctor: result.performingDoctor,
     },
-    { status: result.idempotentHit ? 200 : 201 },
+    { status: result.idempotentHit ? 200 : 201, headers: NO_STORE_HEADERS },
   );
 }

@@ -16,11 +16,19 @@ import {
   updateSavedReport,
   type ReportSectionId,
 } from "@/lib/saved-reports";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const bad = (message: string, status = 400) => NextResponse.json({ message }, { status });
+const bad = (message: string, status = 400) => NextResponse.json({ message }, { status, headers: NO_STORE_HEADERS });
+
+const REPORT_READ_CAPS = [
+  "reports.operational.view",
+  "reports.financial.view",
+  "reports.clinical.view",
+  "finance.clinic_totals.view",
+  "settings.view",
+] as const;
 
 function positiveId(value: unknown): number | null {
   const id = Number(value);
@@ -28,24 +36,34 @@ function positiveId(value: unknown): number | null {
 }
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [...REPORT_READ_CAPS],
+    forbiddenMessage: "التقارير المحفوظة ليست من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  const canShare = actor.isOwner || hasAnyLiveCap(actor, ["settings.operational.edit", "settings.finance.edit"]);
   try {
     const saved = await listSavedReports(session.username);
     return NextResponse.json({
       // القالب المشترك لا يمنح صلاحية: يُعرض فقط ما يملك المستخدم صلاحية تقريره.
       saved: saved.filter((item) => canAccessUnifiedReport(session.role, item.reportId, session.financeAccess)),
       templates: templatesForRole(session.role, session.financeAccess),
-      canShare: session.role === "admin",
-    });
+      canShare,
+    }, { headers: NO_STORE_HEADERS });
   } catch {
     return bad("تعذّر تحميل التقارير المحفوظة.", 500);
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [...REPORT_READ_CAPS],
+    forbiddenMessage: "حفظ التقارير ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  const canShare = actor.isOwner || hasAnyLiveCap(actor, ["settings.operational.edit", "settings.finance.edit"]);
 
   let body: Record<string, unknown>;
   try {
@@ -75,7 +93,7 @@ export async function POST(request: Request) {
         sectionId: source.sectionId,
         queryString: source.queryString,
       });
-      return NextResponse.json({ saved }, { status: 201 });
+      return NextResponse.json({ saved }, { status: 201, headers: NO_STORE_HEADERS });
     }
 
     const name = normalizeSavedReportName(body.name);
@@ -85,7 +103,7 @@ export async function POST(request: Request) {
         || !canAccessUnifiedReport(session.role, normalized.reportId, session.financeAccess)) {
       return bad("ليس لديك صلاحية حفظ هذا التقرير.", 403);
     }
-    if (body.isShared === true && session.role !== "admin") {
+    if (body.isShared === true && !canShare) {
       return bad("مشاركة التقارير مع الطاقم للمدير فقط.", 403);
     }
     const saved = await createSavedReport({
@@ -97,7 +115,7 @@ export async function POST(request: Request) {
       isFavorite: body.isFavorite === true,
       isShared: body.isShared === true,
     });
-    return NextResponse.json({ saved }, { status: 201 });
+    return NextResponse.json({ saved }, { status: 201, headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof SavedReportInputError) return bad(error.message);
     return bad("تعذّر حفظ التقرير.", 500);
@@ -105,8 +123,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [...REPORT_READ_CAPS],
+    forbiddenMessage: "تعديل التقارير المحفوظة ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  const canShare = actor.isOwner || hasAnyLiveCap(actor, ["settings.operational.edit", "settings.finance.edit"]);
 
   let body: Record<string, unknown>;
   try {
@@ -121,7 +144,7 @@ export async function PATCH(request: Request) {
 
   try {
     const isShared = typeof body.isShared === "boolean" ? body.isShared : undefined;
-    if (isShared !== undefined && session.role !== "admin") {
+    if (isShared !== undefined && !canShare) {
       return bad("مشاركة التقارير مع الطاقم للمدير فقط.", 403);
     }
     /* «حفظ العرض الحالي فوقه»: الرابط الجديد يُنقّى ويُفحص بصلاحية التقرير كالحفظ الأول. */
@@ -141,7 +164,7 @@ export async function PATCH(request: Request) {
       isShared,
       view,
     });
-    return saved ? NextResponse.json({ saved }) : bad("التقرير المحفوظ غير موجود.", 404);
+    return saved ? NextResponse.json({ saved }, { headers: NO_STORE_HEADERS }) : bad("التقرير المحفوظ غير موجود.", 404);
   } catch (error) {
     if (error instanceof SavedReportInputError) return bad(error.message);
     return bad("تعذّر تعديل التقرير المحفوظ.", 500);
@@ -149,13 +172,17 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const session = await requireSession();
-  if (!session) return bad("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [...REPORT_READ_CAPS],
+    forbiddenMessage: "حذف التقارير المحفوظة ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const id = positiveId(new URL(request.url).searchParams.get("id"));
   if (!id) return bad("معرّف التقرير غير صالح.");
   try {
     const removed = await deleteSavedReport(session.username, id);
-    return removed ? NextResponse.json({ ok: true }) : bad("التقرير المحفوظ غير موجود.", 404);
+    return removed ? NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS }) : bad("التقرير المحفوظ غير موجود.", 404);
   } catch {
     return bad("تعذّر حذف التقرير المحفوظ.", 500);
   }

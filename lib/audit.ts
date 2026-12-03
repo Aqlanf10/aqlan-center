@@ -151,7 +151,8 @@ export type AuditAction =
   | "ortho.adjustment.draft_create"
   | "ortho.adjustment.lock" | "ortho.adjustment.reopen"
   | "ortho.workspace.save" | "ortho.presentation.export"
-  | "ortho.ai.aqlan_use";
+  | "ortho.ai.aqlan_use"
+  | "auth.logout" | "auth.login_failed" | "staff.account.update";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
   "hr.staff.create": "إنشاء ملف موظف",
@@ -430,6 +431,9 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "lab_order.create": "إنشاء أمر معمل",
   "staff.permissions.update": "تعديل صلاحيات الطاقم",
   "case.responsibility_change": "تغيير الطبيب المسؤول عن الحالة",
+  "auth.logout": "تسجيل خروج وإبطال الجلسة",
+  "auth.login_failed": "محاولة دخول فاشلة",
+  "staff.account.update": "تعديل بيانات أو حالة حساب موظف",
 };
 
 /**
@@ -457,7 +461,7 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "ortho.privacy.rule_create", "ortho.privacy.rule_revoke", "ortho.privacy.preset_apply",
   "ortho.privacy.delegation_create", "ortho.privacy.delegation_revoke", "ortho.privacy.denied",
   "ortho.adjustment.reopen", "ortho.presentation.export", "ortho.ai.aqlan_use",
-  "case.responsibility_change",
+  "case.responsibility_change", "staff.account.update",
 ];
 
 export function isSensitive(action: AuditAction): boolean {

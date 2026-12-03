@@ -7,37 +7,39 @@ import {
   recordAudit,
   updateLabService,
 } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import type { LabServiceCategory, LabToothScope } from "@/lib/lab";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.orders.view", "lab.orders.create", "lab.pricing.view"],
+    forbiddenMessage: "عرض دليل خدمات المختبر غير متاح لصلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "معرّف الخدمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "معرّف الخدمة غير صالح." }, 400);
   }
 
   try {
     const service = await getLabService(id);
     if (!service) {
-      return NextResponse.json({ message: "خدمة المختبر غير موجودة." }, { status: 404 });
+      return jsonNoStore({ message: "خدمة المختبر غير موجودة." }, 404);
     }
-    return NextResponse.json({ service });
+    return jsonNoStore({ service });
   } catch (error) {
     console.error("Failed to get lab service:", error);
-    return NextResponse.json({ message: "تعذّر جلب بيانات الخدمة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر جلب بيانات الخدمة." }, 500);
   }
 }
 
@@ -45,23 +47,24 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "تعديل دليل خدمات المختبر للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.pricing.edit", "settings.operational.edit"],
+    forbiddenMessage: "تعديل دليل خدمات المختبر للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "معرّف الخدمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "معرّف الخدمة غير صالح." }, 400);
   }
 
   let body: unknown;
   try {
     body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
   } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
@@ -70,7 +73,7 @@ export async function PATCH(
   if (typeof source.name === "string") {
     const trimmed = source.name.trim();
     if (!trimmed || trimmed.length > 150) {
-      return NextResponse.json({ message: "يرجى كتابة اسم صحيح للخدمة." }, { status: 400 });
+      return jsonNoStore({ message: "يرجى كتابة اسم صحيح للخدمة." }, 400);
     }
     input.name = trimmed;
   }
@@ -128,7 +131,7 @@ export async function PATCH(
   try {
     const updated = await updateLabService(id, input);
     if (!updated) {
-      return NextResponse.json({ message: "خدمة المختبر غير موجودة." }, { status: 404 });
+      return jsonNoStore({ message: "خدمة المختبر غير موجودة." }, 404);
     }
 
     await recordAudit({
@@ -147,16 +150,16 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json({ service: updated });
+    return jsonNoStore({ service: updated });
   } catch (error: any) {
     console.error("Failed to update lab service:", error);
     if (error?.code === "23505" || error?.message?.includes("unique")) {
-      return NextResponse.json(
+      return jsonNoStore(
         { message: `رمز الخدمة مستخدم مسبقًا لخدمة أخرى.` },
-        { status: 409 },
+        409,
       );
     }
-    return NextResponse.json({ message: "تعذّر حفظ تعديلات الخدمة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ تعديلات الخدمة." }, 500);
   }
 }
 
@@ -164,22 +167,23 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف أو تعطيل خدمات المختبر للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.pricing.edit", "settings.operational.edit"],
+    forbiddenMessage: "حذف أو تعطيل خدمات المختبر للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "معرّف الخدمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "معرّف الخدمة غير صالح." }, 400);
   }
 
   try {
     const service = await getLabService(id);
     if (!service) {
-      return NextResponse.json({ message: "خدمة المختبر غير موجودة." }, { status: 404 });
+      return jsonNoStore({ message: "خدمة المختبر غير موجودة." }, 404);
     }
 
     const result = await deleteLabService(id);
@@ -198,9 +202,9 @@ export async function DELETE(
       },
     });
 
-    return NextResponse.json(result);
+    return jsonNoStore(result);
   } catch (error) {
     console.error("Failed to delete lab service:", error);
-    return NextResponse.json({ message: "تعذّر حذف خدمة المختبر." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حذف خدمة المختبر." }, 500);
   }
 }

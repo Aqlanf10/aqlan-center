@@ -15,15 +15,30 @@ import {
   updateLabOrderShades,
   updateLabOrderClinical,
 } from "@/lib/db";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
+import { canHandleMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { rateFromSettings } from "@/lib/settings";
 import type { LabOrderStatus } from "@/lib/lab";
 import { isLabAccountingRate } from "@/lib/lab-accounting-edit";
-import { hasLiveCapability } from "@/lib/staff-access-server";
+import { canAccessPatient } from "@/lib/patient-access";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS, omitKeys, stripLabEventFinancials } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const LAB_FINANCIAL_KEYS = [
+  "costMinor",
+  "costCurrency",
+  "exchangeRate",
+  "costBaseMinor",
+  "baseAmountMinor",
+  "payableId",
+  "expenseCategoryId",
+  "expenseAccountCode",
+  "payableAccountCode",
+  "isPosted",
+] as const;
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 /* المختبرات السنية V2: في طور التصنيع والإعادة حالتان كاملتان — بلا `needed`
@@ -48,10 +63,29 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.isActive) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
+  }
+  const canViewCost = liveAccess.isOwner || liveAccess.effective["lab.pricing.view"];
+  const projectOrder = <T extends Record<string, unknown>>(order: T) =>
+    canViewCost ? order : omitKeys(order, LAB_FINANCIAL_KEYS as unknown as (keyof T)[]);
+
   const isAccountingAction =
     source.action === "update_accounting" || source.action === "post" || source.action === "unpost";
-  if (source.action !== "events" && !isAccountingAction && !(await hasLiveCapability(session, "lab.orders.edit"))) {
-    return NextResponse.json({ message: "لا تملك صلاحية تعديل أوامر المختبر." }, { status: 403 });
+  const isCancelStatus = source.status === "cancelled";
+  // Owner Decision 6616155745: delivery/receive/placement requires lab.orders.edit;
+  // cancellation requires independent lab.orders.cancel.
+  if (
+    source.action !== "events" &&
+    !isAccountingAction &&
+    !isCancelStatus &&
+    !liveAccess.effective["lab.orders.edit"]
+  ) {
+    return NextResponse.json(
+      { message: "لا تملك صلاحية تعديل أوامر المختبر." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
 
   try {
@@ -85,17 +119,41 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       return NextResponse.json({ ok: true, shadeSpecification: next.value });
     }
 
-    /* سجل أحداث الطلب (المختبرات V2) — قبل أي تغيير أو بدونه عند الطلب المجرد. */
+    /* سجل أحداث الطلب (المختبرات V2 + المراجعة #527: حجب المال عن غير المخوّل). */
     if (source.action === "events") {
-      const events = await labOrderEvents(id);
-      return NextResponse.json({ events });
+      if (!liveAccess.isOwner && !liveAccess.effective["lab.orders.view"]) {
+        return NextResponse.json({ message: "لا تملك صلاحية عرض سجل أوامر المختبر." }, { status: 403, headers: NO_STORE_HEADERS });
+      }
+      const order = await getLabOrderById(id);
+      if (!order) {
+        return NextResponse.json({ message: "أمر المختبر غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+      }
+      if (
+        !liveAccess.isOwner &&
+        (liveAccess.patientScope === "none" ||
+          (liveAccess.patientScope === "own" && !(await canAccessPatient(session, order.patientId).catch(() => false))))
+      ) {
+        return NextResponse.json({ message: "أمر المختبر غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+      }
+      const rawEvents = await labOrderEvents(id);
+      const events = canViewCost
+        ? rawEvents
+        : stripLabEventFinancials(rawEvents as unknown as Record<string, unknown>[]);
+      return NextResponse.json({ events }, { headers: NO_STORE_HEADERS });
     }
 
-    /* إجراءات الربط المحاسبي والترحيل النهائي (بنود المصروفات): تحديث البند
-     * والحسابين، أو ترحيل نهائي، أو إلغاء ترحيل — عمل المسؤول المالي. */
+    /* إجراءات الربط المحاسبي والترحيل النهائي (الشريحة 71): بصلاحية المصروفات/المالية والمبالغ في الرد لحامل رؤية التكلفة فقط. */
     if (source.action === "update_accounting" || source.action === "post" || source.action === "unpost") {
-      if (!canHandleMoney(session.role)) {
-        return NextResponse.json({ message: "الربط والترحيل المحاسبي للإدارة والاستقبال." }, { status: 403 });
+      const canManageAccounting =
+        liveAccess.isOwner ||
+        liveAccess.effective["finance.expenses.create"] ||
+        liveAccess.effective["finance.clinic_totals.view"] ||
+        (canHandleMoney(session.role) && liveAccess.overrides["finance.expenses.create"] !== false);
+      if (!canManageAccounting) {
+        return NextResponse.json(
+          { message: "الربط والترحيل المحاسبي يتطلب صلاحية المصروفات أو المالية." },
+          { status: 403, headers: NO_STORE_HEADERS },
+        );
       }
       const isPosted =
         source.action === "post"
@@ -167,9 +225,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
 
       if (!updated) {
-        return NextResponse.json({ message: "أمر المختبر غير موجود." }, { status: 404 });
+        return NextResponse.json({ message: "أمر المختبر غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
       }
-      return NextResponse.json(updated);
+      return NextResponse.json(projectOrder(updated as unknown as Record<string, unknown>), { headers: NO_STORE_HEADERS });
     }
 
     if (typeof source.dueDate === "string") {
@@ -180,25 +238,32 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       if (!updated) {
         return NextResponse.json(
           { message: "لا يمكن تأجيل عمل وصل أو أُلغي." },
-          { status: 409 },
+          { status: 409, headers: NO_STORE_HEADERS },
         );
       }
-      return NextResponse.json(updated);
+      return NextResponse.json(projectOrder(updated as unknown as Record<string, unknown>), { headers: NO_STORE_HEADERS });
     }
 
     const status = typeof source.status === "string" ? source.status : "";
     if (!STATUSES.includes(status as LabOrderStatus)) {
-      return NextResponse.json({ message: "حالة غير معروفة." }, { status: 400 });
+      return NextResponse.json({ message: "حالة غير معروفة." }, { status: 400, headers: NO_STORE_HEADERS });
     }
-    /* إلغاء الإرسالية قرار إداري لا تشغيلي: يمسّ المال (يعكس الالتزام غير
-     * المسدَّد) ويوقف عملًا قائمًا عند المختبر — للمدير وحده. طلب «لم يُرسل بعد»
-     * استثناء: لم يغادر العيادة ولم يدخل الدفاتر، فإلغاؤه حقٌّ تشغيلي للجميع. */
+    const existing = await getLabOrderById(id);
+    if (existing && !liveAccess.isOwner) {
+      if (
+        liveAccess.patientScope === "none" ||
+        (liveAccess.patientScope === "own" && !(await canAccessPatient(session, existing.patientId).catch(() => false)))
+      ) {
+        return NextResponse.json({ message: "أمر المختبر غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+      }
+    }
+    /* قرار المالك 6616155745: الإلغاء بصلاحية مستقلة (`lab.orders.cancel`) منفصلة عن التحديث/الاستلام/التركيب (`lab.orders.edit`). */
     if (status === "cancelled") {
-      const existing = await getLabOrderById(id);
-      if (existing && existing.status !== "needed" && !(await hasLiveCapability(session, "lab.orders.cancel"))) {
+      const canCancel = liveAccess.isOwner || liveAccess.effective["lab.orders.cancel"];
+      if (!canCancel && (!existing || existing.status !== "needed" || !liveAccess.effective["lab.orders.edit"])) {
         return NextResponse.json(
-          { message: "إلغاء إرسالية أُرسلت للمختبر يتطلب صلاحية إلغاء أوامر المختبر." },
-          { status: 403 },
+          { message: "إلغاء إرسالية المختبر يتطلب صلاحية إلغاء أوامر المختبر المستقلة." },
+          { status: 403, headers: NO_STORE_HEADERS },
         );
       }
     }
@@ -211,7 +276,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       // الرفض هنا يعني أن جهازًا آخر سبقنا، أو أن الانتقال غير منطقي (مركَّب ثم مُرسَل).
       return NextResponse.json(
         { message: "حالة العمل تغيّرت من جهاز آخر. حدّثت القائمة — راجعها." },
-        { status: 409 },
+        { status: 409, headers: NO_STORE_HEADERS },
       );
     }
     if (status === "cancelled") {
@@ -231,7 +296,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         actorRole: session.role,
       });
     }
-    return NextResponse.json(updated);
+    return NextResponse.json(projectOrder(updated as unknown as Record<string, unknown>), { headers: NO_STORE_HEADERS });
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (code === "lab_order_accounting_price_invalid") return NextResponse.json({ code, message: "التكلفة المعدّلة يجب أن تكون مبلغًا موجبًا؛ لا يمكن مسح الالتزام المالي من هذا الإجراء." }, { status: 400 });

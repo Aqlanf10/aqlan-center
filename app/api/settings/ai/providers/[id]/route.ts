@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import {
   getAiProvider,
   saveAiProvider,
@@ -14,18 +13,19 @@ import type { AiProviderInput } from "@/lib/ai-providers/types";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "تعديل مزود الذكاء الاصطناعي للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "تعديل مزود الذكاء الاصطناعي للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await params;
   const existing = await getAiProvider(id);
@@ -65,17 +65,18 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف مزود الذكاء الاصطناعي للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "حذف مزود الذكاء الاصطناعي للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await params;
   const result = await deleteAiProvider(id, session.username, session.role);
   if (!result.ok) {
-    return NextResponse.json({ message: result.message || "تعذر الحذف." }, { status: 400 });
+    return jsonNoStore({ message: result.message || "تعذر الحذف." }, 400);
   }
 
-  return NextResponse.json({ ok: true });
+  return jsonNoStore({ ok: true });
 }

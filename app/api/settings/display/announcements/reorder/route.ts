@@ -2,14 +2,13 @@ import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { listDisplayAnnouncements, recordAudit, reorderDisplayAnnouncements } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { parseAnnouncementReorder } from "@/lib/waiting-room";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * إعادة ترتيب الإعلانات — القائمة كاملة بترتيبها الجديد.
@@ -20,11 +19,12 @@ const denied = () =>
  * إلى الحقيقة — لا يُدفن إعلانٌ جديدٌ في ترتيبٍ لم يُسأل عنه.
  */
 export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة إعلانات الشاشة للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة إعلانات الشاشة لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try {
@@ -51,7 +51,7 @@ export async function PATCH(request: Request) {
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ announcements });
+    return jsonNoStore({ announcements });
   } catch (error) {
     if (error instanceof Error && error.message === "ANNOUNCEMENTS_REORDER_INCOMPLETE") {
       return NextResponse.json(

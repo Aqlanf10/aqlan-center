@@ -2,31 +2,27 @@ import { NextResponse } from "next/server";
 import { readInventoryValuation } from "@/lib/inventory-domain/read";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { hasLiveCapability } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 /**
- * قيمةُ ما في المخزن — **للمدير وحده**. (من مستودع الوكيل الآخر.)
- *
- * فهي تكشف ما اشترى المركز وبكم، كأسعار المختبر وسقوف المصروف. والطبيب يحتاج
- * الرصيد ليعرف أتكفي المادّة، ولا يحتاج ثمنها.
+ * قيمةُ ما في المخزن — محجوزة لحامل `inventory.value.view` أو المالك.
  */
 export async function GET() {
   const session = await requireSession();
   if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
   }
   if (!(await hasLiveCapability(session, "inventory.value.view"))) {
-    return NextResponse.json({ message: "قيمة المخزون للمدير وحده." }, { status: 403 });
+    return NextResponse.json({ message: "قيمة المخزون للمدير وحده." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   try {
-    // (TD-05) الأساس دستوري من الكود — والعملة تخرج مع الأرقام كما هي:
-    // شاشةٌ تفترض الريال تعرض دولارًا على أنه ريال.
     const baseCurrency = CLINIC_BASE_CURRENCY;
     const valuation = await readInventoryValuation();
-    return NextResponse.json({ ...valuation, baseCurrency });
+    return NextResponse.json({ ...valuation, baseCurrency }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر حساب قيمة المخزون." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حساب قيمة المخزون." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

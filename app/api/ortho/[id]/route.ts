@@ -10,6 +10,8 @@ import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -143,25 +145,42 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   try {
-    /* (P1-B) ربط الحالة باتفاقها المالي أو فكّه — يغيّر مصدر فوترة الشدّات القادمة، فلمن يملك الخطط. */
+    /* (Slice 65 / P1-B) ربط الحالة باتفاقها المالي أو فكّه — يتطلب صلاحية حية صريحة (clinical.plans.edit)
+       ونطاق المريض الحالي؛ لا يُعتمد على مسمى الدور وحده. */
     if ("planId" in source) {
-      if (!["admin", "doctor", "reception"].includes(session.role)) {
-        return forbidden("ربط حالة التقويم بالاتفاق للإدارة والطبيب والاستقبال.");
+      const liveAccess = await resolveLiveStaffAccess(session);
+      if (!liveAccess || !liveAccess.isActive) {
+        return NextResponse.json({ message: "انتهت الجلسة أو أُبطلت." }, { status: 401, headers: NO_STORE_HEADERS });
+      }
+      const canLinkPlan =
+        liveAccess.isOwner ||
+        (liveAccess.effective["clinical.plans.edit"] &&
+          (liveAccess.effective["clinical.ortho.view"] || liveAccess.effective["clinical.plans.view"]));
+      if (!canLinkPlan) {
+        return NextResponse.json(
+          { message: "ربط حالة التقويم بالخطة يتطلب صلاحية تعديل الخطط وعرض التقويم." },
+          { status: 403, headers: NO_STORE_HEADERS },
+        );
       }
       if (session.role === "doctor") {
         const user = await findUserByUsername(session.username).catch(() => null);
         if (user?.permissions && user.permissions.canEditPlans === false) {
-          return forbidden("غير مصرّح لك بتعديل خطط العلاج.");
+          return NextResponse.json(
+            { message: "غير مصرّح لك بتعديل خطط العلاج." },
+            { status: 403, headers: NO_STORE_HEADERS },
+          );
         }
       }
       const raw = source.planId;
       const planId = raw === null ? null : Number(raw);
       if (planId !== null && !(Number.isInteger(planId) && planId > 0)) {
-        return NextResponse.json({ message: "الخطة المختارة غير صالحة." }, { status: 400 });
+        return NextResponse.json({ message: "الخطة المختارة غير صالحة." }, { status: 400, headers: NO_STORE_HEADERS });
       }
       const linked = await linkOrthoCasePlan({ caseId, planId, actor: session.username, actorRole: session.role });
-      if (!linked.ok) return NextResponse.json({ message: linked.message }, { status: linked.status });
-      return NextResponse.json(linked);
+      if (!linked.ok) {
+        return NextResponse.json({ message: linked.message }, { status: linked.status, headers: NO_STORE_HEADERS });
+      }
+      return NextResponse.json(linked, { headers: NO_STORE_HEADERS });
     }
 
     if (typeof source.phase === "string") {
@@ -235,9 +254,12 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
   const xrayOk = await canAccessPatient(session, found.patientId, "canViewXrays");
   const photosVisible = xrayOk && (orthoPerms.isOwner || orthoPerms.permissions["ortho.media.view"]);
-  return NextResponse.json({
-    ...found,
-    photosVisible,
-    adjustments: found.adjustments.map((entry) => ({ ...entry, photos: photosVisible ? entry.photos : [] })),
-  });
+  return NextResponse.json(
+    {
+      ...found,
+      photosVisible,
+      adjustments: found.adjustments.map((entry) => ({ ...entry, photos: photosVisible ? entry.photos : [] })),
+    },
+    { headers: NO_STORE_HEADERS },
+  );
 }

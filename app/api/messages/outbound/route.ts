@@ -4,9 +4,12 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getPatient, isVerifiedInboundReply, listMessageDeliveries, messagingChannelWithSecret, patientIdsForOutboundRecipient, patientMessagingConsent, recordAudit, recordMessageDelivery } from "@/lib/db";
 import { isChannel } from "@/lib/messaging-channels";
 import { sendOutbound } from "@/lib/messaging-send";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * (MSG-1) رسائل المرضى عبر القنوات الخارجية — واتساب، الرسائل النصية، البريد.
@@ -15,12 +18,12 @@ export const dynamic = "force-dynamic";
  * POST: إرسال رسالة لمريض (رقمه من ملفه إن لم يُكتب) أو لرقمٍ/بريدٍ مباشر، وتسجيلها.
  */
 
-const STAFF = new Set(["admin", "reception"]);
-
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!STAFF.has(session.role)) return NextResponse.json({ message: "سجل الرسائل للإدارة والاستقبال." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.create", "patients.create", "settings.operational.edit"],
+    forbiddenMessage: "سجل الرسائل للإدارة والاستقبال.",
+  });
+  if (!guard.ok) return guard.response;
   const params = new URL(request.url).searchParams;
   const patientId = Number(params.get("patientId"));
   const channel = params.get("channel");
@@ -37,9 +40,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!STAFF.has(session.role)) return NextResponse.json({ message: "إرسال الرسائل للمرضى للإدارة والاستقبال." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.create", "patients.create", "settings.operational.edit"],
+    forbiddenMessage: "إرسال الرسائل للمرضى للإدارة والاستقبال.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   let body: Record<string, unknown>;
   try {
     const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);

@@ -1,10 +1,8 @@
 import { Readable } from "node:stream";
 import { createGzip } from "node:zlib";
-import { NextResponse } from "next/server";
 import { recordAudit } from "@/lib/db";
 import { fullBackupBlocks } from "@/lib/fullBackup";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +15,12 @@ export const dynamic = "force-dynamic";
  * `manifest.json` أخيرًا — فالتنزيل المقطوع لا يتنكّر كنسخةٍ كاملة.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "سجّل الدخول من جديد." }, { status: 401 });
-  if (!isAdmin(session.role)) return NextResponse.json({ message: "النسخة الكاملة للمدير وحده." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "النسخة الكاملة للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   /*
    * يُسجَّل **قبل** البثّ لا بعده: الملف يحمل كل مريض وكل شععة في المركز، وهو
@@ -57,7 +58,7 @@ export async function GET(request: Request) {
   return new Response(Readable.toWeb(output) as ReadableStream, {
     headers: {
       "Content-Type": "application/gzip",
-      "Cache-Control": "private, no-store",
+      ...NO_STORE_HEADERS,
       "Content-Disposition": `attachment; filename="aqlan-full-${new Date().toISOString().replace(/[:.]/g, "-")}.tar.gz"`,
     },
   });

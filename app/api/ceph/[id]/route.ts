@@ -6,24 +6,16 @@ import {
   type CephCalibrationInput,
 } from "@/lib/db";
 import { isCephLandmarkCode } from "@/lib/ceph";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * تحليل سيفالومتري واحد: قراءة، وكتابة مسودة، ورفض.
- *
- * الكتابة كلها تمرّ من دوالّ النطاق التي ترفض المس بمعتمد — والمسار هنا مجرد
- * باب يتحقق من شكل الطلب. والرفض (DELETE) إخفاءٌ موثَّق للمسودة لا حذفًا: صفٌّ
- * يبقى بشهادة رافضه، كما في المستندات.
- */
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const forbidden = () =>
-  NextResponse.json({ message: "غير مصرّح لك بالوصول لهذا التحليل." }, { status: 403 });
+  jsonNoStore({ message: "غير مصرّح لك بالوصول لهذا التحليل." }, 403);
 
 const idFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -37,26 +29,34 @@ const num = (v: unknown): number | null => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "patients.documents.view"],
+    forbiddenMessage: "غير مصرّح لك بالوصول لهذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const id = await idFrom(context);
-  if (!id) return NextResponse.json({ message: "رقم التحليل غير صالح." }, { status: 400 });
+  if (!id) return jsonNoStore({ message: "رقم التحليل غير صالح." }, 400);
 
   try {
     const study = await getCephStudy(id);
-    if (!study) return NextResponse.json({ message: "التحليل غير موجود." }, { status: 404 });
+    if (!study) return jsonNoStore({ message: "التحليل غير موجود." }, 404);
     if (!(await canAccessPatient(session, study.analysis.patientId, "canViewXrays"))) {
       return forbidden();
     }
-    return NextResponse.json(study);
+    return jsonNoStore(study);
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل التحليل." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل التحليل." }, 500);
   }
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "غير مصرّح لك بالوصول لهذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم التحليل غير صالح." }, { status: 400 });
 
@@ -120,20 +120,24 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       if (!done.ok) return NextResponse.json({ message: done.message }, { status: 409 });
     }
 
-    return NextResponse.json({ ok: true });
+    return jsonNoStore({ ok: true });
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ التعديل." }, { status: 500 });
   }
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "غير مصرّح لك بحذف هذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const id = await idFrom(context);
-  if (!id) return NextResponse.json({ message: "رقم التحليل غير صالح." }, { status: 400 });
+  if (!id) return jsonNoStore({ message: "رقم التحليل غير صالح." }, 400);
 
   const study = await getCephStudy(id);
-  if (!study) return NextResponse.json({ message: "التحليل غير موجود." }, { status: 404 });
+  if (!study) return jsonNoStore({ message: "التحليل غير موجود." }, 404);
   if (!(await canAccessPatient(session, study.analysis.patientId, "canUploadXrays"))) {
     return forbidden();
   }
@@ -146,8 +150,8 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
   try {
     const done = await discardCephAnalysis(id, session.username, note);
-    if (!done.ok) return NextResponse.json({ message: done.message }, { status: 409 });
-    return NextResponse.json({ ok: true });
+    if (!done.ok) return jsonNoStore({ message: done.message }, 409);
+    return jsonNoStore({ ok: true });
   } catch {
     return NextResponse.json({ message: "تعذّر رفض المسودة." }, { status: 500 });
   }

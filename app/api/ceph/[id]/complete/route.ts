@@ -1,25 +1,20 @@
 import { NextResponse } from "next/server";
 import { completeCephAnalysis, getCephStudy } from "@/lib/db";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * اعتماد التحليل السيفالومتري.
- *
- * هذا هو القرار السريري في الوحدة كلها — ولذلك هو مسارٌ وحده: التوقيع هنا يختم
- * القياسات لقطةً ويقفل التحليل، ولا يمرّ إلا بشروطه (معايرة، معالم كاملة، توقيع
- * صاحب الجلسة). وقاعدة الدستور تحرسه من الجهة الأخرى أيضًا: لا اقتراحٌ حاسوبيّ
- * يُعتمد تلقائيًا — الاعتماد طلبٌ صريح بيد الطبيب لا حدثٌ جانبي.
- */
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "غير مصرّح لك باعتماد هذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: raw } = await context.params;
   const id = Number(raw);
   if (!Number.isInteger(id) || id <= 0) {
@@ -40,7 +35,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
       // الشروط ناقصة أمرٌ متوقّع لا عطل — رسالته تُعرض كما هي.
       return NextResponse.json({ message: done.message ?? "لا يمكن الاعتماد." }, { status: 409 });
     }
-    return NextResponse.json({
+    return jsonNoStore({
       ok: true,
       measurements: done.measurements,
       summary: done.summary,

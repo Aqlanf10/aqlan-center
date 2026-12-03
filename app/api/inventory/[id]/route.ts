@@ -4,13 +4,12 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { updateInventoryItem } from "@/lib/db";
 import { inventoryDetailWithLinks } from "@/lib/inventory-domain/read";
 import { inventoryMovementForRead } from "@/lib/inventory-domain/presentation";
-import { canManageInventory, isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const readId = (raw: string): number | null => {
   const id = Number(raw);
@@ -19,17 +18,22 @@ const readId = (raw: string): number | null => {
 
 /** تفصيل بند: الرصيد المشتق، وسجل الحركات، ودفعات الصلاحية بما بقي فيها. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["inventory.view"],
+    forbiddenMessage: "عرض تفاصيل المخزون غير متاح لصلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
   const { id: rawId } = await context.params;
   const id = readId(rawId);
-  if (!id) return NextResponse.json({ message: "رقم البند غير صالح." }, { status: 400 });
+  if (!id) return jsonNoStore({ message: "رقم البند غير صالح." }, 400);
   try {
     const detail = await inventoryDetailWithLinks(id);
-    if (!detail) return NextResponse.json({ message: "البند غير موجود." }, { status: 404 });
-    return NextResponse.json({ ...detail, movements: detail.movements.map(movement => inventoryMovementForRead(movement, isAdmin(session.role))) });
+    if (!detail) return jsonNoStore({ message: "البند غير موجود." }, 404);
+    const canSeeValue = hasAnyLiveCap(actor, ["inventory.value.view"]);
+    return jsonNoStore({ ...detail, movements: detail.movements.map(movement => inventoryMovementForRead(movement, canSeeValue)) });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل تفاصيل البند." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل تفاصيل البند." }, 500);
   }
 }
 
@@ -38,18 +42,19 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
  * لا رصيدًا هنا ولا في أي مسار: الرصيد حصيلةُ حركاتٍ أو مرفوض الدستور (ZONE_D).
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageInventory(session.role)) {
-    return NextResponse.json({ message: "تعديل البنود للمدير والاستقبال." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["inventory.manage"],
+    forbiddenMessage: "تعديل البنود للمدير والاستقبال.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const { id: rawId } = await context.params;
   const id = readId(rawId);
-  if (!id) return NextResponse.json({ message: "رقم البند غير صالح." }, { status: 400 });
+  if (!id) return jsonNoStore({ message: "رقم البند غير صالح." }, 400);
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
@@ -60,7 +65,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (source.minLevel !== undefined) {
     const minLevel = Number(source.minLevel);
     if (!Number.isFinite(minLevel) || minLevel < 0) {
-      return NextResponse.json({ message: "حد الطلب رقمٌ لا يقل عن صفر." }, { status: 400 });
+      return jsonNoStore({ message: "حد الطلب رقمٌ لا يقل عن صفر." }, 400);
     }
     patch.minLevel = minLevel;
   }
@@ -72,12 +77,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   try {
     const item = await updateInventoryItem(id, patch, session.username);
-    if (!item) return NextResponse.json({ message: "البند غير موجود." }, { status: 404 });
-    return NextResponse.json(item);
+    if (!item) return jsonNoStore({ message: "البند غير موجود." }, 404);
+    return jsonNoStore(item);
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "historical_unit_change") {
-      return NextResponse.json({ code: "historical_unit_change", message: "وحدة الصنف مرتبطة بحركات تاريخية. تحتاج تحويلًا معتمدًا يحفظ معنى الكميات السابقة." }, { status: 409 });
+      return jsonNoStore({ code: "historical_unit_change", message: "وحدة الصنف مرتبطة بحركات تاريخية. تحتاج تحويلًا معتمدًا يحفظ معنى الكميات السابقة." }, 409);
     }
-    return NextResponse.json({ message: "تعذّر تعديل البند. أعد المحاولة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تعديل البند. أعد المحاولة." }, 500);
   }
 }

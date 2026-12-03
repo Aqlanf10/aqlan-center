@@ -137,6 +137,11 @@ import {
   databaseUrlForProject,
 } from "./database-scope";
 import {
+  isRestoreHoldActive,
+  LegacyInitFenceError,
+  runUnderLegacyInitFence,
+} from "./legacy-init-fence";
+import {
   computeAll, isCephLandmarkCode, isCephMeasurementCode, MEASUREMENTS, REQUIRED_LANDMARKS,
   summarize, type LandmarkCode, type LandmarkMap,
 } from "./ceph";
@@ -415,12 +420,23 @@ export async function resetPoolForTesting(): Promise<void> {
  * تعمل الشاشة، والهدف أن تعمل صباح الغد. الجدول واحد، وإنشاؤه IF NOT EXISTS آمن للتكرار.
  */
 export function ensureSchema(): Promise<void> {
+  if (isRestoreHoldActive()) {
+    return Promise.reject(
+      new LegacyInitFenceError(
+        "MIGRATION_TARGET_HELD",
+        "القاعدة محجوزة لعملية استعادة؛ مُنعت تهيئة المخطط القديم بالكامل.",
+      ),
+    );
+  }
   if (process.env.USE_LOCAL_DB === "true" && globalDbStore.__aqlanSchemaReady) {
     schemaReady = globalDbStore.__aqlanSchemaReady;
     return schemaReady;
   }
   if (schemaReady) return schemaReady;
-  schemaReady = (async () => {
+  schemaReady = runUnderLegacyInitFence({
+    pool: getPool(),
+    isAlreadyInitialized: async () => false,
+    initialize: async () => {
     await getPool().query(`
       CREATE TABLE IF NOT EXISTS staff_login_limits (
         account_key TEXT PRIMARY KEY,
@@ -2248,10 +2264,10 @@ export function ensureSchema(): Promise<void> {
       const userCountRes = await getPool().query<{ count: string }>("SELECT COUNT(*) as count FROM users");
       const userCount = Number(userCountRes.rows[0]?.count ?? 0);
       if (userCount === 0 && allowLocalDemoData()) {
-        const adminPass = await hashPassword("admin123456");
-        const doctorPass = await hashPassword("doctor123456");
-        const receptionPass = await hashPassword("reception123456");
-        const shotsPass = await hashPassword("shots-only-local-1234");
+        const adminPass = await hashPassword(process.env.AQLAN_DEMO_ADMIN_PASSWORD || globalThis.crypto.randomUUID());
+        const doctorPass = await hashPassword(process.env.AQLAN_DEMO_DOCTOR_PASSWORD || globalThis.crypto.randomUUID());
+        const receptionPass = await hashPassword(process.env.AQLAN_DEMO_RECEPTION_PASSWORD || globalThis.crypto.randomUUID());
+        const shotsPass = await hashPassword(process.env.AQLAN_DEMO_SHOTS_PASSWORD || globalThis.crypto.randomUUID());
         await getPool().query(
           `INSERT INTO users (username, display_name, password_hash, role)
            VALUES 
@@ -2446,7 +2462,8 @@ export function ensureSchema(): Promise<void> {
     } catch {
       // لا نوقف تشغيل المخطط إذا حدث استثناء ثانوي في البذر
     }
-  })().catch((error) => {
+    },
+  }).then(() => undefined).catch((error) => {
     // لا نحتفظ بوعد فاشل، وإلا بقيت الأداة معطّلة إلى إعادة التشغيل بعد عطل شبكة عابر.
     schemaReady = null;
     globalDbStore.__aqlanSchemaReady = null;

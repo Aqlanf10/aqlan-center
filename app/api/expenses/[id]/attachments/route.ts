@@ -1,25 +1,14 @@
 import { NextResponse } from "next/server";
 import { getExpense, getSettings, listExpenseAttachments, recordAudit, recordExpenseAttachment } from "@/lib/db";
 import { putFile, storageStatus } from "@/lib/files";
-import { canHandleMoney } from "@/lib/roles";
 import { DEFAULT_MAX_BYTES, validateUpload } from "@/lib/storage";
-import { requireSession } from "@/lib/session";
 import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
 import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { contentMatchesMimeType, SIGNATURE_MISMATCH_MESSAGE } from "@/lib/magic-bytes";
 import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
-
-/**
- * (P3-6) مرفقات سند الصرف — صورة الإيصال أو فاتورة المورّد.
- *
- * الملفّ يمرّ من الفحوص نفسها التي تمرّ منها الأشعة: نوعٌ مسموح وحجمٌ من الإعدادات
- * وبصمة محتوى تطابق النوع المعلن. والسجل append-only: المرفق شاهدٌ لا يُبدَّل.
- */
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 const expenseIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -28,34 +17,42 @@ const expenseIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.expenses.view"],
+    forbiddenMessage: "لا تملك صلاحية عرض مرفقات سندات الصرف.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   if (!canReadExpenseVoucher(session)) {
-    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const expenseId = await expenseIdFrom(context);
-  if (!expenseId) return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400 });
+  if (!expenseId) return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   try {
-    return NextResponse.json({ attachments: await listExpenseAttachments(expenseId) });
+    return NextResponse.json({ attachments: await listExpenseAttachments(expenseId) }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المرفقات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل المرفقات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role === "reception" || !canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.expenses.create"],
+    forbiddenMessage: "إرفاق ملفات سند الصرف يتطلب صلاحية تسجيل المصروفات.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
+  if (session.role === "reception") {
+    return NextResponse.json({ message: "لا تملك صلاحية الوصول إلى سندات الصرف." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const expenseId = await expenseIdFrom(context);
-  if (!expenseId) return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400 });
+  if (!expenseId) return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   const expense = await getExpense(expenseId).catch(() => null);
-  if (!expense) return NextResponse.json({ message: "سند الصرف غير موجود." }, { status: 404 });
+  if (!expense) return NextResponse.json({ message: "سند الصرف غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
 
   const storage = await storageStatus();
-  if (!storage.ready) return NextResponse.json({ message: storage.message }, { status: 503 });
+  if (!storage.ready) return NextResponse.json({ message: storage.message }, { status: 503, headers: NO_STORE_HEADERS });
 
   let form: FormData;
   try {

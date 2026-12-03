@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { isCurrency, type Currency } from "@/lib/money";
@@ -8,20 +7,22 @@ import {
   listInsuranceApprovals,
   recordInsuranceApproval,
 } from "@/lib/insurance-db";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const READ_ROLES = new Set(["admin", "reception", "cashier", "accountant"]);
-const WRITE_ROLES = new Set(["admin", "reception"]);
-
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!READ_ROLES.has(session.role)) {
-    return NextResponse.json({ message: "هذا القسم خارج صلاحيات دورك." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: [
+      "finance.invoices.view",
+      "finance.patient_balance.view",
+      "finance.clinic_totals.view",
+      "reports.financial.view",
+    ],
+    forbiddenMessage: "هذا القسم خارج صلاحياتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
   const url = new URL(request.url);
   const patientIdRaw = url.searchParams.get("patientId");
   const invoiceIdRaw = url.searchParams.get("invoiceId");
@@ -33,11 +34,12 @@ export async function GET(request: Request) {
   const invoiceId = invoiceIdRaw ? Number(invoiceIdRaw) : undefined;
   const companyId = companyIdRaw ? Number(companyIdRaw) : undefined;
 
-  // Reception and cashier remain scoped to a specific patient — never clinic-wide insurer statements.
-  if ((session.role === "reception" || session.role === "cashier") && (!patientId || !Number.isSafeInteger(patientId) || patientId <= 0)) {
+  const canViewClinicWide = hasAnyLiveCap(actor, ["finance.clinic_totals.view", "reports.financial.view"]);
+  // Callers without clinic-wide financial access remain scoped to a specific patient.
+  if (!canViewClinicWide && (!patientId || !Number.isSafeInteger(patientId) || patientId <= 0)) {
     return NextResponse.json(
       { message: "الاستقبال يطّلع على موافقات المريض داخل ملفه فقط؛ كشف الشركات العام للإدارة والمحاسبة." },
-      { status: 403 },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
 
@@ -46,7 +48,7 @@ export async function GET(request: Request) {
       patientId: patientId && Number.isSafeInteger(patientId) && patientId > 0 ? patientId : undefined,
       invoiceId: invoiceId && Number.isSafeInteger(invoiceId) && invoiceId > 0 ? invoiceId : undefined,
       companyId:
-        (session.role === "admin" || session.role === "accountant") && companyId && Number.isSafeInteger(companyId) && companyId > 0
+        canViewClinicWide && companyId && Number.isSafeInteger(companyId) && companyId > 0
           ? companyId
           : undefined,
       currency: isCurrency(currencyRaw) ? (currencyRaw as Currency) : undefined,
@@ -54,29 +56,28 @@ export async function GET(request: Request) {
     });
     return NextResponse.json(
       { approvals },
-      { headers: { "Cache-Control": "private, no-store" } },
+      { headers: NO_STORE_HEADERS },
     );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل موافقات التأمين." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل موافقات التأمين." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!WRITE_ROLES.has(session.role)) {
-    return NextResponse.json({ message: "تسجيل موافقة التأمين للإدارة والاستقبال." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.invoices.create", "settings.finance.edit"],
+    forbiddenMessage: "تسجيل موافقة التأمين يتطلب صلاحية إنشاء الفواتير أو الإعدادات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   try {
     const body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return NextResponse.json({ message: "بيانات موافقة التأمين غير صالحة." }, { status: 400 });
+      return NextResponse.json({ message: "بيانات موافقة التأمين غير صالحة." }, { status: 400, headers: NO_STORE_HEADERS });
     }
     const raw = body as Record<string, unknown>;
     if (!isCurrency(raw.currency)) {
-      return NextResponse.json({ message: "اختر عملة موافقة التأمين (YER/SAR/USD)." }, { status: 400 });
+      return NextResponse.json({ message: "اختر عملة موافقة التأمين (YER/SAR/USD)." }, { status: 400, headers: NO_STORE_HEADERS });
     }
     const headerKey = request.headers.get("idempotency-key")?.trim() || null;
     const bodyKey = typeof raw.idempotencyKey === "string" && raw.idempotencyKey.trim() ? raw.idempotencyKey.trim() : null;
@@ -99,7 +100,7 @@ export async function POST(request: Request) {
         replayed: result.replayed,
         creditBalanceAlert: result.creditBalanceAlert,
       },
-      { status: result.replayed ? 200 : 201 },
+      { status: result.replayed ? 200 : 201, headers: NO_STORE_HEADERS },
     );
   } catch (error) {
     const bounded = bodyErrorResponse(error);
@@ -107,9 +108,12 @@ export async function POST(request: Request) {
     if (error instanceof InsuranceError) {
       return NextResponse.json(
         { message: error.message, code: error.code },
-        { status: error.code === "conflict" ? 409 : error.code === "missing" ? 404 : error.code === "forbidden" ? 403 : 400 },
+        {
+          status: error.code === "conflict" ? 409 : error.code === "missing" ? 404 : error.code === "forbidden" ? 403 : 400,
+          headers: NO_STORE_HEADERS,
+        },
       );
     }
-    return NextResponse.json({ message: "تعذّر تسجيل موافقة التأمين." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تسجيل موافقة التأمين." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

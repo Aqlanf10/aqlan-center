@@ -6,8 +6,7 @@ import { verifyPassword } from "@/lib/auth";
 import { ProtectedAgreementHistoryError, ProtectedCollectionAttemptHistoryError, ProtectedPurchaseHistoryError, RESET_CONFIRM_PHRASE, RESET_PREVIEW_GROUPS, isResetPhrase } from "@/lib/clinic-reset";
 import { removeFileByKey } from "@/lib/files";
 import { runVerifiedManualBackup } from "@/lib/manual-backup";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -21,13 +20,15 @@ export const dynamic = "force-dynamic";
  */
 
 const noStore = (body: unknown, status: number) =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 async function adminSession() {
-  const session = await requireSession();
-  if (!session) return { error: noStore({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401) } as const;
-  if (!isAdmin(session.role)) return { error: noStore({ message: "إعادة الضبط للمدير وحده." }, 403) } as const;
-  return { session } as const;
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "إعادة الضبط للمالك الموثّق وحده.",
+  });
+  if (!gate.ok) return { error: gate.response } as const;
+  return { session: gate.session } as const;
 }
 
 export async function GET() {

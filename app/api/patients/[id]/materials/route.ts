@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getPool, ensureSchema } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 export async function GET(
   _request: Request,
@@ -14,13 +16,20 @@ export async function GET(
 ) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session).catch(() => null);
+  if (liveAccess && !liveAccess.isOwner && !liveAccess.effective["clinical.record.view"]) {
+    return NextResponse.json(
+      { message: "لا تملك صلاحية الاطلاع على مستهلكات المرضى." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
   const { id: rawId } = await context.params;
   const patientId = Number(rawId);
   if (!Number.isInteger(patientId) || patientId <= 0) {
-    return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على مستهلكات هذا المريض." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على مستهلكات هذا المريض." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   try {
@@ -36,6 +45,7 @@ export async function GET(
       [patientId],
     );
 
+    // Slice 82: Quantities only — NEVER return unit cost or inventory financial valuation.
     const movements = rows.map((r) => ({
       id: r.id,
       itemId: r.item_id,
@@ -51,8 +61,8 @@ export async function GET(
       createdAt: r.created_at.toISOString(),
     }));
 
-    return NextResponse.json(movements);
+    return NextResponse.json(movements, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل سجل المستهلكات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل سجل المستهلكات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

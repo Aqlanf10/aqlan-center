@@ -13,23 +13,19 @@ import {
   STANDARD_LAB_PAYABLE_ACCOUNTS,
   getAccountName,
 } from "@/lib/accounting";
-import { canViewFinancialReports, isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canViewFinancialReports(session.role)) {
-    return NextResponse.json(
-      { message: "حسابات المختبرات للإدارة والمحاسبة فقط." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
-    );
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["reports.financial.view", "finance.clinic_totals.view"],
+    forbiddenMessage: "حسابات المختبرات للإدارة والمحاسبة فقط.",
+  });
+  if (!guard.ok) return guard.response;
 
   try {
     const mappings = await listLabAccountingMappings();
@@ -46,7 +42,7 @@ export async function GET() {
       ).length,
     };
 
-    return NextResponse.json({
+    return jsonNoStore({
       mappings,
       standardExpenseAccounts: STANDARD_LAB_EXPENSE_ACCOUNTS,
       standardPayableAccounts: STANDARD_LAB_PAYABLE_ACCOUNTS,
@@ -54,22 +50,20 @@ export async function GET() {
     });
   } catch (error) {
     console.error("Failed to load lab accounting mappings:", error);
-    return NextResponse.json(
+    return jsonNoStore(
       { message: "تعذّر تحميل إعدادات الحسابات للمختبرات." },
-      { status: 500 },
+      500,
     );
   }
 }
 
 export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json(
-      { message: "تعديل شجرة الحسابات والربط المالي للمدير وحده." },
-      { status: 403 },
-    );
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "تعديل شجرة الحسابات والربط المالي للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   let body: unknown;
   try {

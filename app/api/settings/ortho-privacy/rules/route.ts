@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { recordAudit } from "@/lib/db";
 import {
   canSessionManagePermissionKey,
@@ -14,12 +13,17 @@ import {
   type OrthoPermissionEffect,
   type OrthoSubjectType,
 } from "@/lib/orthocore/orthoPermissions";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const liveGate = await requireLiveGovernanceAccess({
+    anyOf: ["staff.permissions.edit"],
+    forbiddenMessage: "إنشاء قواعد خصوصية التقويم يتطلب صلاحية إدارة الصلاحيات.",
+  });
+  if (!liveGate.ok) return liveGate.response;
+  const { session } = liveGate;
 
   let body: {
     subjectType?: OrthoSubjectType;
@@ -112,5 +116,5 @@ export async function POST(request: Request) {
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true, id }, { status: 201 });
+  return NextResponse.json({ ok: true, id }, { status: 201, headers: NO_STORE_HEADERS });
 }

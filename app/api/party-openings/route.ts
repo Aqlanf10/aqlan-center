@@ -8,44 +8,35 @@ import {
 import { CLINIC_BASE_CURRENCY, isCurrency, parseAmount } from "@/lib/money";
 import { rateFromSettings } from "@/lib/settings";
 import { clinicDateString } from "@/lib/schedule";
-import { canViewFinancialReports } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * (FIA-1) ديون المعامل والموردين السابقة لبدء النظام، وأرصدتنا المقدَّمة عندهم.
- *
- * الإدخال والتصحيح والإلغاء **للمدير وحده** وبسببٍ مكتوب: سطرٌ هنا يغيّر ما على المركز لجهةٍ
- * بلا فاتورة ولا سند. والقراءة لمن يرى التقارير المالية. لا حذف أبدًا — التصحيح فرقٌ مسبَّب
- * (الدَّين) أو إلغاءٌ مسبَّب (الرصيد المقدَّم)، والسجل كله باقٍ.
- */
-
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 const adminOnly = () =>
-  NextResponse.json({ message: "الأرصدة السابقة للمعامل والموردين للمدير وحده." }, { status: 403 });
+  NextResponse.json({ message: "الأرصدة السابقة للمعامل والموردين للمدير وحده." }, { status: 403, headers: NO_STORE_HEADERS });
 
 const text = (value: unknown, max: number): string | null =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canViewFinancialReports(session.role)) {
-    return NextResponse.json({ message: "الأرصدة السابقة لمن يرى التقارير المالية." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["reports.financial.view", "finance.clinic_totals.view"],
+    forbiddenMessage: "الأرصدة السابقة لمن يرى التقارير المالية أو إجماليات العيادة.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   try {
     const [openings, labs, suppliers] = await Promise.all([
       listPartyOpenings(), listParties("lab"), listParties("supplier"),
     ]);
     const parties = [...labs, ...suppliers]
       .map((party) => ({ id: party.id, name: party.name, kind: party.kind }));
-    return NextResponse.json({ ...openings, parties, canEdit: session.role === "admin" });
+    const canEdit = actor.isOwner || (session.role === "admin" && actor.effective["settings.finance.edit"] === true);
+    return NextResponse.json({ ...openings, parties, canEdit }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل الأرصدة السابقة للجهات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الأرصدة السابقة للجهات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -58,9 +49,13 @@ async function readBody(request: Request): Promise<Record<string, unknown> | Nex
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role !== "admin") return adminOnly();
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["settings.finance.edit"],
+    forbiddenMessage: "إدخال الأرصدة الافتتاحية يتطلب صلاحية الإعدادات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin") return adminOnly();
   const source = await readBody(request);
   if (source instanceof NextResponse) return source;
 
@@ -110,9 +105,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role !== "admin") return adminOnly();
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["settings.finance.edit"],
+    forbiddenMessage: "تصحيح الأرصدة الافتتاحية يتطلب صلاحية الإعدادات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin") return adminOnly();
   const source = await readBody(request);
   if (source instanceof NextResponse) return source;
   const reason = text(source.reason, 300);

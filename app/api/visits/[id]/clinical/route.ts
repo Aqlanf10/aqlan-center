@@ -4,7 +4,7 @@ import { ClinicalDoctorIdentityConflict } from "@/lib/clinical-doctor-identity";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { addVisitAddendum, getClinicalVisit, getSettings, recordAudit, saveClinicalNotes, setVisitProcedures, signClinicalVisit, ClinicalPlanConflict, ProcedurePriceRejected, InventoryShortage, type ProcedurePriceOverride } from "@/lib/db";
+import { addVisitAddendum, getClinicalVisit, getPool, getSettings, recordAudit, saveClinicalNotes, setVisitProcedures, signClinicalVisit, ClinicalPlanConflict, ProcedurePriceRejected, InventoryShortage, type ProcedurePriceOverride } from "@/lib/db";
 import { CLINIC_BASE_CURRENCY, isCurrency } from "@/lib/money";
 import { foreignRatesFromSettings } from "@/lib/service-pricing";
 import { requireSession } from "@/lib/session";
@@ -13,7 +13,7 @@ import { checkOrthoSessionDraft } from "@/lib/ortho-baseline";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { assistantProcedureChange } from "@/lib/clinical-finalizer";
-import { hasLiveCapability } from "@/lib/staff-access-server";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -118,15 +118,51 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if (session.role === "assistant" && source.orthoSession !== undefined && source.orthoSession !== null) {
         return NextResponse.json({ message: "تسجيل شدّة التقويم للطبيب — المساعد يُنهي الزيارة كما وثّقها الطبيب." }, { status: 403 });
       }
-      /* (P1-C) «بلا رسوم» لشدّة خارج العقد قرارٌ سريريّ-ماليّ للطبيب أو المدير وحدهما. */
+      /* (Slice 86 — قرار المالك 6629149113) «بلا رسوم» للمالك الموثّق، أو لطبيب الحالة المسؤول
+         بصلاحية تعديل التقويم فقط إذا فعّل المالك الإعداد `ortho.case_doctor_no_charge` (مغلق افتراضيًا). */
       const rawDecision = (source.outsideContractDecision ?? null) as { decision?: unknown; reason?: unknown } | null;
       let outsideContractDecision: { decision: "no_charge"; reason: string } | null = null;
+      let noChargeDecisionBasis: "owner" | "responsible_case_doctor_policy" | null = null;
       if (rawDecision !== null) {
-        if (session.role !== "admin" && session.role !== "doctor") {
-          return NextResponse.json({ message: "قرار فوترة الشدّة للطبيب أو المدير." }, { status: 403 });
-        }
         if (rawDecision.decision !== "no_charge" || typeof rawDecision.reason !== "string") {
           return NextResponse.json({ message: "قرار الشدّة غير صالح — «بلا رسوم» مع سببٍ مكتوب." }, { status: 400 });
+        }
+        const liveAccess = await resolveLiveStaffAccess(session);
+        if (!liveAccess || !liveAccess.isActive) return denied();
+        if (liveAccess.isOwner) {
+          noChargeDecisionBasis = "owner";
+        } else {
+          const settings = await getSettings();
+          const policyEnabled = settings["ortho.case_doctor_no_charge"] === "true";
+          const draftCaseId =
+            source.orthoSession && typeof source.orthoSession === "object"
+              ? Number((source.orthoSession as Record<string, unknown>).caseId)
+              : null;
+          let isResponsibleDoctor = false;
+          if (
+            policyEnabled &&
+            liveAccess.effective["clinical.ortho.edit"] &&
+            typeof liveAccess.partyId === "number" &&
+            Number.isInteger(draftCaseId) &&
+            (draftCaseId ?? 0) > 0
+          ) {
+            const caseRes = await getPool().query<{ responsible_doctor_id: number | null }>(
+              `SELECT responsible_doctor_id FROM ortho_cases WHERE id = $1 LIMIT 1`,
+              [draftCaseId],
+            );
+            isResponsibleDoctor = caseRes.rows[0]?.responsible_doctor_id === liveAccess.partyId;
+          }
+          if (!policyEnabled || !isResponsibleDoctor) {
+            return NextResponse.json(
+              {
+                message: policyEnabled
+                  ? "قرار «بلا رسوم» محصور بالمالك الموثّق أو بطبيب الحالة المسؤول الذي يملك صلاحية تعديل التقويم."
+                  : "قرار «بلا رسوم» محجوز للمالك الموثّق وحده (الإعداد ortho.case_doctor_no_charge مغلق).",
+              },
+              { status: 403 },
+            );
+          }
+          noChargeDecisionBasis = "responsible_case_doctor_policy";
         }
         outsideContractDecision = { decision: "no_charge", reason: rawDecision.reason };
       }
@@ -188,7 +224,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           المنهي: session.username,
           دور_المنهي: session.role,
           الطبيب_المعالج: result.visit?.doctorId ?? null,
-          ...(result.orthoBillingDecision ? { قرار_الشدّة: result.orthoBillingDecision === "billed" ? "فوتِرت" : "بلا رسوم" } : {}),
+          ...(result.orthoBillingDecision
+            ? {
+                قرار_الشدّة: result.orthoBillingDecision === "billed" ? "فوتِرت" : "بلا رسوم",
+                ...(noChargeDecisionBasis ? { أساس_قرار_الشدّة: noChargeDecisionBasis, متخذ_قرار_الشدّة: session.username } : {}),
+                ...(outsideContractDecision?.reason ? { سبب_بلا_رسوم: outsideContractDecision.reason.trim().slice(0, 300) } : {}),
+              }
+            : {}),
         },
         actor: session.username, actorRole: session.role,
       });

@@ -1,17 +1,21 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { recordAudit } from "@/lib/db";
 import { getAdjustmentContext, getAdjustmentLock, setAdjustmentLock } from "@/lib/ortho-adjustment-photos-db";
 import { resolveSessionOrthoPermissions, logOrthoPrivacyAudit } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit"],
+    forbiddenMessage: "اعتماد أو إعادة فتح الشدّة يتطلب صلاحية تعديل التقويم.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
@@ -67,7 +71,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) });
+    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) }, { headers: NO_STORE_HEADERS });
   }
 
   if (body.action === "reopen") {
@@ -101,8 +105,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) });
+    return NextResponse.json({ ok: true, lock: await getAdjustmentLock(adjustmentId) }, { headers: NO_STORE_HEADERS });
   }
 
-  return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
+  return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400, headers: NO_STORE_HEADERS });
 }

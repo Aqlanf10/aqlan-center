@@ -3,46 +3,42 @@ import { parseTaskDeadline } from "@/lib/hr-task-time";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { canUseTasks, getTaskForSession, isTaskPriority, updateTask, type UpdateTaskPatch } from "@/lib/hr";
-import { requireSession } from "@/lib/session";
+import { getTaskForSession, isTaskPriority, updateTask, type UpdateTaskPatch } from "@/lib/hr";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /** تفاصيل المهمة: غير المرئي 404 لا 403 — لا إفشاء بوجود ملفٍ خاص. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم المهمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم المهمة غير صالح." }, 400);
   }
   try {
     const detail = await getTaskForSession(session, id);
-    if (!detail) return NextResponse.json({ message: "المهمة غير موجودة أو غير مرئية لك." }, { status: 404 });
-    return NextResponse.json(detail);
+    if (!detail) return jsonNoStore({ message: "المهمة غير موجودة أو غير مرئية لك." }, 404);
+    return jsonNoStore(detail);
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المهمة." }, { status: 500 });
+    return jsonNoStore({ message: "فشل تحميل المهمة." }, 500);
   }
 }
 
 /** تحديث مهمة: الحالة للمسؤول والإدارة، والبيانات للإدارة والصاحب، والتحويل فعلٌ صريح. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canUseTasks(session.role)) {
-    return NextResponse.json({ message: "المهام خارج صلاحيات دورك." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم المهمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم المهمة غير صالح." }, 400);
   }
 
   let body: unknown;
@@ -114,8 +110,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   try {
     const result = await updateTask(id, patch, session);
-    if (!result.ok) return NextResponse.json({ message: result.error }, { status: result.status });
-    return NextResponse.json(result.value);
+    if (!result.ok) return jsonNoStore({ message: result.error }, result.status);
+    return jsonNoStore(result.value);
   } catch {
     return NextResponse.json({ message: "تعذّر تحديث المهمة." }, { status: 500 });
   }

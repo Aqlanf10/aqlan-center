@@ -1,20 +1,21 @@
 import { NextResponse } from "next/server";
 import { ensureSchema, getPool } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { canAccessPatient } from "@/lib/patient-access";
 import { listReturnBookingContexts, parseReturnBookingSource, readReturnBookingContext } from "@/lib/return-booking-context";
 
 export const dynamic = "force-dynamic";
 
 const json = (body: unknown, status = 200) =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  if (!["admin", "doctor", "reception"].includes(session.role)) {
-    return json({ message: "غير مصرّح لك بحجز موعد." }, 403);
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.view", "appointments.create", "clinical.record.view"],
+    forbiddenMessage: "غير مصرّح لك بحجز موعد.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const { id } = await context.params;
   if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
     return json({ message: "رقم المريض غير صالح." }, 400);

@@ -1,5 +1,17 @@
 import { hrStaffHistoryGet, hrStaffHistoryPost } from '@/lib/hr-temporal-http';
-import { requireSession } from '@/lib/session';
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from '@/lib/staff-governance';
 export const dynamic = 'force-dynamic';
-export const GET = async (request: Request, context: { params: Promise<{ id: string }> }) => hrStaffHistoryGet(request, context, 'employment', await requireSession());
-export const POST = async (request: Request, context: { params: Promise<{ id: string }> }) => hrStaffHistoryPost(request, context, 'employment', await requireSession());
+export const GET = async (request: Request, context: { params: Promise<{ id: string }> }) => {
+  const gate = await requireLiveGovernanceAccess({ anyOf: ['hr.staff.manage', 'hr.payroll.manage'] });
+  if (!gate.ok) return gate.response;
+  const res = await hrStaffHistoryGet(request, context, 'employment', gate.session);
+  res.headers.set('Cache-Control', NO_STORE_HEADERS['Cache-Control']);
+  return res;
+};
+export const POST = async (request: Request, context: { params: Promise<{ id: string }> }) => {
+  const gate = await requireLiveGovernanceAccess({ anyOf: ['hr.staff.manage', 'hr.payroll.manage'] });
+  if (!gate.ok) return gate.response;
+  const res = await hrStaffHistoryPost(request, context, 'employment', gate.session);
+  res.headers.set('Cache-Control', NO_STORE_HEADERS['Cache-Control']);
+  return res;
+};

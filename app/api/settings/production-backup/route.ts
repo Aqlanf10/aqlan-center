@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import path from "node:path";
 import { readJsonBody, bodyErrorResponse } from "@/lib/http-body";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { isAdmin } from "@/lib/roles";
 import { requireBackupAdminReadOnly } from "@/lib/backupReadOnly";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 import { storageStatus } from "@/lib/files";
 import { assertDocumentsDirInsideVolume } from "@/lib/backupVolume";
 import {
@@ -28,25 +29,22 @@ export const dynamic = "force-dynamic";
  */
 
 const noStore = (body: unknown, status: number): NextResponse =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const failClosed = () =>
   noStore({ message: "بوابة النسخة الإنتاجية غير مفعَّلة في هذه البيئة." }, 503);
 
 export async function POST(request: Request) {
-  // المصادقة قراءة حصرًا: توقيع HMAC ثم SELECT مباشر لصف المستخدم — بلا
-  // ensureSchema. جدول users غائب أو غير مقروء ⇒ فشل مغلق لا إصلاح ضمني.
   const auth = await requireBackupAdminReadOnly();
   if (!auth.ok) {
-    // الجلسة الغائبة أو الحساب المُبدَّل رفضٌ مصادقة عادي (401 كما كان) —
-    // أما جدول users غير المقروء ففشلٌ مغلق (503): لا جلسة ولا إصلاح ضمني.
     return noStore(
       { message: auth.reason === "users-unreadable" ? "المصادقة غير متاحة الآن — يلزم تدخّل يدوي." : "سجّل الدخول من جديد." },
       auth.reason === "users-unreadable" ? 503 : 401,
     );
   }
-  if (!isAdmin(auth.session.role)) {
-    return noStore({ message: "تفعيل النسخة الإنتاجية للمدير وحده." }, 403);
+  const actor = await resolveLiveStaffAccess(auth.session).catch(() => null);
+  if (!actor || !actor.isActive || !actor.isOwner) {
+    return noStore({ message: "تفعيل النسخة الإنتاجية للمالك الموثّق وحده." }, 403);
   }
 
   let body: unknown;

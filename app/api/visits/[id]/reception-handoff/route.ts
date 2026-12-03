@@ -1,21 +1,23 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { authorizeVisit } from "@/lib/operational-access";
 import { canSeeWalkout } from "@/lib/walkout-access";
-import { canReadReceptionHandoff } from "@/lib/reception-handoff";
 import { completeReceptionHandoff, isHandoffSignature } from "@/lib/reception-handoff-db";
 import { readJsonBody, bodyErrorResponse } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
-const headers = { "Cache-Control": "private, no-store" };
+const headers = NO_STORE_HEADERS;
 const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers });
 
 /** An explicit, reasoned front-desk decision, never a payment or debt clearance. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return reply({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  if (!canReadReceptionHandoff(session.role)) return reply({ message: "إنهاء متابعة الاستقبال للاستقبال والمدير فقط." }, 403);
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["appointments.edit", "visits.edit", "finance.payments.collect"],
+    forbiddenMessage: "إنهاء متابعة الاستقبال يتطلب صلاحية الاستقبال أو تعديل الزيارات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const rawId = (await context.params).id;
   const visitId = Number(rawId);
   if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(visitId)) return reply({ message: "رقم الزيارة غير صالح." }, 400);

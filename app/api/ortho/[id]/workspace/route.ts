@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { MESSAGES_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { getHydratedOrthoWorkspace, saveOrthoWorkspace } from "@/lib/ortho-workspace-db";
 import { readCaseFinancialReference } from "@/lib/ortho-financial-reference-db";
@@ -9,6 +8,7 @@ import { resolveSessionOrthoPermissions, logOrthoPrivacyAudit } from "@/lib/orth
 import { filterPatientCaseForPermissions } from "@/lib/orthocore/orthoPermissions";
 import { getPool, recordAudit } from "@/lib/db";
 import type { PatientCase, WorkspaceWriteCommand } from "@/lib/orthocore/types";
+import { hasAnyLiveCap, NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +19,12 @@ async function parseId(context: { params: Promise<{ id: string }> }) {
 }
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "clinical.record.view"],
+    forbiddenMessage: "لا تملك صلاحية عرض مساحة عمل تقويم الأسنان.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
   const caseId = await parseId(context);
   if (!caseId) return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400 });
 
@@ -56,9 +60,10 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const filteredWorkspace = filterPatientCaseForPermissions(data.workspace, perms);
   filteredWorkspace.workspaceVersion = data.version;
 
-  // Attach authoritative read-only financial reference ONLY if authorized
+  // Attach authoritative read-only financial reference ONLY if authorized by BOTH ortho privacy AND live financial capabilities
   if (
     !perms.blindEntryMode &&
+    hasAnyLiveCap(actor, ["finance.patient_balance.view", "finance.invoices.view"]) &&
     (perms.isOwner || perms.permissions["ortho.finance.view"]) &&
     perms.fieldMatrix.finance.canRead
   ) {
@@ -81,7 +86,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     isOwner: perms.isOwner,
     canManagePrivacy: perms.canManagePrivacy,
     blindEntryMode: perms.blindEntryMode,
-  });
+  }, { headers: NO_STORE_HEADERS });
 }
 
 const ALLOWED_COMMANDS = new Set<WorkspaceWriteCommand>([
@@ -102,8 +107,12 @@ const ALLOWED_COMMANDS = new Set<WorkspaceWriteCommand>([
 ]);
 
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية تعديل أو إدخال بيانات التقويم.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
   const caseId = await parseId(context);
   if (!caseId) return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400 });
 
@@ -321,17 +330,23 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       ok: true,
       blindEntrySaved: true,
       version: saved.version,
-    });
+    }, { headers: NO_STORE_HEADERS });
   }
 
   const filteredSaved = filterPatientCaseForPermissions(saved.workspace, perms);
   filteredSaved.workspaceVersion = saved.version;
-  if ((perms.isOwner || perms.permissions["ortho.finance.view"]) && perms.fieldMatrix.finance.canRead) {
+  if (
+    hasAnyLiveCap(actor, ["finance.patient_balance.view", "finance.invoices.view"]) &&
+    (perms.isOwner || perms.permissions["ortho.finance.view"]) &&
+    perms.fieldMatrix.finance.canRead
+  ) {
     filteredSaved.financialReference = await readCaseFinancialReference(
       getPool(),
       existing.patient.id,
       caseId,
     );
+  } else {
+    delete filteredSaved.financialReference;
   }
 
   return NextResponse.json({
@@ -339,5 +354,5 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     version: saved.version,
     idempotentReplay: Boolean(saved.idempotentReplay),
     workspace: filteredSaved,
-  });
+  }, { headers: NO_STORE_HEADERS });
 }

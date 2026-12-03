@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getPool, ensureSchema, listServices, recordAudit } from "@/lib/db";
-import { canManageInventory } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * ربط الخدمات بالمستهلكات (§٢٠) — تعريف «ماذا يستهلك كل إجراء».
@@ -19,8 +18,11 @@ const denied = () =>
  */
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["inventory.view", "clinical.record.view", "finance.invoices.view", "settings.view"],
+    forbiddenMessage: "لا تملك صلاحية عرض ربط الخدمات بالمواد.",
+  });
+  if (!gate.ok) return gate.response;
   const serviceIdRaw = Number(new URL(request.url).searchParams.get("serviceId"));
   const serviceId = Number.isInteger(serviceIdRaw) && serviceIdRaw > 0 ? serviceIdRaw : null;
 
@@ -40,7 +42,7 @@ export async function GET(request: Request) {
         ORDER BY s.name, i.name`,
       serviceId ? [serviceId] : [],
     );
-    return NextResponse.json(rows.map((row) => ({
+    return jsonNoStore(rows.map((row) => ({
       id: row.id,
       serviceId: row.service_id,
       serviceName: row.service_name,
@@ -52,16 +54,17 @@ export async function GET(request: Request) {
       createdBy: row.created_by,
     })));
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل ربط الخدمات بالمواد." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل ربط الخدمات بالمواد." }, 500);
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageInventory(session.role)) {
-    return NextResponse.json({ message: "ربط الخدمات بالمواد لمن يدير المخزون." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["inventory.manage", "settings.finance.edit"],
+    forbiddenMessage: "ربط الخدمات بالمواد لمن يدير المخزون.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
@@ -113,18 +116,19 @@ export async function POST(request: Request) {
       details: { الخدمة: serviceId, المادة: itemId, الكمية_للوحدة: qty, ...(note ? { الملاحظة: note } : {}) },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json({ id: rows[0].id }, { status: 201 });
+    return jsonNoStore({ id: rows[0].id }, 201);
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الربط." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ الربط." }, 500);
   }
 }
 
 export async function DELETE(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!canManageInventory(session.role)) {
-    return NextResponse.json({ message: "ربط الخدمات بالمواد لمن يدير المخزون." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["inventory.manage", "settings.finance.edit"],
+    forbiddenMessage: "ربط الخدمات بالمواد لمن يدير المخزون.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const id = Number(new URL(request.url).searchParams.get("id"));
   if (!Number.isInteger(id) || id <= 0) {
@@ -144,7 +148,7 @@ export async function DELETE(request: Request) {
       details: { الخدمة: removed[0].service_id, المادة: removed[0].item_id, الكمية_للوحدة: removed[0].qty_per_unit },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json({ ok: true });
+    return jsonNoStore({ ok: true });
   } catch {
     return NextResponse.json({ message: "تعذّر حذف الربط." }, { status: 500 });
   }

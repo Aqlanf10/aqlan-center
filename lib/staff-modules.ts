@@ -1046,6 +1046,13 @@ export const OWNER_RESERVED_OPERATIONS: readonly OwnerReservedSpec[] = Object.fr
     serverEndpoints: ["POST /api/settings/reset", "GET /api/backup/full", "PUT /api/settings/ai", "PUT /api/settings/messaging"],
     status: "owner_only",
   },
+  {
+    key: "clinical.case-responsibility.change",
+    titleAr: "نقل مسؤولية حالة المريض بين الأطباء وسياسة الشدّات بلا رسوم",
+    descriptionAr: "تغيير الطبيب المسؤول عن الحالة أو تفعيل سياسة قرار «بلا رسوم» لطبيب الحالة محصور بالمالك الموثّق مع سبب مكتوب وتدقيق ذري.",
+    serverEndpoints: ["PATCH /api/patients/[id]/responsibility", "PATCH /api/settings"],
+    status: "owner_only",
+  },
 ]);
 
 export const CAPABILITY_SPEC_MAP: Readonly<Record<StaffModuleCapability, StaffCapabilitySpec>> = Object.freeze(

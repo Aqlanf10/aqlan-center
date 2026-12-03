@@ -4,22 +4,17 @@ import { checkBaselineDraft } from "@/lib/ortho-baseline";
 import { clinicDateString } from "@/lib/schedule";
 import { canAccessPatient } from "@/lib/patient-access";
 import { idOf, json, readBody } from "@/lib/case-route";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * (CASE-1) تسجيل حالة تقويمٍ سابقة (قبل النظام) — لقطةٌ لحال العلاج اليوم.
- *
- * يكتبها الطبيب أو المدير وحدهما: السلك والمرحلة والأهداف قرارٌ سريري. والاستقبال يطّلع ولا يكتب.
- * والكاشير والمحاسب خارج مسارات التقويم أصلًا (قائمة السماح عند الباب). ولا فاتورة ولا زيارة تُنشأ هنا.
- */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return json("انتهت الجلسة. سجّل الدخول من جديد.", 401);
-  if (session.role !== "doctor" && session.role !== "admin") {
-    return json("تسجيل الحالة السابقة للطبيب والمدير — الاستقبال يطّلع عليها فقط.", 403);
-  }
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["clinical.ortho.view", "clinical.ortho.edit"],
+    forbiddenMessage: "تسجيل الحالة السابقة يتطلب صلاحية تعديل حالات التقويم.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   const read = await readBody(request);
   if (!read.ok) return read.response;
   const patientId = idOf(String(read.body.patientId ?? ""));
@@ -31,12 +26,13 @@ export async function POST(request: Request) {
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const draft = checkBaselineDraft(read.body, today);
   if (!draft.ok) return json(draft.message, 400);
-  // ربط خطةٍ قائمة يحترم صلاحية عرض الخطط نفسها — فلا يصير المسار بابًا خلفيًّا حولها.
-  if (draft.value.planId !== null
-    && !(await canAccessPatient(session, patientId, "canViewPlans").catch(() => false))) {
+  if (
+    draft.value.planId !== null &&
+    ((!actor.isOwner && !actor.effective["clinical.plans.view"]) ||
+      !(await canAccessPatient(session, patientId, "canViewPlans").catch(() => false)))
+  ) {
     return json("عرض خطط العلاج غير مفعّل لحسابك.", 403);
   }
-  // الطبيب المسؤول افتراضًا: الطبيب الذي يسجّل.
   const responsibleDoctorId = draft.value.responsibleDoctorId
     ?? (session.role === "doctor" ? session.partyId ?? null : null);
 
@@ -55,7 +51,7 @@ export async function POST(request: Request) {
       const [message, status] = messages[result.reason];
       return json(message, status);
     }
-    return NextResponse.json({ id: result.id }, { status: 201 });
+    return NextResponse.json({ id: result.id }, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
     return json("تعذّر تسجيل الحالة السابقة. أعد المحاولة.", 500);
   }

@@ -5,11 +5,12 @@ import { CLINIC_TIME_ZONE, getSettings, listMedicalHistory, listVitals, recordAu
 import { deriveAlerts, normalizeMedicalHistory, reviewDue } from "@/lib/medical-history";
 import { canAccessPatient } from "@/lib/patient-access";
 import { clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () => NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const value = Number((await context.params).id);
@@ -21,12 +22,16 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
  * وآخر العلامات الحيوية. للطبيب (مرضاه) والاستقبال والمدير — لا للأدوار المالية.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.view", "clinical.record.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على التاريخ الطبي.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
   try {
     const [versions, vitals, settings] = await Promise.all([
@@ -34,7 +39,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     ]);
     const latest = versions[0] ?? null;
     const months = Number(settings?.["clinical.medical_history_review_months"]) || 6;
-    return NextResponse.json({
+    return jsonNoStore({
       latest,
       versions: versions.map((version) => ({ id: version.id, recordedAt: version.recordedAt, recordedBy: version.recordedBy })),
       alerts: latest ? deriveAlerts(latest) : [],
@@ -42,18 +47,22 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       vitals,
     });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل التاريخ الطبي." }, { status: 500 });
+    return jsonNoStore({ message: "فشل تحميل التاريخ الطبي." }, 500);
   }
 }
 
 /** نسخةٌ جديدة من التاريخ الطبي — لا يُعدَّل ما قبلها. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.edit", "clinical.record.edit"],
+    forbiddenMessage: "غير مصرّح لك بتحديث التاريخ الطبي.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
   if (!(await canAccessPatient(session, patientId, "canEditPatient"))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
@@ -75,7 +84,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(saved, { status: 201 });
+    return jsonNoStore(saved, 201);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ التاريخ الطبي." }, { status: 500 });
   }

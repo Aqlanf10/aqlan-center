@@ -1,24 +1,20 @@
 import { NextResponse } from "next/server";
 import { duplicateCephAnalysis, getCephStudy } from "@/lib/db";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * نسخة تصحيح عن تحليل معتمد.
- *
- * طريقُ التعديل الوحيد بعد الاعتماد: المعتمد يبقى كما خُتم، والنسخة مسودةٌ جديدة
- * على الشععة نفسها بمعالمها ومعايرتها — يعدّل الطبيب ما غيّره ثم يعتمد من جديد.
- * وبهذا يبقى في السجل تاريخٌ كامل: ما قيل أولًا، وما قيل بعده، ومن قال.
- */
-
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "غير مصرّح لك بفتح نسخة عن هذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: raw } = await context.params;
   const id = Number(raw);
   if (!Number.isInteger(id) || id <= 0) {
@@ -35,8 +31,8 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
 
   try {
     const created = await duplicateCephAnalysis(id, session.username);
-    if (!created.ok) return NextResponse.json({ message: created.message }, { status: 409 });
-    return NextResponse.json({ id: created.id }, { status: 201 });
+    if (!created.ok) return jsonNoStore({ message: created.message }, 409);
+    return jsonNoStore({ id: created.id }, 201);
   } catch {
     return NextResponse.json({ message: "تعذّر فتح نسخة التصحيح." }, { status: 500 });
   }

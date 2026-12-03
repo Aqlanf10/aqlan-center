@@ -1,21 +1,21 @@
 import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { reorderAiProviders } from "@/lib/ai-providers/registry";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إعادة ترتيب الأولويات للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "إعادة ترتيب الأولويات للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown = null;
   try {
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
 
   try {
     await reorderAiProviders(orderedIds, session.username);
-    return NextResponse.json({ ok: true });
+    return jsonNoStore({ ok: true });
   } catch (err) {
     return NextResponse.json(
       { message: `تعذّر حفظ الترتيب: ${(err as Error).message}` },

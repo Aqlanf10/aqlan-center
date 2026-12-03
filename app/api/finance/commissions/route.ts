@@ -5,6 +5,7 @@ import { resolveCommissionViewer } from "@/lib/commission-access";
 import { isCurrency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ const COMMISSION_BALANCE_EPOCH = "1970-01-01";
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
   }
 
   /* صلاحيات الوكيل المساعد + «المالية المخفية»: الطبيب يرى مستحقاته الشخصية
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
      وطبيبٌ شخصيّ بلا جهة مربوطة لا يرى شيئًا بدل أن يرى الجميع. */
   const viewer = await resolveCommissionViewer(session);
   if (viewer.kind === "denied") {
-    return NextResponse.json({ message: viewer.message }, { status: viewer.status });
+    return NextResponse.json({ message: viewer.message }, { status: viewer.status, headers: NO_STORE_HEADERS });
   }
   const isPersonalOnly = viewer.kind === "own";
   const ownPartyId = viewer.kind === "own" ? viewer.partyId : null;
@@ -45,10 +46,13 @@ export async function GET(request: Request) {
        الطبيب والتخصص والعملة. الطبيب الشخصيّ مقيَّدٌ بجهته مهما طلب. */
     if (params.get("detail") === "1") {
       if (isPersonalOnly && ownPartyId === null) {
-        return NextResponse.json({
-          from: start, to: end, rows: [], lines: [], unallocatedMaterials: [], serviceRateFindings: [],
-          baseCurrency: base, isPersonalOnly,
-        });
+        return NextResponse.json(
+          {
+            from: start, to: end, rows: [], lines: [], unallocatedMaterials: [], serviceRateFindings: [],
+            baseCurrency: base, isPersonalOnly,
+          },
+          { headers: NO_STORE_HEADERS },
+        );
       }
       const requestedDoctor = Number(params.get("doctorId"));
       const doctorId = isPersonalOnly
@@ -61,13 +65,16 @@ export async function GET(request: Request) {
         currency: currencyParam && isCurrency(currencyParam) ? currencyParam : null,
         category: categoryParam && CATEGORY_PATTERN.test(categoryParam) ? categoryParam : null,
       });
-      return NextResponse.json({
-        ...report,
-        // المواد غير المنسوبة لا تخصّ طبيبًا بعينه — للإدارة وحدها.
-        unallocatedMaterials: isPersonalOnly ? [] : report.unallocatedMaterials,
-        baseCurrency: base,
-        isPersonalOnly,
-      });
+      return NextResponse.json(
+        {
+          ...report,
+          // المواد غير المنسوبة لا تخصّ طبيبًا بعينه — للإدارة وحدها.
+          unallocatedMaterials: isPersonalOnly ? [] : report.unallocatedMaterials,
+          baseCurrency: base,
+          isPersonalOnly,
+        },
+        { headers: NO_STORE_HEADERS },
+      );
     }
 
     const periodRows = await commissionReport(start, end);
@@ -83,14 +90,17 @@ export async function GET(request: Request) {
       ? allRows.filter((r) => ownPartyId !== null && r.doctorId === ownPartyId)
       : allRows;
 
-    return NextResponse.json({
-      from: start,
-      to: end,
-      rows,
-      baseCurrency: isCurrency(base) ? base : "YER",
-      isPersonalOnly,
-    });
+    return NextResponse.json(
+      {
+        from: start,
+        to: end,
+        rows,
+        baseCurrency: isCurrency(base) ? base : "YER",
+        isPersonalOnly,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل العمولات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل العمولات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

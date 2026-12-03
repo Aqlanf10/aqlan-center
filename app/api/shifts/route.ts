@@ -5,13 +5,15 @@ import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOp
 import { expenseTotals } from "@/lib/expenses";
 import { CURRENCIES, formatMoney, parseAmount, shiftTotals, type Currency } from "@/lib/money";
 import { requireSession } from "@/lib/session";
+import { canAccessPatient } from "@/lib/patient-access";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS, redactShiftNotesAndVariance } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 /** يقرأ ثلاثة مبالغ — واحدًا لكل عملة — ويرفض ما لا يُقرأ رقمًا. */
 function readAmounts(source: Record<string, unknown>, key: string): Record<Currency, number> | null {
@@ -33,7 +35,7 @@ export async function GET() {
   const liveAccess = await resolveLiveStaffAccess(session);
   const canReadShifts = Boolean(
     liveAccess &&
-    (liveAccess.effective["finance.shifts.operate"] || liveAccess.effective["finance.clinic_totals.view"]),
+    (liveAccess.isOwner || liveAccess.effective["finance.shifts.operate"] || liveAccess.effective["finance.clinic_totals.view"]),
   );
   if (!canReadShifts) {
     if (session.role === "doctor") {
@@ -41,11 +43,11 @@ export async function GET() {
       if (!user?.permissions?.canViewCashDrawer) {
         return NextResponse.json(
           { message: "الصندوق والورديات مخفية بحسب صلاحيات الطبيب." },
-          { status: 403 },
+          { status: 403, headers: NO_STORE_HEADERS },
         );
       }
     } else {
-      return NextResponse.json({ message: "لا تملك صلاحية عرض وردية الصندوق." }, { status: 403 });
+      return NextResponse.json({ message: "لا تملك صلاحية عرض وردية الصندوق." }, { status: 403, headers: NO_STORE_HEADERS });
     }
   }
   try {
@@ -53,30 +55,73 @@ export async function GET() {
     if (session.role === "reception") {
       return NextResponse.json(
         { open: open ? { id: open.id } : null },
-        { headers: { "Cache-Control": "private, no-store" } },
+        { headers: NO_STORE_HEADERS },
       );
     }
-    const [payments, expenses, drawer] = open
-      ? await Promise.all([listShiftPayments(open.id), listShiftExpenses(open.id), shiftDrawerBreakdown(open)])
-      : [[], [], null];
-    const receiptProvenance = await readReceiptProvenance(payments.map((payment) => payment.id));
-    return NextResponse.json({
-      clinicTimeZone: CLINIC_TIME_ZONE,
-      open,
-      /* (P1-3) الدرج بالقاعدة الواحدة (lib/shift-close.ts): النقد وحده — التحويل
-         يُعرض منفصلًا ولا يدخل «المتوقَّع في الدرج». */
-      drawer,
-      totals: shiftTotals(asPaymentLikes(payments)),
-      // المصروف يُطرح من المتوقَّع في الصندوق. إهماله أشيع خطأ في إغلاق الصناديق:
-      // كل إغلاق يبدو ناقصًا بمقدار ما صُرف، فيُتجاهل الفرق ويصير الجرد بلا فائدة.
-      expenseTotals: expenseTotals(expenses),
-      payments,
-      receiptProvenance,
-      expenses,
-      recent: await listShifts(15),
-    });
+    const [allPayments, allExpenses, drawer, recentShifts] = await Promise.all([
+      open ? listShiftPayments(open.id) : Promise.resolve([]),
+      open ? listShiftExpenses(open.id) : Promise.resolve([]),
+      open ? shiftDrawerBreakdown(open) : Promise.resolve(null),
+      listShifts(15),
+    ]);
+
+    // Slice 26 (Owner Decision 2026-10-30): gate payments, expenses, and unattributed shift notes/variance
+    const isOwner = Boolean(liveAccess?.isOwner);
+    const patientScope = liveAccess?.patientScope ?? (session.role === "doctor" ? "own" : "all");
+    const canViewPayments = Boolean(
+      isOwner ||
+      liveAccess?.effective["finance.invoices.view"] ||
+      liveAccess?.effective["finance.patient_balance.view"] ||
+      (!liveAccess && session.role === "admin"),
+    );
+    const canViewExpenses = Boolean(
+      isOwner ||
+      liveAccess?.effective["finance.expenses.view"] ||
+      (!liveAccess && session.role === "admin"),
+    );
+
+    const visibility = { isOwner, canViewPayments, canViewExpenses, patientScope };
+    let visiblePayments = canViewPayments ? allPayments : [];
+    if (canViewPayments && !isOwner && patientScope === "none") {
+      visiblePayments = [];
+    } else if (canViewPayments && !isOwner && patientScope === "own") {
+      const checks = await Promise.all(
+        allPayments.map(async (p) =>
+          p.patientId != null ? await canAccessPatient(session, p.patientId).catch(() => false) : false,
+        ),
+      );
+      visiblePayments = allPayments.filter((_, idx) => checks[idx]);
+    }
+
+    const receiptProvenance = canViewPayments
+      ? await readReceiptProvenance(visiblePayments.map((payment) => payment.id))
+      : undefined;
+
+    const projectedOpen = open
+      ? redactShiftNotesAndVariance(open as unknown as Record<string, unknown>, visibility)
+      : null;
+    const projectedRecent = recentShifts.map((item) =>
+      redactShiftNotesAndVariance(item as unknown as Record<string, unknown>, visibility),
+    );
+
+    return NextResponse.json(
+      {
+        clinicTimeZone: CLINIC_TIME_ZONE,
+        open: projectedOpen,
+        /* (P1-3) الدرج بالقاعدة الواحدة (lib/shift-close.ts): النقد وحده — التحويل
+           يُعرض منفصلًا ولا يدخل «المتوقَّع في الدرج». */
+        drawer,
+        totals: shiftTotals(asPaymentLikes(allPayments)),
+        // المصروف يُطرح من المتوقَّع في الصندوق.
+        expenseTotals: expenseTotals(allExpenses),
+        ...(canViewPayments ? { payments: visiblePayments, receiptProvenance } : {}),
+        ...(canViewExpenses ? { expenses: allExpenses } : {}),
+        recent: projectedRecent,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل الوردية." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الوردية." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 

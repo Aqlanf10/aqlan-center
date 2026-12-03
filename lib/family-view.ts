@@ -3,15 +3,15 @@ import { familyMemberBalances, getPatientFamilyRecord, type PatientFamilyRecord 
 import { canAccessPatient, canViewPatientMoney } from "./patient-access";
 import { canViewMoney } from "./roles";
 import { familyRoleLabel, familyTotals, type CurrencyBalance, type FamilyRole } from "./patient-families";
+import { resolveLiveStaffAccess } from "./staff-access-server";
 
 /**
- * (PAT-4) ما يراه صاحب الجلسة من عائلة — الفحص كله في الخادم:
+ * (PAT-4 / Slice 72) ما يراه صاحب الجلسة من عائلة — الفحص كله في الخادم وفق الصلاحيات الحيّة:
  *
- * - **الأفراد**: كلٌّ بوصوله المعتاد إلى ملفه. المدير والاستقبال (ومعهم الكاشير والمحاسب لكشف
- *   العائلة المالي) يرون الجميع؛ والطبيب يرى من يفتح ملفه فقط (عزل الطبيب).
- * - **المال**: القاعدة نفسها لمال المريض الواحد (`canViewPatientMoney`) لكل فرد — ومن لا يراها
- *   لا يصله رقمٌ واحد. المجموع لكل عملةٍ على حدة، على الأفراد الظاهرين له وحدهم.
- * - **الضامن**: مريضٌ لا يفتح الطبيب ملفه يظهر «ضامن» بلا اسم؛ وجوال الضامن لمن يرى المال فقط.
+ * - **الأفراد**: نطاق `patientScope` الحيّ (`all` / `own` / `none`) هو المرجع الفعلي.
+ * - **المال**: محجوز لمن يملك صلاحية `finance.patient_balance.view` الحيّة (أو المالك) — ومن لا
+ *   يملكها تُحذف حقول `balances` و`totals` وجوال الضامن من الاستجابة تمامًا (لا تُصفّر).
+ * - **الضامن**: مريضٌ خارج النطاق يظهر «ضامن» بلا اسم؛ وجوال الضامن لمن يرى المال فقط.
  */
 export interface FamilyViewMember {
   id: number;
@@ -61,8 +61,26 @@ export async function buildFamilyView(session: SessionPayload, familyId: number)
 }
 
 export async function familyViewOf(session: SessionPayload, record: PatientFamilyRecord): Promise<FamilyViewResult> {
-  const seesAll = SEES_ALL_MEMBERS.has(session.role);
-  if (!seesAll && session.role !== "doctor") return { ok: false, reason: "forbidden" };
+  const liveAccess = await resolveLiveStaffAccess(session).catch(() => null);
+
+  let seesAll: boolean;
+  let canViewFamily: boolean;
+  if (liveAccess) {
+    if (!liveAccess.isActive) return { ok: false, reason: "forbidden" };
+    canViewFamily = Boolean(
+      liveAccess.isOwner ||
+      liveAccess.effective["patients.view"] ||
+      liveAccess.effective["finance.patient_balance.view"],
+    );
+    if (!canViewFamily || (!liveAccess.isOwner && liveAccess.patientScope === "none")) {
+      return { ok: false, reason: "forbidden" };
+    }
+    seesAll = liveAccess.isOwner || liveAccess.patientScope === "all";
+  } else {
+    seesAll = SEES_ALL_MEMBERS.has(session.role);
+    canViewFamily = seesAll || session.role === "doctor";
+    if (!canViewFamily) return { ok: false, reason: "forbidden" };
+  }
 
   const access = await Promise.all(record.members.map(async (member) => {
     const visible = seesAll || await canAccessPatient(session, member.id).catch(() => false);
@@ -70,11 +88,20 @@ export async function familyViewOf(session: SessionPayload, record: PatientFamil
     return { member, visible, money };
   }));
   const shown = access.filter((entry) => entry.visible);
-  /* الطبيب الذي لا يفتح ملف أيّ فرد لا يرى العائلة أصلًا — ولا يُقال له كم فيها. */
+  /* من نطاقه «مرضاه فقط» ولا يفتح ملف أيّ فرد لا يرى العائلة أصلًا — ولا يُقال له كم فيها. */
   if (!seesAll && shown.length === 0) return { ok: false, reason: "forbidden" };
 
-  /* غير الطبيب: قاعدة الدور وحدها (لا تتعلق بمريضٍ بعينه)؛ والطبيب: صلاحيته على كل من يظهر له. */
-  const canSeeMoney = session.role === "doctor" ? shown.every((entry) => entry.money) : canViewMoney(session.role);
+  /* المال محصور بمن يملك finance.patient_balance.view الحيّة (أو المالك)؛ وإلا تُحذف الحقول بالكامل. */
+  const canSeeMoney = liveAccess
+    ? Boolean(
+        liveAccess.isOwner ||
+        (liveAccess.effective["finance.patient_balance.view"] &&
+          (seesAll || shown.every((entry) => entry.money))),
+      )
+    : session.role === "doctor"
+      ? shown.every((entry) => entry.money)
+      : canViewMoney(session.role);
+
   const moneyIds = canSeeMoney ? shown.map((entry) => entry.member.id) : [];
   const balances = moneyIds.length ? await familyMemberBalances(moneyIds) : new Map<number, CurrencyBalance[]>();
 
@@ -89,6 +116,11 @@ export async function familyViewOf(session: SessionPayload, record: PatientFamil
   if (guarantor.kind === "patient" && guarantor.patientId !== null && !seesAll) {
     guarantorHidden = !(await canAccessPatient(session, guarantor.patientId).catch(() => false));
   }
+
+  const canEdit = liveAccess
+    ? Boolean(liveAccess.isOwner || liveAccess.effective["patients.edit"])
+    : canEditFamilies(session.role);
+
   return {
     ok: true,
     view: {
@@ -104,7 +136,7 @@ export async function familyViewOf(session: SessionPayload, record: PatientFamil
       members,
       canSeeMoney,
       ...(canSeeMoney ? { totals: familyTotals(members.map((member) => ({ balances: member.balances ?? [] }))) } : {}),
-      canEdit: canEditFamilies(session.role),
+      canEdit,
     },
   };
 }

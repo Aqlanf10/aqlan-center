@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES, UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readBoundedFormData, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { getPool, recordAudit } from "@/lib/db";
 import { putFile, removeFileByKey } from "@/lib/files";
@@ -16,12 +15,17 @@ import {
   type SqlQueryable,
 } from "@/lib/ortho-adjustment-photos-db";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "patients.documents.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على صور هذه الشدّة.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
@@ -52,12 +56,16 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     listAdjustmentPhotos(adjustmentId),
     getAdjustmentLock(adjustmentId),
   ]);
-  return NextResponse.json({ photos, photosVisible: true, visitId: adj.visit_id, lock });
+  return NextResponse.json({ photos, photosVisible: true, visitId: adj.visit_id, lock }, { headers: NO_STORE_HEADERS });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية التقاط أو رفع صور الشدّة.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
@@ -337,8 +345,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
  * Updates capturePhase, photoView, or caption on an uploaded photo of an UNLOCKED adjustment.
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "لا تملك صلاحية تعديل بيانات صورة الشدّة.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id } = await context.params;
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
@@ -439,5 +451,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
 }

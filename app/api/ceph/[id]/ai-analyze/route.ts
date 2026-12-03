@@ -9,10 +9,13 @@ import {
   type LandmarkCode, type Pt,
 } from "@/lib/ceph";
 import { aiChat, getAiSettings } from "@/lib/ai";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * مسار الذكاء الاصطناعي السيفالومتري — تحليل واقتراح.
@@ -23,11 +26,8 @@ export const dynamic = "force-dynamic";
  * إلا بتأكيد الطبيب واعتماده اليدوي.
  */
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 const forbidden = () =>
-  NextResponse.json({ message: "غير مصرّح لك بالوصول لهذا التحليل." }, { status: 403 });
+  jsonNoStore({ message: "غير مصرّح لك بالوصول لهذا التحليل." }, 403);
 
 const idFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -36,8 +36,12 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "clinical.ortho.edit", "patients.documents.view"],
+    forbiddenMessage: "غير مصرّح لك بالوصول لهذا التحليل.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session, actor } = gate;
 
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم التحليل غير صالح." }, { status: 400 });
@@ -96,11 +100,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     let saved = false;
     if (body.save && study.analysis.status === "draft") {
+      if (!hasAnyLiveCap(actor, ["clinical.ortho.edit", "patients.documents.upload"])) return forbidden();
       const res = await updateCephLandmarks(id, suggestedPoints, session.username);
       saved = res.ok;
     }
 
-    return NextResponse.json({
+    return jsonNoStore({
       ok: true,
       action: "suggest-landmarks",
       landmarks: suggestedPoints,
@@ -177,6 +182,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     };
 
     if (body.saveToDiagnosis && study.analysis.status === "draft") {
+      if (!hasAnyLiveCap(actor, ["clinical.ortho.edit", "patients.documents.upload"])) return forbidden();
       await updateCephDiagnosis(
         id,
         {
@@ -190,7 +196,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       );
     }
 
-    return NextResponse.json({
+    return jsonNoStore({
       ok: true,
       action: "generate-diagnosis",
       expertDiagnosis: expert,

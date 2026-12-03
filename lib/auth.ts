@@ -56,6 +56,10 @@ export interface SessionPayload {
   permissionVersion?: string;
   /** صلاحيات إضافية ممنوحة صراحة فوق قالب الدور (تُمرَّر عبر الباب فقط ويعيد المسار فحصها حيًّا من القاعدة). */
   grantedCapabilities?: string[];
+  /** معرّف الجلسة الفريد للإبطال الفوري عند تسجيل الخروج (HANDOFF §5.5). */
+  sessionId?: string;
+  /** وقت إصدار التوكن بالمللي ثانية للتحقق من إبطال جلسات الحساب. */
+  issuedAt?: number;
 }
 
 function secret(): string {

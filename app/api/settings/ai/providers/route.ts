@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import {
   listAiProviders,
   saveAiProvider,
@@ -14,21 +13,21 @@ import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إعدادات مزودي الذكاء الاصطناعي للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "إعدادات مزودي الذكاء الاصطناعي للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
 
   try {
     const configs = await listAiProviders();
     const providers = configs.map(toAiProviderView);
 
-    return NextResponse.json({
+    return jsonNoStore({
       providers,
       presets: AI_PROVIDER_PRESETS,
     });
@@ -41,11 +40,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إضافة مزود ذكاء اصطناعي للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "إضافة مزود ذكاء اصطناعي للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try {
@@ -54,18 +54,18 @@ export async function POST(request: Request) {
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح (JSON غير صحيح)." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح (JSON غير صحيح)." }, 400);
   }
 
   const input = (body ?? {}) as AiProviderInput;
   const validationProblem = validateProviderInput(input);
   if (validationProblem) {
-    return NextResponse.json({ message: validationProblem }, { status: 400 });
+    return jsonNoStore({ message: validationProblem }, 400);
   }
 
   try {
     const saved = await saveAiProvider(input, session.username, session.role);
-    return NextResponse.json({
+    return jsonNoStore({
       ok: true,
       provider: toAiProviderView(saved),
     });

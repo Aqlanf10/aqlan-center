@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getAppointmentService, updateAppointmentService } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { readServiceInput } from "@/lib/appointment-service-input";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * تعديل خدمة — والرمز لا يُغيَّر أبدًا.
@@ -18,13 +20,12 @@ export const dynamic = "force-dynamic";
  * لا شيء. التعطيل يمنع الحجز الجديد ويُبقي القديم مقروءًا.
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة خدمات المواعيد للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة خدمات المواعيد لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -54,8 +55,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       actor: session.username, actorRole: session.role,
     });
     return result.ok
-      ? NextResponse.json(result.service)
-      : NextResponse.json({ message: result.message }, { status: 400 });
+      ? jsonNoStore(result.service)
+      : jsonNoStore({ message: result.message }, 400);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الخدمة. أعد المحاولة." }, { status: 500 });
   }

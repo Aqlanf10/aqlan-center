@@ -3,11 +3,13 @@ import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createAppointmentService, getSettings, listAppointmentServices } from "@/lib/db";
 import { chairCount } from "@/lib/settings";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { readServiceInput } from "@/lib/appointment-service-input";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * كتالوج خدمات المواعيد — سجلّاتٌ يملكها المالك، لا مصفوفةٌ في الشيفرة.
@@ -17,10 +19,10 @@ export const dynamic = "force-dynamic";
  * يغيّر كم مريضًا يستقبل المركز في اليوم.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.view", "appointments.view", "appointments.create"],
+  });
+  if (!gate.ok) return gate.response;
   /* المعطَّلة تُطلب صراحةً: شاشة الحجز لا تريدها، وشاشة الإعدادات تريدها —
      فالمعطَّلة لا تُحذف بل تبقى ليقرأ التاريخُ ما حُجز بها. */
   const includeInactive = new URL(request.url).searchParams.get("includeInactive") === "1";
@@ -31,20 +33,19 @@ export async function GET(request: Request) {
     const [services, settings] = await Promise.all([
       listAppointmentServices({ includeInactive }), getSettings(),
     ]);
-    return NextResponse.json({ services, chairs: chairCount(settings) });
+    return jsonNoStore({ services, chairs: chairCount(settings) });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل الخدمات." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة خدمات المواعيد للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit"],
+    forbiddenMessage: "إدارة خدمات المواعيد لصاحب صلاحية الإعدادات التشغيلية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try {
@@ -63,8 +64,8 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     });
     return result.ok
-      ? NextResponse.json(result.service, { status: 201 })
-      : NextResponse.json({ message: result.message }, { status: 400 });
+      ? jsonNoStore(result.service, 201)
+      : jsonNoStore({ message: result.message }, 400);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ الخدمة. أعد المحاولة." }, { status: 500 });
   }

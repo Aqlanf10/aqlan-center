@@ -4,19 +4,26 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { closeReferral, getReferral } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { checkReferralClose } from "@/lib/referrals";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * (P3-8) إغلاق الإحالة: «اكتملت» بنتيجتها أو «أُلغيت» بسببٍ مكتوب. مرةً واحدة —
  * المغلقة لا تُعاد فتحها ولا تُغلق ثانية (409).
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.record.edit", "patients.edit", "appointments.edit"],
+    forbiddenMessage: "غير مصرّح لك بإغلاق الإحالات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const id = Number((await params).id);
-  if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ message: "رقم إحالة غير صالح." }, { status: 400 });
+  if (!Number.isInteger(id) || id <= 0) return jsonNoStore({ message: "رقم إحالة غير صالح." }, 400);
 
   let body: Record<string, unknown>;
   try { body = await readJsonBody<Record<string, unknown>>(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
@@ -42,7 +49,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       }
       return NextResponse.json({ message: "هذه الإحالة أُغلقت من قبل." }, { status: 409 });
     }
-    return NextResponse.json(result.referral);
+    return jsonNoStore(result.referral);
   } catch {
     return NextResponse.json({ message: "تعذّر تحديث الإحالة. أعد المحاولة." }, { status: 500 });
   }

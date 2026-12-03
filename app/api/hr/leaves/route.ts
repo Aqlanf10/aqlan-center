@@ -3,7 +3,7 @@ import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import {
   listLeaveRequests,
   createLeaveRequest,
@@ -17,12 +17,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const url = new URL(request.url);
   const includeTypes = url.searchParams.get("types") === "true";
@@ -37,18 +38,19 @@ export async function GET(request: Request) {
     const requests = await listLeaveRequests({ staffId, status, startDate, endDate }, session);
     if (includeTypes) {
       const types = await listLeaveTypes();
-      return NextResponse.json({ requests, types, staff: await leaveStaffOptions(session) });
+      return jsonNoStore({ requests, types, staff: await leaveStaffOptions(session) });
     }
-    return NextResponse.json(requests);
+    return jsonNoStore(requests);
   } catch (error) {
     console.error("Failed to list leaves:", error);
-    return NextResponse.json({ message: "تعذّر تحميل الإجازات." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل الإجازات." }, 500);
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try {
@@ -88,7 +90,7 @@ export async function POST(request: Request) {
         : [],
     };
     const leave = await createLeaveRequest(input, session);
-    return NextResponse.json(leave, { status: 201 });
+    return jsonNoStore(leave, 201);
   } catch (error: unknown) {
     console.error("Failed to create leave request:", error);
     const message = error instanceof Error && error.message ? error.message : "تعذّر رفع طلب الإجازة.";

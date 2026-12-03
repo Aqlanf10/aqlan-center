@@ -5,11 +5,14 @@ import {
   createCephAnalysis, listPatientCephAnalyses,
   type CephPhase,
 } from "@/lib/db";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * تحليلات السيفالومتري لمريض.
@@ -19,9 +22,6 @@ export const dynamic = "force-dynamic";
  * في مساره بشروطه (معايرة + معالم كاملة + توقيع).
  */
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
   const value = Number(id);
@@ -29,8 +29,12 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.view", "patients.documents.view"],
+    forbiddenMessage: "غير مصرّح لك بالوصول لتحليلات هذا المريض.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
   if (!(await canAccessPatient(session, patientId, "canViewXrays"))) {
@@ -52,7 +56,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
   try {
     const analyses = await listPatientCephAnalyses(patientId);
-    return NextResponse.json({ analyses });
+    return jsonNoStore({ analyses });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل تحليلات السيفالو." }, { status: 500 });
   }
@@ -73,8 +77,12 @@ const textOrNull = (v: unknown, cap: number): string | null => {
 };
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.ortho.edit", "patients.documents.upload"],
+    forbiddenMessage: "غير مصرّح لك بفتح تحليل سيفالو لهذا المريض.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
   if (!(await canAccessPatient(session, patientId, "canUploadXrays"))) {
@@ -125,8 +133,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       device: textOrNull(source.device, 120),
       refSet: textOrNull(source.refSet, 60),
     });
-    if (!created.ok) return NextResponse.json({ message: created.message }, { status: 409 });
-    return NextResponse.json({ id: created.id, duplicateWarning }, { status: 201 });
+    if (!created.ok) return jsonNoStore({ message: created.message }, 409);
+    return jsonNoStore({ id: created.id, duplicateWarning }, 201);
   } catch {
     return NextResponse.json({ message: "تعذّر فتح التحليل. تأكد من المستند." }, { status: 500 });
   }

@@ -1,17 +1,21 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { recordAudit } from "@/lib/db";
 import { logOrthoPrivacyAudit, revokeOrthoDelegationDb } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["staff.permissions.edit"],
+    forbiddenMessage: "إلغاء تفويضات خصوصية التقويم يتطلب صلاحية إدارة الصلاحيات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await context.params;
   const res = await revokeOrthoDelegationDb(id, session);
-  if (!res.ok) return NextResponse.json({ message: res.message }, { status: res.status });
+  if (!res.ok) return NextResponse.json({ message: res.message }, { status: res.status, headers: NO_STORE_HEADERS });
 
   await logOrthoPrivacyAudit({
     actorId: String(session.userId),
@@ -30,5 +34,5 @@ export async function DELETE(_request: Request, context: { params: Promise<{ id:
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
 }

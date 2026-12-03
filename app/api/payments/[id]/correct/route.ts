@@ -5,7 +5,7 @@ import { correctPayment, getPayment, getPaymentByIdempotencyKey, getSettings, ty
 import { CLINIC_BASE_CURRENCY, isCurrency, parseAmount } from "@/lib/money";
 import { rateFromSettings } from "@/lib/settings";
 import { DebtRepaymentError } from "@/lib/debt-installments-db";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -39,26 +39,36 @@ const MESSAGES: Record<CorrectPaymentRefusal, { status: number; message: string 
 };
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (session.role !== "admin") {
-    return NextResponse.json({ message: "تصحيح سند القبض أو ردّه يتطلب صلاحية المدير." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.payments.refund"],
+    forbiddenMessage: "تصحيح سند القبض أو إبطاله يتطلب صلاحية ردّ وتصحيح السندات.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (!actor.isOwner && session.role !== "admin") {
+    return NextResponse.json({ message: "تصحيح سند القبض أو ردّه يتطلب صلاحية المدير." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const { id: rawId } = await context.params;
   const paymentId = Number(rawId);
   if (!Number.isInteger(paymentId) || paymentId <= 0) {
-    return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم السند غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
     const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const source = (body ?? {}) as Record<string, unknown>;
   const reason = typeof source.reason === "string" ? source.reason.trim().slice(0, 300) : "";
-  if (reason.length < 3) return NextResponse.json(MESSAGES.missing_reason, { status: 400 });
+  if (reason.length < 3) return NextResponse.json(MESSAGES.missing_reason, { status: 400, headers: NO_STORE_HEADERS });
   const mode = source.mode === "void" ? "void" : "correct";
+  if (mode === "correct" && !actor.isOwner && !actor.effective["finance.payments.collect"]) {
+    return NextResponse.json(
+      { message: "إصدار سند قبض بديل يتطلب صلاحية التحصيل إلى جانب صلاحية التصحيح." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
   /* مفتاح الإعادة للنمطين: يُحفظ على السند البديل، أو على سند العكس في الإبطال. */
   const idempotencyKeyRaw = request.headers.get("idempotency-key");
   const idempotencyKey = idempotencyKeyRaw && /^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKeyRaw.trim())
@@ -116,16 +126,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json(
       { original: result.original, reversal: result.reversal, replacement: result.replacement, replayed: result.replayed, idempotencyKey,
         ...(result.acknowledgmentEvidence ? { acknowledgmentEvidence: result.acknowledgmentEvidence } : {}) },
-      { status: result.replayed ? 200 : 201 },
+      { status: result.replayed ? 200 : 201, headers: NO_STORE_HEADERS },
     );
   } catch (error) {
-    // A typed domain refusal from a shared financial guard (e.g. the approved-source receipt limit)
-    // is answered exactly as /api/payments answers it: its safe Arabic message and code, nothing raw.
-    // The correction transaction has already rolled back, so nothing was written.
     if (error instanceof DebtRepaymentError) {
-      return NextResponse.json({ message: error.message, code: error.code },
-        { status: error.code === "unauthorized" ? 403 : error.code === "invalid" ? 400 : 409 });
+      return NextResponse.json(
+        { message: error.message, code: error.code },
+        { status: error.code === "unauthorized" ? 403 : error.code === "invalid" ? 400 : 409, headers: NO_STORE_HEADERS },
+      );
     }
-    return NextResponse.json({ message: "تعذّر تصحيح السند. أعد المحاولة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تصحيح السند. أعد المحاولة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

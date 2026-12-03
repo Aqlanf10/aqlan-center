@@ -6,19 +6,31 @@ import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  const allowedView = Boolean(
+    liveAccess?.isActive &&
+      (liveAccess.isOwner ||
+        liveAccess.effective["finance.expenses.view"] ||
+        liveAccess.effective["finance.clinic_totals.view"]),
+  );
+  if (!allowedView || !canViewMoney(session.role)) {
+    return NextResponse.json(
+      { message: "عرض المستحقات والالتزامات غير مصرّح به لحسابك." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
   const params = new URL(request.url).searchParams;
   const nativeView = params.has("view");
@@ -43,15 +55,19 @@ export async function GET(request: Request) {
       if (!party) {
         return NextResponse.json({ message: "الجهة غير موجودة." }, { status: 404 });
       }
-      return NextResponse.json({
-        ...statement, baseCurrency,
-        party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone },
-      });
+      return NextResponse.json(
+        {
+          ...statement,
+          baseCurrency,
+          party: { id: party.id, name: party.name, kind: party.kind, phone: party.phone },
+        },
+        { headers: NO_STORE_HEADERS },
+      );
     }
-    return NextResponse.json({ balances: await partyBalances(), baseCurrency });
+    return NextResponse.json({ balances: await partyBalances(), baseCurrency }, { headers: NO_STORE_HEADERS });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل المستحقات." }, {
-      status: 500, ...(nativeView ? { headers: { "Cache-Control": "private, no-store" } } : {}),
+      status: 500, headers: NO_STORE_HEADERS,
     });
   }
 }
@@ -59,8 +75,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  const allowedWrite = Boolean(
+    liveAccess?.isActive &&
+      (liveAccess.isOwner || liveAccess.effective["finance.expenses.create"]),
+  );
+  if (!allowedWrite || !canHandleMoney(session.role)) {
+    return NextResponse.json(
+      { message: "تسجيل الالتزامات المالية غير مصرّح به لحسابك." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
 
   let body: unknown;
@@ -121,8 +145,8 @@ export async function POST(request: Request) {
       },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(payable, { status: 201 });
+    return NextResponse.json(payable, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ الالتزام. تأكد من الجهة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حفظ الالتزام. تأكد من الجهة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

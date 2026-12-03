@@ -4,19 +4,24 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { findUserByUsername, getReferral, transitionInternalReferral } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { canActOnReferral, checkReferralTransition } from "@/lib/referrals";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const json = (message: string, status: number) => NextResponse.json({ message }, { status });
+const json = (message: string, status: number) =>
+  NextResponse.json({ message }, { status, headers: NO_STORE_HEADERS });
 
 /**
  * (REF-1) خطوةٌ في سير الإحالة الداخلية: قبول، اعتذار، حجز (ربط موعد)، إكمال (بخلاصةٍ تعود إلى
  * المحيل)، اطّلاع المحيل، إلغاء. من يفعل ماذا: `canActOnReferral` — والمسار المسموح: الخادم.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return json("انتهت الجلسة. سجّل الدخول من جديد.", 401);
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.record.edit", "appointments.create", "appointments.edit", "patients.edit"],
+    forbiddenMessage: "غير مصرّح لك بتحديث حالة الإحالات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const id = Number((await params).id);
   if (!Number.isInteger(id) || id <= 0) return json("رقم إحالة غير صالح.", 400);
 
@@ -59,7 +64,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const [message, status] = messages[result.reason];
       return json(message, status);
     }
-    return NextResponse.json(result.referral);
+    return NextResponse.json(result.referral, { headers: NO_STORE_HEADERS });
   } catch {
     return json("تعذّر تحديث الإحالة. أعد المحاولة.", 500);
   }

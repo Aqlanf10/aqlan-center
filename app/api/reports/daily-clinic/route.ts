@@ -6,6 +6,7 @@ import { DailyClinicReportIntegrityError, isDailyClinicReportDate } from "@/lib/
 import { DailyClinicExpenseIntegrityError } from "@/lib/daily-clinic-expense-report";
 import { FinancialCurrencyIntegrityError } from "@/lib/money";
 import { ReclassificationProofError } from "@/lib/invoice-currency-reclassification";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 // Only literals from this whitelist may reach server logs. Never forward an
 // exception's message/name/stack, SQL, request parameters or financial evidence.
@@ -43,8 +44,14 @@ export async function GET(request: Request) {
     if (!session) {
       return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
     }
-    if (session.role !== "admin") {
-      return NextResponse.json({ message: "كشف إقفال اليوم متاح للمدير فقط." }, { status: 403, headers });
+    const liveAccess = await resolveLiveStaffAccess(session);
+    const allowed = Boolean(
+      liveAccess?.isActive &&
+        (liveAccess.isOwner ||
+          (session.role === "admin" && liveAccess.effective["reports.financial.view"])),
+    );
+    if (!allowed) {
+      return NextResponse.json({ message: "كشف إقفال اليوم متاح للمدير المخوّل بالتقارير المالية فقط." }, { status: 403, headers });
     }
     const dates = new URL(request.url).searchParams.getAll("date");
     const date = dates.length === 0 ? getDailyClinicReportToday() : dates[0];

@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { testAiProviderConnection } from "@/lib/ai-providers/registry";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { AI_PROVIDER_TEST_RATE_LIMIT, SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -9,18 +8,19 @@ import { sanitizeErrorMessage } from "@/lib/redact";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "اختبار الاتصال للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "اختبار الاتصال للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await params;
 
@@ -58,7 +58,7 @@ export async function POST(
       session.username,
       session.role,
     );
-    return NextResponse.json(outcome);
+    return jsonNoStore(outcome);
   } catch (err) {
     /* (P2-FIX-4) خطأ الفحص الخام لا يخرج كما هو — طبقة التعقيم تُسقط
        المسارات والروابط والأسرار ويُعاد التصنيف الآمن. */

@@ -3,8 +3,13 @@ import { voiceMessagePayload } from "@/lib/db";
 import { requireSessionStrict } from "@/lib/session";
 import { requirePortalSession } from "@/lib/portal-server";
 import { canAccessPatient } from "@/lib/patient-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * جسم رسالة صوتية — لطاقم العيادة ومرضاها معًا، كلٌّ بتحقّق وصوله.
@@ -28,12 +33,18 @@ export async function GET(
   const portal = await requirePortalSession();
   const session = portal ? null : await requireSessionStrict();
   if (!portal && !session) {
-    return NextResponse.json({ message: "سجّل الدخول لسماع الرسالة." }, { status: 401 });
+    return jsonNoStore({ message: "سجّل الدخول لسماع الرسالة." }, 401);
+  }
+  if (session) {
+    const live = await resolveLiveStaffAccess(session).catch(() => null);
+    if (!live || !live.isActive) {
+      return jsonNoStore({ message: "انتهت الجلسة أو تم إيقاف الحساب." }, 401);
+    }
   }
 
   const payload = await voiceMessagePayload(messageId);
   if (!payload) {
-    return NextResponse.json({ message: "الرسالة الصوتية غير موجودة." }, { status: 404 });
+    return jsonNoStore({ message: "الرسالة الصوتية غير موجودة." }, 404);
   }
 
   if (portal) {
@@ -78,7 +89,7 @@ function audioResponse(mime: string, base64: string): NextResponse {
     headers: {
       "Content-Type": mime,
       "Content-Length": String(buffer.byteLength),
-      "Cache-Control": "private, max-age=86400",
+      ...NO_STORE_HEADERS,
       "X-Content-Type-Options": "nosniff",
       "Accept-Ranges": "none",
     },

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { listSettingHistory } from "@/lib/db";
-import { roleCan } from "@/lib/settings-permissions";
-import { requireSession } from "@/lib/session";
+import { hasAnyLiveCap, NO_STORE_HEADERS, omitKeys, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * سجلّ تغييرات الإعدادات المركزية.
@@ -13,13 +15,12 @@ export const dynamic = "force-dynamic";
  * `settings.update`. والسرّ يظهر بحالته المعنوية لا بقيمته — لأن قيمته لم تُكتب أصلًا.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!roleCan(session.role, "settings.view_history")) {
-    return NextResponse.json({ message: "سجلّ الإعدادات للمدير وحده." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["audit.view", "settings.view"],
+    forbiddenMessage: "سجلّ الإعدادات يتطلب صلاحية عرض الإعدادات أو سجلّ التدقيق.",
+  });
+  if (!gate.ok) return gate.response;
+  const { actor } = gate;
   const url = new URL(request.url);
   const text = (name: string): string | null => {
     const value = url.searchParams.get(name);
@@ -31,15 +32,29 @@ export async function GET(request: Request) {
     || (beforeId !== null && !/^[1-9]\d{0,18}$/.test(beforeId))
     || [text("from"), text("to")].some((date) => date !== null
       && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))))) {
-    return NextResponse.json({ message: "مرشحات السجل غير صالحة." }, { status: 400 });
+    return jsonNoStore({ message: "مرشحات السجل غير صالحة." }, 400);
   }
+  const canSeeFinanceSettings = hasAnyLiveCap(actor, [
+    "settings.finance.edit",
+    "reports.financial.view",
+    "finance.clinic_totals.view",
+  ]);
   try {
-    return NextResponse.json(await listSettingHistory({
+    const entries = await listSettingHistory({
       key: text("key"), category: text("category"), actor: text("actor"),
       from: text("from"), to: text("to"),
       limit, beforeId, action: text("action"),
-    }));
+    });
+    const safeEntries = canSeeFinanceSettings
+      ? entries
+      : entries.map((entry) => {
+        const isFinancial = entry.key.startsWith("finance.")
+          || entry.category === "finance"
+          || entry.category === "المالية";
+        return isFinancial ? omitKeys(entry, ["before", "after"]) : entry;
+      });
+    return jsonNoStore(safeEntries);
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل سجلّ الإعدادات." }, { status: 500 });
+    return jsonNoStore({ message: "فشل تحميل سجلّ الإعدادات." }, 500);
   }
 }

@@ -1,41 +1,26 @@
 import { JournalReadIntegrityError, JOURNAL_REVIEW_RESPONSE } from "@/lib/journal-read-integrity";
 import { NextResponse } from "next/server";
-import { executiveKpis, CLINIC_TIME_ZONE, findUserByUsername } from "@/lib/db";
+import { executiveKpis, CLINIC_TIME_ZONE } from "@/lib/db";
 import { executiveCsv } from "@/lib/executive";
 import { exportFileName } from "@/lib/csv";
-import { isAdmin } from "@/lib/roles";
-import { canDoctorViewClinicProfits } from "@/lib/doctor-permissions";
-import { requireSession } from "@/lib/session";
 import { clinicDateString } from "@/lib/schedule";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-
 /**
- * غرفة القيادة — للمدير وحده (أو الطبيب المصرّح له بمؤشرات الأرباح).
- *
- * هذه الشاشة تكشف ربح العيادة ودخلها وذممها، وهي محجوبة افتراضيًا عن الأطباء
- * ضمن ميزة «المالية المخفية» (صلاحيات الوكيل المساعد) — تُفتح بتصريح المدير
- * الصريح، وللاستقبال تبقى مقفلة كما كانت.
+ * غرفة القيادة — محروسة بالصلاحيات الحيّة (إجماليات العيادة + التقارير المالية).
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (session.role === "doctor") {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!canDoctorViewClinicProfits(user?.permissions, session.role)) {
-      return NextResponse.json(
-        { message: "مؤشرات الأرباح العامة وصافي الدخل مخفية بحسب سياسة المالية المخفية." },
-        { status: 403 },
-      );
-    }
-  } else if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "غرفة القيادة للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    allOf: ["finance.clinic_totals.view"],
+    anyOf: ["reports.financial.view", "settings.view"],
+    forbiddenMessage: "غرفة القيادة ومؤشرات الأرباح العامة تتطلب صلاحية إجماليات العيادة والتقارير المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
 
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const params = new URL(request.url).searchParams;
@@ -44,6 +29,13 @@ export async function GET(request: Request) {
   const from = DATE_PATTERN.test(requestedFrom) ? requestedFrom : `${today.slice(0, 7)}-01`;
   const to = DATE_PATTERN.test(requestedTo) ? requestedTo : today;
 
+  if (params.get("format") === "csv" && !hasAnyLiveCap(actor, ["reports.export", "finance.export"])) {
+    return NextResponse.json(
+      { message: "تصدير مؤشرات القيادة يتطلب صلاحية تصدير التقارير أو المالية." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
+
   try {
     const kpis = await executiveKpis(from, to);
     // مركز التقارير الموحّد: التصدير لا يستعلم عن شيء — يُسطّر الكائن نفسه الذي
@@ -51,14 +43,17 @@ export async function GET(request: Request) {
     if (params.get("format") === "csv") {
       return new NextResponse("\uFEFF" + executiveCsv(kpis), {
         headers: {
+          ...NO_STORE_HEADERS,
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": `attachment; filename="${exportFileName("executive", from, to)}"`,
         },
       });
     }
-    return NextResponse.json(kpis);
+    return NextResponse.json(kpis, { headers: NO_STORE_HEADERS });
   } catch (error) {
-    if (error instanceof JournalReadIntegrityError) return NextResponse.json(JOURNAL_REVIEW_RESPONSE, { status: 409 });
-    return NextResponse.json({ message: "تعذّر تحميل مؤشرات القيادة." }, { status: 500 });
+    if (error instanceof JournalReadIntegrityError) {
+      return NextResponse.json(JOURNAL_REVIEW_RESPONSE, { status: 409, headers: NO_STORE_HEADERS });
+    }
+    return NextResponse.json({ message: "تعذّر تحميل مؤشرات القيادة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

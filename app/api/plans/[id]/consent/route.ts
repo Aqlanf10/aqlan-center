@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { CLINIC_TIME_ZONE, recordPlanConsent, schedulePlanInstallments } from "@/lib/db";
-import { canHandleMoney } from "@/lib/roles";
 import { clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * موافقة المريض على الخطة — واللحظة التي تصير فيها المسوّدة اتفاقًا.
@@ -19,13 +21,12 @@ export const dynamic = "force-dynamic";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "خطط العلاج للإدارة والاستقبال." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.plans.edit", "finance.invoices.create"],
+    forbiddenMessage: "خطط العلاج للإدارة والاستقبال.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const { id } = await context.params;
   const planId = Number(id);
@@ -71,8 +72,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         { message: `سُجّلت الموافقة، وتعذّرت الجدولة: ${scheduled.message}` }, { status: 409 },
       );
     }
-    return NextResponse.json(
-      { totalMinor: consent.totalMinor, installments: scheduled.count }, { status: 201 },
+    return jsonNoStore(
+      { totalMinor: consent.totalMinor, installments: scheduled.count }, 201,
     );
   } catch {
     return NextResponse.json({ message: "تعذّر تسجيل الموافقة." }, { status: 500 });

@@ -4,33 +4,31 @@ import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getService, recordAudit, updateService } from "@/lib/db";
 import { SERVICE_AUDIT_FIELDS, auditChanges } from "@/lib/audit-diff";
 import { parseAmount, CLINIC_BASE_CURRENCY } from "@/lib/money";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { readForeignPrices } from "@/lib/service-foreign-prices";
 
 export const dynamic = "force-dynamic";
 
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!canHandleMoney(session.role)) {
-    return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "تعديل الأسعار للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "تعديل الأسعار للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم الخدمة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم الخدمة غير صالح." }, 400);
   }
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   const source = (body ?? {}) as Record<string, unknown>;
 

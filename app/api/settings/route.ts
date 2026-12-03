@@ -7,7 +7,7 @@ import { settingDefinition } from "@/lib/settings-definitions";
 import { CATEGORY_PERMISSION, denialMessage } from "@/lib/settings-permissions";
 import { validateSettingSet, validateTypedSetting } from "@/lib/settings-validate";
 import { requireSession } from "@/lib/session";
-import { canManageLiveSettingCategory, hasLiveCapability } from "@/lib/staff-access-server";
+import { canManageLiveSettingCategory, hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -89,7 +89,15 @@ export async function PATCH(request: Request) {
     }
     const definition = settingDefinition(key);
     if (!definition) return NextResponse.json({ message: "مفتاح غير معروف.", key }, { status: 400 });
-    if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
+    if (definition.ownerOnly) {
+      const liveActor = await resolveLiveStaffAccess(session);
+      if (!liveActor?.isOwner) {
+        return NextResponse.json(
+          { message: `${definition.label}: محجوز للمالك الموثّق وحده ولا يغيّره غير المالك.`, key },
+          { status: 403 },
+        );
+      }
+    } else if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
       return NextResponse.json({ message: denialMessage(definition.category), key }, { status: 403 });
     }
     const problem = validateTypedSetting(key, raw);
@@ -168,7 +176,15 @@ export async function POST(request: Request) {
   for (const key of keys) {
     const definition = settingDefinition(key);
     if (!definition) return NextResponse.json({ message: "مفتاح غير معروف.", key }, { status: 400 });
-    if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
+    if (definition.ownerOnly) {
+      const liveActor = await resolveLiveStaffAccess(session);
+      if (!liveActor?.isOwner) {
+        return NextResponse.json(
+          { message: `${definition.label}: محجوز للمالك الموثّق وحده ولا يغيّره غير المالك.`, key },
+          { status: 403 },
+        );
+      }
+    } else if (!(await canManageLiveSettingCategory(session, CATEGORY_PERMISSION[definition.category]))) {
       return NextResponse.json({ message: denialMessage(definition.category), key }, { status: 403 });
     }
     if (definition.systemLocked) {

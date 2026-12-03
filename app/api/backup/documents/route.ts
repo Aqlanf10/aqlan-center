@@ -4,9 +4,8 @@ import { Readable } from "node:stream";
 import { CLINIC_TIME_ZONE, documentsForArchive, recordAudit } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { readFileByKey, storageStatus } from "@/lib/files";
-import { isAdmin } from "@/lib/roles";
 import { safeEntryName, tarEnd, tarHeader, tarPadding } from "@/lib/tar";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -22,20 +21,19 @@ export const dynamic = "force-dynamic";
  */
 
 export async function GET() {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "النسخ الاحتياطي للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "النسخ الاحتياطي للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const storage = await storageStatus();
-  if (!storage.ready) return NextResponse.json({ message: storage.message }, { status: 503 });
+  if (!storage.ready) return NextResponse.json({ message: storage.message }, { status: 503, headers: NO_STORE_HEADERS });
 
   const rows = await documentsForArchive();
   if (rows.length === 0) {
-    return NextResponse.json({ message: "لا توجد أشعة أو مستندات بعد." }, { status: 404 });
+    return NextResponse.json({ message: "لا توجد أشعة أو مستندات بعد." }, { status: 404, headers: NO_STORE_HEADERS });
   }
 
   const stamp = clinicDateString(new Date(), CLINIC_TIME_ZONE);

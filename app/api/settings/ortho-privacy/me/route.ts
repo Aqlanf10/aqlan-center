@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const url = new URL(request.url);
   const scope = {
@@ -27,5 +28,5 @@ export async function GET(request: Request) {
     isOwner: resolved.isOwner,
     canManagePrivacy: resolved.canManagePrivacy,
     blindEntryMode: resolved.blindEntryMode,
-  });
+  }, { headers: NO_STORE_HEADERS });
 }

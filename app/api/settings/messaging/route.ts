@@ -3,8 +3,7 @@ import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { listMessagingChannels, saveMessagingChannel } from "@/lib/db";
 import { SECRET_FIELDS, isChannel, missingSecretForEnable, normalizeChannelConfig } from "@/lib/messaging-channels";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -17,13 +16,15 @@ export const dynamic = "force-dynamic";
  */
 
 const noStore = (body: unknown, status: number) =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 async function admin() {
-  const session = await requireSession();
-  if (!session) return { error: noStore({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401) } as const;
-  if (!isAdmin(session.role)) return { error: noStore({ message: "إعدادات قنوات المراسلة للمدير وحده." }, 403) } as const;
-  return { session } as const;
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "إعدادات قنوات المراسلة للمالك الموثّق وحده.",
+  });
+  if (!gate.ok) return { error: gate.response } as const;
+  return { session: gate.session } as const;
 }
 
 export async function GET() {

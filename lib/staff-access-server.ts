@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { SessionPayload } from "./auth";
 import * as dbModule from "./db";
-import { recordAudit, type DbClient, type DbPool } from "./db";
+import { type DbClient, type DbPool } from "./db";
+import { describeAudit, sanitizeDetails } from "./audit";
 import { parseDoctorPermissions, type DoctorPermissions } from "./doctor-permissions";
 import { isRole, type Role } from "./roles";
 import {
@@ -1303,27 +1304,33 @@ export async function saveStaffAccessChanges(input: {
       ],
     );
 
+    // Also emit to the central audit_log atomically inside the SAME transaction.
+    // Any audit insertion failure rolls back the entire permission change (HANDOFF §3.5).
+    const auditDetails = sanitizeDetails({
+      الموظف: target.displayName,
+      الإصدار_قبل: target.version,
+      الإصدار_بعد: nextVersion,
+      صلاحيات_ممنوحة: added,
+      صلاحيات_مسحوبة: removed,
+      ...(Object.keys(scopeChanges).length > 0 ? { تغييرات_النطاق: scopeChanges } : {}),
+      ...(cleanReason ? { السبب: cleanReason } : {}),
+    });
+    await client.query(
+      `INSERT INTO audit_log (action, entity, entity_id, summary, details, actor, actor_role, source_ip, user_agent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL)`,
+      [
+        "staff.permissions.update",
+        "user",
+        String(target.userId),
+        describeAudit("staff.permissions.update", target.username),
+        auditDetails ? JSON.stringify(auditDetails) : null,
+        actor.username,
+        actor.role,
+      ],
+    );
+
     const updatedSnapshot = await loadUserStaffAccessById(target.userId, client);
     await client.query("COMMIT");
-
-    // Also emit to the central audit_log for global visibility & CI audit-coverage compliance.
-    await recordAudit({
-      action: "staff.permissions.update",
-      entity: "user",
-      entityId: target.userId,
-      entityLabel: target.username,
-      details: {
-        الموظف: target.displayName,
-        الإصدار_قبل: target.version,
-        الإصدار_بعد: nextVersion,
-        صلاحيات_ممنوحة: added,
-        صلاحيات_مسحوبة: removed,
-        ...(Object.keys(scopeChanges).length > 0 ? { تغييرات_النطاق: scopeChanges } : {}),
-        ...(cleanReason ? { السبب: cleanReason } : {}),
-      },
-      actor: actor.username,
-      actorRole: actor.role,
-    }).catch(() => {});
 
     return {
       ok: true,

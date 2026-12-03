@@ -1,9 +1,7 @@
-import { NextResponse } from "next/server";
 import { CLINIC_TIME_ZONE, backupSqlLines, recordAudit } from "@/lib/db";
 import { backupFileName } from "@/lib/backup";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +16,12 @@ export const dynamic = "force-dynamic";
  * دفعةً واحدة يُسقط الخدمة عند أول نسخة كبيرة — وأسوأ وقت لسقوطها هو لحظة أخذ نسخة.
  */
 export async function GET() {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "النسخة الاحتياطية للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "النسخة الاحتياطية للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const now = new Date();
   const date = clinicDateString(now, CLINIC_TIME_ZONE);
@@ -66,7 +63,7 @@ export async function GET() {
     headers: {
       "Content-Type": "application/sql; charset=utf-8",
       "Content-Disposition": `attachment; filename="${backupFileName(date, time)}"`,
-      "Cache-Control": "no-store",
+      ...NO_STORE_HEADERS,
     },
   });
 }

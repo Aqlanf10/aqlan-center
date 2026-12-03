@@ -1,28 +1,27 @@
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { isCurrency } from "@/lib/money";
 import { InsuranceError, updateInsuranceCompany } from "@/lib/insurance-db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (session.role !== "admin") {
-    return NextResponse.json({ message: "تعديل شركات التأمين للإدارة فقط." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "تعديل شركات التأمين يتطلب صلاحية تعديل الإعدادات المالية.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const id = Number((await context.params).id);
   if (!Number.isSafeInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "معرّف شركة التأمين غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "معرّف شركة التأمين غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   try {
     const body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400 });
+      return NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400, headers: NO_STORE_HEADERS });
     }
     const raw = body as Record<string, unknown>;
     const company = await updateInsuranceCompany({
@@ -42,16 +41,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       updatedBy: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ company });
+    return NextResponse.json({ company }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
     if (error instanceof InsuranceError) {
       return NextResponse.json(
         { message: error.message, code: error.code },
-        { status: error.code === "conflict" ? 409 : error.code === "missing" ? 404 : 400 },
+        { status: error.code === "conflict" ? 409 : error.code === "missing" ? 404 : 400, headers: NO_STORE_HEADERS },
       );
     }
-    return NextResponse.json({ message: "تعذّر تحديث شركة التأمين." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحديث شركة التأمين." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

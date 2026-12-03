@@ -19,15 +19,15 @@ import {
   validateMessageEdit,
   validateOutgoingMessage,
 } from "@/lib/messages";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import { canAccessPatient } from "@/lib/patient-access";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { JSON_BODY_LIMIT_BYTES, MESSAGES_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * المراسلة الداخلية للطاقم — قراءة المحادثات وإرسال الرسائل النصية والصوتية.
@@ -37,8 +37,9 @@ const denied = () =>
  * يُجلب عند التشغيل من مساره الخاص بعد تحقق الوصول.
  */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const url = new URL(request.url);
 
   try {
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
         unreadMessageCount(session.userId),
         urgentUnreadMessageCount(session.userId),
       ]);
-      return NextResponse.json({ ...list, unread, urgent, meUserId: session.userId });
+      return jsonNoStore({ ...list, unread, urgent, meUserId: session.userId });
     }
 
     if (url.searchParams.get("unread") === "1") {
@@ -56,7 +57,7 @@ export async function GET(request: Request) {
         unreadMessageCount(session.userId),
         urgentUnreadMessageCount(session.userId),
       ]);
-      return NextResponse.json({ unread, urgent });
+      return jsonNoStore({ unread, urgent });
     }
 
     const withUser = Number(url.searchParams.get("withUser"));
@@ -65,27 +66,27 @@ export async function GET(request: Request) {
     if (url.searchParams.get("broadcast") === "1") {
       const messages = await broadcastMessages();
       await markConversationRead(session.userId, { broadcast: true });
-      return NextResponse.json({ messages });
+      return jsonNoStore({ messages });
     }
 
     if (Number.isInteger(withUser) && withUser > 0) {
       const messages = await directMessages(session.userId, withUser);
       await markConversationRead(session.userId, { withUserId: withUser });
-      return NextResponse.json({ messages });
+      return jsonNoStore({ messages });
     }
 
     if (Number.isInteger(withPatient) && withPatient > 0) {
       if (!(await canAccessPatient(session, withPatient))) {
-        return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على محادثات هذا المريض." }, { status: 403 });
+        return jsonNoStore({ message: "غير مصرّح لك بالاطلاع على محادثات هذا المريض." }, 403);
       }
       const messages = await patientThreadMessages(withPatient);
       await markConversationRead(session.userId, { withPatientId: withPatient });
-      return NextResponse.json({ messages });
+      return jsonNoStore({ messages });
     }
 
-    return NextResponse.json({ message: "حدّد المحادثة المطلوبة." }, { status: 400 });
+    return jsonNoStore({ message: "حدّد المحادثة المطلوبة." }, 400);
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المحادثة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تحميل المحادثة." }, 500);
   }
 }
 
@@ -98,8 +99,9 @@ export async function GET(request: Request) {
  * والردّ يقتبس رسالةً من الخيط نفسه — الاقتباس من محادثة أخرى مرفوض هنا.
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try { body = await readJsonBody(request, MESSAGES_BODY_LIMIT_BYTES); } catch (error) {
@@ -159,15 +161,15 @@ export async function POST(request: Request) {
       fileData: message.fileData,
       replyToId: message.replyToId,
     });
-    return NextResponse.json(created, { status: 201 });
+    return jsonNoStore(created, 201);
   } catch (error) {
     if (error instanceof Error && error.message === "reply-out-of-thread") {
-      return NextResponse.json(
+      return jsonNoStore(
         { message: "لا يُردّ إلا على رسالة من المحادثة نفسها." },
-        { status: 400 },
+        400,
       );
     }
-    return NextResponse.json({ message: "تعذّر إرسال الرسالة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر إرسال الرسالة." }, 500);
   }
 }
 
@@ -178,8 +180,9 @@ export async function POST(request: Request) {
  * زميل أو رسالة صوتية تفشل بnot-allowed لا برسالة غامضة.
  */
 export async function PATCH(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try { body = await readJsonBody(request, MESSAGES_BODY_LIMIT_BYTES); } catch (error) {
@@ -200,9 +203,9 @@ export async function PATCH(request: Request) {
         { status: 403 },
       );
     }
-    return NextResponse.json(result.message);
+    return jsonNoStore(result.message);
   } catch {
-    return NextResponse.json({ message: "تعذّر تعديل الرسالة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر تعديل الرسالة." }, 500);
   }
 }
 
@@ -211,8 +214,9 @@ export async function PATCH(request: Request) {
  * الخيط أن كلامًا قيل فيه، ويبقى اقتباس الردود عليها شاهدًا على مكانها.
  */
 export async function DELETE(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess();
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const url = new URL(request.url);
   let id = parseMessageId(url.searchParams.get("id"));
@@ -227,19 +231,19 @@ export async function DELETE(request: Request) {
     }
   }
   if (id === null) {
-    return NextResponse.json({ message: "رسالة غير صالحة." }, { status: 400 });
+    return jsonNoStore({ message: "رسالة غير صالحة." }, 400);
   }
 
   try {
     const result = await deleteStaffMessage(id, session.userId);
     if (!result.ok) {
-      return NextResponse.json(
+      return jsonNoStore(
         { message: "لا يمكن حذف هذه الرسالة — رسائلك المرسلة وحدك." },
-        { status: 403 },
+        403,
       );
     }
-    return NextResponse.json(result.message);
+    return jsonNoStore(result.message);
   } catch {
-    return NextResponse.json({ message: "تعذّر حذف الرسالة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حذف الرسالة." }, 500);
   }
 }

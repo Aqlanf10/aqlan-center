@@ -7,7 +7,7 @@
  *
  * الاستخدام من جهازك (بالرابط العام من لوحة Railway، لا الداخلي):
  *
- *   DATABASE_URL="postgresql://postgres:…@…proxy.rlwy.net:5432/railway" \
+ *   DATABASE_URL="postgresql://USER:PASSWORD@DB_HOST/DB_NAME" \
  *     node scripts/reset-password.mjs admin كلمة-المرور-الجديدة
  *
  * أو على الخادم داخل Railway:

@@ -7,30 +7,33 @@ import {
   validatePayTermsInput, type UpdateStaffPatch,
 } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 const forbidden = () =>
-  NextResponse.json({ message: "إدارة ملفات الطاقم وشروط الأجر للمدير وحده." }, { status: 403 });
+  NextResponse.json({ message: "إدارة ملفات الطاقم وشروط الأجر تتطلب صلاحية إدارة ملفات الموظفين." }, { status: 403, headers: NO_STORE_HEADERS });
 
-/** تفاصيل ملف موظف مع سجل تغييراته وربطه — للمدير وحده (فيها شروط الأجر). */
+/** تفاصيل ملف موظف مع سجل تغييراته وربطه — للمخوّل بإدارة ملفات الموظفين (فيها شروط الأجر). */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!canManageStaff(session.role) || !liveAccess?.isActive || (!liveAccess.isOwner && !liveAccess.effective["hr.staff.manage"])) return forbidden();
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   try {
     const detail = await getStaffDetail(id);
-    if (!detail) return NextResponse.json({ message: "ملف الموظف غير موجود." }, { status: 404 });
-    return NextResponse.json(detail);
+    if (!detail) return NextResponse.json({ message: "ملف الموظف غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+    return NextResponse.json(detail, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل الملف." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الملف." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -38,7 +41,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!canManageStaff(session.role)) return forbidden();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!canManageStaff(session.role) || !liveAccess?.isActive || (!liveAccess.isOwner && !liveAccess.effective["hr.staff.manage"])) return forbidden();
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -141,9 +145,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
   try {
     const result = await updateStaff(id, patch, session);
-    if (!result.ok) return NextResponse.json({ message: result.error }, { status: result.status });
-    return NextResponse.json(result.staff);
+    if (!result.ok) return NextResponse.json({ message: result.error }, { status: result.status, headers: NO_STORE_HEADERS });
+    return NextResponse.json(result.staff, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تعديل الملف — راجع القيم (مثل تعاقد نسبةٍ مع مبلغ راتب)." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تعديل الملف — راجع القيم (مثل تعاقد نسبةٍ مع مبلغ راتب)." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

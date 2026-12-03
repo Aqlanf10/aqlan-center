@@ -9,11 +9,12 @@ import { clinicDateString } from "@/lib/schedule";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -31,9 +32,9 @@ export async function GET(request: Request) {
   const from = DATE_PATTERN.test(params.get("from") ?? "") ? params.get("from")! : today;
   const to = DATE_PATTERN.test(params.get("to") ?? "") ? params.get("to")! : today;
   try {
-    return NextResponse.json({ from, to, expenses: await listExpensesBetween(from, to) });
+    return NextResponse.json({ from, to, expenses: await listExpensesBetween(from, to) }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل المصروفات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل المصروفات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
@@ -77,18 +78,21 @@ export async function POST(request: Request) {
         { status: refusalStatus(reason) },
       );
     }
-    return NextResponse.json(expense, { status: 201 });
+    return NextResponse.json(expense, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تسجيل الصرف. أعد المحاولة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تسجيل الصرف. أعد المحاولة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
-/* حذف سند صرف — المدير وحده، وضمن ورديةٍ مفتوحة، ولا لسند يسدّد التزامًا. */
+/* حذف سند صرف — المدير المخوّل وحده، وضمن ورديةٍ مفتوحة، ولا لسند يسدّد التزامًا. */
 export async function DELETE(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "حذف سندات الصرف للمدير وحده." }, { status: 403 });
+  if (!isAdmin(session.role) || !(await hasLiveCapability(session, "finance.expenses.create"))) {
+    return NextResponse.json(
+      { message: "إبطال سندات الصرف محجوز للمدير المخوّل بصلاحية المصروفات." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
   }
 
   /* الجسم يُقرأ مرة واحدة (قيد الاستهلاك): الرقم من الاستعلام أو من الجسم،
@@ -146,10 +150,13 @@ export async function DELETE(request: Request) {
       }
       return NextResponse.json({ message: "السند غير موجود." }, { status: 404 });
     }
-    return NextResponse.json({
-      message: `أُبطل السند بقيد معاكس (${result.voidedVoucherNumber ?? ""}) وسُجِّل الإبطال في التدقيق — الأصل باقٍ بلا تعديل.`,
-    });
+    return NextResponse.json(
+      {
+        message: `أُبطل السند بقيد معاكس (${result.voidedVoucherNumber ?? ""}) وسُجِّل الإبطال في التدقيق — الأصل باقٍ بلا تعديل.`,
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر حذف السند. أعد المحاولة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حذف السند. أعد المحاولة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

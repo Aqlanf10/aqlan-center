@@ -10,9 +10,8 @@ import {
 import { isLegacyArrangementCadence } from "@/lib/legacy-balance-arrangements";
 import { isCurrency, parseAmount } from "@/lib/money";
 import { canAccessPatient } from "@/lib/patient-access";
-import { canViewMoney } from "@/lib/roles";
 import { clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -23,45 +22,38 @@ function idOf(raw: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function canManage(role: string): boolean {
-  return role === "admin" || role === "reception";
-}
-
-async function mayView(session: Awaited<ReturnType<typeof requireSession>>, patientId: number): Promise<boolean> {
-  if (!session) return false;
-  if (session.role === "doctor") {
-    return canAccessPatient(session, patientId, "canViewPatientPayments").catch(() => false);
-  }
-  return canViewMoney(session.role);
-}
-
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.patient_balance.view", "finance.invoices.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على ترتيب رصيد هذا المريض.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
   const patientId = idOf((await params).id);
-  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
-  if (!(await mayView(session, patientId))) {
-    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على ترتيب رصيد هذا المريض." }, { status: 403 });
+  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
+  if (actor.patientScope !== "all" && !(await canAccessPatient(session, patientId).catch(() => false))) {
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على ترتيب رصيد هذا المريض." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   try {
     const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
     return NextResponse.json({
       arrangements: await listLegacyBalanceArrangements(patientId, today),
-      canManage: canManage(session.role),
-    });
+      canManage: hasAnyLiveCap(actor, ["finance.payments.collect", "finance.invoices.create", "settings.finance.edit"]),
+    }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل ترتيب الرصيد السابق." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل ترتيب الرصيد السابق." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!canManage(session.role)) {
-    return NextResponse.json({ message: "ترتيب أقساط الرصيد السابق للإدارة والاستقبال." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.payments.collect", "finance.invoices.create", "settings.finance.edit"],
+    forbiddenMessage: "ترتيب أقساط الرصيد السابق ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const patientId = idOf((await params).id);
-  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   let body: unknown;
   try {
@@ -69,18 +61,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const source = (body ?? {}) as Record<string, unknown>;
   if (!isCurrency(source.currency)) {
-    return NextResponse.json({ message: "اختر عملة الرصيد السابق." }, { status: 400 });
+    return NextResponse.json({ message: "اختر عملة الرصيد السابق." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   if (!isLegacyArrangementCadence(source.cadence)) {
-    return NextResponse.json({ message: "اختر طريقة القسط: مع كل زيارة أو شهري." }, { status: 400 });
+    return NextResponse.json({ message: "اختر طريقة القسط: مع كل زيارة أو شهري." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const installmentMinor = parseAmount(String(source.installmentAmount ?? ""), source.currency);
   if (installmentMinor === null || installmentMinor <= 0) {
-    return NextResponse.json({ message: "اكتب قيمة القسط المقترح." }, { status: 400 });
+    return NextResponse.json({ message: "اكتب قيمة القسط المقترح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   let firstDueDate: string | null = null;
@@ -89,7 +81,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       ? source.firstDueDate
       : today;
     if (firstDueDate < today) {
-      return NextResponse.json({ message: "بداية الترتيب الشهري لا تكون قبل اليوم؛ هذا ترتيب تحصيل جديد لا إعادة كتابة للتاريخ." }, { status: 400 });
+      return NextResponse.json(
+        { message: "بداية الترتيب الشهري لا تكون قبل اليوم؛ هذا ترتيب تحصيل جديد لا إعادة كتابة للتاريخ." },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
     }
   }
   const note = typeof source.note === "string" && source.note.trim()
@@ -116,7 +111,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         installment_exceeds_remaining: "قيمة القسط أكبر من المتبقي من الرصيد السابق.",
       } as const;
       const status = result.reason === "patient_not_found" || result.reason === "no_opening_balance" ? 404 : 409;
-      return NextResponse.json({ message: messages[result.reason] }, { status });
+      return NextResponse.json({ message: messages[result.reason] }, { status, headers: NO_STORE_HEADERS });
     }
     await recordAudit({
       action: "legacy_balance_arrangement.create",
@@ -133,20 +128,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json(result.arrangement, { status: 201 });
+    return NextResponse.json(result.arrangement, { status: 201, headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر إنشاء ترتيب تحصيل الرصيد السابق." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر إنشاء ترتيب تحصيل الرصيد السابق." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!canManage(session.role)) {
-    return NextResponse.json({ message: "تعديل ترتيب الرصيد السابق للإدارة والاستقبال." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["finance.payments.collect", "finance.invoices.create", "settings.finance.edit"],
+    forbiddenMessage: "تعديل ترتيب الرصيد السابق ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
   const patientId = idOf((await params).id);
-  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400 });
+  if (!patientId) return NextResponse.json({ message: "رقم المريض غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   let body: unknown;
   try {
@@ -154,16 +150,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   } catch (error) {
     const bounded = bodyErrorResponse(error);
     if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const source = (body ?? {}) as Record<string, unknown>;
   const arrangementId = Number(source.arrangementId);
   if (!Number.isInteger(arrangementId) || arrangementId <= 0) {
-    return NextResponse.json({ message: "ترتيب الرصيد غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "ترتيب الرصيد غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const reason = typeof source.reason === "string" ? source.reason.trim().slice(0, 300) : "";
   if (reason.length < 3) {
-    return NextResponse.json({ message: "اكتب سبب إلغاء أو تغيير ترتيب القسط." }, { status: 400 });
+    return NextResponse.json({ message: "اكتب سبب إلغاء أو تغيير ترتيب القسط." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   try {
     const result = await cancelLegacyBalanceArrangement({
@@ -172,7 +168,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (!result.ok) {
       return NextResponse.json({
         message: result.reason === "already_cancelled" ? "هذا الترتيب ملغى مسبقًا." : "ترتيب الرصيد غير موجود.",
-      }, { status: 404 });
+      }, { status: 404, headers: NO_STORE_HEADERS });
     }
     await recordAudit({
       action: "legacy_balance_arrangement.cancel",
@@ -187,8 +183,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر إلغاء ترتيب الرصيد السابق." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر إلغاء ترتيب الرصيد السابق." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

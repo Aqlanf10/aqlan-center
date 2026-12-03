@@ -8,10 +8,12 @@ import {
 import { parseLegacySessions, parseLegacyTreatments, planLegacyImport } from "@/lib/legacy-import";
 import { looksLikeBrokenEncoding, parseCsv } from "@/lib/patient-import";
 import { clinicDateString } from "@/lib/schedule";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
+
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 /**
  * (P1-5ج) استيراد معالجات النظام القديم ودفعاته — للمدير وحده، بعد استيراد المرضى.
@@ -33,9 +35,12 @@ function assignmentsOf(value: unknown): Record<number, number> {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (!isAdmin(session.role)) return NextResponse.json({ message: "استيراد النظام القديم للمدير وحده." }, { status: 403 });
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "استيراد النظام القديم للمالك وحده.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: Record<string, unknown>;
   try {
@@ -105,10 +110,10 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     });
     if (!result.ok) {
-      return NextResponse.json({ message: "هذان الملفان استُوردا من قبل — لا يُستوردان مرتين.", alreadyImported: { at: result.at, actor: result.actor } }, { status: 409 });
+      return jsonNoStore({ message: "هذان الملفان استُوردا من قبل — لا يُستوردان مرتين.", alreadyImported: { at: result.at, actor: result.actor } }, 409);
     }
-    return NextResponse.json(result, { status: 201 });
+    return jsonNoStore(result, 201);
   } catch {
-    return NextResponse.json({ message: "تعذّر استيراد النظام القديم. لم يُحفظ شيء — أعد المحاولة." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر استيراد النظام القديم. لم يُحفظ شيء — أعد المحاولة." }, 500);
   }
 }

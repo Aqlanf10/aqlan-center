@@ -7,20 +7,20 @@ import {
   inspectPatientNumbering,
   verifySovereignOwnerOnClient,
 } from "@/lib/patient-numbering-authority";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const unauthenticated = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return unauthenticated();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إعدادات ترقيم الملفات للإدارة فقط." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["settings.operational.edit", "settings.view"],
+    forbiddenMessage: "إعدادات ترقيم الملفات لصاحب صلاحية الإعدادات.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   const requestedPrefix = new URL(request.url).searchParams.get("prefix") ?? undefined;
   try {
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
         verifySovereignOwnerOnClient(client, session),
         inspectPatientNumbering(client, requestedPrefix),
       ]);
-      return NextResponse.json({
+      return jsonNoStore({
         ...state,
         canConfigure: isOwner,
       });
@@ -40,16 +40,17 @@ export async function GET(request: Request) {
       client.release();
     }
   } catch {
-    return NextResponse.json({ message: "تعذّر قراءة حالة ترقيم ملفات المرضى." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر قراءة حالة ترقيم ملفات المرضى." }, 500);
   }
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return unauthenticated();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "ضبط ترقيم ملفات المرضى للمالك المستقل فقط." }, { status: 403 });
-  }
+  const gate = await requireLiveGovernanceAccess({
+    ownerOnly: true,
+    forbiddenMessage: "ضبط ترقيم ملفات المرضى للمالك المستقل فقط.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
 
   let body: unknown;
   try {
@@ -86,13 +87,13 @@ export async function POST(request: Request) {
     }
 
     if (!result.ok) {
-      return NextResponse.json(
+      return jsonNoStore(
         { code: result.code, message: result.message },
-        { status: result.status },
+        result.status,
       );
     }
 
-    return NextResponse.json({
+    return jsonNoStore({
       ...result.state,
       canConfigure: true,
     });

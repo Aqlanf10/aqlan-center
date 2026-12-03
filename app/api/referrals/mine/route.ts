@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { findUserByUsername, myClinicalWork } from "@/lib/db";
-import { requireSession } from "@/lib/session";
+import { myClinicalWork } from "@/lib/db";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -9,17 +9,18 @@ export const dynamic = "force-dynamic";
  * ومرضاي اليوم مع سياق إحالتهم.
  */
 export async function GET() {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  if (session.role !== "doctor" && session.role !== "admin") {
-    return NextResponse.json({ message: "قائمة الإحالات الشخصية للأطباء." }, { status: 403 });
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.record.view", "clinical.ortho.view"],
+    forbiddenMessage: "قائمة الإحالات الشخصية للأطباء والمخوّلين سريريًا.",
+  });
+  if (!guard.ok) return guard.response;
+  const { actor } = guard;
+  if (!actor.partyId) {
+    return NextResponse.json({ toMe: [], sentOpen: [], returnedToMe: [], today: [] }, { headers: NO_STORE_HEADERS });
   }
-  const user = await findUserByUsername(session.username).catch(() => null);
-  if (!user || !user.isActive) return NextResponse.json({ message: "الحساب غير نشط." }, { status: 403 });
-  if (!user.partyId) return NextResponse.json({ toMe: [], sentOpen: [], returnedToMe: [], today: [] });
   try {
-    return NextResponse.json(await myClinicalWork(user.partyId));
+    return NextResponse.json(await myClinicalWork(actor.partyId), { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل الإحالات." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل الإحالات." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

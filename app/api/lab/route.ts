@@ -13,13 +13,36 @@ import { requireSession } from "@/lib/session";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 import { parseLabShadeSpecification } from "@/lib/lab-shades";
-import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { canAccessPatient } from "@/lib/patient-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS, omitKeys } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const LAB_FINANCIAL_KEYS = [
+  "costMinor",
+  "costCurrency",
+  "exchangeRate",
+  "costBaseMinor",
+  "baseAmountMinor",
+  "payableId",
+  "expenseCategoryId",
+  "expenseAccountCode",
+  "payableAccountCode",
+  "isPosted",
+] as const;
+
+const IDEMPOTENT_LAB_CREATES = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+
+function readLabIdempotencyKey(request: Request, source: Record<string, unknown>): string | null {
+  const raw = request.headers.get("idempotency-key") ?? (typeof source.requestKey === "string" ? source.requestKey : "");
+  const clean = raw.trim();
+  return clean.length >= 4 && clean.length <= 128 ? clean : null;
+}
+
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 export async function GET(request: Request) {
   const session = await requireSession();
@@ -50,7 +73,16 @@ export async function GET(request: Request) {
 
   try {
     if (summaryOnly) {
-      return NextResponse.json(await labCounts());
+      return NextResponse.json(await labCounts(), { headers: NO_STORE_HEADERS });
+    }
+    if (liveAccess && !liveAccess.isOwner && liveAccess.patientScope === "none") {
+      return NextResponse.json({ orders: [], labs: [], ...(withServices ? { labServices: [] } : {}) }, { headers: NO_STORE_HEADERS });
+    }
+    if (patientFilter !== null && liveAccess && !liveAccess.isOwner && liveAccess.patientScope === "own") {
+      const allowedPatient = await canAccessPatient(session, patientFilter).catch(() => false);
+      if (!allowedPatient) {
+        return NextResponse.json({ orders: [], labs: await listLabNames(), ...(withServices ? { labServices: withServices ? await listLabServices() : [] } : {}) }, { headers: NO_STORE_HEADERS });
+      }
     }
     const [rawOrders, labs, labServices] = await Promise.all([
       patientOutOfRange
@@ -59,30 +91,65 @@ export async function GET(request: Request) {
       listLabNames(),
       withServices ? listLabServices() : Promise.resolve([]),
     ]);
+    let scopedOrders = rawOrders;
+    if (liveAccess && !liveAccess.isOwner && liveAccess.patientScope === "own") {
+      const checked = await Promise.all(
+        rawOrders.map(async (order) => ({
+          order,
+          ok: await canAccessPatient(session, order.patientId).catch(() => false),
+        })),
+      );
+      scopedOrders = checked.filter((entry) => entry.ok).map((entry) => entry.order);
+    }
     const orders = hideCosts
-      ? rawOrders.map((o) => ({ ...o, costMinor: null, costCurrency: null }))
-      : rawOrders;
-    return NextResponse.json({ orders, labs, ...(withServices ? { labServices } : {}) });
+      ? scopedOrders.map((o) => omitKeys(o as unknown as Record<string, unknown>, LAB_FINANCIAL_KEYS))
+      : scopedOrders;
+    return NextResponse.json(
+      { orders, labs, ...(withServices ? { labServices } : {}) },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل أعمال المختبر." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل أعمال المختبر." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(request: Request) {
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "lab.orders.create"))) {
-    return NextResponse.json({ message: "لا تملك صلاحية إنشاء أوامر المختبر." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || !liveAccess.effective["lab.orders.create"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية إنشاء أوامر المختبر." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
   const patientId = Number(source.patientId);
   if (!Number.isInteger(patientId) || patientId <= 0) {
-    return NextResponse.json({ message: "اختر المريض أولًا." }, { status: 400 });
+    return NextResponse.json({ message: "اختر المريض أولًا." }, { status: 400, headers: NO_STORE_HEADERS });
+  }
+  if (!liveAccess.isOwner) {
+    if (liveAccess.patientScope === "none") {
+      return NextResponse.json({ message: "المريض غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+    }
+    if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, patientId).catch(() => false))) {
+      return NextResponse.json({ message: "المريض غير موجود." }, { status: 404, headers: NO_STORE_HEADERS });
+    }
+  }
+
+  // Slice 68: prevent duplicate creation on network retry via Idempotency-Key / requestKey
+  const requestKey = readLabIdempotencyKey(request, source);
+  const idempotencyCacheKey = requestKey ? `${liveAccess.userId}:${patientId}:${requestKey}` : null;
+  if (idempotencyCacheKey) {
+    const cached = IDEMPOTENT_LAB_CREATES.get(idempotencyCacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      const responseBody = liveAccess.effective["lab.pricing.view"]
+        ? cached.payload
+        : omitKeys(cached.payload, LAB_FINANCIAL_KEYS);
+      return NextResponse.json(responseBody, { status: 200, headers: NO_STORE_HEADERS });
+    }
   }
 
   /*
@@ -149,6 +216,23 @@ export async function POST(request: Request) {
   let costMinor: number | null = null;
   let costCurrency: Currency | null = null;
   let exchangeRate = 1;
+  const hasFinancialWriteInput =
+    (source.cost !== undefined && String(source.cost).trim() !== "") ||
+    source.expenseCategoryId !== undefined ||
+    source.expenseAccountCode !== undefined ||
+    source.payableAccountCode !== undefined ||
+    source.isPosted !== undefined;
+  if (
+    hasFinancialWriteInput &&
+    !liveAccess.isOwner &&
+    !liveAccess.effective["lab.pricing.edit"] &&
+    !liveAccess.effective["finance.expenses.create"]
+  ) {
+    return NextResponse.json(
+      { message: "حقول التكلفة والترحيل المحاسبي تتطلب صلاحية تسعير المختبر أو المصروفات." },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
   if (source.cost !== undefined && String(source.cost).trim() !== "") {
     costCurrency = isCurrency(source.costCurrency) ? source.costCurrency : base;
     costMinor = parseAmount(String(source.cost), costCurrency);
@@ -262,7 +346,16 @@ export async function POST(request: Request) {
       },
       actor: session.username, actorRole: session.role,
     });
-    return NextResponse.json(created, { status: 201 });
+    if (idempotencyCacheKey) {
+      IDEMPOTENT_LAB_CREATES.set(idempotencyCacheKey, {
+        expiresAt: Date.now() + 15 * 60 * 1000,
+        payload: created as unknown as Record<string, unknown>,
+      });
+    }
+    const responseBody = liveAccess.effective["lab.pricing.view"]
+      ? created
+      : omitKeys(created as unknown as Record<string, unknown>, LAB_FINANCIAL_KEYS);
+    return NextResponse.json(responseBody, { status: 201, headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof LabOrderPricingConflict) {
       return NextResponse.json({ code: error.code, message: error.message }, { status: 409 });

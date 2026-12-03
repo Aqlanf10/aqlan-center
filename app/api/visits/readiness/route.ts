@@ -6,55 +6,41 @@ import {
 } from "@/lib/db";
 import { balanceLines, chairStepper, deriveReadiness, type BalanceLine } from "@/lib/chair-readiness";
 import { canAccessPatient } from "@/lib/patient-access";
-import { isAdmin } from "@/lib/roles";
 import { clinicDateString } from "@/lib/schedule";
-import { requireSession } from "@/lib/session";
+import { requireLiveGovernanceAccess, NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-/**
- * (CHAIR-1 Slices 1–2) جاهزية زيارات اليوم للكرسي — قراءةٌ فقط.
- *
- * - بلا معامل: زيارات اليوم كلها (شارة لوحة اليوم).
- * - `?patientId=`: زيارة هذا المريض التي تهمّ قمرة ملفه، ومعها مراحل الرحلة.
- *
- * القائمة مشتقة لا مخزَّنة (lib/chair-readiness.ts). والتفاصيل الطبية تُعرض لمن يملك الملف فقط
- * (عزل الطبيب)، والرصيد لمن يلمس المال (الاستقبال والمدير) وللطبيب بصلاحية «مدفوعات مرضاي»
- * وحدها — والفحص هنا في الخادم لا في الشاشة. الرصيد معلومة: لا يمنع نداءً ولا علاجًا.
- */
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  const staffWide = isAdmin(session.role) || session.role === "reception";
-  /* (P0-F) المساعد السريري يرى جاهزية زيارات اليوم بلا مال. */
-  const assistant = session.role === "assistant";
-  if (!staffWide && session.role !== "doctor" && !assistant) {
-    return NextResponse.json({ message: "جاهزية الكرسي للطاقم السريري والاستقبال." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["visits.view", "clinical.record.view"],
+    forbiddenMessage: "جاهزية الكرسي تتطلب صلاحية عرض الزيارات أو السجل السريري.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
 
   const rawPatientId = new URL(request.url).searchParams.get("patientId");
   const patientId = rawPatientId === null ? null : Number(rawPatientId);
   if (patientId !== null && (!Number.isInteger(patientId) || patientId <= 0)) {
-    return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   if (patientId !== null && !(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   try {
     const doctor = session.role === "doctor" ? await findUserByUsername(session.username) : null;
     if (session.role === "doctor" && (!doctor || !doctor.isActive)) {
-      return NextResponse.json({ message: "غير مصرّح لك." }, { status: 403 });
+      return NextResponse.json({ message: "غير مصرّح لك." }, { status: 403, headers: NO_STORE_HEADERS });
     }
-    const seesAllPatients = staffWide || assistant || doctor?.permissions?.canViewAllPatients === true;
-    const doctorSeesMoney = doctor?.permissions?.canViewPatientPayments === true;
+    const seesAllPatients = actor.isOwner || actor.patientScope === "all";
+    const canSeeBalances = actor.isOwner || actor.effective["finance.patient_balance.view"] === true;
+    const doctorPartyId = actor.clinicianPartyId ?? doctor?.partyId ?? null;
     const ownership = new Map<number, boolean>();
     const mayOpen = async (id: number | null): Promise<boolean> => {
       if (id === null || seesAllPatients) return true;
-      if (!doctor?.partyId) return false;
-      if (!ownership.has(id)) ownership.set(id, await doctorOwnsPatient(doctor.partyId, id).catch(() => false));
+      if (actor.patientScope === "none" || !doctorPartyId) return false;
+      if (!ownership.has(id)) ownership.set(id, await doctorOwnsPatient(doctorPartyId, id).catch(() => false));
       return ownership.get(id) === true;
     };
 
@@ -67,7 +53,7 @@ export async function GET(request: Request) {
     const visible = new Map<number, boolean>();
     for (const row of facts) visible.set(row.visitId, await mayOpen(row.patientId));
     const moneyFor = (row: VisitReadinessFacts) =>
-      row.patientId !== null && visible.get(row.visitId) === true && (staffWide || doctorSeesMoney);
+      row.patientId !== null && visible.get(row.visitId) === true && canSeeBalances;
     const dues = await patientDuesByCurrency(
       facts.filter(moneyFor).map((row) => row.patientId as number),
     );
@@ -97,12 +83,15 @@ export async function GET(request: Request) {
       };
     });
 
-    return NextResponse.json({
-      requireClearance: settings.requireClearance,
-      ...(patientId !== null ? { visit: items[0] ?? null } : { items }),
-    });
+    return NextResponse.json(
+      {
+        requireClearance: settings.requireClearance,
+        ...(patientId !== null ? { visit: items[0] ?? null } : { items }),
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل جاهزية الكرسي." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل جاهزية الكرسي." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 

@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
-import { CLINIC_TIME_ZONE, getSettings, patientWorkflow } from "@/lib/db";
+import { CLINIC_TIME_ZONE, patientWorkflow } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
-import { canHandleMoney } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
-import { HTTP_PERMISSIONS } from "@/lib/http-permissions";
 import { projectPlannedVisitRebooking } from "@/lib/planned-visit-projection";
+import { NO_STORE_HEADERS, hasAnyLiveCap, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
@@ -18,53 +16,48 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
 /**
  * ملخص رحلة المريض — الاستعلام الوحيد الذي يحتاجه رأس ملف المريض.
  *
- * يجيب عن سؤالين: «ما وضع هذا المريض؟» و«ما المطلوب مني الآن؟» — من دون تحميل
- * الأشعة والسيفالو والمعمل والمواد بكامل تفاصيلها في أول فتح (المواصفة §٤٨:
- * Summary APIs ثم Lazy Load).
- *
- * والمال هنا يُفحص في الخادم: من لا يملك رؤيته (الطبيب افتراضيًا) يصله الملخص
- * بلا أرصدة — إخفاء الزر في الشاشة ليس منعًا (المواصفة §٣٦).
+ * والمال هنا يُفحص بالصلاحية الحيّة في الخادم: من لا يملك صلاحية مالية حيّة
+ * يصله الملخص بلا أرصدة.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (session.role === "reception") {
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["clinical.record.view", "clinical.ortho.view", "visits.view"],
+    forbiddenMessage: "عرض ملخص رحلة المريض ليس من صلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session, actor } = guard;
+  if (session.role === "reception" && !hasAnyLiveCap(actor, ["clinical.record.view", "clinical.ortho.view"])) {
     return NextResponse.json(
       { message: "استخدم ملخص الاستقبال لهذا المريض." },
-      { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      { status: 403, headers: NO_STORE_HEADERS },
     );
   }
   const patientId = await idFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم ملف غير صالح." }, { status: 400 });
+  if (!patientId) return NextResponse.json({ message: "رقم ملف غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   // عزل الطبيب (§٣٩): مرضاه فقط — الفحص في الخادم قبل أي استعلام مالي.
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   try {
     const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
     const summary = await patientWorkflow(patientId, today);
     if (!summary.patient) {
-      return NextResponse.json({ message: "لا يوجد مريض بهذا الرقم." }, { status: 404 });
+      return NextResponse.json({ message: "لا يوجد مريض بهذا الرقم." }, { status: 404, headers: NO_STORE_HEADERS });
     }
 
-    // Match the Cases route's existing role gate; the same patient guard already ran above.
-    // A workflow-only role does not gain clinical case disclosure through this projection.
-    const caseAccess = HTTP_PERMISSIONS["/api/patients/[id]/cases"].GET;
-    const canSeeCases = Array.isArray(caseAccess) && caseAccess.includes(session.role);
-    const caseProjection = { assessmentCases: canSeeCases ? summary.assessmentCases : [],
-      legacyCases: canSeeCases ? summary.legacyCases : [] };
-    const settings = await getSettings();
-    const doctorSeesMoney =
-      session.role === "doctor" && settings["workflow.doctor_financial_view"] === "true";
-    const maySeeFinancial = canHandleMoney(session.role) || doctorSeesMoney;
+    const canSeeCases = hasAnyLiveCap(actor, ["clinical.record.view", "clinical.ortho.view"]);
+    const caseProjection = {
+      assessmentCases: canSeeCases ? summary.assessmentCases : [],
+      legacyCases: canSeeCases ? summary.legacyCases : [],
+    };
+    const maySeeFinancial = hasAnyLiveCap(actor, ["finance.patient_balance.view", "finance.invoices.view"]);
+    const canSeePlans = hasAnyLiveCap(actor, ["clinical.plans.view", "clinical.ortho.view"]);
+    const canSeeAppointments = hasAnyLiveCap(actor, ["appointments.view"]);
 
-    /* (P0-F) المساعد السريري: رأس الملف بلا خطط ولا أسعار ولا مواعيد ولا زيارات مخطّطة —
-       يرى المريض وتنبيهاته وزيارته الجارية فقط. */
-    if (session.role === "assistant") {
+    /* (P0-F) المساعد السريري أو من لا يملك الخطط/المواعيد: رأس الملف وفق صلاحياته الحيّة فقط. */
+    if (session.role === "assistant" && !actor.isOwner) {
       return NextResponse.json({
         ...summary,
         ...caseProjection,
@@ -75,7 +68,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
         activePlans: [],
         financial: null,
         canSeeFinancial: false,
-      });
+      }, { headers: NO_STORE_HEADERS });
     }
 
     return NextResponse.json({
@@ -83,11 +76,15 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       ...caseProjection,
       today,
       timeZone: CLINIC_TIME_ZONE,
-      plannedVisits: summary.plannedVisits.map(visit => projectPlannedVisitRebooking(visit, session)),
+      nextAppointment: canSeeAppointments ? summary.nextAppointment : null,
+      activePlans: canSeePlans ? summary.activePlans : [],
+      plannedVisits: canSeePlans
+        ? summary.plannedVisits.map((visit) => projectPlannedVisitRebooking(visit, session))
+        : [],
       financial: maySeeFinancial ? summary.financial : null,
       canSeeFinancial: maySeeFinancial,
-    });
+    }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل ملخص المريض." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل ملخص المريض." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

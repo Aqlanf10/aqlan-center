@@ -7,18 +7,20 @@ import {
   recordAudit,
   seedLabServicesCatalog,
 } from "@/lib/db";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 import type { LabServiceCategory, LabToothScope } from "@/lib/lab";
 
 export const dynamic = "force-dynamic";
 
-const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function GET(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.orders.view", "lab.orders.create", "lab.pricing.view"],
+    forbiddenMessage: "عرض دليل خدمات المختبر غير متاح لصلاحيتك.",
+  });
+  if (!guard.ok) return guard.response;
 
   const { searchParams } = new URL(request.url);
   const includeInactive = searchParams.get("all") === "1" || searchParams.get("includeInactive") === "true";
@@ -33,11 +35,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) return denied();
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة دليل خدمات المختبر للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["lab.pricing.edit", "settings.operational.edit"],
+    forbiddenMessage: "إدارة دليل خدمات المختبر للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   let body: unknown;
   try {
@@ -134,15 +137,15 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ service: created }, { status: 201 });
+    return jsonNoStore({ service: created }, 201);
   } catch (error: any) {
     console.error("Failed to create lab service:", error);
     if (error?.code === "23505" || error?.message?.includes("unique")) {
-      return NextResponse.json(
+      return jsonNoStore(
         { message: `رمز الخدمة (الكود: ${code}) مستخدم مسبقًا، يرجى اختيار رمز فريد.` },
-        { status: 409 },
+        409,
       );
     }
-    return NextResponse.json({ message: "تعذّر حفظ خدمة المختبر." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ خدمة المختبر." }, 500);
   }
 }

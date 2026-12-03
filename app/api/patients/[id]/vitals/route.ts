@@ -5,11 +5,12 @@ import { CLINIC_TIME_ZONE, listVitals, recordAudit, recordVitals } from "@/lib/d
 import { normalizeVitals } from "@/lib/medical-history";
 import { clinicDateString } from "@/lib/schedule";
 import { canAccessPatient } from "@/lib/patient-access";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
-const denied = () => NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const value = Number((await context.params).id);
@@ -18,27 +19,35 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 
 /** (PAT-2) العلامات الحيوية — سجلٌّ بتواريخه لا سطرٌ داخل نص التنبيه. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.view", "clinical.record.view"],
+    forbiddenMessage: "غير مصرّح لك بالاطلاع على العلامات الحيوية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
   try {
-    return NextResponse.json({ vitals: await listVitals(patientId, 30) });
+    return jsonNoStore({ vitals: await listVitals(patientId, 30) });
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل العلامات الحيوية." }, { status: 500 });
+    return jsonNoStore({ message: "فشل تحميل العلامات الحيوية." }, 500);
   }
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return denied();
+  const gate = await requireLiveGovernanceAccess({
+    anyOf: ["patients.edit", "clinical.record.edit"],
+    forbiddenMessage: "غير مصرّح لك بتسجيل العلامات الحيوية.",
+  });
+  if (!gate.ok) return gate.response;
+  const { session } = gate;
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return jsonNoStore({ message: "رقم الملف غير صالح." }, 400);
   if (!(await canAccessPatient(session, patientId, "canEditPatient"))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return jsonNoStore({ message: "هذا الملف ليس من مرضاك." }, 403);
   }
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
@@ -75,7 +84,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     });
     // recordVitals commits this exact validated value in the same transaction;
     // it does not normalize it. Omission must not imply an alert removal.
-    return NextResponse.json({ ...saved, ...(medicalAlert !== undefined ? { medicalAlert } : {}) }, { status: 201 });
+    return jsonNoStore({ ...saved, ...(medicalAlert !== undefined ? { medicalAlert } : {}) }, 201);
   } catch {
     return NextResponse.json({ message: "تعذّر حفظ العلامات الحيوية." }, { status: 500 });
   }

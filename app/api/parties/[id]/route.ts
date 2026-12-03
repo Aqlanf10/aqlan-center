@@ -3,29 +3,30 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getParty, recordAudit, updateParty } from "@/lib/db";
 import { PARTY_AUDIT_FIELDS, auditChanges } from "@/lib/audit-diff";
-import { isAdmin } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
+const jsonNoStore = (body: unknown, status = 200) =>
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) {
-    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  }
-  if (!isAdmin(session.role)) {
-    return NextResponse.json({ message: "إدارة الجهات للمدير وحده." }, { status: 403 });
-  }
+  const guard = await requireLiveGovernanceAccess({
+    anyOf: ["settings.finance.edit"],
+    forbiddenMessage: "إدارة الجهات للمدير وحده.",
+  });
+  if (!guard.ok) return guard.response;
+  const { session } = guard;
 
   const { id: rawId } = await context.params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) {
-    return NextResponse.json({ message: "رقم الجهة غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "رقم الجهة غير صالح." }, 400);
   }
 
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
-    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return jsonNoStore({ message: "طلب غير صالح." }, 400);
   }
   const source = (body ?? {}) as Record<string, unknown>;
 
@@ -37,7 +38,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (typeof source.name === "string") {
     const name = source.name.trim();
     if (!name || name.length > 120) {
-      return NextResponse.json({ message: "اكتب اسم الجهة." }, { status: 400 });
+      return jsonNoStore({ message: "اكتب اسم الجهة." }, 400);
     }
     patch.name = name;
   }
@@ -47,13 +48,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (source.commissionPercent !== undefined) {
     const percent = Number(String(source.commissionPercent).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)));
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-      return NextResponse.json({ message: "النسبة بين 0 و100." }, { status: 400 });
+      return jsonNoStore({ message: "النسبة بين 0 و100." }, 400);
     }
     patch.commissionPercent = percent;
   }
 
   if (Object.keys(patch).length === 0) {
-    return NextResponse.json({ message: "لا يوجد ما يُحدَّث." }, { status: 400 });
+    return jsonNoStore({ message: "لا يوجد ما يُحدَّث." }, 400);
   }
 
   try {
@@ -65,7 +66,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const updated = await updateParty(id, patch, {
       actor: session.username, actorRole: session.role, reason,
     });
-    if (!updated) return NextResponse.json({ message: "الجهة غير موجودة." }, { status: 404 });
+    if (!updated) return jsonNoStore({ message: "الجهة غير موجودة." }, 404);
     // (P1-4) الاسم والهاتف والتفعيل والملاحظة كانت تتغيّر بلا أثر؛ النسبة لها سجلّها الزمني أيضًا.
     const changes = auditChanges(
       before as unknown as Record<string, unknown>,
@@ -80,8 +81,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         actor: session.username, actorRole: session.role,
       });
     }
-    return NextResponse.json(updated);
+    return jsonNoStore(updated);
   } catch {
-    return NextResponse.json({ message: "تعذّر حفظ التعديل." }, { status: 500 });
+    return jsonNoStore({ message: "تعذّر حفظ التعديل." }, 500);
   }
 }

@@ -8,11 +8,13 @@ import {
 import { validateDiagnosisContent } from "@/lib/diagnosis";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 
 export const dynamic = "force-dynamic";
 
 const denied = () =>
-  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+  NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE_HEADERS });
 
 const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
   const { id } = await context.params;
@@ -32,45 +34,62 @@ const parseCaseId = (value: unknown): number | null | "invalid" => {
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (
+    !liveAccess ||
+    !liveAccess.isActive ||
+    (!liveAccess.isOwner && !liveAccess.effective["clinical.record.view"])
+  ) {
+    return NextResponse.json({ message: "عرض التشخيص السريري غير مفعّل لحسابك." }, { status: 403, headers: NO_STORE_HEADERS });
+  }
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   const query = new URL(request.url).searchParams;
   const orthoCaseId = parseCaseId(query.get("orthoCaseId"));
   if (orthoCaseId === "invalid" || query.getAll("orthoCaseId").length > 1) {
-    return NextResponse.json({ message: "رقم حالة التقويم غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم حالة التقويم غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
   }
   try {
     // No query keeps the original complete, patient-wide history contract.
-    return NextResponse.json({ diagnoses: orthoCaseId === null
-      ? await listPatientDiagnoses(patientId)
-      : await listPatientDiagnoses(patientId, orthoCaseId) });
+    return NextResponse.json(
+      {
+        diagnoses: orthoCaseId === null
+          ? await listPatientDiagnoses(patientId)
+          : await listPatientDiagnoses(patientId, orthoCaseId),
+      },
+      { headers: NO_STORE_HEADERS },
+    );
   } catch {
-    return NextResponse.json({ message: "تعذّر تحميل التشخيص." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر تحميل التشخيص." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 /**
- * نسخة تشخيص جديدة — التحديث هنا نسخةٌ جديدة لا تعديل.
- *
- * ما كتبه الطبيب يوم بدء العلاج يبقى كما هو، وكل تحديثٍ يشير إلى سابقه — فيُقرأ
- * بعد سنوات ما رأى الطبيب ومتى، لا آخرُ كلامٍ صيغ بأثر رجعي.
+ * نسخة تشخيص جديدة — التحديث هنا نسخةٌ جديدة لا تعديل (Slice 74).
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = await requireSession();
   if (!session) return denied();
-  if (session.role !== "doctor" && session.role !== "admin") {
-    return NextResponse.json({ message: "تسجيل التشخيص للطبيب والمدير." }, { status: 403 });
+  const liveAccess = await resolveLiveStaffAccess(session);
+  const canDiagnose = Boolean(
+    liveAccess?.isActive &&
+      (liveAccess.isOwner ||
+        ((session.role === "doctor" || session.role === "admin") &&
+          liveAccess.effective["clinical.record.edit"])),
+  );
+  if (!canDiagnose) {
+    return NextResponse.json({ message: "تسجيل التشخيص للطبيب المخوّل أو المالك فقط." }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const patientId = await patientIdFrom(context);
-  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
+  if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE_HEADERS });
 
   if (!(await canAccessPatient(session, patientId))) {
-    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403 });
+    return NextResponse.json({ message: "هذا الملف ليس من مرضاك." }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
   let body: unknown;
@@ -107,11 +126,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actor: session.username,
       actorRole: session.role,
     });
-    return NextResponse.json(saved, { status: 201 });
+    return NextResponse.json(saved, { status: 201, headers: NO_STORE_HEADERS });
   } catch (error) {
     if (error instanceof DiagnosisAssociationError) {
-      return NextResponse.json({ message: error.message }, { status: 400 });
+      return NextResponse.json({ message: error.message }, { status: 400, headers: NO_STORE_HEADERS });
     }
-    return NextResponse.json({ message: "تعذّر حفظ التشخيص. أعد المحاولة." }, { status: 500 });
+    return NextResponse.json({ message: "تعذّر حفظ التشخيص. أعد المحاولة." }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

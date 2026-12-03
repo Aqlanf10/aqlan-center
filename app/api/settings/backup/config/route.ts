@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import path from "node:path";
-import { isAdmin } from "@/lib/roles";
-import { requireBackupAdminReadOnly } from "@/lib/backupReadOnly";
-import { getBackupSettingsReadOnly } from "@/lib/backupReadOnly";
+import { requireBackupAdminReadOnly, getBackupSettingsReadOnly } from "@/lib/backupReadOnly";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { NO_STORE_HEADERS } from "@/lib/staff-governance";
 import { storageStatus } from "@/lib/files";
 import {
   assertDocumentsDirInsideVolume,
@@ -43,20 +43,19 @@ export const dynamic = "force-dynamic";
  */
 
 const noStore = (body: unknown, status: number): NextResponse =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+  NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 
 export async function POST(request: Request) {
   const auth = await requireBackupAdminReadOnly();
   if (!auth.ok) {
-    // الجلسة الغائبة أو الحساب المُبدَّل رفضٌ مصادقة عادي (401 كما كان) —
-    // أما جدول users غير المقروء ففشلٌ مغلق (503): لا جلسة ولا إصلاح ضمني.
     return noStore(
       { message: auth.reason === "users-unreadable" ? "المصادقة غير متاحة الآن — يلزم تدخّل يدوي." : "سجّل الدخول من جديد." },
       auth.reason === "users-unreadable" ? 503 : 401,
     );
   }
-  if (!isAdmin(auth.session.role)) {
-    return noStore({ message: "تكوين النسخ الدائم للمدير وحده." }, 403);
+  const actor = await resolveLiveStaffAccess(auth.session).catch(() => null);
+  if (!actor || !actor.isActive || !actor.isOwner) {
+    return noStore({ message: "تكوين النسخ الدائم للمالك الموثّق وحده." }, 403);
   }
 
   let body: unknown;

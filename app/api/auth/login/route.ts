@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { clearAccountLoginAttempts, consumeStaffLoginAttempt, findUserByUsername } from "@/lib/db";
+import { clearAccountLoginAttempts, consumeStaffLoginAttempt, findUserByUsername, recordAudit } from "@/lib/db";
 import { accountLimitKey, consumeLoginAttemptFor } from "@/lib/loginLimit";
+import { generateSessionId, hmacLoginAuditKey } from "@/lib/session-revocation";
 import { firstHeaderEntry, isHostTrusted } from "@/lib/net";
 import { normalizeOrigin } from "@/lib/origin-policy";
 import { staffSessionCookieSecure } from "@/lib/sessionCookie";
@@ -20,6 +21,7 @@ import {
   sessionPermissionVersion,
 } from "@/lib/auth";
 import { positiveOverridesForUser } from "@/lib/staff-access-server";
+import { checkLoginDuringRestore, restoreMaintenanceResponse } from "@/lib/restore-protocol";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +52,10 @@ function getRedirectUrl(path: string, request: Request): string {
 }
 
 export async function POST(request: Request) {
+  const restoreCheck = checkLoginDuringRestore();
+  if (!restoreCheck.allowed) {
+    return restoreMaintenanceResponse(restoreCheck);
+  }
   let username = "";
   let password = "";
   const contentType = request.headers.get("content-type") || "";
@@ -106,6 +112,16 @@ export async function POST(request: Request) {
     const user = await findUserByUsername(username);
     if (!user) {
       await verifyPassword(password, "scrypt:0000:0000");
+      await recordAudit({
+        action: "auth.login_failed",
+        entity: "auth",
+        details: {
+          accountDigest: hmacLoginAuditKey(username),
+          outcome: "invalid_credentials",
+        },
+        actor: "system",
+        actorRole: "system",
+      }).catch(() => {});
       if (isHtmlRequest) {
         return NextResponse.redirect(getRedirectUrl("/login?error=invalid_credentials", request), 303);
       }
@@ -118,6 +134,16 @@ export async function POST(request: Request) {
     const isStandardMatch = await verifyPassword(password, user.passwordHash);
 
     if (!isStandardMatch) {
+      await recordAudit({
+        action: "auth.login_failed",
+        entity: "auth",
+        details: {
+          accountDigest: hmacLoginAuditKey(username),
+          outcome: "invalid_credentials",
+        },
+        actor: "system",
+        actorRole: "system",
+      }).catch(() => {});
       if (isHtmlRequest) {
         return NextResponse.redirect(getRedirectUrl("/login?error=invalid_credentials", request), 303);
       }
@@ -137,11 +163,14 @@ export async function POST(request: Request) {
     }
 
     const grantedCapabilities = await positiveOverridesForUser(user.id).catch(() => []);
-    const expiresAt = Date.now() + SESSION_DURATION_MS;
+    const issuedAt = Date.now();
+    const expiresAt = issuedAt + SESSION_DURATION_MS;
     const token = createSessionToken({
       userId: user.id,
       username: user.username,
       role: user.role,
+      sessionId: generateSessionId(),
+      issuedAt,
       expiresAt,
       // جهة الطبيب المرتبطة (§٣٥): بها يعرف الخادم مرضى هذا الحساب فيحجب ما ليس لهم.
       partyId: user.partyId,
