@@ -314,6 +314,20 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
   const role = access?.role;
+  // Treat the registered staff roles as an outer ceiling, not as a grant.
+  // Route handlers still enforce the live session, per-person capabilities,
+  // owner proof, and record-level scope. Public, portal and internal methods
+  // are not staff-role arrays and retain their own authentication.
+  if (role && pathname.startsWith("/api/")) {
+    const verdict = apiRouteVerdict(pathname, request.method);
+    if (verdict.kind === "registered" && Array.isArray(verdict.access) &&
+        !verdict.access.some(allowed => allowed === role)) {
+      return NextResponse.json(
+        { message: RESTRICTED_ROUTE_DENIED },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+  }
   const grants = new Set<string>(access?.grantedCapabilities ?? []);
   const hasExplicitGrantForPath = (): boolean => {
     if (grants.size === 0) return false;
