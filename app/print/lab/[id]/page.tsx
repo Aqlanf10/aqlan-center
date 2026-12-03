@@ -32,7 +32,7 @@ export default async function LabOrderPrintPage({
   params: Promise<{ id: string }>;
 }) {
   const session = await requireSession();
-  if (!session) notFound();
+  if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
 
   const { id: rawId } = await params;
   const orderId = Number(rawId);

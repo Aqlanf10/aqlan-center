@@ -21,6 +21,7 @@ const fixture = vi.hoisted(() => {
       method: "cash", note: null, createdBy: "SYN-OWNER", createdAt },
   };
 });
+vi.mock("@/lib/canonical-payment-reads", () => ({ readCanonicalReceiptPrint: () => { throw new Error("Legacy print fixture entered the canonical reader"); } }));
 vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ role: "admin", username: "SYN-OWNER" }) }));
 vi.mock("@/components/PrintButton", () => ({ PrintButton: () => null, ReprintMark: () => null }));

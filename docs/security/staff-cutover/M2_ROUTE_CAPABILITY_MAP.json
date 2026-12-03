@@ -666,7 +666,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "doctor"
   ],
   "need": [
@@ -4247,7 +4246,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "doctor"
   ],
   "need": [

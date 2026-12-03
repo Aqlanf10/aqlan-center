@@ -12,6 +12,7 @@ import { SETTING_DEFAULTS } from "../../lib/settings";
 import { dispatchOrder } from "../fixtures/lab-dispatch";
 import { assertLabDispatchPdfFields } from "../helpers/lab-dispatch-pdf-fields";
 
+vi.mock("@/lib/canonical-payment-reads", () => ({ readCanonicalReceiptPrint: () => { throw new Error("Legacy print fixture entered the canonical reader"); } }));
 vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ role: "admin", username: "SYN-DRAFT-CLINICIAN" }) }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: async () => true }));

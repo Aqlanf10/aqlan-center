@@ -168,7 +168,7 @@ export function PatientCeph({
   // These endpoints and image options are patient-wide; case changes only
   // retire writes and change the summary projection, without another read.
   const readOwner = useMemo(() => createReadOwner(), [patientId, authority]);
-  const mayCreate = !!session?.username?.trim() && (session.role === "admin" || session.role === "reception"
+  const mayCreate = !!session?.username?.trim() && (session.role === "admin"
     || (session.role === "doctor" && session.permissions?.canUploadXrays === true));
   useLayoutEffect(() => {
     owner.activate();

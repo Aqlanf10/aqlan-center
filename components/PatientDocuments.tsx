@@ -70,6 +70,9 @@ function PatientDocumentsForPatient({
   const session = useSession();
   // Canonical sessions: the explicit hide grant (the server enforces it either way).
   const admin = isAdmin(session?.role) || session?.isOwner === true || (session?.capabilities ?? []).includes("patients.documents.delete");
+  const canRead = session?.canonical ? session.isOwner || session.capabilities?.includes("clinical.xrays.view") : session?.role !== "reception";
+  const canUpload = session?.canonical ? session.isOwner || session.capabilities?.includes("clinical.xrays.upload") : session?.role !== "doctor" || session.permissions?.canUploadXrays;
+  const [uploaded, setUploaded] = useState(false);
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
 
   const [documents, setDocuments] = useState<PatientDocument[]>([]);
@@ -109,6 +112,7 @@ function PatientDocumentsForPatient({
   const [photoView, setPhotoView] = useState<PhotoView | "">("");
 
   const load = useCallback(async () => {
+    if (!canRead) { setDocuments([]); setLoading(false); return; }
     setLoading(true);
     try {
       const response = await fetch(`/api/patients/${patientId}/documents`, { cache: "no-store" });
@@ -123,7 +127,7 @@ function PatientDocumentsForPatient({
     } finally {
       setLoading(false);
     }
-  }, [patientId]);
+  }, [patientId, canRead]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -133,6 +137,7 @@ function PatientDocumentsForPatient({
     const file = picked;
     if (!file || busy) return;
     setBusy(true);
+    setUploaded(false);
     setError(null);
     try {
       const form = new FormData();
@@ -148,6 +153,7 @@ function PatientDocumentsForPatient({
       const response = await fetch(`/api/patients/${patientId}/documents`, { method: "POST", body: form });
       const payload = await response.json().catch(() => null);
       if (!response.ok) { setError(payload?.message ?? "تعذّر الرفع."); return; }
+      setUploaded(true);
       uploadKey.current = newRequestKey();
       setTitle("");
       setPicked(null);
@@ -232,7 +238,7 @@ function PatientDocumentsForPatient({
       ) : null}
 
       {/* شريط الأدوات السريرية: الإقرارات الطبية ومقارنة الابتسامة */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 to-navy-50/40 p-2.5">
+      {canRead && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-gradient-to-r from-slate-50 to-navy-50/40 p-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -258,9 +264,9 @@ function PatientDocumentsForPatient({
         <div className="text-[11px] font-semibold text-slate-500">
           إجمالي المستندات: <span className="font-mono font-bold text-navy-900">{documents.length}</span>
         </div>
-      </div>
+      </div>}
 
-      <form onSubmit={upload} className="mb-3 rounded-2xl border border-slate-200 bg-white p-3">
+      {canUpload && <form onSubmit={upload} className="mb-3 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="mb-2 flex flex-wrap items-end gap-2">
           <label className="min-w-[7rem]">
             <span className="mb-1 block text-[10px] font-bold text-slate-500">النوع</span>
@@ -355,7 +361,9 @@ function PatientDocumentsForPatient({
             {busy ? "جارٍ الرفع…" : "ارفع"}
           </button>
         </div>
-      </form>
+      </form>}
+      {uploaded && !canRead && <p role="status">حُفظ المستند في ملف المريض.</p>}
+      {canRead && <>
 
       {loading && documents.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
@@ -492,6 +500,7 @@ function PatientDocumentsForPatient({
           procedureName={sliderTitle}
         />
       )}
+      </>}
     </div>
   );
 }

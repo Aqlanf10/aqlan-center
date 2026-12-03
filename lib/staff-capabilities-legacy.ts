@@ -55,15 +55,16 @@ export function reviewLegacyStaffCapabilities(role: unknown, rawPermissions: unk
   add(admin, "patients.delete"); // The actual DELETE route is admin-only, even if a doctor flag says true.
   add(admin || reception || (doctor && p.canViewPlans), "clinical.plans.view");
   add(admin || reception || (doctor && p.canEditPlans), "clinical.plans.edit");
-  add(admin || reception || (doctor && p.canViewXrays), "clinical.xrays.view");
+  add(admin || (doctor && p.canViewXrays), "clinical.xrays.view");
   add(admin || reception || (doctor && p.canUploadXrays), "clinical.xrays.upload");
   add(admin || reception || doctor, "settings.view");
-  add(moneyReader, "finance.invoices.view", "finance.payments.view", "finance.expenses.view", "finance.shifts.view");
+  add(moneyReader, "finance.invoices.view", "finance.payments.view", "finance.expenses.view");
+  add(admin || cashier || accountant, "finance.shifts.view");
   add(admin || reception || accountant, "finance.service-prices.view");
   add(admin || reception, "finance.invoices.create"); // Cashier's proxy allowlist excludes invoice POST.
   add(admin || reception || (cashier && f.collectPayments), "finance.payments.collect");
   add(admin || reception || (cashier && f.createExpenses), "finance.expenses.create");
-  add(admin || reception || (cashier && f.operateShift), "finance.shifts.operate");
+  add(admin || (cashier && f.operateShift), "finance.shifts.operate");
   add(admin || reception || ((cashier || accountant) && f.viewPatientLedger) || (doctor && p.canViewPatientPayments), "finance.patient-ledger.view");
   add(admin, "finance.invoices.cancel", "finance.invoices.mark-paid", "finance.payments.refund", "finance.expenses.void",
     "finance.service-prices.edit", "finance.discounts.override", "finance.price-increases.apply", "finance.commissions.manage-rates");
