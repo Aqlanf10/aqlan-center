@@ -1,9 +1,6 @@
-# D1: legacy initialization writes under the lifecycle fence (design for review)
+# D1: legacy initialization writes under the lifecycle fence (implemented & PG18-verified)
 
-Status: **design for review** (review 6507696166 item 1). Nothing here changes legacy startup
-until it is reviewed. The implementation and its PostgreSQL proof follow this design on the
-WORK branch, isolated and unactivated. No real `CONNECT` grant, role or database is used
-(option (b) of the restore protocol is not taken).
+Status: **implemented and PG18-verified** (review 6507696166 item 1; `lib/db.ts`, `lib/migrations.ts`, `lib/restore/staging.ts`, `__tests__/postgres/legacy-initialization-fence.test.ts` covering `P1–P7`). Isolated on the unified governance branch; no real `CONNECT` grant, role or production database is touched (option (b) of the restore protocol is not taken).
 
 ## 1. The gap
 

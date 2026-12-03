@@ -13,7 +13,9 @@ import {
 } from "./db";
 import { bodyErrorResponse, readJsonBody } from "./http-body";
 import { inventoryMovementForRead } from "./inventory-domain/presentation";
+import { createPatientConsumptionCostReader } from "./inventory-domain/patient-consumption-cost";
 import { inventoryDetailWithLinksOn, readInventoryValuationWith } from "./inventory-domain/read";
+import { inventoryIntegrationEnabled } from "./inventory-domain/rollout";
 import { CLINIC_BASE_CURRENCY } from "./money";
 import { clinicDateString } from "./schedule";
 import { JSON_BODY_LIMIT_BYTES } from "./security-limits";
@@ -245,7 +247,9 @@ export async function canonicalInventoryPatientCostGet(request: Request): Promis
   }
   if (selected.kind !== "canonical") return null;
 
-  const patientId = Number(new URL(request.url).searchParams.get("patientId"));
+  const url = new URL(request.url);
+  const patientId = Number(url.searchParams.get("patientId"));
+  const mode = url.searchParams.get("mode");
   if (!Number.isInteger(patientId) || patientId <= 0) {
     return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE });
   }
@@ -264,6 +268,42 @@ export async function canonicalInventoryPatientCostGet(request: Request): Promis
           if (!inside) {
             throw new CanonicalInventoryRouteRefusal("patient_not_found", 404, "ملف المريض غير موجود.");
           }
+        }
+        if (inventoryIntegrationEnabled()) {
+          const { rows: [ready] } = await q.query<{ ready: boolean }>(
+            "SELECT to_regclass('custody_usage_events') IS NOT NULL AND to_regclass('supplier_invoice_postings') IS NOT NULL AND to_regclass('inventory_effective_invoice_allocations') IS NOT NULL AS ready",
+          );
+          if (ready?.ready) {
+            const reader = createPatientConsumptionCostReader({
+              snapshotPreverified: true,
+              resolvePrincipal: async () => ({
+                realmId: scope.realmId,
+                subjectId: scope.subjectId,
+                actorUserId: scope.userId,
+                username: scope.username,
+              }),
+              authorizeRead: async (_client, principal, _actor, pid) => ({
+                patientId: pid,
+                realmId: principal.realmId,
+                subjectId: principal.subjectId,
+              }),
+            });
+            const sourced = await reader(
+              { query: q.query, release() {} },
+              { userId: scope.userId, username: scope.username, role: scope.role },
+              String(patientId),
+            );
+            if (mode === "sourced") return sourced;
+            const legacy = await issuedCostForPatientWith(q, patientId);
+            return { ...legacy, consumptionCost: sourced };
+          }
+        }
+        if (mode === "sourced") {
+          throw new CanonicalInventoryRouteRefusal(
+            "schema_not_ready",
+            409,
+            "قارئ تكلفة استهلاك المريض الموحّد بانتظار تفعيل جداول العهدة وفواتير الموردين.",
+          );
         }
         return issuedCostForPatientWith(q, patientId);
       },

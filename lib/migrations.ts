@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { guardOrthoRevisionMigration, validateOrthoRevisionRegistry } from "./ortho-revision-migration-guard";
 import { BASELINE_VERSION, loadMigrationFiles, type MigrationFile } from "./migration-files";
 import type { DbClient, DbPool } from "./db";
+import { staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { runBaselineSchemaProbe, describeBaselineDiff, type BaselineSchemaDiff } from "./baseline-probe";
 
 export { BASELINE_VERSION, checksumOf, defaultMigrationsDir, loadMigrationFiles, type MigrationFile } from "./migration-files";
@@ -320,25 +321,77 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
  */
 export async function migrate(
   pool: DbPool,
-  options: { apply?: boolean; files?: MigrationFile[] } = {},
+  options: { apply?: boolean; files?: MigrationFile[]; holdId?: string } = {},
 ): Promise<MigrationRunResult> {
   const apply = options.apply === true;
   const files = options.files ?? (await loadMigrationFiles());
   const client = await pool.connect();
+  let fenceHeld = false;
+  let migrationHeld = false;
+  let destroy = false;
   try {
-    // (P1-FIX-2) القفل على هذا الاتصال تحديدًا — كل عمل الrun يجري عليه،
-    // ويفكّ في finally حتى مع الخطأ أو التراجع. قفل الجلسة يُفك تلقائيًّا أيضًا
-    // لو مات الاتصال — لا تعليق دائم للمهاجرين.
-    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_ADVISORY_LOCK_KEY]);
-    try {
-      return await migrateHoldingLock(client, files, apply);
-    } finally {
-      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_ADVISORY_LOCK_KEY]).catch(() => {
-        /* الاتصال سيُغلق بعد لحظة في كل الأحوال — فكّ القفل هناك تلقائيًّا. */
-      });
+    // D1 §4.3: Ready canonical database with no restore hold proceeds without fence (M4 upgrade path).
+    // Otherwise acquire session-level shared lifecycle fence, recheck staff_restore_hold, and enforce holdId.
+    const { rows: [rels] } = await client.query<{ has_hold: boolean; has_state: boolean }>(
+      `SELECT to_regclass('public.staff_restore_hold') IS NOT NULL AS has_hold,
+              to_regclass('public.staff_identity_state') IS NOT NULL AS has_state`,
+    );
+    let readyCanonicalNoHold = false;
+    if (!rels?.has_hold && rels?.has_state) {
+      const { rows: [st] } = await client.query<{ ready: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM public.staff_identity_state WHERE singleton AND status = 'ready') AS ready",
+      );
+      readyCanonicalNoHold = Boolean(st?.ready);
     }
+
+    if (!readyCanonicalNoHold) {
+      await client.query("SET lock_timeout = '30s'");
+      await client.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [
+        staffLifecycleLockKey("public"),
+      ]);
+      fenceHeld = true;
+
+      const { rows: [holdRel] } = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.staff_restore_hold') IS NOT NULL AS present",
+      );
+      if (holdRel?.present) {
+        const { rows: [holdRow] } = await client.query<{ hold_id: string }>(
+          "SELECT hold_id::text AS hold_id FROM public.staff_restore_hold WHERE singleton",
+        );
+        if (!options.holdId || holdRow?.hold_id !== options.holdId) {
+          throw new Error("MIGRATION_TARGET_HELD");
+        }
+      }
+    }
+
+    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_ADVISORY_LOCK_KEY]);
+    migrationHeld = true;
+    return await migrateHoldingLock(client, files, apply);
+  } catch (err) {
+    destroy = true;
+    throw err;
   } finally {
-    client.release();
+    if (migrationHeld) {
+      const u1 = await client
+        .query<{ ok: boolean }>("SELECT pg_advisory_unlock($1) AS ok", [MIGRATION_ADVISORY_LOCK_KEY])
+        .catch(() => ({ rows: [{ ok: false }] }));
+      if (!u1.rows[0]?.ok) destroy = true;
+    }
+    if (fenceHeld) {
+      const u2 = await client
+        .query<{ ok: boolean }>(
+          "SELECT pg_advisory_unlock_shared(hashtextextended($1, 0)) AS ok",
+          [staffLifecycleLockKey("public")],
+        )
+        .catch(() => ({ rows: [{ ok: false }] }));
+      if (!u2.rows[0]?.ok) destroy = true;
+      if (!destroy) {
+        await client.query("RESET lock_timeout").catch(() => {
+          destroy = true;
+        });
+      }
+    }
+    client.release(destroy);
   }
 }
 

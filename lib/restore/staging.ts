@@ -176,10 +176,11 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     // ── الخطوة ٢أ: مصدرٌ موحّد الهوية (بروتوكول الاستعادة R1): الحجز الدائم قبل أي مخطط أو بيانات.
     // الهدف يجب أن يكون فارغًا تمامًا وبلا أي أثر هوية، ولا خيار لتجاوز ذلك هنا.
     const canonicalSource = Boolean(validated.manifest.identityProvenance);
+    const holdId = canonicalSource ? randomUUID() : undefined;
     if (canonicalSource) {
       const manifestBytes = archive.entries.get("manifest.json")!.data;
       try {
-        await installRestoreHold(client, { holdId: randomUUID(), manifestDigest: createHash("sha256").update(manifestBytes).digest("hex") });
+        await installRestoreHold(client, { holdId: holdId!, manifestDigest: createHash("sha256").update(manifestBytes).digest("hex") });
       } catch (error) {
         result.errors.push(error instanceof RestoreHoldError
           ? (error.code === "restore_target_has_identity"
@@ -207,7 +208,7 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     const migrationFiles = await loadMigrationFiles();
     const migrationPool = clientAsPool(client);
     try {
-      const migrationRun = await migrate(migrationPool, { apply: true, files: migrationFiles });
+      const migrationRun = await migrate(migrationPool, { apply: true, files: migrationFiles, ...(holdId ? { holdId } : {}) });
       result.migrationsApplied = migrationRun.appliedVersions;
       if (options.installUnregisteredProposals) await options.installUnregisteredProposals(client);
 

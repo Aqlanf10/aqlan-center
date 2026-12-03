@@ -51,7 +51,7 @@ describe("capability presentation", () => {
  it("navigation is a projection of current grants over accepted canonical pages only", () => {
   expect(canonicalPagesFor([], false)).toEqual([]);
   expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/staff-access"]);
-  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/staff-access", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
+  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/staff-access", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
   expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance"]);
   expect(isCanonicalPage("/finance/reports")).toBe(false);
   expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/inventory/custody"]);
@@ -73,9 +73,12 @@ describe("capability presentation", () => {
   expect(isCanonicalPage("/patients/12/ortho")).toBe(false);
   expect(isCanonicalPage("/patients/0")).toBe(false);
   expect(isCanonicalPage("/patients/abc")).toBe(false);
-  // Legacy-only inventory screens (overview, valuation review) are not canonical pages yet.
-  expect(isCanonicalPage("/inventory")).toBe(false);
-  expect(isCanonicalPage("/inventory/review")).toBe(false);
+  // M3b canonical inventory overview & valuation review require their exact capabilities and never admit unmigrated nested paths.
+  expect(isCanonicalPage("/inventory")).toBe(true);
+  expect(canonicalPageFor("/inventory")?.anyOf).toEqual(["inventory.references.view"]);
+  expect(isCanonicalPage("/inventory/review")).toBe(true);
+  expect(canonicalPageFor("/inventory/review")?.anyOf).toEqual(["inventory.costs.view"]);
+  expect(isCanonicalPage("/inventory/unknown")).toBe(false);
  });
  it("a record page follows the record scope, never a grant or role label", () => {
   // Grants alone never show the patient list; a scope other than none does.

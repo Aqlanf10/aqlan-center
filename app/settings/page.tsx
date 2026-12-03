@@ -533,7 +533,15 @@ export default function SettingsPage() {
       {canonical ? (
         <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4" data-testid="settings-pending-areas">
           <h2 className="text-sm font-black text-navy-950">إدارات متخصصة</h2>
-          <p className="mt-1 text-xs text-slate-500">الخدمات والأسعار والمختبر، والنسخ والاستيراد والتصدير، تُنقل إلى الهوية الموحّدة تباعًا بصلاحياتها الخاصة؛ ما لم يُنقل بعد لا يظهر هنا.</p>
+          <p className="mt-1 text-xs text-slate-500">الشاشات الموحّدة المتاحة لحسابك تظهر أدناه بحسب منحك الفعلية؛ أما الشاشات الإدارية المتبقية فتُنقل تباعًا بصلاحياتها الخاصة، وما لم يُنقل بعد لا يظهر هنا.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {staffTab ? <Link href="/staff-access" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">استوديو صلاحيات الطاقم والحوكمة</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.laboratories.manage")) ? <Link href="/settings/laboratories" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل المختبرات</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.lab.view")) ? <Link href="/settings/lab-services" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل خدمات المختبر</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).some((c) => c === "finance.cost-prices.view" || c === "finance.lab-prices.edit")) ? <Link href="/settings/lab-pricing" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تسعير المختبرات</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.references.view")) ? <Link href="/inventory/procurement/setup" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تهيئة المواد والمواقع</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.costs.view")) ? <Link href="/inventory/review" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">مراجعة تقييم المخزون</Link> : null}
+          </div>
         </section>
       ) : (
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4">

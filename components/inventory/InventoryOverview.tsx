@@ -89,8 +89,12 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
   const session = useSession();
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const isAdmin = session?.role === "admin";
-  const canBill = session?.role === "admin" || session?.role === "reception";
+  const isCanonical = session?.canonical === true;
+  const canonicalCaps = new Set(session?.capabilities ?? []);
+  const isAdmin = isCanonical
+    ? session?.isOwner === true || canonicalCaps.has("inventory.costs.view")
+    : session?.role === "admin";
+  const canBill = isCanonical ? false : (session?.role === "admin" || session?.role === "reception");
 
   const [suppliersError, setSuppliersError] = useState(false);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string; isActive: boolean }[]>([]);
@@ -382,14 +386,36 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
       <PageHeader
         title="إدارة المخزون والمستهلكات السنية"
         subtitle="تتبع دقيق للمواد، حركة الوارد والصرف، وتنبيهات الصلاحية وحد الطلب التلقائية"
-        links={[{ href: "/inventory", label: "المخزون", current: true }, ...(integrationEnabled ? [{ href: "/inventory/procurement", label: "طلبات شراء المواد" }, ...(["admin", "doctor"].includes(session?.role ?? "") ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }] : [])] : []), ...(isAdmin ? [{ href: "/inventory/review", label: "التقييم والطباعة · English" }] : [])]}
+        links={[
+          { href: "/inventory", label: "المخزون", current: true },
+          ...(integrationEnabled
+            ? [
+                ...(!isCanonical || session?.isOwner === true || canonicalCaps.has("inventory.requests.view")
+                  ? [{ href: "/inventory/procurement", label: "طلبات شراء المواد" }]
+                  : []),
+                ...(isCanonical
+                  ? session?.isOwner === true || canonicalCaps.has("inventory.custody.view")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []
+                  : ["admin", "doctor"].includes(session?.role ?? "")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []),
+                ...(isCanonical && (session?.isOwner === true || canonicalCaps.has("inventory.references.view"))
+                  ? [{ href: "/inventory/procurement/setup", label: "تهيئة المواد والمواقع" }]
+                  : []),
+              ]
+            : []),
+          ...(isAdmin ? [{ href: "/inventory/review", label: "التقييم والطباعة · English" }] : []),
+        ]}
       >
-        <button
-          onClick={() => setShowAdd((v) => !v)}
-          className="rounded-xl bg-navy-800 px-4 py-2 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-90"
-        >
-          {showAdd ? "✕ إغلاق النموذج" : "+ إضافة مادة جديدة للمخزن"}
-        </button>
+        {isCanonical ? null : (
+          <button
+            onClick={() => setShowAdd((v) => !v)}
+            className="rounded-xl bg-navy-800 px-4 py-2 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-90"
+          >
+            {showAdd ? "✕ إغلاق النموذج" : "+ إضافة مادة جديدة للمخزن"}
+          </button>
+        )}
       </PageHeader>
 
       {message ? (

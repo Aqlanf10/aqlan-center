@@ -48,6 +48,9 @@ export interface PatientCostReadDependencies
     actor: InventoryActor,
     patientId: string,
   ) => Promise<PatientCostReadGrant | null>;
+  /** True only when invoked inside an already-verified REPEATABLE READ READ ONLY
+   * canonical snapshot facade that forbids SAVEPOINT/RELEASE statements. */
+  snapshotPreverified?: boolean;
 }
 type Usage = {
   id: string;
@@ -577,22 +580,24 @@ export function createPatientConsumptionCostReader(
       "An exact patient ID is required",
     );
     const principal = await resolveInventoryPrincipal(dependencies, actor);
-    try {
-      await client.query("SAVEPOINT patient_cost_read_probe");
-    } catch (error) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "code" in error &&
-        error.code === "25P01"
-      )
-        throw new InventoryDomainError(
-          "transaction_required",
-          "A caller-owned read transaction is required",
-        );
-      throw error;
+    if (!dependencies.snapshotPreverified) {
+      try {
+        await client.query("SAVEPOINT patient_cost_read_probe");
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "25P01"
+        )
+          throw new InventoryDomainError(
+            "transaction_required",
+            "A caller-owned read transaction is required",
+          );
+        throw error;
+      }
+      await client.query("RELEASE SAVEPOINT patient_cost_read_probe");
     }
-    await client.query("RELEASE SAVEPOINT patient_cost_read_probe");
     const snapshot = (
       await client.query<{ isolation: string; read_only: string; at: Date }>(
         "SELECT current_setting('transaction_isolation') AS isolation,current_setting('transaction_read_only') AS read_only,transaction_timestamp() AS at",
