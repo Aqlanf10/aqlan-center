@@ -100,11 +100,12 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
       // Verify clinic-reset classification covers all newly registered M4 tables
       const classified = new Set<string>([...RESET_WIPE_TABLES, ...RESET_KEEP_TABLES]);
       for (const t of [
-        "inventory_item_profiles",
         "purchase_requests",
         "purchase_orders",
         "supplier_invoices",
-        "custody_ledger",
+        "custody_usage_events",
+        "supplier_invoice_postings",
+        "inventory_command_bindings",
         "ortho_permission_rules",
         "ortho_adjustment_photos",
         "ortho_case_workspaces",

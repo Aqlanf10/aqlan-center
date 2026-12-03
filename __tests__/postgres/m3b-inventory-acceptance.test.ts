@@ -265,6 +265,7 @@ describe("M3b Inventory & Procurement Acceptance — P05, P14, and Sourced Patie
       readOnly: true,
       rows: [],
     });
-    expect(body.base.totalCostMinor).toBeNull();
+    expect(body.base.totalMinor).toBeNull();
+    expect(body.base.completeness).not.toBe("complete");
   });
 });
