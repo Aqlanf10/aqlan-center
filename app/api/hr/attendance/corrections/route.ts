@@ -19,7 +19,7 @@ const jsonNoStore = (body: unknown, status = 200) =>
 const FORBIDDEN_MSG = "إدارة تصحيحات الحضور للمدير وحده.";
 
 export async function GET(request: Request) {
-  const guard = await requireLiveGovernanceAccess({
+  const guard = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin"],
     anyOf: ["hr.attendance.manage"],
     forbiddenMessage: FORBIDDEN_MSG,
   });
@@ -39,7 +39,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireLiveGovernanceAccess({
+  const guard = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin"],
     anyOf: ["hr.attendance.manage"],
     forbiddenMessage: FORBIDDEN_MSG,
   });

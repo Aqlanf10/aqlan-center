@@ -13,7 +13,7 @@ const jsonNoStore = (body: unknown, status = 200) =>
 
 /** (P1-E) عروض العلاج المعلّقة للمتابعة — للإدارة والاستقبال. */
 export async function GET() {
-  const gate = await requireLiveGovernanceAccess({
+  const gate = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],
     anyOf: ["clinical.plans.edit", "finance.invoices.create", "appointments.create"],
     forbiddenMessage: "متابعة عروض العلاج للإدارة والاستقبال.",
   });
@@ -41,7 +41,7 @@ export async function GET() {
 
 /** (P1-E) تسجيل تواصلٍ مع المريض بشأن عرضه — بملاحظة اختيارية تُدقَّق. */
 export async function POST(request: Request) {
-  const gate = await requireLiveGovernanceAccess({
+  const gate = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],
     anyOf: ["clinical.plans.edit", "finance.invoices.create", "appointments.create"],
     forbiddenMessage: "متابعة عروض العلاج للإدارة والاستقبال.",
   });

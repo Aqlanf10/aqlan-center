@@ -19,7 +19,7 @@ const jsonNoStore = (body: unknown, status = 200) =>
  */
 
 export async function GET(request: Request) {
-  const guard = await requireLiveGovernanceAccess({
+  const guard = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],
     anyOf: ["appointments.create", "patients.create", "settings.operational.edit"],
     forbiddenMessage: "سجل الرسائل للإدارة والاستقبال.",
   });
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const guard = await requireLiveGovernanceAccess({
+  const guard = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],
     anyOf: ["appointments.create", "patients.create", "settings.operational.edit"],
     forbiddenMessage: "إرسال الرسائل للمرضى للإدارة والاستقبال.",
   });

@@ -5,6 +5,7 @@ import type { DbClient, DbPool } from "./db";
 import { requireSession, revalidateSessionInTransaction } from "./session";
 import { isSessionRevoked } from "./session-revocation";
 import { resolveLiveStaffAccess, type LiveStaffAccessSnapshot } from "./staff-access-server";
+import type { Role } from "./roles";
 import type { StaffModuleCapability } from "./staff-modules";
 
 /**
@@ -304,6 +305,8 @@ export interface LiveGovernanceGuardOptions {
   readonly anyOf?: readonly StaffModuleCapability[];
   /** Every listed live capability must be granted (unless Verified Owner). */
   readonly allOf?: readonly StaffModuleCapability[];
+  /** Preserve a deployed role boundary for queues that do not filter per record. */
+  readonly legacyRoleBoundary?: readonly Role[];
   /** Restricts the operation exclusively to the Verified Owner. */
   readonly ownerOnly?: boolean;
   /** Optional custom Arabic 403 message. */
@@ -367,6 +370,16 @@ export async function requireLiveGovernanceAccess(
       response: NextResponse.json(
         { code: "session_revoked", message: "انتهت الجلسة أو تم إيقاف الحساب." },
         { status: 401, headers: NO_STORE_HEADERS },
+      ),
+    };
+  }
+
+  if (options.legacyRoleBoundary && !options.legacyRoleBoundary.includes(actor.role)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { code: "forbidden", message: options.forbiddenMessage ?? "ليست لديك الصلاحية اللازمة." },
+        { status: 403, headers: NO_STORE_HEADERS },
       ),
     };
   }

@@ -189,7 +189,7 @@ describe("Staff Settings & Permissions Panel — End-to-End Server Governance & 
     await ensureSchema();
     const pool = getPool();
 
-    // Load earliest seeded admin — automatically bootstrapped as Verified Owner
+    // Bind the synthetic account to explicit verified ownership in this test DB.
     const { rows: adminRows } = await pool.query<{
       id: number;
       username: string;
@@ -216,6 +216,13 @@ describe("Staff Settings & Permissions Panel — End-to-End Server Governance & 
       partyId: null,
     };
 
+    await pool.query(
+      `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
+         VALUES (1, $1, 'panel-fixture-v1', 'verified:synthetic-panel')
+         ON CONFLICT (singleton_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
+           binding_version = EXCLUDED.binding_version, verified_by = EXCLUDED.verified_by`,
+      [owner.id],
+    );
     const verifiedOwnerId = await resolveVerifiedOwnerUserId();
     expect(verifiedOwnerId).toBe(owner.id);
 

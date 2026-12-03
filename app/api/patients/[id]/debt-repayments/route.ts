@@ -9,14 +9,14 @@ import { DebtRepaymentError, debtRepaymentWorkspace, saveDebtRepayment } from "@
 export const dynamic="force-dynamic";
 type Context={params:Promise<{id:string}>};
 export async function GET(_request:Request,context:Context){
-  const guard=await requireLiveGovernanceAccess({anyOf:["finance.patient_balance.view","finance.payments.collect","settings.finance.edit"],forbiddenMessage:"إدارة ترتيب السداد للإدارة والاستقبال."});
+  const guard=await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],anyOf:["finance.patient_balance.view","finance.payments.collect","settings.finance.edit"],forbiddenMessage:"إدارة ترتيب السداد للإدارة والاستقبال."});
   if(!guard.ok)return guard.response;
   const patientId=Number((await context.params).id);if(!Number.isSafeInteger(patientId)||patientId<=0)return NextResponse.json({message:"رقم المريض غير صالح."},{status:400,headers:NO_STORE_HEADERS});
   try{return NextResponse.json(await debtRepaymentWorkspace(patientId,clinicDateString(new Date(),CLINIC_TIME_ZONE)),{headers:NO_STORE_HEADERS});}
   catch{return NextResponse.json({message:"تعذّر قراءة ترتيب السداد؛ حدّث الحساب."},{status:500,headers:NO_STORE_HEADERS});}
 }
 export async function POST(request:Request,context:Context){
-  const guard=await requireLiveGovernanceAccess({anyOf:["finance.payments.collect","finance.invoices.create","settings.finance.edit"],forbiddenMessage:"إدارة ترتيب السداد للإدارة والاستقبال."});
+  const guard=await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],anyOf:["finance.payments.collect","finance.invoices.create","settings.finance.edit"],forbiddenMessage:"إدارة ترتيب السداد للإدارة والاستقبال."});
   if(!guard.ok)return guard.response;
   const {session}=guard;
   const patientId=Number((await context.params).id);

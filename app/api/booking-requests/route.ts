@@ -5,7 +5,7 @@ import { NO_STORE_HEADERS, requireLiveGovernanceAccess } from "@/lib/staff-gover
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const guard = await requireLiveGovernanceAccess({
+  const guard = await requireLiveGovernanceAccess({ legacyRoleBoundary: ["admin", "reception"],
     anyOf: ["appointments.create", "appointments.edit"],
     forbiddenMessage: "عرض طلبات الحجز ليس من صلاحيتك.",
   });
