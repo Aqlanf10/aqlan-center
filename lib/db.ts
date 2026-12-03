@@ -379,7 +379,7 @@ export function getPool(): DbPool {
      بمفاتيح صريحة — انظر recordPayment). */
   const poolMax = clampPoolMax(process.env.DB_POOL_MAX);
   const ssl = sslForConnection(connectionString);
-  pool = new Pool({
+  const postgresPool = new Pool({
     connectionString: stripPgSslQueryParams(connectionString),
     ssl,
     max: poolMax,
@@ -388,7 +388,14 @@ export function getPool(): DbPool {
     statement_timeout: 60_000,
     idle_in_transaction_session_timeout: 60_000,
     application_name: "aqlan-center-mini",
-  }) as unknown as DbPool;
+  });
+  // pg emits a socket error separately from the rejected query when a backend
+  // disconnects. Listen on checked-out clients and on the pool for idle ones.
+  postgresPool.on?.("connect", (client) => {
+    client.on("error", (error) => console.error("PostgreSQL connection lost", error.name));
+  });
+  postgresPool.on?.("error", (error) => console.error("PostgreSQL idle connection lost", error.name));
+  pool = postgresPool as unknown as DbPool;
   return pool;
 }
 
