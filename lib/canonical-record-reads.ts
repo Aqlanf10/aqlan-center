@@ -150,6 +150,20 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   "read:reports.unified": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.financial.view", "reports.operational.view", "finance.patient-ledger.view"] as const) }),
   /** GET /api/reports/saved: saved report views and templates admitted under reports.operational.view or reports.financial.view (M2 slice 105). */
   "read:reports.saved": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["reports.operational.view", "reports.financial.view"] as const) }),
+  /** GET /api/ortho/[id]/workspace: 10-tab OrthoCore clinical workspace inside patientScope; financial reference omitted without finance.invoices.view. */
+  "read:ortho.workspace": Object.freeze({ record: "patient", need: Object.freeze(["clinical.ortho.view"] as const), anyOf: Object.freeze([]) }),
+  /** GET /api/ortho/adjustments/[id]/photos: chairside adjustment photo album inside patientScope. */
+  "read:ortho.adjustment-photos": Object.freeze({ record: "patient", need: Object.freeze([]), anyOf: Object.freeze(["clinical.ortho.view", "clinical.xrays.view"] as const) }),
+  /** GET /api/settings/ortho-privacy and /me: orthodontic privacy matrix and effective caller rules. */
+  "read:ortho.privacy": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["settings.view", "staff.permissions.edit", "clinical.ortho.view"] as const) }),
+  /** GET /api/insurance/companies: insurer directory (activeOnly enforced unless finance.parties.manage or settings.finance.edit is held). */
+  "read:insurance.companies": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.invoices.view", "finance.patient-ledger.view", "finance.parties.manage", "settings.finance.edit"] as const) }),
+  /** GET /api/insurance/approvals: documented insurer approvals (clinic-wide with reports.financial.view, else patient-scoped). */
+  "read:insurance.approvals": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.invoices.view", "finance.patient-ledger.view", "reports.financial.view"] as const) }),
+  /** GET /api/insurance/payments: insurer settlement receipts and refunds. */
+  "read:insurance.payments": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.payments.view", "reports.financial.view"] as const) }),
+  /** GET /api/insurance/receivables: insurer AR reconciliation statement by currency. */
+  "read:insurance.receivables": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.invoices.view", "reports.financial.view"] as const) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;

@@ -53,6 +53,10 @@ export const ACCOUNTS: Account[] = [
   { code: "1113", name: "البنك والحوالات — دولار", kind: "asset", parent: "11" },
   { code: "12", name: "الذمم المدينة", kind: "asset", parent: "1" },
   { code: "1201", name: "ذمم المرضى", kind: "asset", parent: "12" },
+  { code: "1202", name: "ذمم شركات التأمين — عام", kind: "asset", parent: "12" },
+  { code: "1203", name: "ذمم التأمين الحكومي والشركات الكبرى", kind: "asset", parent: "12" },
+  { code: "1204", name: "ذمم التأمين الطبي الخاص والتجاري", kind: "asset", parent: "12" },
+  { code: "1205", name: "ذمم المنظمات والهيئات المتعاقدة", kind: "asset", parent: "12" },
   /* (TD-REG-028) حساب وسيط: التسوية العابرة للعملات (ريالٌ سعودي يسدّد فاتورة يمنية، أو ريالٌ يمني
      يسدّد التزامًا دولاريًا) تُقيَّد رجلُ كل عملة مقابله — فيتوازن كل دفترٍ بعملته وحده بمبلغين
      مسجَّلين، بلا سعرٍ مخمَّن. رصيده لكل عملة هو «مركز التحويل» — لا يُجمع عبر العملات أبدًا. */
@@ -121,6 +125,9 @@ export const BANK_ACCOUNT: Record<Currency, string> = {
 };
 
 export const AR_ACCOUNT = "1201";
+export const INSURANCE_AR_ACCOUNT = "1202";
+export const INSURANCE_RECEIVABLE_ACCOUNT_CODES = ["1202", "1203", "1204", "1205"] as const;
+export const INSURANCE_ASSET_ACCOUNT_CODES = ["1111", "1112", "1113", "1101", "1102", "1103"] as const;
 export const AP_ACCOUNT = "2101";
 export const REVENUE_ACCOUNT = "4101";
 export const DISCOUNT_ACCOUNT = "4201";
@@ -379,6 +386,108 @@ export function paymentEntry(input: {
     date: input.date,
     description: `${isRefund ? "استرداد إلى" : "قبض من"} ${input.patientName}`,
     lines: nonZero(isRefund ? mirrored(lines) : lines),
+  };
+}
+
+function resolveInsuranceArAccount(code?: string | null): string {
+  const trimmed = code?.trim();
+  if (trimmed && (INSURANCE_RECEIVABLE_ACCOUNT_CODES as readonly string[]).includes(trimmed)) {
+    return trimmed;
+  }
+  return INSURANCE_AR_ACCOUNT;
+}
+
+function resolveInsuranceSettlementAssetAccount(currency: Currency, method?: string | null, preferredCode?: string | null): string {
+  const trimmed = preferredCode?.trim();
+  if (trimmed) {
+    const isCashPref = trimmed === "1101" || trimmed === "1102" || trimmed === "1103";
+    const isBankPref = trimmed === "1111" || trimmed === "1112" || trimmed === "1113";
+    if (isCashPref && isCashMethod(method)) return CASH_ACCOUNT[currency];
+    if (isBankPref && !isCashMethod(method)) return BANK_ACCOUNT[currency];
+  }
+  return isCashMethod(method) ? CASH_ACCOUNT[currency] : BANK_ACCOUNT[currency];
+}
+
+export function insuranceApprovalEntry(input: {
+  approvalId: number;
+  approvalNumber: string;
+  date: string;
+  insurerName: string;
+  patientName: string;
+  invoiceNumber: string;
+  currency: Currency;
+  approvedMinor: number;
+  receivableAccountCode?: string | null;
+}): JournalEntry | null {
+  if (input.approvedMinor <= 0) return null;
+  const currency = input.currency;
+  const arAccount = resolveInsuranceArAccount(input.receivableAccountCode);
+  return {
+    source: "insurance_approval",
+    reference: `INS-APR-${input.approvalId} (${input.approvalNumber})`,
+    date: input.date,
+    description: `موافقة تأمين ${input.insurerName} — ${input.patientName} — فاتورة ${input.invoiceNumber}`,
+    lines: [
+      { accountCode: arAccount, currency, amountMinor: input.approvedMinor, side: "debit" },
+      { accountCode: AR_ACCOUNT, currency, amountMinor: input.approvedMinor, side: "credit" },
+    ],
+  };
+}
+
+export function insuranceApprovalVoidEntry(input: {
+  approvalId: number;
+  approvalNumber: string;
+  date: string;
+  insurerName: string;
+  patientName: string;
+  invoiceNumber: string;
+  currency: Currency;
+  approvedMinor: number;
+  receivableAccountCode?: string | null;
+}): JournalEntry | null {
+  if (input.approvedMinor <= 0) return null;
+  const currency = input.currency;
+  const arAccount = resolveInsuranceArAccount(input.receivableAccountCode);
+  return {
+    source: "insurance_approval_void",
+    reference: `INS-VOID-${input.approvalId} (${input.approvalNumber})`,
+    date: input.date,
+    description: `إلغاء موافقة تأمين ${input.insurerName} — ${input.patientName} — فاتورة ${input.invoiceNumber}`,
+    lines: [
+      { accountCode: AR_ACCOUNT, currency, amountMinor: input.approvedMinor, side: "debit" },
+      { accountCode: arAccount, currency, amountMinor: input.approvedMinor, side: "credit" },
+    ],
+  };
+}
+
+export function insurancePaymentEntry(input: {
+  receiptNumber: string;
+  date: string;
+  insurerName: string;
+  patientName: string;
+  invoiceNumber: string;
+  currency: Currency;
+  amountMinor: number;
+  kind: "payment" | "refund";
+  method?: string | null;
+  receivableAccountCode?: string | null;
+  settlementAssetAccountCode?: string | null;
+}): JournalEntry | null {
+  if (input.amountMinor <= 0) return null;
+  const currency = input.currency;
+  const cash = resolveInsuranceSettlementAssetAccount(currency, input.method, input.settlementAssetAccountCode);
+  const arAccount = resolveInsuranceArAccount(input.receivableAccountCode);
+  const isRefund = input.kind === "refund";
+  const baseLines: JournalLine[] = [
+    { accountCode: cash, currency, amountMinor: input.amountMinor, side: "debit" },
+    { accountCode: arAccount, currency, amountMinor: input.amountMinor, side: "credit" },
+  ];
+  return {
+    source: isRefund ? "insurance_refund" : "insurance_payment",
+    reference: input.receiptNumber,
+    date: input.date,
+    description: `${isRefund ? "مرتجع إلى شركة تأمين" : "تحصيل من شركة تأمين"} ${input.insurerName} — ${input.patientName} (${input.invoiceNumber})`,
+    lines: nonZero(isRefund ? mirrored(baseLines) : baseLines),
   };
 }
 

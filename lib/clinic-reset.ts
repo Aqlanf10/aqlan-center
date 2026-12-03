@@ -13,6 +13,8 @@
  * إعادة الضبط نفسها — من نفّذها ومتى وكم مُسح ومعرّف النسخة الاحتياطية قبلها.
  */
 
+import { INVENTORY_PROTECTED_HISTORY_TABLES } from "./inventory-domain/reset-protection";
+
 /** ما يُمسح — مرتّبًا من الأطراف إلى الأصول (للقراءة؛ المسح في أمر TRUNCATE واحد). */
 export const RESET_WIPE_TABLES = [
   "approved_agreement_principals",
@@ -37,6 +39,10 @@ export const RESET_WIPE_TABLES = [
   "endo_canal_records",
   "endo_visits",
   "endo_treatments",
+  "ortho_adjustment_photos",
+  "ortho_adjustment_locks",
+  "ortho_case_workspaces",
+  "ortho_ai_usage_logs",
   "ortho_adjustments",
   "ortho_strategy_revisions",
   "ortho_assessment_revisions",
@@ -103,6 +109,8 @@ export const RESET_WIPE_TABLES = [
   "legacy_treatment_documents",
   "debt_repayment_revisions",
   "debt_repayment_arrangements",
+  "insurance_payments",
+  "insurance_approvals",
   "invoice_items",
   "invoices",
   "plan_installments",
@@ -177,6 +185,7 @@ export const RESET_KEEP_TABLES = [
   "patient_numbering_policy",
   "retired_patient_numbers",
   "inventory_purchase_receipts",
+  ...INVENTORY_PROTECTED_HISTORY_TABLES,
   // (#390) Kept like purchase receipts: a reset refuses while any row exists, and truncates them only when empty.
   ...AGREEMENT_HISTORY_TABLES,
   ...COLLECTION_ATTEMPT_HISTORY_TABLES,
@@ -202,6 +211,13 @@ export const RESET_KEEP_TABLES = [
   "lab_pricing_rules",
   "expense_categories",
   "inventory_items",
+  "inventory_locations",
+  "inventory_item_unit_versions",
+  "inventory_approval_policies",
+  "insurance_companies",
+  "ortho_permission_rules",
+  "ortho_permission_delegations",
+  "ortho_permission_audit_logs",
   "material_rates",
   "material_rate_history",
   "ceph_reference_sets",
@@ -222,6 +238,7 @@ export const RESET_SEQUENCES = [
   "invoice_number_seq",
   "receipt_number_seq",
   "voucher_number_seq",
+  "insurance_receipt_number_seq",
 ] as const;
 
 /** الجداول التي تحمل ملفات على القرص (مفتاح التخزين) — تُحذف ملفاتها بعد نجاح المسح. */

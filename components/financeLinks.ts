@@ -43,6 +43,7 @@ export const FINANCE_PILLARS: FinancePillar[] = [
     badge: "إيرادات وذمم",
     links: [
       { href: "/finance/debts", label: "أعمار الديون والمطالبات", description: "أرصدة المرضى والتحصيل بحسب فترات الاستحقاق" },
+      { href: "/finance/insurance", label: "ذمم شركات التأمين", description: "كشف ذمم وموافقات وتحصيلات شركات التأمين بكل عملة" },
       { href: "/finance/plans", label: "خطط الأقساط العلاجية", description: "متابعة دفعات التقويم والزراعة المجدولة" },
       { href: "/finance/services", label: "تسعيرة الخدمات الطبية", description: "التعريفات الطبية وتكاليف الإجراءات والتأمينات" },
     ],

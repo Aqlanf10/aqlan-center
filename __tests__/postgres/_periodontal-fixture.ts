@@ -7,13 +7,40 @@ import { validatePostgresTestTarget } from "./_safe-target";
 
 /** Reviewed test-only chain variants. Unknown counts, gaps or production suffixes fail closed. */
 export function periodontalCandidateMigrationVersion(files: readonly { version: string; filename: string }[]): string {
+  const orthoInsuranceTail: Record<string, [string, string[]]> = {
+    "0099": ["0099_insurance_company_settings.sql", ["0098"]],
+    "0098": ["0098_insurance_billing_automation.sql", ["0097"]],
+    "0097": ["0097_ortho_advanced_workspace_ai.sql", ["0096"]],
+    "0096": ["0096_ortho_adjustment_photos.sql", ["0095"]],
+    "0095": ["0095_ortho_privacy_permissions.sql", ["0089"]],
+  };
+  const tailSpec = orthoInsuranceTail[files.at(-1)?.version ?? ""];
+  if (tailSpec) {
+    if (!tailSpec[1].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== tailSpec[0]) {
+      throw new Error(`Unreviewed ${files.at(-1)?.version} migration suffix.`);
+    }
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
   // Exact main reminder/shade suffix, followed by the existing strict WORK chain.
   if (files.at(-1)?.version === "0089") {
     if (files.at(-2)?.version !== "0087" || files.at(-1)?.filename !== "0089_lab_shade_specification.sql") throw new Error("Unreviewed lab shade migration suffix.");
     return periodontalCandidateMigrationVersion(files.slice(0, -1));
   }
   if (files.at(-1)?.version === "0087") {
-    if (!["0078", "0082"].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== "0087_agreement_reminder_metadata.sql") throw new Error("Unreviewed agreement reminder migration suffix.");
+    if (!["0078", "0082", "0086"].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== "0087_agreement_reminder_metadata.sql") throw new Error("Unreviewed agreement reminder migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  const inventoryTail: Record<string, [string, string]> = {
+    "0086": ["0086_inventory_command_lifecycle.sql", "0085"],
+    "0085": ["0085_inventory_supplier_finance.sql", "0084"],
+    "0084": ["0084_inventory_custody.sql", "0083"],
+    "0083": ["0083_inventory_procurement.sql", "0082"],
+  };
+  const invSpec = inventoryTail[files.at(-1)?.version ?? ""];
+  if (invSpec) {
+    if (files.at(-2)?.version !== invSpec[1] || files.at(-1)?.filename !== invSpec[0]) {
+      throw new Error(`Unreviewed ${files.at(-1)?.version} inventory migration suffix.`);
+    }
     return periodontalCandidateMigrationVersion(files.slice(0, -1));
   }
   // Exact root-approved invoice actions are reviewed independently of older tails.

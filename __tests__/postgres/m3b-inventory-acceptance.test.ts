@@ -226,8 +226,8 @@ describe("M3b Inventory & Procurement Acceptance — P05, P14, and Sourced Patie
     );
     // Link inScopePat to scopedDoctorCost via an appointment
     await fx.pool.query(
-      `INSERT INTO appointments (patient_id, patient_name, doctor_id, scheduled_date, scheduled_time, duration_minutes, status)
-       VALUES ($1, 'SYN مريض الطبيب', $2, '2026-12-03', '10:00', 30, 'booked')`,
+      `INSERT INTO appointments (patient_id, doctor_id, scheduled_date, scheduled_time, duration_minutes, status)
+       VALUES ($1, $2, '2026-12-03', '10:00', 30, 'booked')`,
       [inScopePat.id, docPartyId],
     );
     const { rows: [outScopePat] } = await fx.pool.query<{ id: number }>(

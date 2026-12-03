@@ -86,6 +86,8 @@ const CATEGORY_HELP: Partial<Record<SettingCategory, string>> = {
 
 const SPECIALIZED_LINKS = [
   ["/settings/users", "المستخدمون والصلاحيات"],
+  ["/settings/ortho-privacy", "خصوصية وصلاحيات التقويم"],
+  ["/finance/insurance/settings", "شركات التأمين والتغطية"],
   ["/settings/appointment-services", "خدمات المواعيد وأنواع الزيارات"],
   ["/settings/service-materials", "ربط الخدمات بالمواد"],
   ["/settings/finance-expenses", "بنود وميزانيات المصروفات"],
@@ -541,6 +543,8 @@ export default function SettingsPage() {
             {(session?.isOwner === true || (session?.capabilities ?? []).some((c) => c === "finance.cost-prices.view" || c === "finance.lab-prices.edit")) ? <Link href="/settings/lab-pricing" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تسعير المختبرات</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.references.view")) ? <Link href="/inventory/procurement/setup" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تهيئة المواد والمواقع</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.costs.view")) ? <Link href="/inventory/review" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">مراجعة تقييم المخزون</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("staff.permissions.edit")) ? <Link href="/settings/ortho-privacy" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">خصوصية وصلاحيات التقويم</Link> : null}
+            {(session?.isOwner === true || (session?.capabilities ?? []).includes("finance.parties.manage")) ? <Link href="/finance/insurance/settings" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">إعدادات شركات التأمين</Link> : null}
           </div>
         </section>
       ) : (

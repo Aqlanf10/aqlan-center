@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CanonicalNextSession } from "./CanonicalNextSession";
 import { CanonicalCephStudies } from "./CanonicalCephStudies";
@@ -67,6 +68,11 @@ function CanonicalEndoSection({ patientId, canWrite, canEditPlans, openVisitId }
  * A clinical section that reads nothing until it is opened (M2 slices 75–77): the patient
  * file stays light and never loads images or clinical detail the user did not ask for.
  */
+const OrthoCoreStudioHostLazy = dynamic(
+  () => import("@/components/OrthoCoreStudioHost").then((m) => m.OrthoCoreStudioHost),
+  { ssr: false, loading: () => <p className="text-sm text-slate-500">جارٍ تحميل استوديو التقويم المتقدم…</p> },
+);
+
 function OnDemandSection({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
@@ -216,7 +222,14 @@ export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
       {/* M2 slice 72: family members inside the patient scope; balances only with the ledger grant (server-enforced). */}
       <PatientFamilyPanel patientId={patient.id} patientName={patient.fullName} patientPhone={patient.phone ?? null} />
       {session?.isOwner === true || (session?.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <CanonicalOrthoCases key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}:${patientId}`} patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.ortho.edit")} canReadCoverage={session.isOwner === true || session.capabilities?.includes("finance.agreements.manage") === true} /> : null}
+        ? (
+          <>
+            <CanonicalOrthoCases key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}:${patientId}`} patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.ortho.edit")} canReadCoverage={session.isOwner === true || session.capabilities?.includes("finance.agreements.manage") === true} />
+            <OnDemandSection title="استوديو تقويم الأسنان المتقدم (OrthoCore)" testId="canonical-orthocore-studio">
+              <OrthoCoreStudioHostLazy patientId={patient.id} />
+            </OnDemandSection>
+          </>
+        ) : null}
       {session?.isOwner === true || (session?.capabilities?.includes("clinical.xrays.view") && (session.patientScope === "own" || session.patientScope === "all"))
         ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze")} canCreate={session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload")} /> : null}
       {session?.isOwner === true || (session?.capabilities?.includes("clinical.plans.view") && (session.patientScope === "own" || session.patientScope === "all"))

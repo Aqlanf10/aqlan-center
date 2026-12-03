@@ -92,6 +92,22 @@
   "role !== \"admin\"",
   "role !== \"reception\""
  ],
+ "/api/insurance/approvals": [
+  "role === \"accountant\"",
+  "role === \"admin\""
+ ],
+ "/api/insurance/companies": [
+  "role === \"cashier\"",
+  "role === \"reception\""
+ ],
+ "/api/insurance/payments": [
+  "role !== \"accountant\"",
+  "role !== \"admin\""
+ ],
+ "/api/insurance/receivables": [
+  "role !== \"accountant\"",
+  "role !== \"admin\""
+ ],
  "/api/inventory/[id]": [
   "isAdmin("
  ],
@@ -112,6 +128,9 @@
  ],
  "/api/lab": [
   "role === \"doctor\""
+ ],
+ "/api/ortho/[id]/workspace": [
+  "canViewMoney("
  ],
  "/api/ortho/billing-decisions": [
   "role === \"doctor\""
@@ -246,6 +265,10 @@
  ],
  "/api/settings/display/announcements": [
   "isAdmin("
+ ],
+ "/api/settings/ortho-privacy": [
+  "isAdmin(",
+  "role === \"admin\""
  ],
  "/api/settings/patient-numbering": [
   "isAdmin("

@@ -145,7 +145,17 @@ export type AuditAction =
   | "hr.attendance.record" | "hr.attendance.correct" | "hr.attendance.overtime"
   | "hr.leave.request" | "hr.leave.decision" | "hr.leave.balance_adjust"
   | "hr.payroll.period.create" | "hr.payroll.calculate" | "hr.payroll.approve"
-  | "hr.payroll.disburse" | "hr.payroll.close" | "hr.settings.update";
+  | "hr.payroll.disburse" | "hr.payroll.close" | "hr.settings.update"
+  | "insurance.company.create" | "insurance.company.update"
+  | "insurance.approval.create" | "insurance.approval.void"
+  | "insurance.payment.create" | "insurance.payment.refund"
+  | "ortho.privacy.rule_create" | "ortho.privacy.rule_revoke" | "ortho.privacy.preset_apply"
+  | "ortho.privacy.delegation_create" | "ortho.privacy.delegation_revoke" | "ortho.privacy.denied"
+  | "ortho.adjustment.photo_upload" | "ortho.adjustment.photo_derive" | "ortho.adjustment.photo_update"
+  | "ortho.adjustment.draft_create"
+  | "ortho.adjustment.lock" | "ortho.adjustment.reopen"
+  | "ortho.workspace.save" | "ortho.presentation.export"
+  | "ortho.ai.aqlan_use";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
   "hr.staff.create": "إنشاء ملف موظف",
@@ -415,6 +425,27 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "provider_block.cancel": "إلغاء حجب طبيب",
   "appointment.update": "تعديل حالة موعد",
   "lab_order.create": "إنشاء أمر معمل",
+  "insurance.company.create": "إضافة شركة تأمين",
+  "insurance.company.update": "تعديل بيانات شركة تأمين",
+  "insurance.approval.create": "تسجيل موافقة تأمين موثّقة",
+  "insurance.approval.void": "إلغاء موافقة تأمين بعكس قيدها",
+  "insurance.payment.create": "تحصيل دفعة من شركة تأمين",
+  "insurance.payment.refund": "مرتجع دفعة إلى شركة تأمين",
+  "ortho.privacy.rule_create": "إضافة قاعدة خصوصية وصلاحيات تقويم",
+  "ortho.privacy.rule_revoke": "إلغاء قاعدة خصوصية تقويم",
+  "ortho.privacy.preset_apply": "تطبيق قالب صلاحيات تقويم",
+  "ortho.privacy.delegation_create": "تفويض إدارة صلاحيات التقويم",
+  "ortho.privacy.delegation_revoke": "إلغاء تفويض صلاحيات التقويم",
+  "ortho.privacy.denied": "رفض وصول وفق قواعد خصوصية التقويم",
+  "ortho.adjustment.photo_upload": "رفع صورة شدّة تقويم وربطها بالأرشيف",
+  "ortho.adjustment.photo_derive": "حفظ نسخة صورة معدّلة مع إبقاء الأصل",
+  "ortho.adjustment.photo_update": "تحديث بيانات صورة شدّة تقويم",
+  "ortho.adjustment.draft_create": "إنشاء مسودة شدّة تقويم",
+  "ortho.adjustment.lock": "اعتماد وقفل جلسة شدّة تقويم",
+  "ortho.adjustment.reopen": "إعادة فتح جلسة شدّة تقويم مقفلة",
+  "ortho.workspace.save": "حفظ ملف مساحة التقويم المتقدمة",
+  "ortho.presentation.export": "تصدير أو طباعة عرض حالة تقويم",
+  "ortho.ai.aqlan_use": "استخدام عقلان المساعد الذكي للتقويم",
 };
 
 /**
@@ -441,6 +472,10 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "commission.case_override.set", "commission.case_override.void",
   "backup.download", "export.download", "document.reprint",
   "visit.addendum", "visit.clearance_bypass", "ai.settings.update", "ai.provider.save", "ai.provider.delete",
+  "insurance.approval.void", "insurance.payment.refund",
+  "ortho.privacy.rule_create", "ortho.privacy.rule_revoke", "ortho.privacy.preset_apply",
+  "ortho.privacy.delegation_create", "ortho.privacy.delegation_revoke", "ortho.privacy.denied",
+  "ortho.adjustment.reopen", "ortho.presentation.export", "ortho.ai.aqlan_use",
 ];
 
 export function isSensitive(action: AuditAction): boolean {

@@ -30,20 +30,20 @@ The machine-checked source is [`M2_ROUTE_CAPABILITY_MAP.json`](M2_ROUTE_CAPABILI
 ### Unchanged business rules that still apply
 Cashier shift for money movements, treasury balance rule, signed-visit addenda, capacity override. They are listed in each entry's `note`.
 
-### Counts (386 mapped route/method entries, after Slices 101–105 — 0 `existing` remaining)
+### Counts (414 mapped route/method entries, after Step 6 OrthoCore & Insurance — 0 `existing` remaining)
 
 | Status | Routes |
 |---|---|
 | existing | 0 |
 | owner-only | 23 |
-| excluded | 12 |
+| excluded | 14 |
 | entry | 4 |
 | self | 3 |
-| canonical-done | 344 |
+| canonical-done | 370 |
 
 | Record scope | Routes |
 |---|---|
-| patient | 149 |
+| patient | 181 |
 | appointment | 13 |
 
 All 344 ordinary staff route/method entries in `M2_ROUTE_CAPABILITY_MAP.json` are now `canonical-done` (`0 existing` remaining), leaving only the explicit non-grant statuses (`23 owner-only`, `12 excluded`, `4 entry`, `3 self`). The broader cutover readiness remains `NOT_READY` until `D1`, `M3b`, `M4`, and `M5` complete.

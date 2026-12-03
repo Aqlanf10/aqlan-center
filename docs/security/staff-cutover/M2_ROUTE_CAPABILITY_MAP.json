@@ -29,6 +29,32 @@
   "note": "M2 slice 98: one admitted finance.journal.post transaction; period lock on client, cash lines fence cashier_shifts IN SHARE MODE when no shift is open, atomic journal.manual audit."
  },
  {
+  "route": "/api/ai/aqlan-ortho",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [],
+  "anyOf": [],
+  "scope": null,
+  "status": "excluded",
+  "note": "AI/Dot is out of scope for this programme."
+ },
+ {
+  "route": "/api/ai/aqlan-ortho",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [],
+  "scope": null,
+  "status": "excluded",
+  "note": "AI/Dot is out of scope for this programme."
+ },
+ {
   "route": "/api/ai/chat",
   "method": "POST",
   "legacyRoles": [
@@ -2010,6 +2036,190 @@
   "note": "M2 slice 100: one admitted hr.staff.manage transaction appending schedule timeline with request receipt and atomic hr.staff.update audit."
  },
  {
+  "route": "/api/insurance/approvals",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "cashier",
+   "accountant"
+  ],
+  "need": [],
+  "anyOf": [
+   "finance.invoices.view",
+   "reports.financial.view"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one owning RR snapshot read:insurance.approvals; clinic-wide company filter requires reports.financial.view, otherwise scoped to patientScope.",
+  "projection": {
+   "legacy": "admin and accountant read clinic-wide approvals across insurers; reception and cashier must filter by patientId.",
+   "groups": {
+    "patientApprovals": "approvals of an in-scope patient or invoice — finance.invoices.view or reports.financial.view",
+    "clinicWide": "clinic-wide insurer approvals without patient filter — reports.financial.view"
+   },
+   "rows": "reports.financial.view reads across patients (bounded by patientScope=own when filtering a patient); finance.invoices.view alone requires patientId or invoiceId inside patientScope."
+  }
+ },
+ {
+  "route": "/api/insurance/approvals",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception"
+  ],
+  "need": [
+   "finance.invoices.create"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one admitted finance.invoices.create transaction inside patientScope; posts Dr Insurer Receivable / Cr Patient AR in the invoice's exact currency with idempotency."
+ },
+ {
+  "route": "/api/insurance/approvals/[id]/void",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "finance.invoices.cancel"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one admitted finance.invoices.cancel transaction inside patientScope; refuses when unreversed insurer payments exist and posts reversal journal."
+ },
+ {
+  "route": "/api/insurance/companies",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "cashier",
+   "accountant"
+  ],
+  "need": [],
+  "anyOf": [
+   "finance.invoices.view",
+   "finance.parties.manage",
+   "settings.finance.edit"
+  ],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one owning RR snapshot read:insurance.companies; inactive insurers visible only with finance.parties.manage or settings.finance.edit.",
+  "projection": {
+   "legacy": "admin and accountant list active and inactive insurers unless activeOnly=true; reception and cashier list active insurers only.",
+   "groups": {
+    "activeDirectory": "active contracted insurers for billing selection — finance.invoices.view, finance.parties.manage, or settings.finance.edit",
+    "inactiveDirectory": "inactive insurers for administration — finance.parties.manage or settings.finance.edit"
+   },
+   "rows": "finance.parties.manage or settings.finance.edit sees all insurers unless activeOnly=true; finance.invoices.view alone sees active insurers only."
+  }
+ },
+ {
+  "route": "/api/insurance/companies",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "finance.parties.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one admitted finance.parties.manage transaction creating an insurer directory record and GL mapping."
+ },
+ {
+  "route": "/api/insurance/companies/[id]",
+  "method": "PATCH",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "finance.parties.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one admitted finance.parties.manage transaction updating insurer settings, coverage defaults, and active state."
+ },
+ {
+  "route": "/api/insurance/payments",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "accountant"
+  ],
+  "need": [],
+  "anyOf": [
+   "finance.payments.collect",
+   "reports.financial.view"
+  ],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one owning RR snapshot read:insurance.payments; clinic-wide listing requires reports.financial.view or patientScope=all, else scoped to an invoice/approval inside patientScope.",
+  "projection": {
+   "legacy": "admin and accountant read insurer settlement and refund vouchers across insurers.",
+   "groups": {
+    "vouchers": "insurer payment and refund vouchers — reports.financial.view or finance.payments.collect"
+   },
+   "rows": "reports.financial.view or patientScope=all lists clinic-wide insurer vouchers; patientScope=own requires invoiceId or approvalId inside patientScope."
+  }
+ },
+ {
+  "route": "/api/insurance/payments",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "cashier"
+  ],
+  "need": [],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): kind=payment requires finance.payments.collect and kind=refund requires finance.payments.refund inside patientScope; cash method enforces an open cashier shift.",
+  "branches": {
+   "discriminator": "kind",
+   "values": {
+    "payment": {
+     "need": [
+      "finance.payments.collect"
+     ]
+    },
+    "refund": {
+     "need": [
+      "finance.payments.refund"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "route": "/api/insurance/receivables",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "accountant"
+  ],
+  "need": [
+   "reports.financial.view"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (Insurance): one owning RR snapshot read:insurance.receivables grouped strictly per currency without cross-currency aggregation.",
+  "projection": {
+   "legacy": "admin and accountant read clinic-wide insurer receivable statements per currency.",
+   "groups": {
+    "statements": "per-insurer and per-currency receivable balances and totals — reports.financial.view"
+   },
+   "rows": "all contracted insurers and their active approvals/settlements bucketed strictly by currency."
+  }
+ },
+ {
   "route": "/api/inventory",
   "method": "GET",
   "legacyRoles": [
@@ -3138,6 +3348,21 @@
   "note": "M2 slice 101: canonical clinical.ortho.edit operation recording adjustment on locked case within patientScope and atomic ortho.adjust audit."
  },
  {
+  "route": "/api/ortho/[id]/adjustments/draft",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one admitted clinical.ortho.edit transaction inside patientScope with idempotent clientRequestKey and ortho privacy check."
+ },
+ {
   "route": "/api/ortho/[id]/assessment",
   "method": "GET",
   "legacyRoles": [
@@ -3229,6 +3454,39 @@
   "note": "M2 slice61: exact actor-bound durable command status only under finance.agreements.manage and fresh patient scope. Same native command fingerprint and advisory fence; current authority after waits, patient/case NOWAIT locks and bounded16KiB immutable receipt projection. Missing receipt stays unresolved; no new decision, rejection, audit, financial effect, source snapshot or legacy fallback. POST/editor remain a separate contract; CI/review acceptance is separate."
  },
  {
+  "route": "/api/ortho/[id]/media",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.ortho.edit",
+   "clinical.xrays.upload"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): magic-byte verified image/PDF/DICOM/STL/OBJ/PLY upload inside one admitted transaction within patientScope with orphan-blob cleanup on rollback."
+ },
+ {
+  "route": "/api/ortho/[id]/media/derived",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.ortho.edit",
+   "clinical.xrays.upload"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): non-destructive derived clinical photo save inside one admitted transaction within patientScope; refuses locked adjustments."
+ },
+ {
   "route": "/api/ortho/[id]/strategy",
   "method": "GET",
   "legacyRoles": [
@@ -3260,6 +3518,73 @@
   "note": "M2 slice 57: immutable strategy POST under clinical.ortho.edit and current patient scope. Existing independent clinical.plans.view/edit are required for adding, retaining, removing or replaying removal of plan links. One owned transaction, patient serialization, NOWAIT plan/reference/case/bridge locks, fresh post-wait/final authority and native snapshot/fingerprint/audit. Exact same-actor receipt is distinct from new intent. Canonical history stays within the accepted 5000-revision/8 MiB and128-reference bounds; legacy resource policy is unchanged. No treatment, finance, bridge or migration side effect. Default GET/UI remains reference-only; explicit editor admission and shared draft lifetime are the next bounded contract, not claimed here."
  },
  {
+  "route": "/api/ortho/[id]/workspace",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one owning RR snapshot read:ortho.workspace inside patientScope with server-side field/tab filtering and financialReference gated by finance.invoices.view.",
+  "projection": {
+   "legacy": "clinical roles read hydrated OrthoCore workspace filtered by ortho privacy rules; financialReference attached only when canViewMoney(session.role) and ortho.finance.view hold.",
+   "groups": {
+    "clinicalWorkspace": "hydrated OrthoCore case, media, measurements, sessions, and privacy matrix — clinical.ortho.view inside patientScope",
+    "financialReference": "read-only invoice/payment/remaining summary — finance.invoices.view plus ortho.finance.view (omitted in blindEntryMode)"
+   },
+   "rows": "one orthodontic case whose patient is inside the caller's patientScope (all or own)."
+  }
+ },
+ {
+  "route": "/api/ortho/[id]/workspace",
+  "method": "PUT",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.edit"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one admitted clinical.ortho.edit transaction inside patientScope with optimistic version check, blind-entry write isolation, and hidden-section preservation."
+ },
+ {
+  "route": "/api/ortho/adjustments/[id]/approval",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one admitted clinical.ortho.edit transaction inside patientScope; action=approve locks the adjustment and action=reopen requires owner or explicit ortho.records.reopen_approved grant plus reason.",
+  "branches": {
+   "discriminator": "action",
+   "values": {
+    "approve": {
+     "need": [
+      "clinical.ortho.edit"
+     ]
+    },
+    "reopen": {
+     "need": [
+      "clinical.ortho.edit"
+     ]
+    }
+   }
+  }
+ },
+ {
   "route": "/api/ortho/adjustments/[id]/billing-decision",
   "method": "POST",
   "legacyRoles": [
@@ -3289,6 +3614,54 @@
     }
    }
   }
+ },
+ {
+  "route": "/api/ortho/adjustments/[id]/photos",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one owning RR snapshot read:ortho.adjustment.photos inside patientScope; redacts photo list in blindEntryMode."
+ },
+ {
+  "route": "/api/ortho/adjustments/[id]/photos",
+  "method": "PATCH",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.ortho.edit",
+   "clinical.xrays.upload"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): one admitted transaction inside patientScope updating unlocked adjustment photo metadata."
+ },
+ {
+  "route": "/api/ortho/adjustments/[id]/photos",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "clinical.ortho.edit",
+   "clinical.xrays.upload"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore): idempotent chairside adjustment photo upload inside one admitted transaction within patientScope; refuses locked adjustments."
  },
  {
   "route": "/api/ortho/baseline",
@@ -6378,6 +6751,129 @@
   "scope": null,
   "status": "owner-only",
   "note": ""
+ },
+ {
+  "route": "/api/settings/ortho-privacy",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one owning RR snapshot read:ortho.privacy.admin; resolves sovereign owner from staff_authority_control.owner_user_id.",
+  "projection": {
+   "legacy": "admin reads orthodontic permission rules, delegations, audit logs, and staff list.",
+   "groups": {
+    "governance": "orthodontic privacy rules, delegations, audit trail, and owner flag from staff_authority_control — staff.permissions.edit"
+   },
+   "rows": "all orthodontic permission rules, active delegations, recent privacy audit entries, and staff directory entries."
+  }
+ },
+ {
+  "route": "/api/settings/ortho-privacy/audit-export",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "doctor"
+  ],
+  "need": [],
+  "anyOf": [
+   "audit.export",
+   "reports.export"
+  ],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted audit.export or reports.export transaction inside patientScope enforcing anonymization and media exclusion rules."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/delegations",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction creating bounded orthodontic permission delegations."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/delegations/[id]",
+  "method": "DELETE",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction revoking an orthodontic permission delegation."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/me",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.ortho.view"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one owning RR snapshot read:ortho.privacy resolving the caller's effective orthodontic field/tab/operation matrix."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/presets",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction applying a reviewed orthodontic privacy preset."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/rules",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction creating an orthodontic permission rule; owner-only keys remain restricted to the protected owner."
+ },
+ {
+  "route": "/api/settings/ortho-privacy/rules/[id]",
+  "method": "DELETE",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.permissions.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction revoking an orthodontic permission rule."
  },
  {
   "route": "/api/settings/patient-numbering",

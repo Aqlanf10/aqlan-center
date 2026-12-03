@@ -20,12 +20,7 @@ import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-sc
 import { initializeStaffIdentitySubstrate, bindStaffAccountIncarnation } from "../../lib/staff-identity-substrate.mjs";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
 import { readVerifiedDurableSession, type VerifiedDurableSession } from "../../lib/staff-durable-session";
-import { INVENTORY_PROCUREMENT_SQL } from "../../lib/inventory-domain/schema-proposal";
-import { INVENTORY_CUSTODY_SQL } from "../../lib/inventory-domain/custody-schema-proposal";
-import { INVENTORY_SUPPLIER_FINANCE_SQL } from "../../lib/inventory-domain/supplier-finance-schema-proposal";
-import { INVENTORY_SUPPLIER_NUMBER_SQL } from "../../lib/inventory-domain/supplier-number-schema-proposal";
-import { INVENTORY_COMMAND_LIFECYCLE_SQL } from "../../lib/inventory-domain/command-lifecycle-schema-proposal";
-import { INVENTORY_SUPPLIER_TRANSPORT_SQL } from "../../lib/inventory-domain/supplier-transport-schema-proposal";
+
 
 export interface CanonicalInventoryAccount {
   readonly username: string;
@@ -64,7 +59,6 @@ export async function openCanonicalInventoryDatabase<K extends string>(
   await db.resetPoolForTesting();
   await db.ensureSchema();
   const pool = owned.source;
-  for (const sql of [INVENTORY_PROCUREMENT_SQL, INVENTORY_CUSTODY_SQL, INVENTORY_SUPPLIER_FINANCE_SQL, INVENTORY_SUPPLIER_NUMBER_SQL, INVENTORY_COMMAND_LIFECYCLE_SQL]) await pool.query(sql);
   const ids = {} as Record<K, number>, parties = {} as Partial<Record<K, number>>;
   for (const [key, account] of Object.entries(accounts) as [K, CanonicalInventoryAccount][]) {
     let party: number | null = null;
@@ -94,7 +88,6 @@ export async function openCanonicalInventoryDatabase<K extends string>(
     await c.query("UPDATE staff_authority_control SET state='active',owner_user_id=$1,pending_owner_user_id=NULL WHERE singleton", [ids[ownerKey]]);
     await c.query("COMMIT");
     await c.query("UPDATE staff_identity_state SET status='ready',ready_owner_subject_id=(SELECT subject_id FROM staff_identity_current WHERE user_id=$1),ready_control_epoch=(SELECT binding_epoch FROM staff_authority_control) WHERE singleton", [ids[ownerKey]]);
-    await c.query(INVENTORY_SUPPLIER_TRANSPORT_SQL);
   } finally { c.release(); }
   const revisions: Partial<Record<K, number>> = {};
   return {

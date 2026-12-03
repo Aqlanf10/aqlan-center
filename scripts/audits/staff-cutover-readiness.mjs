@@ -65,7 +65,7 @@ function family(route) {
  if(/\/(hr|tasks)(\/|$)/.test(route))return 'hr-tasks';
  if(/\/(inventory)(\/|$)/.test(route))return 'inventory';
  if(/\/(appointments|booking-requests|waiting-list)(\/|$)/.test(route))return 'appointments';
- if(/(financial|billing|statement|ledger|invoice|receipt|payment|expense|payable|commission|reconciliation|accounting|shift|cash|supplier|report|executive)/.test(route))return 'finance-reports';
+ if(/(financial|billing|statement|ledger|invoice|receipt|payment|expense|payable|commission|reconciliation|accounting|shift|cash|supplier|report|executive|insurance)/.test(route))return 'finance-reports';
  if(/\/(patients|visits|treatments|plans|ortho|endo|ceph|lab|clinical|teeth|images|documents)(\/|$)/.test(route))return 'patient-clinical';
  return 'other-review-required';
 }

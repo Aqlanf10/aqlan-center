@@ -36,12 +36,7 @@ import { updateStaffCapabilitiesIn } from "../../lib/staff-capability-editor";
 import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-schema.mjs";
 import { bindStaffAccountIncarnation, initializeStaffIdentitySubstrate } from "../../lib/staff-identity-substrate.mjs";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
-import { INVENTORY_PROCUREMENT_SQL } from "../../lib/inventory-domain/schema-proposal";
-import { INVENTORY_CUSTODY_SQL } from "../../lib/inventory-domain/custody-schema-proposal";
-import { INVENTORY_SUPPLIER_FINANCE_SQL } from "../../lib/inventory-domain/supplier-finance-schema-proposal";
-import { INVENTORY_SUPPLIER_NUMBER_SQL } from "../../lib/inventory-domain/supplier-number-schema-proposal";
-import { INVENTORY_COMMAND_LIFECYCLE_SQL } from "../../lib/inventory-domain/command-lifecycle-schema-proposal";
-import { INVENTORY_SUPPLIER_TRANSPORT_SQL } from "../../lib/inventory-domain/supplier-transport-schema-proposal";
+
 import { supplierInvoiceDigest } from "../../lib/inventory-domain/supplier-finance";
 import { valuationSnapshot, type SupplierInvoiceRevision, type RequestRevision, type PurchaseOrder } from "../../lib/inventory-domain/procurement";
 import { SUPPLIER_PROTOCOL, type SupplierIntent, type SupplierAction, type SupplierAdmission } from "../../lib/inventory-supplier-protocol";
@@ -66,7 +61,7 @@ const ACCOUNTS = {
   requester: { username: "SYN-RT-REQUESTER", role: "doctor", doctor: true, grants: REQUESTER_GRANTS },
 } as const;
 type Who = keyof typeof ACCOUNTS;
-const PROPOSALS = [INVENTORY_PROCUREMENT_SQL, INVENTORY_CUSTODY_SQL, INVENTORY_SUPPLIER_FINANCE_SQL, INVENTORY_SUPPLIER_NUMBER_SQL, INVENTORY_COMMAND_LIFECYCLE_SQL, INVENTORY_SUPPLIER_TRANSPORT_SQL];
+
 
 let fx: CanonicalInventoryDatabase<Who>;
 let targets: Awaited<ReturnType<typeof openBackupTimestampFixture>>;
@@ -185,8 +180,7 @@ beforeAll(async () => {
   finally { client.release(); }
   archivePath = join(directory, "canonical-roundtrip.tar.gz");
   await writeFile(archivePath, gzipSync(Buffer.concat(blocks)));
-  const result = await stagedRestore({ archivePath, targetUrl: targets.archiveTarget.options.connectionString!, stagingDir: join(directory, "documents"),
-    installUnregisteredProposals: async (target: Client) => { for (const sql of PROPOSALS) await target.query(sql); } });
+  const result = await stagedRestore({ archivePath, targetUrl: targets.archiveTarget.options.connectionString!, stagingDir: join(directory, "documents") });
   if (!result.ok) throw new Error(`restore failed: ${result.errors.join(" | ")}`);
 }, 300_000);
 afterAll(async () => {
