@@ -6,6 +6,11 @@ on:
   push:
     branches: [main, "feat/**", "hardening/**"]
   workflow_dispatch:
+    inputs:
+      previous_http_run:
+        description: 'Optional run ID whose sanitized HTTP failure locations should be compared'
+        type: string
+        required: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,6 +35,22 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+
+      - name: Read previous sanitized HTTP locations for this investigation
+        if: github.event_name == 'workflow_dispatch' && inputs.previous_http_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_http_run }}
+          pattern: http-security-test-locations-*
+          path: ${{ runner.temp }}/previous-http-locations
+
+      - name: Publish previous HTTP failure locations
+        if: github.event_name == 'workflow_dispatch' && inputs.previous_http_run != ''
+        run: |
+          for report in "$RUNNER_TEMP"/previous-http-locations/*/http-security-locations.json; do
+            test -f "$report" && node scripts/sanitize-http-test-report.mjs --locations "$report"
+          done
 
       - name: Set up Node.js
         uses: actions/setup-node@v7

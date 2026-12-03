@@ -61,6 +61,7 @@ try {
   await client.query("SET standard_conforming_strings = on");
   await client.query("BEGIN");
   await client.query(sql);
+  await client.query("SELECT aqlan_hold_restored_numbering(NULL)");
   await finalizeRestoredStaffIdentityInTransaction(client);
   await client.query("COMMIT");
   const { rows } = await client.query(

@@ -7153,6 +7153,30 @@
   "note": "M2 slice 99: one admitted tasks.use transaction with clientRequestId idempotency and atomic task.comment audit."
  },
  {
+  "route": "/api/tasks/[id]/lab-dispatch",
+  "method": "GET",
+  "legacyRoles": [],
+  "need": [
+   "tasks.use"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Current task assignment and one grant per realm, generation, subject and order. Legacy requests are refused."
+ },
+ {
+  "route": "/api/tasks/[id]/lab-dispatch",
+  "method": "PATCH",
+  "legacyRoles": [],
+  "need": [
+   "settings.operational.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Protected owner grants or revokes a single dispatch order for a currently assigned staff account in an audited transaction."
+ },
+ {
   "route": "/api/tasks/[id]/links",
   "method": "DELETE",
   "legacyRoles": [

@@ -53,7 +53,7 @@ describe("M2 Slices 101–105 — Final 50 canonical staff routes invariants", (
     });
   });
 
-  it("completes M2 route capability map conversion with 370 canonical-done and 0 existing entries", () => {
+  it("completes M2 route capability map conversion with 371 canonical-done and 0 existing entries", () => {
     const map = JSON.parse(
       fs.readFileSync("docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json", "utf8"),
     ) as Array<{ status: string; method: string; route: string; projection?: unknown }>;
@@ -70,7 +70,7 @@ describe("M2 Slices 101–105 — Final 50 canonical staff routes invariants", (
     }
 
     expect(counts["existing"] ?? 0).toBe(0);
-    expect(counts["canonical-done"]).toBe(370);
+    expect(counts["canonical-done"]).toBe(371);
   });
 
   it("forbids ensureSchema() and post-commit recordAudit() inside all canonical modules", () => {

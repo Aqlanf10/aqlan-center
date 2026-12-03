@@ -7,7 +7,7 @@ import {inspectSchemaReadOnly} from "../../lib/schema-preflight";
 it("adds reserved 0080 after recorded 0081/0082 without rewriting existing identifiers or weakening checksum guards",async()=>{
  const fixture=await openBackupTimestampFixture(process.env);
  try{
-  const target=fixture.sqlTarget,files=await loadMigrationFiles();
+  const target=fixture.sqlTarget,files=(await loadMigrationFiles()).filter(file=>file.version<"0100");
   const numbering=files.find(file=>file.version==="0080");
   expect(numbering).toBeDefined();if(!numbering)throw new Error("Registered patient numbering migration missing");
   await migrate(target,{apply:true,files:files.filter(file=>file.version!=="0080")});

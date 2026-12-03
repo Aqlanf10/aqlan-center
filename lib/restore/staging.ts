@@ -226,6 +226,8 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
         }
         await client.query("SET CONSTRAINTS ALL DEFERRED");
         await client.query(dataSql);
+        // Historical archives have no writer identity. Keep issuance held until recovery can prove provenance.
+        await client.query("SELECT aqlan_hold_restored_numbering(NULL)");
         if (canonicalSource) {
           // B1: no source authority row may arrive (the backup excludes them).
           const { rows: imported } = await client.query(
@@ -303,8 +305,8 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     }
 
     result.ok = true;
-    result.readyForCutover = true;
-    result.cutoverSteps = cutoverStepsFor(options, result);
+    result.readyForCutover = false;
+    result.cutoverSteps = ["ترقيم الملفات محجوز حتى نقل شاهد الإصدار من المصدر الأصلي.", ...cutoverStepsFor(options, result)];
     return result;
   } finally {
     await client.end().catch(() => {});

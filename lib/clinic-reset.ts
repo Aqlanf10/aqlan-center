@@ -17,6 +17,7 @@ import { INVENTORY_PROTECTED_HISTORY_TABLES } from "./inventory-domain/reset-pro
 
 /** ما يُمسح — مرتّبًا من الأطراف إلى الأصول (للقراءة؛ المسح في أمر TRUNCATE واحد). */
 export const RESET_WIPE_TABLES = [
+  "lab_dispatch_task_grants",
   "approved_agreement_principals",
   // التشغيل اليومي
   "ai_confirmation_claims",
@@ -183,6 +184,8 @@ export const RESET_KEEP_TABLES = [
   ...ORTHO_FOLLOWUP_HISTORY_TABLES,
   ...INVOICE_ACTION_HISTORY_TABLES,
   "patient_numbering_policy",
+  "patient_number_series",
+  "patient_number_writer",
   "retired_patient_numbers",
   "inventory_purchase_receipts",
   ...INVENTORY_PROTECTED_HISTORY_TABLES,

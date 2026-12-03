@@ -110,7 +110,7 @@ function custodyOwnerAllowed(client:DbClient,actor:InventoryActor,who:{party_id:
  return actor.role==="admin"||(actor.role==="doctor"&&who.party_id!==null&&ownerParty===who.party_id);
 }
 async function ready(){requireInventoryIntegration();await ensureSchema();const r=await getPool().query<{present:boolean}>("SELECT to_regclass('inventory_transfers') IS NOT NULL AS present");if(!r.rows[0]?.present)throw new InventoryDomainError("schema_not_ready","Doctor custody schema awaits coordinated migration");}
-const BALANCES_SQL=`SELECT lot_id,location_id,SUM(delta)::text AS qty FROM (
+export const LOT_LOCATION_BALANCES_SQL=`SELECT lot_id,location_id,SUM(delta)::text AS qty FROM (
  SELECT a.lot_id,a.location_id,CASE WHEN m.kind='out' OR(m.kind='adjust' AND m.qty<0) THEN -a.qty ELSE a.qty END AS delta
  FROM inventory_movement_allocations a JOIN inventory_movements m ON m.id=a.movement_id
  UNION ALL SELECT l.lot_id,t.from_location_id,-l.qty FROM inventory_transfer_lines l JOIN inventory_transfers t ON t.id=l.transfer_id
@@ -121,7 +121,7 @@ const BALANCES_SQL=`SELECT lot_id,location_id,SUM(delta)::text AS qty FROM (
  UNION ALL SELECT u.lot_id,u.location_id,-u.qty FROM custody_usage_events u WHERE u.kind='returned_to_store'
  UNION ALL SELECT u.lot_id,u.store_location_id,u.qty FROM custody_usage_events u WHERE u.kind='returned_to_store' AND u.store_location_id IS NOT NULL
 ) allocations GROUP BY lot_id,location_id`;
-async function balances(client:Q){const r=await client.query<{lot_id:string;location_id:string;qty:string}>(BALANCES_SQL);for(const row of r.rows)invariant(!row.qty.startsWith("-"),"allocation_reconciliation_required","A location/lot allocation is negative; reconcile source records before transfer");return r.rows;}
+async function balances(client:Q){const r=await client.query<{lot_id:string;location_id:string;qty:string}>(LOT_LOCATION_BALANCES_SQL);for(const row of r.rows)invariant(!row.qty.startsWith("-"),"allocation_reconciliation_required","A location/lot allocation is negative; reconcile source records before transfer");return r.rows;}
 /** Writers share-lock the locations they read; snapshot readers take no row locks. */
 async function locations(client:Q,ids?:string[],lock=true){return (await client.query<Location>(`SELECT id,label,kind,doctor_party_id,branch_key,is_active FROM inventory_locations WHERE branch_key=$1 AND ($2::text[] IS NULL OR id=ANY($2::text[])) ORDER BY id${lock?" FOR SHARE":""}`,[INVENTORY_CLINIC_SCOPE,ids??null])).rows;}
 async function lots(client:Q,ids?:string[]){return (await client.query<Lot>(`SELECT l.id,l.item_id,i.name,i.category,i.unit,
@@ -177,7 +177,7 @@ function locationCapacity(lot:Lot,locationId:string,current:readonly {lot_id:str
  const held=locationId===lot.receipt_location_id?reserve:0n;
  return {total,held,available:total-held};
 }
-async function verifyLedgerReconciliation(client:DbClient,itemIds:number[]){const rows=await ledgerRows(client,itemIds);invariant(rows.every(reconciled),"legacy_allocation_incomplete","Clinic movements are not fully allocated to lots/locations; reconcile before transfer");}
+export async function verifyLedgerReconciliation(client:DbClient,itemIds:number[]){const rows=await ledgerRows(client,itemIds);invariant(rows.every(reconciled),"legacy_allocation_incomplete","Clinic movements are not fully allocated to lots/locations; reconcile before transfer");}
 function basePrecision(lot:Lot){const conversion=lot.cost_snapshot.conversion as {basePrecision?:number;baseUnit?:string}|undefined;invariant(conversion&&typeof conversion.basePrecision==="number"&&Number.isInteger(conversion.basePrecision)&&conversion.basePrecision>=0&&conversion.basePrecision<=3&&conversion.baseUnit===lot.unit,"unit_precision_unconfirmed","Use the lot's recorded base unit/precision before transferring it");return conversion.basePrecision;}
 function eligible(lot:Lot,today:string){return lot.status==="accepted"&&((lot.expiry_date===null&&lot.cost_snapshot.requiresExpiry===false)||(lot.expiry_date!==null&&lot.expiry_date>=today));}
 async function lockItems(client:DbClient,itemIds:number[]){const ids=[...new Set(itemIds)].sort((a,b)=>a-b);const r=await client.query<{id:number;is_active:boolean}>("SELECT id,is_active FROM inventory_items WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE",[ids]);invariant(r.rows.length===ids.length&&r.rows.every(row=>row.is_active),"item_unavailable","Transfer items must remain active");await verifyLedgerReconciliation(client,ids);}

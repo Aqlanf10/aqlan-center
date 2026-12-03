@@ -121,11 +121,12 @@ export function SupplierFinancePanel({
     [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState<{
       invoice: Invoice;
-      action: "post" | "cancel";
+      action: "post" | "cancel" | "return";
     } | null>(null),
     [reason, setReason] = useState(""),
     [editing, setEditing] = useState<string | null>(null),
     [notice, setNotice] = useState("");
+  const [returnSource,setReturnSource]=useState(""), [returnQty,setReturnQty]=useState("1"), [creditNote,setCreditNote]=useState(""), [creditMinor,setCreditMinor]=useState("");
   const canonicalSession = useSession()?.canonical === true;
   const current = view?.orderId === orderId ? view.data : null;
   const commands = useSupplierCommand(current?.authority ?? null, () => {
@@ -248,7 +249,9 @@ export function SupplierFinancePanel({
                     ? t("ترحيل", "Post")
                     : s.intent.action === "cancel"
                       ? t("إلغاء", "Cancel")
-                      : t("مراجعة", "Revise")}
+                      : s.intent.action === "return"
+                        ? t("مرتجع جزئي", "Partial return")
+                        : t("مراجعة", "Revise")}
                 </p>
                 <p className="break-all">{s.intent.input.invoiceId}</p>
                 <p>{s.intent.input.reason}</p>
@@ -446,6 +449,10 @@ export function SupplierFinancePanel({
               >
                 {t("ترحيل مستحق المورد", "Post supplier payable")}
               </button>
+              <button type="button" className={styles.button} disabled={busy || pendingFor(invoice.invoiceId) || !invoice.canReturn}
+                onClick={()=>{setConfirmation({invoice,action:"return"});setReason("");setReturnSource("");setCreditNote("");setCreditMinor("");setReturnQty("1");}}>
+                {t("مرتجع جزئي وإشعار دائن","Return goods with a supplier credit")}
+              </button>
               <button
                 type="button"
                 className={styles.button}
@@ -492,7 +499,11 @@ export function SupplierFinancePanel({
               )
                 return;
               const i = confirmation.invoice;
+              const source=i.document.lines.flatMap(line=>line.receiptAllocations.map(a=>({line,a}))).find(row=>row.a.id===returnSource);
+              if (confirmation.action==="return" && !source) return;
               const ok = await commands.start(confirmation.action, {
+                ...(confirmation.action==="return" && source ? {returnLine:{invoiceLineId:source.line.id,receiptLineId:source.a.receiptLineId,
+                  quantity:returnQty,creditNote,creditMinor:Number(creditMinor)}} : {}),
                 invoiceId: i.invoiceId,
                 expectedVersion: i.version,
                 expectedDigest: i.digest,
@@ -502,7 +513,7 @@ export function SupplierFinancePanel({
             }}
           >
             <h3 className="font-semibold">
-              {confirmation.action === "post"
+              {confirmation.action === "return" ? t("مرتجع جزئي بإشعار دائن دون حركة نقدية","Partial return and supplier credit, no cash movement") : confirmation.action === "post"
                 ? t("تأكيد ترحيل المستحق", "Confirm payable posting")
                 : t(
                     "تأكيد الإلغاء المالي الكامل",
@@ -520,7 +531,7 @@ export function SupplierFinancePanel({
                 : ""}
             </p>
             <p className="text-sm">
-              {confirmation.action === "post"
+              {confirmation.action === "return" ? t("مرتجع جزئي بإشعار دائن دون حركة نقدية","Partial return and supplier credit, no cash movement") : confirmation.action === "post"
                 ? t(
                     "سيُسجل دين المورد مرة واحدة. لا يُسجل دفع أو استلام جديد.",
                     "The supplier debt will be recorded once. No payment or new receipt is created.",
@@ -530,6 +541,15 @@ export function SupplierFinancePanel({
                     "The unpaid payable will be reversed in full. Stock and receipts stay recorded; no cash refund is created.",
                   )}
             </p>
+            {confirmation.action==="return" && <fieldset className="space-y-2">
+              <label>{t("بند الاستلام المطابق","Matched receipt allocation")}<select className={field} value={returnSource} onChange={e=>setReturnSource(e.target.value)} required>
+                <option value="">{t("اختر بند الاستلام","Select receipt line")}</option>
+                {confirmation.invoice.document.lines.flatMap(line=>line.receiptAllocations.map(a=><option key={a.id} value={a.id}>{a.receiptLineId} · {a.baseQuantity}</option>))}
+              </select></label>
+              <label>{t("الكمية المرتجعة بالوحدة الأساسية","Returned base quantity")}<input className={field} value={returnQty} onChange={e=>setReturnQty(e.target.value)} inputMode="decimal" required /></label>
+              <label>{t("رقم الإشعار الدائن","Supplier credit note")}<input className={field} value={creditNote} maxLength={100} onChange={e=>setCreditNote(e.target.value)} required /></label>
+              <label>{t("مبلغ الإشعار بأصغر وحدة لعملة الفاتورة","Credit amount in invoice minor units")}<input className={field} type="number" min={1} step={1} value={creditMinor} onChange={e=>setCreditMinor(e.target.value)} required /></label>
+            </fieldset>}
             <label className="block text-sm">
               {t("سبب العملية", "Operation reason")}
               <textarea

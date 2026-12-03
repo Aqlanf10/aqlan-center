@@ -11,7 +11,7 @@ export const INVENTORY_PROTECTED_HISTORY_TABLES = [
   "inventory_transfer_acknowledgements", "inventory_transfer_ack_lines",
   "custody_waste_approvals", "custody_usage_events", "custody_stocktakes",
   "custody_package_closures", "custody_annual_settlements", "custody_settlement_objections",
-  "supplier_invoice_finance_roots", "supplier_invoice_revisions",
+  "supplier_invoice_returns", "supplier_invoice_finance_roots", "supplier_invoice_revisions",
   "supplier_invoice_postings", "supplier_invoice_cancellations",
   "inventory_command_bindings", "inventory_command_retirements", "inventory_supplier_intents",
   "inventory_supplier_intent_rejections",

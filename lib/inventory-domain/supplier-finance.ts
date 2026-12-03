@@ -1,3 +1,4 @@
+import { recordSupplierReturn, type SupplierReturnInput } from "./supplier-return";
 import { createHash } from "node:crypto";
 import {
   createPayableInTransaction,
@@ -37,7 +38,7 @@ export type SupplierFinanceDependencies = InventoryPrincipalDependencies & {
 };
 export function supplierFinanceCommandScope(
   principal: InventoryPrincipal,
-  name: "revise" | "post" | "cancel",
+  name: "revise" | "post" | "cancel" | "return",
 ) {
   return `supplier.invoice.${name}:${createHash("sha256")
     .update(
@@ -267,7 +268,7 @@ export function createSupplierInvoiceFinanceService(
     const principal = await resolveInventoryPrincipal(dependencies, actor);
     const scope = supplierFinanceCommandScope(
       principal,
-      name as "revise" | "post" | "cancel",
+      name as "revise" | "post" | "cancel" | "return",
     );
     return inventoryOperationInTransaction(
       client,
@@ -506,6 +507,15 @@ export function createSupplierInvoiceFinanceService(
           stockEffects: 0,
           cashEffects: 0,
         };
+      });
+    },
+    return(client: DbClient, actor: InventoryActor, key: string, input: InvoiceVersionExpectation & { returnLine?: SupplierReturnInput }) {
+      return run(client, actor, key, "return", input, async principal => {
+        reason(input.reason);
+        const saved = await currentInvoice(client, actor, principal, input);
+        invariant(saved.posting && !saved.cancelled && saved.posting.digest===input.expectedDigest && input.returnLine,
+          "invoice_source_mismatch","Return requires the exact posted, uncancelled supplier invoice");
+        return recordSupplierReturn(client,actor,saved.document,saved.match_plan,saved.posting.payable_id,input.returnLine,input.reason);
       });
     },
     cancel(

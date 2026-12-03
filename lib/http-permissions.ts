@@ -86,6 +86,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/tasks/[id]": { GET: CLINIC, PATCH: CLINIC },
   "/api/tasks/[id]/comments": { POST: CLINIC },
   "/api/tasks/[id]/checklist": { POST: CLINIC },
+  "/api/tasks/[id]/lab-dispatch": { GET: CLINIC, PATCH: ADMIN },
   "/api/tasks/[id]/links": { POST: CLINIC, DELETE: CLINIC },
   "/api/accounting": { GET: ["admin", "accountant"], POST: ADMIN },
   "/api/ai/aqlan-ortho": { GET: ADMIN, POST: CLINIC },

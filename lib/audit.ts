@@ -23,6 +23,7 @@ export type AuditAction =
   | "payment.correct"
   | "expense.create"
   | "shift.open" | "shift.close"
+  | "lab.dispatch.grant" | "lab.dispatch.revoke"
   | "patient.create" | "patient.update" | "patient.number.change" | "patient.numbering.configure"
   /* (P2-7) دمج ملفٍّ مكرَّر في الملف الأصلي. */
   | "patient.merge"
@@ -213,6 +214,8 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "patient.create": "إضافة مريض",
   "patient.update": "تعديل بيانات مريض",
   "patient.number.change": "تعديل رقم ملف المريض",
+  "lab.dispatch.grant": "منح طباعة إرسالية لمهمة",
+  "lab.dispatch.revoke": "سحب طباعة إرسالية من مهمة",
   "patient.numbering.configure": "تعديل حد ترقيم الملفات الجديدة",
   "patient.merge": "دمج ملف مريض مكرر",
   "system.reset": "إعادة ضبط — مسح البيانات التجريبية",

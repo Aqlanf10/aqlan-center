@@ -28,13 +28,23 @@ async function rows(pool: Pool) {
   for (const { tablename } of tables) result[tablename] = (await pool.query(`SELECT to_jsonb(t)::text AS value FROM "${tablename}" t ORDER BY to_jsonb(t)::text`)).rows;
   return result;
 }
+async function expectRestoredData(target: typeof fixture.source) {
+  const actual=await rows(target), source=await rows(fixture.source);
+  const readWriter=async(pool:typeof target)=>(await pool.query("SELECT instance_id,archive_writer,state FROM patient_number_writer")).rows[0];
+  const origin=await readWriter(fixture.source), restored=await readWriter(target);
+  expect(origin.state).toBe("active");
+  expect(restored).toMatchObject({state:"restored",archive_writer:origin.instance_id});
+  expect(restored.instance_id).not.toBe(origin.instance_id);
+  expect(actual).toEqual({...source,patient_number_writer:actual.patient_number_writer});
+}
+
 beforeAll(async () => {
   fixture = await openBackupTimestampFixture({ ...process.env });
   directory = await mkdtemp(join(tmpdir(), 'hr-composed-backup-'));
   process.env.DATABASE_URL = fixture.source.options.connectionString!;
   process.env.SKIP_SEED = 'true';
   db = await import('../../lib/db'); await db.resetPoolForTesting(); await db.ensureSchema();
-  expect((await fixture.source.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099']);
+  expect((await fixture.source.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099','0100','0101','0102']);
   await fixture.source.query("INSERT INTO users(id,username,display_name,password_hash,role) VALUES(710,'composed-admin','Synthetic administrator','synthetic-hash','admin')");
   await fixture.source.query("INSERT INTO hr_staff(id,full_name,created_by,contract_kind,salary_amount_minor,salary_currency,salary_period,salary_effective_on,hire_date) VALUES(810,'Synthetic receptionist','test','salary',90000,'YER','monthly','2020-01-01','2020-01-01')");
   // A real financial DATE must survive both supported restore entry points too.
@@ -72,8 +82,8 @@ it('SQL backup restores every application table, explicit identities, revision o
   // Exercise the supported SQL restore CLI against a runtime-owned target registry.
   const restored = await promisify(execFile)(process.execPath, ['scripts/restore.mjs', join(directory, 'synthetic-backup.sql')], { env: { ...process.env } });
   expect(restored.stdout).toContain('تمت الاستعادة');
-  expect((await fixture.sqlTarget.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099']);
-  expect(await rows(fixture.sqlTarget)).toEqual(await rows(fixture.source));
+  expect((await fixture.sqlTarget.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual(['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099','0100','0101','0102']);
+  await expectRestoredData(fixture.sqlTarget);
   expect(await recordHrHistory(db.getPool(),hrTemporalAuthority(actor),originalCommand)).toEqual(originalReceipt);
   expect((await fixture.sqlTarget.query('SELECT count(*)::int AS n FROM hr_effective_revisions')).rows[0].n).toBe(2);
   const next=await fixture.sqlTarget.query("INSERT INTO hr_effective_streams(kind,subject_key) VALUES('policy','proration') RETURNING id");
@@ -85,7 +95,7 @@ it('SQL backup restores every application table, explicit identities, revision o
 it('actual full archive restore owns its schema and preserves original immutable receipt after later revisions',async()=>{
   const result=await stagedRestore({archivePath:join(directory,'synthetic-full-backup.tar.gz'),targetUrl:fixture.archiveTarget.options.connectionString!,stagingDir:join(directory,'restored-documents')});
   expect(result.errors).toEqual([]);expect(result.validationErrors).toEqual([]);expect(result.ok).toBe(true);
-  expect(await rows(fixture.archiveTarget)).toEqual(await rows(fixture.source));
+  await expectRestoredData(fixture.archiveTarget);
   expect(await recordHrHistory(fixture.archiveTarget,hrTemporalAuthority(actor),originalCommand)).toEqual(originalReceipt);
 });
 

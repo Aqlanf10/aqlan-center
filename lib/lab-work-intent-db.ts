@@ -41,7 +41,7 @@ const isCanonicalLabActor = (source: LabActorSource): source is CanonicalLabActo
 export interface LabWorkCommandContext {
   patientId:number;sourceKind:"visit"|"invoice";sourceId:number;session:LabActorSource;requestKey:string;requestHash:string;
 }
-interface IntentRow {id:string;patient_id:number;origin_kind:"visit"|"invoice";origin_visit_id:number|null;origin_invoice_id:number|null;group_kind:"single"|"bridge";revision:number;state:"draft"|"materialized"|"cancelled";prescription:LabPrescriptionInput;initial_order_id:number|null;}
+interface IntentRow {id:string;patient_id:number;origin_kind:"visit"|"invoice";origin_visit_id:number|null;origin_invoice_id:number|null;group_kind:"single"|"bridge"|"multi_crown";revision:number;state:"draft"|"materialized"|"cancelled";prescription:LabPrescriptionInput;initial_order_id:number|null;}
 interface MemberRow {id:string;intent_id:string;patient_id:number;service_id:number;source_category:string;tooth_code:number;quantity:number;plan_item_id:number|null;doctor_id:number|null;created_revision:number;retired_revision:number|null;}
 export type InvoiceLabSourceRow=LabWorkSourceRow&{invoiceItemId:number};
 export type VisitLabSourceRow=LabWorkSourceRow&{procedureId:number};

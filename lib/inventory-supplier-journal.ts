@@ -164,12 +164,14 @@ function completeAcknowledgement(
     Array.isArray(r) ||
     r.invoiceId !== command.intent.input.invoiceId ||
     typeof r.replayed !== "boolean" ||
-    r.stockEffects !== 0 ||
+    r.stockEffects !== (command.intent.action === "return" ? 1 : 0) ||
     r.cashEffects !== 0
   )
     return false;
   const positiveId = (v: unknown) =>
     Number.isSafeInteger(v) && (v as number) > 0;
+  if (command.intent.action === "return") return r.status==="returned" && positiveId(r.payableId)
+    && positiveId(r.movementId) && positiveId(r.adjustmentId) && r.creditMinor===command.intent.input.returnLine?.creditMinor;
   if (command.intent.action === "revise")
     return (
       r.version === command.intent.input.expectedVersion + 1 &&

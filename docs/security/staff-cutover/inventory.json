@@ -4,7 +4,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "6202f9c198931e27add239d629e054beb8b864098a905ed3fc1b78d93dffa6ea",
+  "sourceDigest": "1e485b1bf924259bd8c07b6335b16efd8d3aa4435dacd1fd8a01b7ab48f925ce",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -113,10 +113,10 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 448,
+    "routeMethods": 450,
     "routeClassifications": {
       "public-separate-portal": 25,
-      "staff-legacy-held": 414,
+      "staff-legacy-held": 416,
       "canonical-ready": 0,
       "unknown": 9
     },
@@ -398,6 +398,7 @@
     "app/api/staff-access/route.ts",
     "app/api/tasks/[id]/checklist/route.ts",
     "app/api/tasks/[id]/comments/route.ts",
+    "app/api/tasks/[id]/lab-dispatch/route.ts",
     "app/api/tasks/[id]/links/route.ts",
     "app/api/tasks/[id]/route.ts",
     "app/api/tasks/route.ts",
@@ -4720,7 +4721,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 48
         }
       ]
     },
@@ -15683,6 +15684,34 @@
       ]
     },
     {
+      "route": "/api/tasks/[id]/lab-dispatch",
+      "method": "GET",
+      "file": "app/api/tasks/[id]/lab-dispatch/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "hr-tasks",
+      "boundary": "read-snapshot-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/tasks/[id]/lab-dispatch",
+      "method": "PATCH",
+      "file": "app/api/tasks/[id]/lab-dispatch/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-legacy-held",
+      "workflow": "hr-tasks",
+      "boundary": "transaction-or-external-effect-boundary-required-if-staff",
+      "reason": "Legacy staff proxy/session; no reviewed canonical route acceptance",
+      "directHelperEvidence": []
+    },
+    {
       "route": "/api/tasks/[id]/links",
       "method": "DELETE",
       "file": "app/api/tasks/[id]/links/route.ts",
@@ -16975,7 +17004,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 48
         }
       ]
     },

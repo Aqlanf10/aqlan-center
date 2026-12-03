@@ -1,4 +1,5 @@
 import "server-only";
+import { validSupplierReturn } from "./supplier-return";
 import { createHash, randomUUID } from "node:crypto";
 import { getPool, payableAmountSql, payableSettledTotalSql, type DbClient, type DbPool } from "../db";
 import type { SessionPayload } from "../auth";
@@ -8,7 +9,7 @@ import type { InventoryRuntimeAction } from "../staff-operation-runtime";
 import type { InventoryActor } from "./procurement-store";
 import type { InventoryPrincipal } from "./principal";
 import {
-  canonicalInventoryActor,
+  canonicalInventoryActor, canonicalInventoryGrant,
   canonicalInventoryAuthorityClaims,
   canonicalInventoryClient,
   canonicalInventoryPrincipal,
@@ -59,11 +60,12 @@ function intent(value: SupplierIntent) {
       value.protocol === SUPPLIER_PROTOCOL &&
       validStaffIdentity(value.authority) &&
       uuid(value.nonce) &&
-      ["revise", "post", "cancel"].includes(value.action),
+      ["revise", "post", "cancel", "return"].includes(value.action),
     "invalid_document",
     "Invalid supplier intent",
   );
   const input = value.input;
+  invariant(value.action !== "return" || validSupplierReturn(input?.returnLine),"invalid_document","Incomplete supplier credit note");
   invariant(
     input &&
       uuid(input.invoiceId) &&
@@ -104,7 +106,8 @@ interface SupplierContext {
   authority: StaffIdentityClaims;
   principal: InventoryPrincipal;
 }
-function canonicalSupplierContext(authority: CanonicalInventoryAuthority): SupplierContext {
+function canonicalSupplierContext(authority: CanonicalInventoryAuthority, action?: SupplierIntent["action"]): SupplierContext {
+  if (action === "return") invariant(canonicalInventoryGrant(authority,"inventory.receipts.post"),"forbidden","Supplier return also needs receipt authority");
   return {
     session: canonicalInventoryActor(authority),
     authority: canonicalInventoryAuthorityClaims(authority),
@@ -113,7 +116,7 @@ function canonicalSupplierContext(authority: CanonicalInventoryAuthority): Suppl
 }
 /** Exact capability per supplier action: cancellation is separately governed. */
 function supplierCapability(action: SupplierIntent["action"]): InventoryRuntimeAction {
-  return action === "cancel" ? "inventory.supplier-invoices.cancel" : "inventory.supplier-invoices.record";
+  return action === "cancel" || action === "return" ? "inventory.supplier-invoices.cancel" : "inventory.supplier-invoices.record";
 }
 async function admitWith(
   c: DbClient,
@@ -459,7 +462,8 @@ async function readWith(
           realmValid &&
           state === "unposted" &&
           r.match_plan.status === "matched",
-        canCancel: realmValid && state === "posted" && r.settled === "0",
+        canReturn: realmValid && state === "posted" && Number(r.effective) > Number(r.settled),
+        canCancel: realmValid && state === "posted" && r.settled === "0" && Number(r.effective) === r.match_plan.total?.amountMinor,
         blockedReason: !realmValid
           ? "supplier_saved_authority_mismatch"
           : state === "posted" && r.settled !== "0"
@@ -487,7 +491,7 @@ export async function admitSupplierIntentCanonical(
   input = snapshot(input);
   intent(input);
   return withCanonicalInventoryOperation(pool, session, supplierCapability(input.action), (authority) =>
-    admitWith(canonicalInventoryClient(authority), canonicalSupplierContext(authority), input));
+    admitWith(canonicalInventoryClient(authority), canonicalSupplierContext(authority,input.action), input));
 }
 export async function executeSupplierIntentCanonical(
   session: VerifiedDurableSession,
@@ -497,7 +501,7 @@ export async function executeSupplierIntentCanonical(
 ): Promise<SupplierAcknowledgement> {
   admission = verifyAdmissionEnvelope(admission);
   return withCanonicalInventoryOperation(pool, session, supplierCapability(admission.envelope.action), (authority) =>
-    executeWith(canonicalInventoryClient(authority), canonicalSupplierContext(authority), admission, retireReason));
+    executeWith(canonicalInventoryClient(authority), canonicalSupplierContext(authority,admission.envelope.action), admission, retireReason));
 }
 export async function readSupplierFinanceCanonical(
   session: VerifiedDurableSession,

@@ -1876,9 +1876,10 @@ function InvoiceForm({ patientId, visitId, base, services, onReloadCatalogue, bu
             if(!member.labWork && (!labWorkSupported || !labWorkForCategory(category??null)))return null;
             return member.labWork ? <LabWorkDraftFields key={member.key} value={member.labWork} workLabel={serviceOf(member.serviceId)?.name??"عمل المختبر"} sourceTooth={member.toothCode}
               disabled={busy || commandLocked || !labWorkSupported} onChange={next => changeLabWork(member.key,next)} onRetire={()=>retireLabMember(member)}
-              bridgeChoices={rows.filter(other=>other.key!==member.key&&other.labWork?.groupKind==="bridge"&&other.labWork.expectedRevision===0&&other.labWork.intentId!==member.labWork?.intentId)
+              allowMultiCrown={category === "crown"}
+                      bridgeChoices={rows.filter(other=>other.key!==member.key&&other.labWork?.groupKind===(category==="crown"?"multi_crown":"bridge")&&other.labWork.expectedRevision===0&&other.labWork.intentId!==member.labWork?.intentId)
                 .filter((other,i,all)=>all.findIndex(one=>one.labWork?.intentId===other.labWork?.intentId)===i)
-                .map(other=>({label:`جسر محدد — سن ${other.toothCode}`,value:other.labWork!}))}/>
+                .map(other=>({label:`طلب مختبر — سن ${other.toothCode}`,value:other.labWork!}))}/>
               : <button key={member.key} type="button" disabled={busy || commandLocked || member.toothCode===null} className="min-h-11 rounded-lg border border-sky-300 px-3 text-xs text-sky-900"
                 onClick={()=>changeLabWork(member.key,newLabWorkDraft(category==="bridge"?"bridge":"single"))}>مواصفات المختبر — سن {member.toothCode??"غير محدد"}</button>;
           })}

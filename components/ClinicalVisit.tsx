@@ -1651,9 +1651,10 @@ export function ClinicalVisit({ visitId, onSigned, autoReview = false, expectedP
                     draft.labWorkOrderId && visit.patientId ? <LabWorkOrderLink key={`${owner.key}:${owner.generation}:${draft.labWorkOrderId}`} orderId={draft.labWorkOrderId} patientId={visit.patientId} disabled={busy} onChanged={()=>void load()} />
                     : draft.labWork ? <LabWorkDraftFields value={draft.labWork} workLabel={service?.name ?? "عمل المختبر"} sourceTooth={draft.toothCode ? Number(draft.toothCode) : null}
                       disabled={busy || labCommand.blocked || !labWorkSupported} onChange={next => changeLabWork(index,next)} onRetire={() => retireLabMember(index)}
-                      bridgeChoices={drafts.filter((other,i) => i !== index && !other.labWorkOrderId && other.labWork?.groupKind === "bridge" && other.labWork.expectedRevision === 0 && other.labWork.intentId !== draft.labWork?.intentId)
+                      allowMultiCrown={draft.labCategory === "crown"}
+                      bridgeChoices={drafts.filter((other,i) => i !== index && !other.labWorkOrderId && other.labWork?.groupKind === (draft.labCategory === "crown" ? "multi_crown" : "bridge") && other.labWork.expectedRevision === 0 && other.labWork.intentId !== draft.labWork?.intentId)
                         .filter((other,i,all) => all.findIndex(one => one.labWork?.intentId === other.labWork?.intentId) === i)
-                        .map(other => ({label:`جسر محدد — سن ${other.toothCode}`,value:other.labWork!}))} />
+                        .map(other => ({label:`طلب مختبر — سن ${other.toothCode}`,value:other.labWork!}))} />
                     : <button type="button" disabled={busy || labCommand.blocked || !draft.toothCode} className="mt-2 min-h-11 rounded-lg border border-sky-300 px-3 text-xs font-bold text-sky-900"
                         onClick={() => changeLabWork(index,newLabWorkDraft(draft.labCategory === "bridge" ? "bridge" : "single"))}>إضافة مواصفات المختبر لهذا العمل</button>
                   ) : null}

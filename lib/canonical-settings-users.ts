@@ -625,6 +625,7 @@ export async function canonicalSettingsPatientNumberingPatch(
         return changeNumberingFloorOn(
           client,
           {
+            prefix: input.prefix,
             minimumNext: input.minimumNext,
             expectedVersion: input.expectedVersion,
             expectedNextNumber: input.expectedNextNumber,

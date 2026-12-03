@@ -2,7 +2,7 @@
  * M4 Schema Registration, Canonical Cutover, Restore Hold & Rollback Rehearsal — PostgreSQL 18.
  *
  * Proves end-to-end on an isolated PostgreSQL 18 database:
- *   1. Clean registration of all 80 migrations (including 0083–0086 Inventory/Procurement and
+ *   1. Clean registration of all 83 migrations (including 0083–0086 Inventory/Procurement and
  *      0095–0099 OrthoCore/Insurance) with 193 base tables and zero parallel `users.is_owner` column.
  *   2. Deterministic in-place upgrade from marker-free clinic schema to canonical 0076 +
  *      staffIdentitySubstrateSql + B2 account incarnation binding + staffRuntimeSchemaSql +
@@ -69,7 +69,7 @@ afterAll(async () => {
 }, 60_000);
 
 describe("M4 schema registration, canonical cutover, restore hold & rollback rehearsal (PG18)", () => {
-  it("applies all 80 migrations (0083–0086 + 0095–0099), verifies reset/restore table classification, and rehearses canonical B2 cutover + D1 fence", async () => {
+  it("applies all 83 migrations (0083–0086 + 0095–0099), verifies reset/restore table classification, and rehearses canonical B2 cutover + D1 fence", async () => {
     await db.resetPoolForTesting();
     process.env.SKIP_SEED = "true";
     process.env.DATABASE_URL = isolatedUrl;
@@ -85,8 +85,8 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
       const { rows: migRows } = await pgPool.query<{ version: string }>(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
-      expect(migRows).toHaveLength(80);
-      for (const v of ["0083", "0084", "0085", "0086", "0095", "0096", "0097", "0098", "0099"]) {
+      expect(migRows).toHaveLength(83);
+      for (const v of ["0083", "0084", "0085", "0086", "0095", "0096", "0097", "0098", "0099","0100","0101","0102"]) {
         expect(migRows.some((r) => r.version === v)).toBe(true);
       }
 
@@ -256,7 +256,7 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
       const { rows } = await rollbackPool.query<{ c: number }>(
         "SELECT count(*)::int AS c FROM schema_migrations",
       );
-      expect(rows[0].c).toBe(80);
+      expect(rows[0].c).toBe(83);
     } finally {
       await rollbackPool.end();
     }

@@ -1,3 +1,6 @@
+import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
+import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
+import { PATIENT_NUMBER_SERIES_SQL } from "./patient-number-series-schema";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
 import { clearAccountLoginLimits, consumeSharedLoginLimits, consumeStaffAccountLimit } from "./login-limit-storage";
 import { STAFF_AUTHORITY_COLUMNS, STAFF_AUTHORITY_RELATIONS, readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
@@ -460,6 +463,11 @@ export function ensureSchema(): Promise<void> {
        M1_ENTRY_SLICE_DESIGN §2، D1 §4.2): المسار السريع الخالي من الأقفال آمن للإجابة
        الموجبة لأن أثر السلطة أحادي الاتجاه، أما الإجابة السالبة فيُعاد فحصها تحت السياج. */
     const outerPool = getPool();
+    if (process.env.DATABASE_SCHEMA_MODE) {
+      if (process.env.DATABASE_SCHEMA_MODE !== "migrations") throw new Error("Unknown DATABASE_SCHEMA_MODE");
+      const {verifyMigratedStartup} = await import("./migrated-schema-startup");
+      return verifyMigratedStartup(outerPool);
+    }
     if ((await readStaffEntryMode(outerPool)) === "canonical") return;
 
     const initClient = await outerPool.connect();
@@ -2214,8 +2222,11 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0097", name: "ortho_advanced_workspace_ai", filename: "0097_ortho_advanced_workspace_ai.sql", sql: ORTHO_ADVANCED_WORKSPACE_AI_SQL, checksum: checksumOf(ORTHO_ADVANCED_WORKSPACE_AI_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0098", name: "insurance_billing_automation", filename: "0098_insurance_billing_automation.sql", sql: INSURANCE_BILLING_AUTOMATION_SQL, checksum: checksumOf(INSURANCE_BILLING_AUTOMATION_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0099", name: "insurance_company_settings", filename: "0099_insurance_company_settings.sql", sql: INSURANCE_COMPANY_SETTINGS_SQL, checksum: checksumOf(INSURANCE_COMPANY_SETTINGS_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0100", name: "patient_number_series", filename: "0100_patient_number_series.sql", sql: PATIENT_NUMBER_SERIES_SQL, checksum: checksumOf(PATIENT_NUMBER_SERIES_SQL) }]);
       await getPool().query(HR_STAFF_SQL);
       await getPool().query(HR_TASKS_SQL);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0101", name: "lab_dispatch_and_units", filename: "0101_lab_dispatch_and_units.sql", sql: LAB_DISPATCH_AND_UNITS_SQL, checksum: checksumOf(LAB_DISPATCH_AND_UNITS_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0102", name: "supplier_partial_returns", filename: "0102_supplier_partial_returns.sql", sql: SUPPLIER_PARTIAL_RETURNS_SQL, checksum: checksumOf(SUPPLIER_PARTIAL_RETURNS_SQL) }]);
       await getPool().query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
       await getPool().query(HR_PAYROLL_SQL);
       await getPool().query(HR_PAYROLL_INTEGRITY_SQL);
@@ -18825,7 +18836,7 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
 
   for (const table of ordered) {
     // Capability belongs to the target migration, never to restored application data.
-    if (table === "lab_work_intent_schema") continue;
+    if (table === "lab_work_intent_schema" || table === "patient_number_writer" || table === "lab_dispatch_task_grants") continue;
     // Restore protocol B1: identity is not data. The target owns its realm, generations,
     // subjects and control; the manifest carries only a provenance line.
     if (STAFF_AUTHORITY_RELATIONS.includes(table)) {
@@ -18903,6 +18914,15 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   if (tables.includes("patient_numbering_policy")) {
     const {rows: [patientSequence]} = await pool.query("SELECT last_value::text, is_called FROM patient_number_seq");
     yield `${patientNumberSequenceRestoreSql(patientSequence?.last_value, patientSequence?.is_called)}\n`;
+  }
+  if (tables.includes("patient_number_writer")) {
+    const { rows: [writer] } = await pool.query("SELECT instance_id::text AS id, state FROM patient_number_writer WHERE singleton");
+    if (!writer || typeof writer.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(writer.id)) {
+      throw new Error("Missing patient number writer identity");
+    }
+    // Only an active writer can originate a witnessable archive. Re-backing up a held
+    // installation must not promote it to an independent numbering authority.
+    yield `SELECT aqlan_hold_restored_numbering(${writer.state === "active" ? "'" + writer.id + "'::uuid" : "NULL"});\n`;
   }
   yield `COMMIT;\n`;
 }

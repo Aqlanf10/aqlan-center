@@ -100,6 +100,20 @@ describe("explicit lab intent lifecycle on PostgreSQL",()=>{
   const v=await visit(),draft=work();await expect(tx(async c=>{await lab.prepareVisitLabWorkInTransaction(c,{patientId,visitId:v,session:actor,requestKey:`lab-rollback-${++serial}`,requestHash:"rollback",rows:[source(draft)]});throw Error("synthetic source rollback");})).rejects.toThrow("synthetic source rollback");
   expect(await q("SELECT id FROM lab_work_intents WHERE id=$1",[draft.intentId])).toHaveLength(0);
  });
+ it("signs upper and lower independent crowns into one visit order and one invoice",async()=>{
+  const v=await visit(),base=work();
+  await q("UPDATE visits SET diagnosis='Synthetic crowns',doctor_id=$2 WHERE id=$1",[v,doctorId]);
+  const procedures=[16,46].map(toothCode=>({...source(base),toothCode,surfaces:null,unitPriceMinor:1000,note:null,
+    labWork:{...base,memberId:randomUUID(),groupKind:"multi_crown" as const,prescription:{...base.prescription,toothNumbers:"16(Crown), 46(Crown)"}}}));
+  await db.setVisitProcedures({visitId:v,procedures,labCommand:{expectedPatientId:patientId,session:actor,requestKey:`two-arches-${++serial}`,requestHash:JSON.stringify(procedures)}});
+  const signed=await db.signClinicalVisit({visitId:v,baseCurrency:"YER",signedBy:actor.username,signerRole:"admin",session:actor,labSignVersion:(await db.getClinicalVisit(v))?.labSignVersion});
+  expect(signed.invoiceId).toBeTypeOf("number");
+  const orders=await q("SELECT id,tooth_numbers,visit_id FROM lab_orders WHERE lab_work_intent_id=$1",[base.intentId]);
+  expect(orders).toHaveLength(1);
+  expect(orders[0]).toMatchObject({tooth_numbers:"16(Crown), 46(Crown)",visit_id:v});
+  expect(await q(`SELECT i.invoice_id FROM lab_prescription_source_memberships m JOIN invoice_items i ON i.id=m.invoice_item_id
+    WHERE m.intent_id=$1`,[base.intentId])).toEqual([{invoice_id:signed.invoiceId},{invoice_id:signed.invoiceId}]);
+ });
  it("actual source writer reloads, signs, and replays the sealed save after sign",async()=>{
   const v=await visit(),draft=work();
   await q("UPDATE visits SET diagnosis='Synthetic source lifecycle',doctor_id=$2 WHERE id=$1",[v,doctorId]);

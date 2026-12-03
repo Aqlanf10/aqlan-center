@@ -682,3 +682,11 @@ Exact-head CI and Staging verification remain required before Production rollout
 - `0097_ortho_advanced_workspace_ai.sql`: مساحة عمل تقويم الأسنان المتقدمة (`ortho_case_workspaces`)، القياسات والتحليلات المعتمدة، وسجل استخدام المساعد الذكي المحكوم.
 - `0098_insurance_billing_automation.sql`: شركات التأمين وموافقات الفواتير وسندات التحصيل والرد بعملة الفاتورة الأصلية مع قيود يومية مزدوجة.
 - `0099_insurance_company_settings.sql`: نسب التغطية الافتراضية وسقوف التغطية ورموز حسابات الذمم والتسوية لشركات التأمين.
+
+### مسار مرشح التحويل التجريبي
+
+| الهجرة | الأثر |
+|---|---|
+| `0100_patient_number_series.sql` | سلاسل ملفات يحددها المالك وهوية مُصدر مستقلة عن اللقطة. |
+| `0101_lab_dispatch_and_units.sql` | إرسالية تيجان مستقلة وربط إذن الطباعة بحساب الموظف والمهمة والطلب. |
+| `0102_supplier_partial_returns.sql` | مرتجع صنف من دفعة مستلمة، مع حركة مخزون وإشعار دائن مرتبطين بالمستحق. |
