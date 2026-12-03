@@ -28478,75 +28478,23 @@ export async function updateInventoryItem(
   return item;
 }
 
+function replayInventoryBatches(movements: InventoryMovement[]) {
+  return batchRemaining(movements.map(m => ({
+    id: m.id, kind: m.kind, qty: m.qty, expiryDate: m.expiryDate,
+    createdAt: m.createdAt.toISOString(),
+    movementDay: m.kind === "out" ? clinicDateString(m.createdAt, CLINIC_TIME_ZONE) : undefined,
+  })));
+}
+
 async function usableNonExpiredBalanceWith(
   q: Pick<DbClient, "query">,
   itemId: number,
   today: string,
 ): Promise<number> {
-  const allMovements = await listInventoryMovementsWith(q, itemId, null);
-  const chronological = [...allMovements].reverse();
-  const batches: Array<{ expiryDate: string | null; remaining: number }> = [];
-  let adjustDelta = 0;
-
-  for (const m of chronological) {
-    if (m.kind === "in") {
-      batches.push({ expiryDate: m.expiryDate, remaining: m.qty });
-    } else if (m.kind === "adjust") {
-      adjustDelta += m.qty;
-    } else if (m.kind === "out") {
-      const moveDay = clinicDateString(m.createdAt, CLINIC_TIME_ZONE);
-      let toConsume = m.qty;
-      // Consume non-expired batches on moveDay in FEFO order first (null expiry last)
-      const validOrder = batches
-        .filter((b) => b.remaining > 0 && (b.expiryDate === null || expiryState(b.expiryDate, moveDay) !== "expired"))
-        .sort((a, b) => {
-          if (a.expiryDate === null && b.expiryDate === null) return 0;
-          if (a.expiryDate === null) return 1;
-          if (b.expiryDate === null) return -1;
-          return a.expiryDate.localeCompare(b.expiryDate);
-        });
-      for (const b of validOrder) {
-        if (toConsume <= 0) break;
-        const take = Math.min(b.remaining, toConsume);
-        b.remaining = Math.round((b.remaining - take) * 1000) / 1000;
-        toConsume = Math.round((toConsume - take) * 1000) / 1000;
-      }
-      // Any unallocated remainder (e.g. from positive adjustDelta or pre-guard legacy rows) reduces adjustDelta first, then expired
-      if (toConsume > 0 && adjustDelta > 0) {
-        const takeAdj = Math.min(adjustDelta, toConsume);
-        adjustDelta = Math.round((adjustDelta - takeAdj) * 1000) / 1000;
-        toConsume = Math.round((toConsume - takeAdj) * 1000) / 1000;
-      }
-      if (toConsume > 0) {
-        for (const b of batches) {
-          if (toConsume <= 0) break;
-          if (b.remaining <= 0) continue;
-          const take = Math.min(b.remaining, toConsume);
-          b.remaining = Math.round((b.remaining - take) * 1000) / 1000;
-          toConsume = Math.round((toConsume - take) * 1000) / 1000;
-        }
-      }
-    }
-  }
-
-  // Negative adjustments (e.g. write-offs of expired stock) absorb expired batches first before reducing usable stock!
-  let negativeAdjust = adjustDelta < 0 ? -adjustDelta : 0;
-  const positiveAdjust = adjustDelta > 0 ? adjustDelta : 0;
-  if (negativeAdjust > 0) {
-    for (const b of batches) {
-      if (negativeAdjust <= 0) break;
-      if (b.remaining > 0 && b.expiryDate !== null && expiryState(b.expiryDate, today) === "expired") {
-        const absorb = Math.min(b.remaining, negativeAdjust);
-        b.remaining = Math.round((b.remaining - absorb) * 1000) / 1000;
-        negativeAdjust = Math.round((negativeAdjust - absorb) * 1000) / 1000;
-      }
-    }
-  }
-
-  const validRemaining = batches
-    .filter((b) => b.expiryDate === null || expiryState(b.expiryDate, today) !== "expired")
-    .reduce((sum, b) => sum + b.remaining, 0);
-  return Math.max(0, Math.round((validRemaining + positiveAdjust - negativeAdjust) * 1000) / 1000);
+  const { batches, adjustTotal } = replayInventoryBatches(await listInventoryMovementsWith(q, itemId, null));
+  const usable = batches.filter(lot => lot.expiryDate === null || lot.expiryDate >= today)
+    .reduce((total, lot) => total + lot.remaining, adjustTotal);
+  return Math.max(0, Math.round(usable * 1000) / 1000);
 }
 
 async function inventoryBalanceFor(id: number, row: InventoryItemRow): Promise<InventoryItem> {
@@ -28852,12 +28800,7 @@ export async function getInventoryItemDetailWith(
   if (!rows[0]) return null;
   const allMovements = await listInventoryMovementsWith(q, id, null);
   const movements = allMovements.slice(0, 200);
-  const batches = batchRemaining(
-    [...allMovements].reverse().map((m) => ({
-      id: m.id, kind: m.kind, qty: m.qty,
-      expiryDate: m.expiryDate, createdAt: m.createdAt.toISOString(),
-    })),
-  );
+  const batches = replayInventoryBatches(allMovements);
   return { item: toItem(rows[0]), movements, batches };
 }
 

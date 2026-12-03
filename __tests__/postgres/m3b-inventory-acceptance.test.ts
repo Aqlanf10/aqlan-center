@@ -160,6 +160,10 @@ describe("M3b Inventory & Procurement Acceptance — P05, P14, and Sourced Patie
       createdBy: "SYN-M3B",
     });
     expect(validIssue.ok).toBe(true);
+    const detail = await db.getInventoryItemDetail(item.id);
+    const byExpiry = [...(detail?.batches.batches ?? [])].sort((a,b) => String(a.expiryDate).localeCompare(String(b.expiryDate)));
+    expect(byExpiry.map(batch => batch.remaining)).toEqual([6, 0]);
+    expect(detail?.item.balance).toBe(6);
 
     // Automatic visit-sign deduction requiring 1 unit must now fail with InventoryShortage!
     const { rows: [svc] } = await fx.pool.query<{ id: number }>(
