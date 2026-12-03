@@ -194,6 +194,14 @@ describe("HANDOFF M0–M5 Governance Controls & Invariants", () => {
       sessionId: ownerSid,
       payload: ownerPayload,
     };
+    // Verify the intended synthetic owner; production never infers ownership from account order.
+    await pool.query(
+      `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
+         VALUES (1, $1, 'handoff-fixture-v1', 'verified:synthetic-handoff')
+         ON CONFLICT (singleton_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id,
+           binding_version = EXCLUDED.binding_version, verified_by = EXCLUDED.verified_by`,
+      [owner.id],
+    );
     expect(await resolveVerifiedOwnerUserId()).toBe(owner.id);
 
     const { rows: p1 } = await pool.query<{ id: number }>(

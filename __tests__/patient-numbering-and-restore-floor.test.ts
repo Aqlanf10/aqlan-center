@@ -66,7 +66,7 @@ beforeAll(async () => {
   // is_owner column alone does not establish owner authority.
   await pool.query(
     `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
-       VALUES (1, $1, 'numbering-fixture-v1', 'synthetic-test')
+       VALUES (1, $1, 'numbering-fixture-v1', 'verified:synthetic-test')
      ON CONFLICT (singleton_id) DO UPDATE SET
        owner_user_id = EXCLUDED.owner_user_id,
        binding_version = EXCLUDED.binding_version,

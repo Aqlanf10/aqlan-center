@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "./verified-owner-binding";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -285,27 +286,22 @@ function computeRevision(input: {
 }
 
 /**
- * Verifies sovereign independent Owner status (`users.role = 'admin'` AND `users.is_owner = TRUE`).
- * A regular `admin` without `is_owner = TRUE` is strictly denied.
+ * Verifies the same active owner identity used by the live staff authority.
  */
 export async function verifySovereignOwnerOnClient(
   client: MinimalDbClient,
   session: Pick<SessionPayload, "role" | "username" | "userId"> | null | undefined,
 ): Promise<boolean> {
   if (!session || session.role !== "admin") return false;
-  const userIdNum = typeof session.userId === "number" && Number.isInteger(session.userId)
-    ? session.userId
-    : -1;
-  const { rows } = await client.query<{ is_owner: boolean }>(
-    `SELECT COALESCE(is_owner, FALSE) AS is_owner
-       FROM users
-      WHERE (id = $1 OR LOWER(username) = LOWER($2))
-        AND role = 'admin'
-        AND is_active = TRUE
-      LIMIT 1`,
-    [userIdNum, session.username],
+  if (!Number.isSafeInteger(session.userId) || Number(session.userId) <= 0) return false;
+  const binding = await readExplicitOwner(client);
+  if (!binding || binding.ownerUserId !== session.userId) return false;
+  const { rows } = await client.query<{ id: number }>(
+    `SELECT id FROM users WHERE id = $1 AND LOWER(username) = LOWER($2)
+       AND role = 'admin' AND is_active = TRUE LIMIT 1`,
+    [session.userId, session.username],
   );
-  return Boolean(rows[0]?.is_owner);
+  return rows[0]?.id === binding.ownerUserId;
 }
 
 /**

@@ -30,7 +30,7 @@ import type { AuditAction } from "./audit";
 import {
   canAssignTasks, canManageTask, canSeeTask, canUseTasks, canWorkOnTask,
   TASK_LINK_KIND_LABEL, TASK_LINK_KINDS, TASK_PRIORITY_LABEL, TASK_STATUS_LABEL,
-  taskToView, staffToView,
+  dateToIsoDate, taskToView, staffToView,
   type HrContractKind, type HrStaffRow, type HrStaffView, type HrTaskRow,
   type HrTaskView, type HrDepartment, type HrWorkStatus, type TaskLinkKind,
   type TaskPriority, type TaskStatus, type PayTermsInput, type StaffUpdateResult,
@@ -1049,10 +1049,11 @@ export async function updateTask(
       sets.push(`due_at = $${params.length}`);
       events.push({ action: "update", field: "due_at", oldValue: row.due_at ? new Date(row.due_at).toISOString() : null, newValue: patch.dueAt });
     }
-    if (patch.plannedFor !== undefined && (patch.plannedFor ?? null) !== (row.planned_for ? String(row.planned_for).slice(0, 10) : null)) {
+    const previousPlannedFor = dateToIsoDate(row.planned_for);
+    if (patch.plannedFor !== undefined && (patch.plannedFor ?? null) !== previousPlannedFor) {
       params.push(patch.plannedFor);
       sets.push(`planned_for = $${params.length}`);
-      events.push({ action: "update", field: "planned_for", oldValue: row.planned_for ? String(row.planned_for).slice(0, 10) : null, newValue: patch.plannedFor });
+      events.push({ action: "update", field: "planned_for", oldValue: previousPlannedFor, newValue: patch.plannedFor });
     }
     if (patch.assigneeStaffId !== undefined && patch.assigneeStaffId !== row.assignee_staff_id) {
       if (row.is_private) return { ok: false as const, error: "المهمة الخاصة لا تقبل إسنادًا.", status: 400 };

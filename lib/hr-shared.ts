@@ -379,9 +379,12 @@ export function cleanDate(value: unknown): string | null | undefined {
 /* ── عرض الصفوف — سقاطة الحقول المالية قبل مغادرة الخادم ────────────────── */
 
 /** عمود DATE يعود من pg ككائن Date — الوجهة الواجهية نصٌّ YYYY-MM-DD دائمًا. */
-function dateToIsoDate(value: Date | string | null): string | null {
+export function dateToIsoDate(value: Date | string | null): string | null {
   if (value === null) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  // pg decodes a SQL DATE as local midnight, not as a UTC timestamp.
+  if (value instanceof Date) {
+    return `${String(value.getFullYear()).padStart(4, "0")}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  }
   return value;
 }
 
