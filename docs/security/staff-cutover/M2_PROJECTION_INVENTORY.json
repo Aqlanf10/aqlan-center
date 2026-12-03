@@ -218,7 +218,8 @@
   "canViewMoney("
  ],
  "/api/payments": [
-  "canViewMoney("
+  "canViewMoney(",
+  "role === \"reception\""
  ],
  "/api/plan-templates": [
   "canViewMoney(",
@@ -270,16 +271,14 @@
   "isAdmin(",
   "role === \"admin\""
  ],
- "/api/settings/patient-numbering": [
-  "isAdmin("
- ],
  "/api/settings/readiness": [
   "isAdmin("
  ],
  "/api/shifts": [
   "canViewMoney(",
   "permissions?.canViewCashDrawer",
-  "role === \"doctor\""
+  "role === \"doctor\"",
+  "role === \"reception\""
  ],
  "/api/users": [
   "isAdmin("

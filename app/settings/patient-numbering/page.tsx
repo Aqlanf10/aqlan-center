@@ -3,12 +3,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readNumberingPreview } from "@/lib/patient-numbering-read-model";
 import { useSession } from "@/components/SessionProvider";
-import { isAdmin } from "@/lib/roles";
 import { parseNumberingFloor, parsePatientNumber, numberingReason, type NumberingPreview } from "@/lib/patient-numbering";
 
 export default function PatientNumberingPage() {
   const session = useSession();
-  if (!session || !isAdmin(session.role)) return <p role="alert">لا توجد صلاحية لإعداد ترقيم الملفات.</p>;
+  if (!session?.canonical || !session.isOwner) return <p role="alert">لا توجد صلاحية لإعداد ترقيم الملفات.</p>;
   return <PatientNumberingWorkspace key={JSON.stringify([session.username, session.role, session.permissions ?? null])} />;
 }
 

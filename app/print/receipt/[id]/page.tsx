@@ -5,6 +5,8 @@ import { formatClinicTimestamp } from "@/lib/clinic-clock";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton, ReprintMark } from "@/components/PrintButton";
 import { canViewMoney } from "@/lib/roles";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalReceiptPrint } from "@/lib/canonical-payment-reads";
 import { requireSession } from "@/lib/session";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { receiptDocumentTitle } from "@/lib/receipt-provenance";
@@ -23,19 +25,16 @@ export const dynamic = "force-dynamic";
  * يرى في ورقته أنه دفع مئة دولار، لا رقمًا بالريال لا يعرف من أين جاء.
  */
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
-  // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
-  // مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session || !canViewMoney(session.role)) notFound();
-
   const { id: rawId } = await params;
   const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0) notFound();
-
-  const [payment, settings] = await Promise.all([getPayment(id), getSettingsSafe()]);
-  const printed = await printCount("receipt", id);
-  if (!payment) notFound();
-  const provenance = (await readReceiptProvenance([payment.id]))[payment.id];
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+  const receipt = selected.kind === "canonical"
+    ? await readCanonicalReceiptPrint(selected.handle, id).catch(() => null)
+    : await readLegacyReceipt(id);
+  if (!receipt) notFound();
+  const { payment, provenance, printed, settings } = receipt;
 
   // (TD-05) الأساس دستوري من الكود.
   const base = CLINIC_BASE_CURRENCY;
@@ -116,4 +115,15 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
       </div>
     </>
   );
+}
+
+async function readLegacyReceipt(id: number) {
+  const session = await requireSession();
+  if (!session || !canViewMoney(session.role)) return null;
+  const payment = await getPayment(id);
+  if (!payment) return null;
+  const [settings, printed, provenance] = await Promise.all([
+    getSettingsSafe(), printCount("receipt", id), readReceiptProvenance([id]),
+  ]);
+  return { payment, settings, printed, provenance: provenance[id] };
 }

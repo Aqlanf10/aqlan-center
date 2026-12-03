@@ -99,11 +99,15 @@ it("official SQL and full-archive payload replay preserves identity, retired ali
   }
   // Exercise the official staged full-archive path, not merely its SQL parser.
   await target.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+  const restoreStarted = performance.now();
   const restored=await stagedRestore({archivePath:join(directory,"synthetic.tar.gz"),targetUrl:url.toString(),stagingDir:join(directory,"documents")});
+  const restoreMs = Math.round(performance.now() - restoreStarted);
   expect(restored).toMatchObject({ok:true,errors:[],validationErrors:[],readyForCutover:true});
   expect(restored.migrationsApplied).toContain("0080");
   for(const table of tables)expect((await target.query(`SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) AS data FROM ${table} t`)).rows[0].data,table).toEqual(snapshots.get(table));
   expect((await target.query("SELECT last_value::text,is_called FROM patient_number_seq")).rows[0]).toEqual({last_value:"9000",is_called:true});
+  console.info("Synthetic staged restore", { restoreMs, verifiedTables: tables.length,
+    verifiedRows: [...snapshots.values()].reduce<number>((n, rows) => n + (Array.isArray(rows) ? rows.length : 0), 0) });
  }catch(error){failures.push(error);}
  finally{
   try{await target?.end();}catch(error){failures.push(error);}

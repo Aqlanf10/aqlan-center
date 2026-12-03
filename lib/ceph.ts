@@ -1307,8 +1307,10 @@ export function generateCephExpertDiagnosis(
 
   // 5. توصيات خطة العلاج الموجهة
   const age = patientInfo?.age;
-  const isGrowing = age != null && age < 15;
-  const isAdult = age != null ? age >= 18 : false;
+  const completeInputs = typeof age === "number" && Number.isFinite(age) && age > 0 && MEASUREMENTS.every(def =>
+    def.code === "EXT_INDEX" || Number.isFinite(get(def.code)));
+  const isGrowing = completeInputs && age < 15;
+  const isAdult = completeInputs && age >= 18;
 
   let growthModification = false;
   let growthModificationAr: string | undefined;
@@ -1324,14 +1326,14 @@ export function generateCephExpertDiagnosis(
 
   let expansion = false;
   let expansionAr: string | undefined;
-  if (verticalPattern === "Hypodivergent" || classification === "Class III" || classification === "Class II div 2") {
+  if (completeInputs && (verticalPattern === "Hypodivergent" || classification === "Class III" || classification === "Class II div 2")) {
     expansion = true;
     expansionAr = "توسيع هيكلي أو سنخي للفك العلوي (RPE / Quad-Helix) لتحسين التناسق العرضي وتأمين مسافات لتسوية الأسنان.";
   }
 
   let anchorageOrTADs = false;
   let anchorageOrTADsAr: string | undefined;
-  if (verticalPattern === "Hyperdivergent" || (upperIncisor === "proclined" && lowerIncisor === "proclined")) {
+  if (completeInputs && (verticalPattern === "Hyperdivergent" || (upperIncisor === "proclined" && lowerIncisor === "proclined"))) {
     anchorageOrTADs = true;
     anchorageOrTADsAr = "استخدام زرعات تقويمية مؤقتة (TADs) كإرساء هيكلي مطلق لإرجاع القواطع دون فقدان المسافة الخلفية، أو لإغراس الطواحين لضبط البعد العمودي.";
   }
@@ -1353,7 +1355,8 @@ export function generateCephExpertDiagnosis(
   if (anchorageOrTADsAr) recommendationsParts.push(`• التثبيت والإرساء: ${anchorageOrTADsAr}`);
   if (orthognathicSurgeryAr) recommendationsParts.push(`• الجراحة التقويمية: ${orthognathicSurgeryAr}`);
 
-  const narrativePlanAr = recommendationsParts.join("\n");
+  const narrativePlanAr = completeInputs ? recommendationsParts.join("\n")
+    : "البيانات السيفالومترية أو العمر غير مكتملين. تبقى خطة العلاج وقرار القلع لمراجعة الطبيب.";
 
   const formattedFinalDx = `${sagittalDesc} · ${verticalDesc} · ${profileTypeAr}`;
 

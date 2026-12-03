@@ -1,6 +1,11 @@
 import { AnalysisMetric, DentitionStage, PatientCase } from "./types";
 import { REQUIRED_T0_VIEWS } from "./translations";
 
+/** Do not carry the disputed extraction index from archived snapshots into new reports. */
+export function reportableCephMetrics(metrics: AnalysisMetric[]) {
+  return metrics.filter(metric => metric.key !== 'KIM_EI' && metric.key !== 'EXT_INDEX');
+}
+
 export const ORTHO_FORMULA_VERSION = "2026.12.1";
 
 export interface ClinicalAnalysisReference {
@@ -513,20 +518,20 @@ export function computeCephalometricMetrics(
   // Kim's Analysis (1974 / 1978 / 1994): ODI, APDI, Combination Factor (CF), and Extraction Index (EI - Advisory Only)
   // Palatal plane angle to FH: positive when palatal plane slopes downward-anteriorly, negative when upward-anteriorly
   const ppFhSigned = (() => {
-    if (!Po || !Or || !PNS || !ANS) return 0;
+    if (!Po || !Or || !PNS || !ANS) return null;
     const fhx = (Or.x - Po.x) * anteriorSign;
     const fhy = Or.y - Po.y;
     const ppx = (ANS.x - PNS.x) * anteriorSign;
     const ppy = ANS.y - PNS.y;
     const m1 = Math.hypot(fhx, fhy);
     const m2 = Math.hypot(ppx, ppy);
-    if (m1 === 0 || m2 === 0) return 0;
+    if (m1 === 0 || m2 === 0) return null;
     return (Math.atan2(fhx * ppy - fhy * ppx, fhx * ppx + fhy * ppy) * 180) / Math.PI;
   })();
   const abToMp = A && B && Go && Me ? acuteAngleBetweenLines(A, B, Go, Me) : null;
-  const odi = abToMp !== null ? Number((abToMp + ppFhSigned).toFixed(1)) : null;
+  const odi = abToMp !== null && ppFhSigned !== null ? Number((abToMp + ppFhSigned).toFixed(1)) : null;
   const apdi =
-    facialAngle !== null && abPlaneAngle !== null
+    facialAngle !== null && abPlaneAngle !== null && ppFhSigned !== null
       ? Number((facialAngle + abPlaneAngle + ppFhSigned).toFixed(1))
       : null;
   const kimCf = odi !== null && apdi !== null ? Number((odi + apdi).toFixed(1)) : null;

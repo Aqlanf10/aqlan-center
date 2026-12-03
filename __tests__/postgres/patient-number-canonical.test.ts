@@ -15,6 +15,7 @@ const numbers = await import("../../lib/canonical-patient-number");
 const MANAGE = { "patients.edit": true, "patients.number.manage": true } as const;
 const ACCOUNTS = {
   owner: { username: "SYN-PN-OWNER", role: "admin" },
+  settingsManager: { username: "SYN-PN-MGR", role: "admin", grants: { "settings.view": true, "settings.operational.edit": true } },
   clerk: { username: "SYN-PN-CLERK", role: "reception", patientScope: "all", grants: { ...MANAGE } },
   doctor: { username: "SYN-PN-DOC", role: "doctor", doctor: true, patientScope: "own", grants: { ...MANAGE } },
   editor: { username: "SYN-PN-EDIT", role: "reception", patientScope: "all", grants: { "patients.edit": true } },
@@ -35,6 +36,21 @@ beforeAll(async () => {
 afterAll(async () => { await fx?.close(); });
 
 describe("number", () => {
+  it("only the protected owner can configure future file numbers", async () => {
+    const settings = await import("../../lib/canonical-settings-users");
+    const owner = await fx.session("owner");
+    const manager = await fx.session("settingsManager");
+    const preview = await settings.canonicalSettingsPatientNumberingGet(owner);
+    expect(preview.status).toBe(200);
+    const { version, nextNumber } = await preview.json();
+    const patch = () => new Request("http://localhost/api/settings/patient-numbering", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: version, expectedNextNumber: nextNumber, minimumNext: "99000", reason: "synthetic numbering proof" }),
+    });
+    expect((await settings.canonicalSettingsPatientNumberingGet(manager)).status).toBe(403);
+    expect((await settings.canonicalSettingsPatientNumberingPatch(patch(), manager)).status).toBe(403);
+    expect((await settings.canonicalSettingsPatientNumberingPatch(patch(), owner)).status).toBe(200);
+  });
   it("reads and changes the number with its audit; the old number is retired; stale and same are refused", async () => {
     const before = await numbers.readCanonicalPatientNumber(await fx.session("clerk"), String(ids.mine));
     expect(before).toMatchObject({ patientId: ids.mine, patientNumber: "P-90001" });

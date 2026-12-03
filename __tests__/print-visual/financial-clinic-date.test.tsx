@@ -21,6 +21,7 @@ const fixture = vi.hoisted(() => {
       method: "cash", note: null, createdBy: "SYN-OWNER", createdAt },
   };
 });
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ role: "admin", username: "SYN-OWNER" }) }));
 vi.mock("@/components/PrintButton", () => ({ PrintButton: () => null, ReprintMark: () => null }));
 vi.mock("@/lib/receipt-provenance-db", () => ({ readReceiptProvenance: async () => ({}) }));

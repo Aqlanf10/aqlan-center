@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {beforeEach,expect,it,vi} from "vitest";
-const auth=vi.hoisted(()=>({session:null as null|{role:string;username:string}}));
+const auth=vi.hoisted(()=>({session:null as null|{role:string;username:string;canonical?:boolean;isOwner?:boolean}}));
 vi.mock("../components/SessionProvider",()=>({useSession:()=>auth.session}));
 import {PatientNumberEditor} from "../components/patient/PatientNumberEditor";
 import PatientNumberingPage from "../app/settings/patient-numbering/page";
@@ -18,7 +18,7 @@ it("offers a separately labeled explicit edit, never a demographic field",()=>{
  expect(html).toContain('aria-label="تعديل رقم ملف المريض"');expect(html).toContain("تعديل رقم الملف");expect(html).not.toContain("<input");
 });
 it("explains future-only floor and fixed P-prefix without claiming an unverified next number",()=>{
- auth.session={role:"admin",username:"synthetic"};const html=renderToStaticMarkup(<PatientNumberingPage/>);
+ auth.session={role:"admin",username:"synthetic",canonical:true,isOwner:true};const html=renderToStaticMarkup(<PatientNumberingPage/>);
  expect(html).toContain('dir="rtl"');expect(html).toContain("P-07000");expect(html).toContain("لا يعيد هذا الإعداد ترقيم المرضى السابقين");expect(html).toContain("تحديث المعاينة");
 });
 

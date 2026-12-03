@@ -42,6 +42,7 @@ import type { VerifiedDurableSession } from "./staff-durable-session";
 import {
   assertStaffOperation,
   staffOperationIdentity,
+  staffOperationIsProtectedOwner,
   withStaffOperation,
 } from "./staff-operation-runtime";
 import { probeStorageReadiness } from "./storage-readiness";
@@ -576,6 +577,9 @@ export async function canonicalSettingsPatientNumberingGet(
       handle,
       "settings.operational.edit",
       async (client, op) => {
+        if (!await staffOperationIsProtectedOwner(client, op, "settings.operational.edit")) {
+          throw new PatientNumberingError("forbidden", "إعداد الترقيم محصور بالمالك المحمي.");
+        }
         await numberingLocks(client);
         await assertStaffOperation(client, op, "settings.operational.edit");
         return previewNumberingOn(client);
@@ -613,6 +617,9 @@ export async function canonicalSettingsPatientNumberingPatch(
       "settings.operational.edit",
       async (client, op) => {
         const identity = await staffOperationIdentity(client, op, "settings.operational.edit");
+        if (!await staffOperationIsProtectedOwner(client, op, "settings.operational.edit")) {
+          throw new PatientNumberingError("forbidden", "إعداد الترقيم محصور بالمالك المحمي.");
+        }
         await numberingLocks(client);
         await assertStaffOperation(client, op, "settings.operational.edit");
         return changeNumberingFloorOn(

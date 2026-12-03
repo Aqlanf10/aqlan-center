@@ -362,6 +362,10 @@ jobs:
       - name: Install Chromium for Settings browser journey
         run: npx playwright install --with-deps chromium
 
+      - name: Verify overlapping OrthoCore questionnaire saves on mobile and desktop
+        if: matrix.shard == 1
+        run: node --import tsx scripts/qa/ortho-questionnaire.mjs
+
       - name: Install PDF text inspection tool
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends poppler-utils
 

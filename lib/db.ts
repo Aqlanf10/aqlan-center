@@ -133,7 +133,7 @@ import { consentAllows, consentStates, parseConsentMode, type ConsentChannel, ty
 import type { Allergy, AsaClass, Answer, MedicalHistoryInput, Medication, VitalsInput } from "./medical-history";
 import { ALERT_QUESTION_KEYS, deriveAlerts } from "./medical-history";
 import { catalogPriceIn, type ForeignRates } from "./service-pricing";
-import { PATIENT_HAYSTACK_SQL, likeContains, normalizeSearchText, normalizedSql, patientSearchCondition, searchTokens } from "./patient-search";
+import { normalizeSearchText, normalizedSql, patientSearchCondition, searchTokens } from "./patient-search";
 import type { PatientListFilter, PatientListSort } from "./patient-browse";
 import { CHANNELS, SECRET_FIELDS, mergeSecrets, primarySecret, withDefaults as channelConfigWithDefaults, type Channel, type ChannelConfigMap, type ChannelSecrets } from "./messaging-channels";
 import { decryptSecret, encryptSecret } from "./secretbox";
@@ -3582,12 +3582,12 @@ export async function searchPatientsWith(
     `SELECT id, patient_number, full_name, phone, medical_alert FROM patients
       WHERE ${condition.sql}
       ${doctorFilter}
-      ORDER BY CASE WHEN lower(patient_number) = lower($2) THEN 0
+      ORDER BY CASE WHEN ${normalizedSql("patient_number")} = $2 THEN 0
                     WHEN ${normalizedSql("full_name")} LIKE $3 ESCAPE '!' THEN 1
                     ELSE 2 END,
                full_name
       LIMIT $1`,
-    [limit, trimmed, `${tokens[0].replace(/[!%_]/g, (char) => `!${char}`)}%`, ...condition.params,
+    [limit, normalizeSearchText(trimmed), `${tokens[0].replace(/[!%_]/g, (char) => `!${char}`)}%`, ...condition.params,
       ...(scoped ? [doctorPartyId] : [])],
   );
   return rows.map((row) => ({
@@ -22396,7 +22396,11 @@ export async function recordToothConditionOn(client: DbClient, input: {
 /** كم مرة طُبع هذا المستند قبل الآن. */
 export async function printCount(docType: string, docId: string | number): Promise<number> {
   await ensureSchema();
-  const { rows } = await getPool().query<{ n: string }>(
+  return printCountWith(getPool(), docType, docId);
+}
+
+export async function printCountWith(query: Pick<DbClient, "query">, docType: string, docId: string | number): Promise<number> {
+  const { rows } = await query.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM document_prints WHERE doc_type = $1 AND doc_id = $2::text`,
     [docType, String(docId)],
   );
@@ -35279,8 +35283,9 @@ export async function searchPatientFamiliesWith(
   if (tokens.length === 0) return [];
   const docParam = tokens.length + 2;
   const inScope = doctorPartyId === null ? "TRUE" : DOCTOR_PATIENT_CONDITION.replaceAll(":doc", `$${docParam}`);
-  const parts = tokens.map((_, index) => `(${normalizedSql("f.name")} LIKE $${index + 2} ESCAPE '!'
-      OR EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope} AND ${PATIENT_HAYSTACK_SQL} LIKE $${index + 2} ESCAPE '!'))`);
+  const conditions = tokens.map((token, index) => patientSearchCondition([token], index + 2));
+  const parts = conditions.map((condition, index) => `(${normalizedSql("f.name")} LIKE $${index + 2} ESCAPE '!'
+      OR EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope} AND ${condition.sql}))`);
   const visible = doctorPartyId === null ? "" : ` AND EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope})`;
   const { rows } = await q.query<{ id: number; name: string; member_count: number }>(
     `SELECT f.id, f.name, (SELECT count(*)::int FROM patients WHERE patients.family_id = f.id AND ${inScope}) AS member_count
@@ -35288,7 +35293,7 @@ export async function searchPatientFamiliesWith(
       WHERE ${parts.join(" AND ")}${visible}
       ORDER BY f.name, f.id
       LIMIT $1`,
-    [limit, ...tokens.map(likeContains), ...(doctorPartyId === null ? [] : [doctorPartyId])],
+    [limit, ...conditions.flatMap(condition => condition.params), ...(doctorPartyId === null ? [] : [doctorPartyId])],
   );
   return rows.map((row) => ({ id: row.id, name: row.name, memberCount: row.member_count }));
 }

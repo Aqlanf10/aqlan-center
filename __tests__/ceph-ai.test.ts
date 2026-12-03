@@ -204,8 +204,9 @@ describe("محرك التشخيص التقويمي السردي والخبير g
     expect(dx.sagittalSkeletal.classification).toBe("Class II div 1");
     expect(dx.sagittalSkeletal.severity).toBe("moderate");
     expect(dx.treatmentRecommendations.extractionDecision).toBe("not-specified");
-    expect(dx.treatmentRecommendations.growthModification).toBe(true);
-    expect(dx.formatted.recommendationsText).toContain("قلع");
+    expect(dx.treatmentRecommendations.growthModification).toBe(false);
+    expect(dx.formatted.recommendationsText).toContain("غير مكتملين");
+    expect(dx.formatted.recommendationsText).not.toContain("Twin Block");
   });
 
   it("تشخيص صنف ثانٍ نموذج 2 مع ارتداد القواطع العلوية وإحالة قرار القلع للطبيب", () => {
@@ -222,10 +223,10 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class II div 2");
     expect(dx.treatmentRecommendations.extractionDecision).toBe("not-specified");
-    expect(dx.treatmentRecommendations.expansion).toBe(true);
+    expect(dx.treatmentRecommendations.expansion).toBe(false);
   });
 
-  it("تشخيص صنف ثالث مع قصور الفك العلوي في طفل صغير يستدعي Facemask", () => {
+  it("تشخيص صنف ثالث مع قصور الفك العلوي في طفل صغير مع الامتناع عن وصف جهاز عند نقص القياسات", () => {
     const classThreeChild: LandmarkMap = {
       ...balancedCase,
       A: img(57, -51.98), // SNA = 74° (تراجع فك علوي)
@@ -237,8 +238,8 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class III");
     expect(dx.sagittalSkeletal.maxilla).toBe("retrognathic");
-    expect(dx.treatmentRecommendations.growthModification).toBe(true);
-    expect(dx.treatmentRecommendations.growthModificationAr).toContain("Facemask");
+    expect(dx.treatmentRecommendations.growthModification).toBe(false);
+    expect(dx.treatmentRecommendations.growthModificationAr).toBeUndefined();
   });
 
   it("تشخيص صنف ثالث هيكلي شديد لدى شخص بالغ يستدعي جراحة تقويمية للفكين", () => {
@@ -253,8 +254,8 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class III");
     expect(dx.sagittalSkeletal.severity).toBe("severe");
-    expect(dx.treatmentRecommendations.orthognathicSurgery).toBe(true);
-    expect(dx.treatmentRecommendations.orthognathicSurgeryAr).toContain("جراحة تقويمية");
+    expect(dx.treatmentRecommendations.orthognathicSurgery).toBe(false);
+    expect(dx.treatmentRecommendations.orthognathicSurgeryAr).toBeUndefined();
   });
 
   it("تشخيص النمط العمودي المنفتح Hyperdivergent واستطباب زرعات TADs", () => {
@@ -269,7 +270,7 @@ describe("محرك التشخيص التقويمي السردي والخبير g
     const dx = generateCephExpertDiagnosis(results);
 
     expect(dx.verticalSkeletal.pattern).toBe("Hyperdivergent");
-    expect(dx.treatmentRecommendations.anchorageOrTADs).toBe(true);
+    expect(dx.treatmentRecommendations.anchorageOrTADs).toBe(false);
   });
 
   it("اقتراح التشخيص suggestDiagnosis يدعم قسم الأنسجة الرخوة عند توفر قياساتها", () => {

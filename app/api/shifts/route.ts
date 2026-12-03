@@ -64,6 +64,7 @@ export async function GET() {
   }
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   /* صلاحيات الوكيل المساعد: الصندوق والورديات من «المالية المخفية» — الطبيب
      يراها بتصريح المدير فقط؛ والفتح والإغلاق يبقيان للإدارة والاستقبال. */
   if (session.role === "doctor") {
@@ -108,6 +109,7 @@ export async function POST(request: Request) {
   if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
@@ -144,6 +146,7 @@ export async function PATCH(request: Request) {
   if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }

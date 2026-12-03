@@ -26,7 +26,7 @@ export const STAFF_STARTING_TEMPLATES: readonly StaffStartingTemplate[] = Object
     patientScope: "all", appointmentScope: "all",
     grants: ["patients.create", "patients.edit", "patients.operational-summary.view", "appointments.create", "appointments.edit", "appointments.cancel",
       "visits.manage", "finance.patient-ledger.view", "finance.invoices.view", "finance.invoices.create", "finance.payments.view", "finance.payments.collect",
-      "finance.shifts.view", "finance.shifts.operate", "finance.service-prices.view", ...COMMON],
+      "finance.service-prices.view", ...COMMON],
   },
   {
     key: "cashier", label: "كاشير", description: "التحصيل وورديات الصندوق وكشف حساب المريض، دون المواعيد أو البيانات السريرية.",

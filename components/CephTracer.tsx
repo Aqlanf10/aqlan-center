@@ -540,7 +540,7 @@ export function CephTracer({
     if (!(completed && stamped)) return results;
     const snap = new Map(stamped.map((s) => [s.code, s.value]));
     return results.map((r) => {
-      const v = snap.get(r.code);
+      const v = r.code === "EXT_INDEX" ? null : snap.get(r.code);
       if (v == null || !Number.isFinite(v)) {
         return { ...r, value: null, display: "—", status: null };
       }
@@ -647,7 +647,7 @@ export function CephTracer({
       const res = await fetch(`/api/ceph/${analysis.id}/ai-analyze`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "generate-diagnosis", useAiChat: true }),
+        body: JSON.stringify({ action: "generate-diagnosis" }),
       });
       if (res.ok) {
         const data = await res.json();

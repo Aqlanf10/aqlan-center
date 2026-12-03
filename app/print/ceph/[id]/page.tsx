@@ -106,7 +106,7 @@ export default async function CephPrintReportPage({
     ? (() => {
         const snap = new Map(study.measurements.map((s) => [s.code, s.value]));
         return rawResults.map((r) => {
-          const v = snap.get(r.code);
+          const v = r.code === "EXT_INDEX" ? null : snap.get(r.code);
           if (v == null || !Number.isFinite(v)) return { ...r, value: null, display: "—", status: null, severityStars: "", interpretationEn: "", interpretationAr: "" };
           const def = MEASUREMENTS.find((d) => d.code === r.code);
           const interp = getClinicalInterpretation(r.code, v);
