@@ -13,11 +13,15 @@ on:
         required: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Comparing archived results must not cancel the evidence-producing run.
+  group: ci-${{ github.ref }}${{ inputs.previous_http_run && format('-compare-{0}', inputs.previous_http_run) || '' }}
   cancel-in-progress: true
 
 jobs:
   quality:
+    permissions:
+      contents: read
+      actions: read
     name: Typecheck, Lint, Unit, Audit, Build
     runs-on: ubuntu-latest
     # Code/unit/audit/build gates; DB integration and hosted HTTP have isolated runners.
