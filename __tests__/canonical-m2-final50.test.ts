@@ -53,7 +53,7 @@ describe("M2 Slices 101–105 — Final 50 canonical staff routes invariants", (
     });
   });
 
-  it("completes M2 route capability map conversion with 344 canonical-done and 0 existing entries", () => {
+  it("completes M2 route capability map conversion with 370 canonical-done and 0 existing entries", () => {
     const map = JSON.parse(
       fs.readFileSync("docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json", "utf8"),
     ) as Array<{ status: string; method: string; route: string; projection?: unknown }>;
@@ -70,16 +70,18 @@ describe("M2 Slices 101–105 — Final 50 canonical staff routes invariants", (
     }
 
     expect(counts["existing"] ?? 0).toBe(0);
-    expect(counts["canonical-done"]).toBe(344);
+    expect(counts["canonical-done"]).toBe(370);
   });
 
-  it("forbids ensureSchema() and post-commit recordAudit() inside all 5 new canonical modules", () => {
+  it("forbids ensureSchema() and post-commit recordAudit() inside all canonical modules", () => {
     for (const modulePath of [
       "lib/canonical-clinical-remaining.ts",
       "lib/canonical-inventory-remaining.ts",
       "lib/canonical-messages.ts",
       "lib/canonical-settings-users.ts",
       "lib/canonical-reports-audit-executive.ts",
+      "lib/canonical-insurance.ts",
+      "lib/canonical-orthocore.ts",
     ]) {
       const source = fs.readFileSync(modulePath, "utf8");
       expect(source, `${modulePath} calls ensureSchema`).not.toMatch(/\bensureSchema\s*\(/);

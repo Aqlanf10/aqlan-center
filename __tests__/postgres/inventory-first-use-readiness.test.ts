@@ -20,6 +20,19 @@ beforeAll(async () => {
   fixture = await openBackupTimestampFixture({ ...process.env });
   await migrate(fixture.source, { apply: true });
   await migrate(fixture.archiveTarget, { apply: true });
+  // Simulate pre-M4 partial baseline on archiveTarget to prove missing-table detection.
+  await fixture.archiveTarget.query(`DROP VIEW IF EXISTS inventory_supplier_number_sources, inventory_effective_invoice_allocations, inventory_effective_supplier_invoices CASCADE;
+    DROP TABLE IF EXISTS inventory_supplier_intent_rejections, inventory_supplier_intents, inventory_command_retirements, inventory_command_bindings,
+      supplier_invoice_number_claims, supplier_invoice_cancellations, supplier_invoice_postings, supplier_invoice_revisions, supplier_invoice_finance_roots,
+      custody_settlement_objections, custody_annual_settlements, custody_package_closures, custody_stocktakes, custody_usage_events, custody_waste_approvals,
+      inventory_transfer_ack_lines, inventory_transfer_acknowledgements, inventory_transfer_lines, inventory_transfers,
+      inventory_operations, supplier_invoice_payable_links, supplier_invoice_receipt_allocations, supplier_invoices,
+      quarantine_dispositions, inventory_movement_allocations, stock_lots, goods_receipt_lines, goods_receipts,
+      purchase_order_source_allocations, purchase_order_lines, purchase_orders, purchase_approval_events,
+      purchase_request_lines, purchase_request_revisions, purchase_requests, inventory_approval_policies,
+      inventory_item_unit_versions, inventory_locations CASCADE`);
+  // Withhold optional supplier-transport tables on source so OPTIONAL_TRANSPORT tolerance continues to be proven.
+  await fixture.source.query(`DROP TABLE IF EXISTS inventory_supplier_intent_rejections, inventory_supplier_intents CASCADE`);
   for (const sql of [INVENTORY_PROCUREMENT_SQL, INVENTORY_CUSTODY_SQL, INVENTORY_SUPPLIER_FINANCE_SQL,
     INVENTORY_SUPPLIER_NUMBER_SQL, INVENTORY_COMMAND_LIFECYCLE_SQL]) await fixture.source.query(sql);
 });

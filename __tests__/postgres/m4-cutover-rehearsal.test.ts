@@ -17,6 +17,8 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RESET_KEEP_TABLES, RESET_WIPE_TABLES } from "../../lib/clinic-reset";
+import { readLegacyStaffSchema } from "../../lib/legacy-staff-schema.mjs";
+import { migrate } from "../../lib/migrations";
 import { installRestoreHold } from "../../lib/restore/restore-hold";
 import { readVerifiedDurableSession } from "../../lib/staff-durable-session";
 import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-schema.mjs";
@@ -74,10 +76,12 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
     process.env.TEST_DATABASE_URL = isolatedUrl;
     await dropPublicSchema(isolatedUrl);
 
-    await db.ensureSchema();
     const pgPool = rawPool(isolatedUrl);
 
     try {
+      await migrate(pgPool, { apply: true });
+      await db.ensureSchema();
+
       const { rows: migRows } = await pgPool.query<{ version: string }>(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
@@ -194,9 +198,10 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
       const admitted = await withStaffOperation(pgPool, staffHandle!, "clinical.ortho.view", async () => "ok");
       expect(admitted).toBe("ok");
 
-      // Verify D1 fence refuses fresh legacy ensureSchema() once canonical markers exist
+      // Verify D1 fence makes fresh ensureSchema() a harmless no-op and blocks legacy staff schema readers/writers
       await db.resetPoolForTesting();
-      await expect(db.ensureSchema()).rejects.toThrow("LEGACY_STAFF_AUTHORITY_SCHEMA_HELD");
+      await expect(db.ensureSchema()).resolves.toBeUndefined();
+      await expect(readLegacyStaffSchema(pgPool)).rejects.toThrow("LEGACY_STAFF_AUTHORITY_SCHEMA_HELD");
 
       // Verify immediate revocation when account is disabled in DB
       await pgPool.query("UPDATE users SET is_active = FALSE WHERE id = $1", [staffRow.id]);
@@ -213,6 +218,7 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
     await dropPublicSchema(isolatedUrl);
 
     const holdClient = new Client({ connectionString: isolatedUrl, ssl: false });
+    const holdPool = rawPool(isolatedUrl);
     await holdClient.connect();
     try {
       const holdId = randomUUID();
@@ -221,20 +227,37 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
         manifestDigest: "c".repeat(64),
       });
 
-      // While restore hold is installed, legacy ensureSchema is fenced by D1
-      await expect(db.ensureSchema()).rejects.toThrow("LEGACY_STAFF_AUTHORITY_SCHEMA_HELD");
+      // While restore hold is installed: legacy ensureSchema is fenced into a zero-write no-op,
+      // legacy staff authority check refuses with LEGACY_STAFF_AUTHORITY_SCHEMA_HELD, and migrate()
+      // without matching holdId refuses with MIGRATION_TARGET_HELD.
+      await expect(db.ensureSchema()).resolves.toBeUndefined();
+      const { rows: heldTables } = await holdClient.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+          ORDER BY table_name`,
+      );
+      expect(heldTables.map((r) => r.table_name)).toEqual(["staff_restore_hold"]);
+      await expect(readLegacyStaffSchema(holdClient)).rejects.toThrow("LEGACY_STAFF_AUTHORITY_SCHEMA_HELD");
+      await expect(migrate(holdPool, { apply: true })).rejects.toThrow("MIGRATION_TARGET_HELD");
     } finally {
       await holdClient.end();
+      await holdPool.end();
     }
 
     // Clean rollback to marker-free pre-cutover schema succeeds cleanly after dropping hold
     await db.resetPoolForTesting();
     await dropPublicSchema(isolatedUrl);
     process.env.SKIP_SEED = "true";
-    await db.ensureSchema();
-    const { rows } = await db.getPool().query<{ c: number }>(
-      "SELECT count(*)::int AS c FROM schema_migrations",
-    );
-    expect(rows[0].c).toBe(80);
+    const rollbackPool = rawPool(isolatedUrl);
+    try {
+      await migrate(rollbackPool, { apply: true });
+      await db.ensureSchema();
+      const { rows } = await rollbackPool.query<{ c: number }>(
+        "SELECT count(*)::int AS c FROM schema_migrations",
+      );
+      expect(rows[0].c).toBe(80);
+    } finally {
+      await rollbackPool.end();
+    }
   });
 });

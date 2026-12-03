@@ -481,7 +481,7 @@ export function ensureSchema(): Promise<void> {
       ]);
       fenceHeld = true;
 
-      if ((await readStaffEntryMode(outerPool, "public")) === "canonical") return;
+      if ((await readStaffEntryMode(initClient, "public")) === "canonical") return;
 
       const getPool = () => initPool;
       await initClient.query("SELECT pg_advisory_lock($1)", [MIGRATION_ADVISORY_LOCK_KEY]);
@@ -2168,22 +2168,22 @@ export function ensureSchema(): Promise<void> {
       /* (COMM-DETAIL-1) النسبة الخاصة بالحالة — سجلٌّ إلحاقيّ — جسد الهجرة 0035 حرفيًّا. */
       await initClient.query(COMMISSION_CASE_OVERRIDES_SQL);
       /* (CHAIR-1) إقرار جاهزية الزيارة للكرسي (cleared_at/cleared_by) — جسد الهجرة 0036 حرفيًّا. */
-      await initClient.query(VISIT_CLEARANCE_SQL);
+      await getPool().query(VISIT_CLEARANCE_SQL);
       /* (PAT-4) العائلات والضامن (معلومةٌ لا مال) — جسد الهجرة 0037 حرفيًّا. */
-      await initClient.query(PATIENT_FAMILIES_SQL);
+      await getPool().query(PATIENT_FAMILIES_SQL);
       /* (P0-C) ترتيب تحصيل الرصيد السابق — جسد الهجرة 0038 حرفيًّا، بلا توليد دين. */
-      await initClient.query(LEGACY_BALANCE_ARRANGEMENTS_SQL);
+      await getPool().query(LEGACY_BALANCE_ARRANGEMENTS_SQL);
       /* (P1-C) قرار فوترة شدّة التقويم خارج العقد على ortho_adjustments — جسد الهجرة 0039 حرفيًّا. */
-      await initClient.query(ORTHO_BILLING_DECISION_SQL);
+      await getPool().query(ORTHO_BILLING_DECISION_SQL);
       /* (ENDO-1) سير عمل علاج العصب (نوبات، سجلات زيارات، قنوات، ملاحق) — جسد الهجرة 0040 حرفيًّا. */
-      await initClient.query(ENDODONTICS_SQL);
+      await getPool().query(ENDODONTICS_SQL);
       /* (INV-LINK B) الربط السريري للفاتورة (مفتاح إعادة، رابط مالي للبند، مصدر البند والحالة) — جسد الهجرة 0041 حرفيًّا. */
-      await initClient.query(INVOICE_LINKAGE_SQL);
+      await getPool().query(INVOICE_LINKAGE_SQL);
       /* (INV-LEGACY) علاجٌ بدأ قبل النظام: الاتفاق التاريخي وبنده وحالته ورابط رصيده السابق — جسد الهجرة 0042 حرفيًّا. */
-      await initClient.query(LEGACY_TREATMENT_SQL);
-      await initClient.query(LEGACY_TREATMENT_COVERAGE_SQL);
-      await initClient.query(DEBT_INSTALLMENTS_SQL);
-      await initClient.query(LEGACY_TREATMENT_DOCUMENT_SQL);
+      await getPool().query(LEGACY_TREATMENT_SQL);
+      await getPool().query(LEGACY_TREATMENT_COVERAGE_SQL);
+      await getPool().query(DEBT_INSTALLMENTS_SQL);
+      await getPool().query(LEGACY_TREATMENT_DOCUMENT_SQL);
       await ensureInvoiceCurrencySchema(getPool());
       await applyRuntimeMigrationFiles(getPool(), [{version:"0064",name:"approved_agreement_principal",filename:"0064_approved_agreement_principal.sql",sql:APPROVED_AGREEMENT_SQL,checksum:checksumOf(APPROVED_AGREEMENT_SQL)}]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0065", name: "inventory_purchase_receipts", filename: "0065_inventory_purchase_receipts.sql", sql: INVENTORY_PURCHASE_RECEIPTS_SQL, checksum: checksumOf(INVENTORY_PURCHASE_RECEIPTS_SQL) }]);
@@ -2207,11 +2207,11 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0097", name: "ortho_advanced_workspace_ai", filename: "0097_ortho_advanced_workspace_ai.sql", sql: ORTHO_ADVANCED_WORKSPACE_AI_SQL, checksum: checksumOf(ORTHO_ADVANCED_WORKSPACE_AI_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0098", name: "insurance_billing_automation", filename: "0098_insurance_billing_automation.sql", sql: INSURANCE_BILLING_AUTOMATION_SQL, checksum: checksumOf(INSURANCE_BILLING_AUTOMATION_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0099", name: "insurance_company_settings", filename: "0099_insurance_company_settings.sql", sql: INSURANCE_COMPANY_SETTINGS_SQL, checksum: checksumOf(INSURANCE_COMPANY_SETTINGS_SQL) }]);
-      await initClient.query(HR_STAFF_SQL);
-      await initClient.query(HR_TASKS_SQL);
-      await initClient.query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
-      await initClient.query(HR_PAYROLL_SQL);
-      await initClient.query(HR_PAYROLL_INTEGRITY_SQL);
+      await getPool().query(HR_STAFF_SQL);
+      await getPool().query(HR_TASKS_SQL);
+      await getPool().query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
+      await getPool().query(HR_PAYROLL_SQL);
+      await getPool().query(HR_PAYROLL_INTEGRITY_SQL);
       await applyRuntimeMigrationFiles(getPool(), HR_TEMPORAL_RUNTIME_MIGRATIONS);
       await applyOrthoAssessmentRuntime(getPool());
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0067", name: "patient_appointment_history_index", filename: "0067_patient_appointment_history_index.sql", sql: PATIENT_APPOINTMENT_HISTORY_SQL, checksum: checksumOf(PATIENT_APPOINTMENT_HISTORY_SQL) }]);

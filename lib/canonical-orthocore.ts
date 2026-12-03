@@ -145,7 +145,7 @@ async function assertPatientInScope(
     throw new CanonicalOrthoCoreRefusal("patient_not_found", 404, "ملف المريض غير موجود.");
   }
   if (scope.kind === "own") {
-    const ok = await patientInDoctorScopeWith(q, patientId, scope.clinicianPartyId);
+    const ok = await patientInDoctorScopeWith(q, scope.clinicianPartyId, patientId);
     if (!ok) {
       throw new CanonicalOrthoCoreRefusal("patient_not_found", 404, "ملف المريض غير موجود.");
     }

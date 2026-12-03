@@ -141,6 +141,7 @@ describe("prepared inventory command admission and retirement", () => {
         await c.query(
           "DROP TRIGGER inventory_command_result_guard ON inventory_operations",
         );
+        await c.query("DROP TABLE IF EXISTS inventory_supplier_intents");
         await c.query("DROP TABLE inventory_command_retirements");
         await c.query("DROP TABLE inventory_command_bindings");
         expect(

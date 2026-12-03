@@ -42,6 +42,7 @@ const ACCOUNTS = {
     doctor: true,
     patientScope: "own",
     grants: {
+      "finance.cost-prices.view": true,
       "inventory.costs.view": true,
       "inventory.references.view": true,
     },

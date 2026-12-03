@@ -76,7 +76,7 @@ async function assertPatientInScope(
     throw new CanonicalInsuranceRefusal("patient_not_found", 404, "ملف المريض غير موجود.");
   }
   if (scope.kind === "own") {
-    const allowed = await patientInDoctorScopeWith(q, patientId, scope.clinicianPartyId);
+    const allowed = await patientInDoctorScopeWith(q, scope.clinicianPartyId, patientId);
     if (!allowed) {
       throw new CanonicalInsuranceRefusal("patient_not_found", 404, "ملف المريض غير موجود.");
     }

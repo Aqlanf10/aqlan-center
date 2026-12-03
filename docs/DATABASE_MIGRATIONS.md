@@ -665,3 +665,20 @@ Application shade edits commit their audit record in the same transaction and
 use the previously observed specification to reject stale writes. Rollback of
 application code must not delete the new column or migration registry history.
 Exact-head CI and Staging verification remain required before Production rollout.
+
+
+### 0083–0086 (M4 Inventory, Procurement, Custody & Supplier Finance)
+
+- `0083_inventory_procurement.sql`: ملفات الأصناف، مواقع التخزين، نسخ وحدات العبوات، سياسات الاعتماد، وطلبات وأوامر واستلامات الشراء والحجر.
+- `0084_inventory_custody.sql`: عهدة الأطباء ودفترها، الجرد الميداني، قرارات الهدر، والتسويات الدورية.
+- `0085_inventory_supplier_finance.sql`: فواتير الموردين ومطالبات أرقامها الحصرية وربطها باستلامات الشراء.
+- `0086_inventory_command_lifecycle.sql`: إيصالات دورة حياة أوامر المخزون والمشتريات ومنع تكرار التنفيذ.
+
+
+### 0095–0099 (OrthoCore Privacy, Chairside Photos, Workspace & Multi-Currency Insurance)
+
+- `0095_ortho_privacy_permissions.sql`: قواعد خصوصية وصلاحيات وحدة تقويم الأسنان، التفويضات المقيّدة، وسجل تدقيق الخصوصية (دون المساس بجدول `users` أو إضافة عمود ملكية موازٍ).
+- `0096_ortho_adjustment_photos.sql`: صور جلسات الشدّة السريرية وأقفال اعتماد الجلسات ومفاتيح عدم التكرار.
+- `0097_ortho_advanced_workspace_ai.sql`: مساحة عمل تقويم الأسنان المتقدمة (`ortho_case_workspaces`)، القياسات والتحليلات المعتمدة، وسجل استخدام المساعد الذكي المحكوم.
+- `0098_insurance_billing_automation.sql`: شركات التأمين وموافقات الفواتير وسندات التحصيل والرد بعملة الفاتورة الأصلية مع قيود يومية مزدوجة.
+- `0099_insurance_company_settings.sql`: نسب التغطية الافتراضية وسقوف التغطية ورموز حسابات الذمم والتسوية لشركات التأمين.

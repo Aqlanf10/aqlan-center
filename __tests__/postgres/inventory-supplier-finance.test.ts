@@ -366,7 +366,7 @@ describe("prepared supplier invoice finance core", () => {
     await db
       .getPool()
       .query(
-        "INSERT INTO supplier_invoices(id,order_id,supplier_party_id,duplicate_key,document,match_plan,created_by) SELECT $1,order_id,supplier_party_id,NULL,document,match_plan,created_by FROM supplier_invoices WHERE id=$2",
+        "INSERT INTO supplier_invoices(id,order_id,supplier_party_id,duplicate_key,document,match_plan,created_by) SELECT $1,order_id,supplier_party_id,NULL,jsonb_set(document - 'invoiceNumber','{missingNumberReason}','\"Synthetic competing source\"'),match_plan - 'duplicateKey',created_by FROM supplier_invoices WHERE id=$2",
         [competing, invoice.id],
       );
     await db
