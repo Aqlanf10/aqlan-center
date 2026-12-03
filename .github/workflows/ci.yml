@@ -72,7 +72,13 @@ jobs:
         run: npm run scan:money
 
       - name: Unit tests
-        run: npm test
+        run: npm test -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json=${{ runner.temp }}/unit-counts.json
+
+      - name: Publish unit test counts
+        if: always()
+        run: |
+          report="${{ runner.temp }}/unit-counts.json"
+          if test -f "$report"; then node scripts/ci-test-counts.mjs "$report" unit; fi
 
       - name: Dependency audit
         # Preserve complete raw reports. Only the exact reviewed braces advisory
@@ -213,7 +219,13 @@ jobs:
           MANUAL_CASH_CI_DISPOSABLE_FIXTURE: "1"
         # P1.22: إلزامي لا اختياري — إثبات التزامن المالي (الإقرارات، الدفعات،
         # الردود، WAC) وتدريب الاستعادة على قاعدة حقيقية معزولة.
-        run: npm run test:postgres
+        run: npm run test:postgres -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json=${{ runner.temp }}/postgres-counts.json
+
+      - name: Publish postgres test counts
+        if: always()
+        run: |
+          report="${{ runner.temp }}/postgres-counts.json"
+          if test -f "$report"; then node scripts/ci-test-counts.mjs "$report" postgres; fi
 
       # (P0) رحلات التحقق التشغيلية — إلزامية لا اختيارية.
       #
@@ -375,6 +387,12 @@ jobs:
         # Raw JSON stays runner-local. Preserve Vitest's original exit status.
         run: npm run test:security-http -- --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/http-security-raw.json --includeTaskLocation --shard=${{ matrix.shard }}/2
 
+      - name: Publish security HTTP test counts
+        if: always()
+        run: |
+          report="${{ runner.temp }}/http-security-raw.json"
+          if test -f "$report"; then node scripts/ci-test-counts.mjs "$report" security-${{ matrix.shard }}; fi
+
       - name: Sanitize security HTTP test locations
         if: always()
         run: node scripts/sanitize-http-test-report.mjs "${{ runner.temp }}/http-security-raw.json" "${{ runner.temp }}/http-security-locations.json"
@@ -393,6 +411,12 @@ jobs:
           INVENTORY_SCHEMA_TEST: "1"
         # Raw JSON stays runner-local. Preserve Vitest's original exit status.
         run: npm run test:security-http -- --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/http-inventory-raw.json --includeTaskLocation
+
+      - name: Publish inventory HTTP test counts
+        if: always()
+        run: |
+          report="${{ runner.temp }}/http-inventory-raw.json"
+          if test -f "$report"; then node scripts/ci-test-counts.mjs "$report" inventory-${{ matrix.shard }}; fi
 
       - name: Sanitize inventory HTTP test locations
         if: always()
@@ -1129,7 +1153,13 @@ jobs:
       - name: Install PDF inspection tools
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends poppler-utils
       - name: Render and verify synthetic short and multipage contracts
-        run: npm run test:contract-print
+        run: npm run test:contract-print -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json=${{ runner.temp }}/print-counts.json
+
+      - name: Publish print test counts
+        if: always()
+        run: |
+          report="${{ runner.temp }}/print-counts.json"
+          if test -f "$report"; then node scripts/ci-test-counts.mjs "$report" print; fi
       # Only this deterministic synthetic renderer's PDF/PNG/geometry outputs.
       # Never upload browser state, traces, cookies, private references or DBs.
       - name: Upload synthetic contract print evidence

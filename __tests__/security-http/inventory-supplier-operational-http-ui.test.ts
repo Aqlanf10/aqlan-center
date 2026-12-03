@@ -261,9 +261,12 @@ describe("canonical inventory & procurement journey", () => {
         return (await nav.getByRole("link").evaluateAll(links => links.map(a => new URL((a as HTMLAnchorElement).href).pathname))).filter(p => p !== "/");
       } finally { await context.close(); }
     };
-    expect(await pagesOf("requester")).toEqual(["/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
-    expect(await pagesOf("manager")).toEqual(["/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
-    expect(await pagesOf("keeper")).toEqual(["/inventory/custody", "/inventory/procurement/setup"]);
+    expect(await pagesOf("requester")).toEqual(["/inventory", "/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
+    expect(await pagesOf("manager")).toEqual(["/inventory", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
+    expect(await pagesOf("keeper")).toEqual(["/inventory", "/inventory/custody", "/inventory/procurement/setup"]);
+    const requester = await cookieOf("requester");
+    expect((await api("/api/inventory", requester)).status).toBe(200);
+    expect((await api("/api/inventory/value", requester)).status).toBe(403);
     // A nested page never inherits its parent's grant: the requester gets the workspace notice.
     const { context, page } = await browserFor("requester", 390);
     try {
