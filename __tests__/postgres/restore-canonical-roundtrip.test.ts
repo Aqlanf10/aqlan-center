@@ -25,6 +25,7 @@ import { promisify } from "node:util";
 import type { Client } from "pg";
 import type { Pool } from "pg";
 import { assertRealPostgresUrl, stubPostgresEnv } from "./_setup";
+import { expectedRestoredNumberWriter } from "./_restored-number-writer";
 import { openBackupTimestampFixture } from "./_backup-timestamp-fixture";
 import { openCanonicalInventoryDatabase, type CanonicalInventoryDatabase } from "./_canonical-inventory-fixture";
 import { syntheticClaims, syntheticSign } from "./_canonical-ready-fixture";
@@ -196,7 +197,9 @@ describe("P1: the restored business rows equal the source", () => {
     const { columns } = await businessRows(fx.pool);
     const restored = await businessRows(target, columns);
     expect([...restored.rows.keys()].sort()).toEqual([...sourceRows.keys()].sort());
-    for (const [table, rows] of sourceRows) expect(restored.rows.get(table), table).toEqual(rows);
+    const expected = new Map(sourceRows);
+    expected.set("patient_number_writer", [await expectedRestoredNumberWriter(fx.pool, target)]);
+    for (const [table, rows] of expected) expect(restored.rows.get(table), table).toEqual(rows);
     expect(sourceRows.get("inventory_supplier_intents")?.length).toBeGreaterThanOrEqual(4);
     const documents = await permissionDocuments(target);
     expect([...documents.keys()].sort()).toEqual([...sourceDocuments.keys()].sort());

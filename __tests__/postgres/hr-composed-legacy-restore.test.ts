@@ -55,8 +55,14 @@ it('restores the actual pre-HR archive on the current migration chain without in
   expect(target.retired_patient_numbers).toEqual([]);
   expect(target.patient_numbering_policy).toEqual([]);
   for (const [table, values] of Object.entries(target)) if (table.startsWith('hr_')) expect(values, table).toEqual([]);
-  const next = await fixture.sqlTarget.query("INSERT INTO patients(patient_number,full_name) VALUES('AFTER-LEGACY','Synthetic next patient') RETURNING id");
+  // The internal ID sequence is restored. This archive predates numbering provenance.
+  const next = await fixture.sqlTarget.query("SELECT nextval(pg_get_serial_sequence('patients','id')) AS id");
   expect(Number(next.rows[0].id)).toBeGreaterThan(75000);
+  expect((await fixture.sqlTarget.query("SELECT state,archive_writer FROM patient_number_writer")).rows)
+    .toEqual([{ state: 'restored', archive_writer: null }]);
+  await expect(fixture.sqlTarget.query("INSERT INTO patients(patient_number,full_name) VALUES('AFTER-LEGACY','Synthetic next patient')"))
+    .rejects.toMatchObject({ code: '55000' });
+  expect((await applicationRows(fixture.sqlTarget)).patients).toEqual(target.patients);
 });
 
 it('refuses a truncated archive before creating any target table', async () => {

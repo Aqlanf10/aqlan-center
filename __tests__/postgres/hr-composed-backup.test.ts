@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Pool } from 'pg';
+import { expectedRestoredNumberWriter } from "./_restored-number-writer";
 import { openBackupTimestampFixture } from './_backup-timestamp-fixture';
 import { fullBackupBlocks } from '../../lib/fullBackup';
 import { stagedRestore } from '../../lib/restore/staging';
@@ -29,13 +30,9 @@ async function rows(pool: Pool) {
   return result;
 }
 async function expectRestoredData(target: typeof fixture.source) {
-  const actual=await rows(target), source=await rows(fixture.source);
-  const readWriter=async(pool:typeof target)=>(await pool.query("SELECT instance_id,archive_writer,state FROM patient_number_writer")).rows[0];
-  const origin=await readWriter(fixture.source), restored=await readWriter(target);
-  expect(origin.state).toBe("active");
-  expect(restored).toMatchObject({state:"restored",archive_writer:origin.instance_id});
-  expect(restored.instance_id).not.toBe(origin.instance_id);
-  expect(actual).toEqual({...source,patient_number_writer:actual.patient_number_writer});
+  const source = await rows(fixture.source);
+  const writer = await expectedRestoredNumberWriter(fixture.source, target);
+  expect(await rows(target)).toEqual({ ...source, patient_number_writer: [{ value: writer }] });
 }
 
 beforeAll(async () => {

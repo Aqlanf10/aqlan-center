@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { Pool } from "pg";
 import { openBackupTimestampFixture } from "./_backup-timestamp-fixture";
+import { transferPatientNumberWriter } from "../../lib/patient-number-transfer";
 import { migrate } from "../../lib/migrations";
 import { fullBackupBlocks } from "../../lib/fullBackup";
 import { stagedRestore } from "../../lib/restore/staging";
@@ -141,6 +142,11 @@ it("legacy empty-history reset rotates its inventory epoch but cannot reopen hel
 });
 
 it("patient-number history refuses reset before backup and preserves execution authority", async () => {
+  const beforeTransfer = await authority(fixture.sqlTarget);
+  await expect(fixture.sqlTarget.query("SELECT aqlan_allocate_patient_number()")).rejects.toMatchObject({ code: "55000" });
+  await transferPatientNumberWriter(fixture.source, fixture.sqlTarget);
+  await expect(fixture.source.query("SELECT aqlan_allocate_patient_number()")).rejects.toMatchObject({ code: "55000" });
+  expect(await authority(fixture.sqlTarget)).toEqual(beforeTransfer);
   await fixture.sqlTarget.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-PROTECTED-IDENTITY','Synthetic protected patient')");
   const before = await authority(fixture.sqlTarget);
   const patients = (await fixture.sqlTarget.query("SELECT * FROM patients ORDER BY id")).rows;
