@@ -132,7 +132,7 @@ async function fixture(options: { linked?: boolean; today?: boolean; time?: stri
             ((NOW() AT TIME ZONE $1)::date + $2::int + 1)::text AS next_date`,
     [db.CLINIC_TIME_ZONE, options.today ? 0 : seq * 3],
   );
-  const clinicalCase = await db.createClinicalCase({ admittedSession: await responsibilityAdminFixture("referral-reschedule-consistency-responsibility-" + (++responsibilityFixtureSequence)),
+  const clinicalCase = await db.createClinicalCase({
     patientId: patient.id, specialty: "endodontics", title: "Synthetic referral case",
     site: "21", problem: null, responsiblePartyId: receivingDoctor, orthoCaseId: null,
     actor: "synthetic-referrer",
