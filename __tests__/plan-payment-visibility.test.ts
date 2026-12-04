@@ -11,7 +11,7 @@ vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
 vi.mock("@/lib/staff-access-server", async importOriginal => {
   const actual = await importOriginal<typeof import("@/lib/staff-access-server")>();
   return { ...actual, resolveLiveStaffAccess: async (session: Parameters<typeof actual.resolveLiveStaffAccess>[0]) => {
-    if (session.role !== "cashier" && session.role !== "accountant") return actual.resolveLiveStaffAccess(session);
+    if (!session || (session.role !== "cashier" && session.role !== "accountant")) return actual.resolveLiveStaffAccess(session);
     // The finance projection tests supply an admitted read-only accounts witness,
     // without teaching permissions or any clinical-record grant.
     return { patientScope: "all", effective: { "finance.patient_balance.view": true } };
