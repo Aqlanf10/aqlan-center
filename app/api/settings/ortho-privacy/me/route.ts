@@ -6,7 +6,7 @@ import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_ROLES = new Set(["admin", "reception", "doctor"]);
+const ALLOWED_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 export async function GET(request: Request) {
   const canonical = await canonicalOrthoPrivacyMeGet(request);

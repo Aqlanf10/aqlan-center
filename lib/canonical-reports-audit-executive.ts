@@ -37,7 +37,7 @@ import { parsePulseQuery } from "./leadership-pulse";
 import { readLeadershipPulse } from "./leadership-pulse-db";
 import { FinancialCurrencyIntegrityError } from "./money";
 import { dayReport, tomorrowLoad } from "./report";
-import { isDisbursementReport, isKnownUnifiedReport, type UnifiedReportId } from "./report-access";
+import { canAccessUnifiedReport, isDisbursementReport, isKnownUnifiedReport, type UnifiedReportId } from "./report-access";
 import { REPORT_TEMPLATES, type ReportTemplate } from "./report-templates";
 import {
   buildReportWith,
@@ -271,7 +271,7 @@ export async function canonicalExecutiveGet(
       "read:executive.kpis",
       async (q, scope) => {
         const isOwner = scope.isProtectedOwner();
-        const canFinancial = isOwner || scope.granted("reports.financial.view");
+        const canFinancial = isOwner || scope.role !== "reception" && scope.granted("reports.financial.view");
         const canExpenses =
           isOwner
           || (canFinancial
@@ -556,7 +556,7 @@ export async function canonicalDailyClinicReportGet(
         const source = await loadDailyClinicReportSource(q, date, CLINIC_TIME_ZONE);
         const full = buildDailyClinicReport(source);
         const isOwner = scope.isProtectedOwner();
-        const canFinancial = isOwner || scope.granted("reports.financial.view");
+        const canFinancial = isOwner || scope.role !== "reception" && scope.granted("reports.financial.view");
         const canExpenses =
           isOwner || (canFinancial && scope.granted("finance.expenses.view"));
 
@@ -743,6 +743,9 @@ export async function readCanonicalUnifiedReport(handle: VerifiedDurableSession,
         const isOwner = scope.isProtectedOwner();
         const hasCap = (cap: StaffCapability) => isOwner || scope.granted(cap);
 
+        if (!isOwner && scope.role === "reception" && (!canAccessUnifiedReport("reception", report) || (print && report === "patient-statement"))) {
+          throw new ReportRouteRefusal(403, "لا يتاح تقرير المركز المالي لهذا الحساب.", "capability_not_granted");
+        }
         if (print && !(hasCap("reports.export") || hasCap("finance.export"))) {
           throw new ReportRouteRefusal(403, "طباعة التقرير تتطلب صلاحية التصدير.", "capability_not_granted");
         }

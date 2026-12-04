@@ -141,7 +141,7 @@ export function CanonicalShifts({ username }: { username: string }) {
       <ActionButton tone="quiet" disabled={!feed || loading} onClick={() => void acknowledgeNewIntent()}>راجعت النتيجة وأريد بدء عملية جديدة</ActionButton>
     </section> : null}
     {feed ? <>
-      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card" aria-label="إجمالي الصندوق">
+      <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card" aria-label={feed.projection.statusOnly ? "حالة الوردية" : "إجمالي الصندوق"}>
         <h2 className="font-bold text-navy-900">{feed.open ? `الوردية المفتوحة #${feed.open.id}` : "لا توجد وردية مفتوحة"}</h2>
         {feed.open && feed.drawer ? <>
           <p className="text-xs text-slate-600">فتحها {feed.open.openedBy} — {date(feed.open.openedAt)}</p>
@@ -189,7 +189,7 @@ export function CanonicalShifts({ username }: { username: string }) {
           </li>)}</ul>
         </>}
       </section>
-      <section aria-label="آخر الورديات" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+      {!feed.projection.statusOnly && <section aria-label="آخر الورديات" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <h2 className="font-bold text-navy-900">آخر الورديات</h2>
         {!feed.recent.length ? <p className="text-sm text-slate-500">لا توجد ورديات مسجلة.</p> : null}
         <ul className="divide-y divide-slate-100">{feed.recent.map(row => <li key={row.id} className="space-y-1 py-3 text-xs">
@@ -198,7 +198,7 @@ export function CanonicalShifts({ username }: { username: string }) {
           {row.counted ? <div className="grid gap-1 sm:grid-cols-3">{CURRENCIES.map(c => <p key={c}>{c}: المعدود <bdi>{formatMoney(row.counted![c], c)}</bdi> · الفرق <bdi>{formatMoney(row.difference?.[c] ?? 0, c)}</bdi></p>)}</div> : null}
           {row.note ? <p className="break-words">{row.note}</p> : null}{row.differenceReason ? <p className="break-words">سبب الفرق: {row.differenceReason}</p> : null}
         </li>)}</ul>
-      </section>
+      </section>}
     </> : null}
   </div>;
 }

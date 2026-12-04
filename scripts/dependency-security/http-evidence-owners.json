@@ -1750,5 +1750,69 @@
     ],
     "includeHidden": "true",
     "retentionDays": "7"
+  },
+  {
+    "name": "studio-financial-print-comparison",
+    "paths": [
+      ".settings-ui-artifacts/studio-finance/invoice-YER.pdf",
+      ".settings-ui-artifacts/studio-finance/invoice-YER.png",
+      ".settings-ui-artifacts/studio-finance/receipt-YER.pdf",
+      ".settings-ui-artifacts/studio-finance/receipt-YER.png",
+      ".settings-ui-artifacts/studio-finance/invoice-SAR.pdf",
+      ".settings-ui-artifacts/studio-finance/invoice-SAR.png",
+      ".settings-ui-artifacts/studio-finance/receipt-SAR.pdf",
+      ".settings-ui-artifacts/studio-finance/receipt-SAR.png",
+      ".settings-ui-artifacts/studio-finance/invoice-USD.pdf",
+      ".settings-ui-artifacts/studio-finance/invoice-USD.png",
+      ".settings-ui-artifacts/studio-finance/receipt-USD.pdf",
+      ".settings-ui-artifacts/studio-finance/receipt-USD.png",
+      ".settings-ui-artifacts/studio-finance/patient-statement.pdf",
+      ".settings-ui-artifacts/studio-finance/patient-statement.png",
+      ".settings-ui-artifacts/studio-finance/party-statement.pdf",
+      ".settings-ui-artifacts/studio-finance/party-statement.png",
+      ".settings-ui-artifacts/studio-finance/collections.pdf",
+      ".settings-ui-artifacts/studio-finance/collections.png",
+      ".settings-ui-artifacts/studio-finance/daily-outflow.pdf",
+      ".settings-ui-artifacts/studio-finance/daily-outflow.png",
+      ".settings-ui-artifacts/studio-finance/expense-payees.pdf",
+      ".settings-ui-artifacts/studio-finance/expense-payees.png",
+      ".settings-ui-artifacts/studio-finance/comparison.json"
+    ],
+    "missing": "error",
+    "output": "evidence_studio_financial_print",
+    "scope": "normal",
+    "producers": [
+      {
+        "test": "studio-financial-print-parity.test.ts",
+        "witness": "STUDIO_FINANCIAL_EVIDENCE_DIRECTORY",
+        "paths": [
+          ".settings-ui-artifacts/studio-finance/invoice-YER.pdf",
+          ".settings-ui-artifacts/studio-finance/invoice-YER.png",
+          ".settings-ui-artifacts/studio-finance/receipt-YER.pdf",
+          ".settings-ui-artifacts/studio-finance/receipt-YER.png",
+          ".settings-ui-artifacts/studio-finance/invoice-SAR.pdf",
+          ".settings-ui-artifacts/studio-finance/invoice-SAR.png",
+          ".settings-ui-artifacts/studio-finance/receipt-SAR.pdf",
+          ".settings-ui-artifacts/studio-finance/receipt-SAR.png",
+          ".settings-ui-artifacts/studio-finance/invoice-USD.pdf",
+          ".settings-ui-artifacts/studio-finance/invoice-USD.png",
+          ".settings-ui-artifacts/studio-finance/receipt-USD.pdf",
+          ".settings-ui-artifacts/studio-finance/receipt-USD.png",
+          ".settings-ui-artifacts/studio-finance/patient-statement.pdf",
+          ".settings-ui-artifacts/studio-finance/patient-statement.png",
+          ".settings-ui-artifacts/studio-finance/party-statement.pdf",
+          ".settings-ui-artifacts/studio-finance/party-statement.png",
+          ".settings-ui-artifacts/studio-finance/collections.pdf",
+          ".settings-ui-artifacts/studio-finance/collections.png",
+          ".settings-ui-artifacts/studio-finance/daily-outflow.pdf",
+          ".settings-ui-artifacts/studio-finance/daily-outflow.png",
+          ".settings-ui-artifacts/studio-finance/expense-payees.pdf",
+          ".settings-ui-artifacts/studio-finance/expense-payees.png",
+          ".settings-ui-artifacts/studio-finance/comparison.json"
+        ]
+      }
+    ],
+    "includeHidden": "true",
+    "retentionDays": "7"
   }
 ]

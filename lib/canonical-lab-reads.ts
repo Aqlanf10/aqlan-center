@@ -58,8 +58,8 @@ export async function readCanonicalLabOrders(session: VerifiedDurableSession, pa
     if (summaryOnly) return labCountsWith(query, undefined, clinician);
     // One snapshot, read in order (a client runs one statement at a time).
     const orders = await listLabOrdersWith(query, patientId !== null ? { patientId } : undefined, clinician);
-    const labs = await listLabNamesWith(query);
-    const labServices = withServices ? await listLabServicesWith(query) : null;
+    const labs = await listLabNamesWith(query, clinician);
+    const labServices = withServices ? await listLabServicesWith(query, false, clinician) : null;
     // The forms' directory (M2 slices 68–69): active labs and doctors, names only — never
     // money — and only for those who may create or correct orders.
     const directory = scope.granted("clinical.lab.order") || scope.granted("clinical.visits.document") ? {

@@ -1,5 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useReturnBookingContext } from "@/components/useReturnBookingContext";
+import { useNearbyBooking } from "@/components/useNearbyBooking";
+import { useLayoutEffect, useRef, useState } from "react";
 import { addDays, clinicDateString, toMinutes } from "@/lib/schedule";
 import { friendlyDate } from "@/lib/reminders";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
@@ -25,6 +27,9 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
   const [scheduleTime, setScheduleTime] = useState("16:00");
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [rebookReason, setRebookReason] = useState("");
+  const returnContext = useReturnBookingContext({ patientId, source: scheduleFor ? { kind: "planned_visit", id: scheduleFor } : null, enabled: scheduleFor !== null, locked: scheduleBusy });
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, scheduleFor, scheduleDate, scheduleTime, rebookReason, returnContext.fingerprint]));
+  const [attemptedVisitId, setAttemptedVisitId] = useState<number | null>(null);
   const [rebookUncertain, setRebookUncertain] = useState(false);
   const [scheduleError, setScheduleError] = useState<{ field?: "date" | "time" | "reason"; text: string } | null>(null);
   const scheduleInFlight = useRef(false);
@@ -33,13 +38,9 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
   const timeField = useRef<HTMLInputElement>(null);
   const reasonField = useRef<HTMLTextAreaElement>(null);
   const lifetime = useRef({ patientId, active: true });
-  if (lifetime.current.patientId !== patientId) {
-    lifetime.current.active = false;
-    lifetime.current = { patientId, active: true };
-  }
-  useEffect(() => {
-    const owner = lifetime.current;
-    owner.active = true;
+  useLayoutEffect(() => {
+    const owner = { patientId, active: true };
+    lifetime.current = owner;
     return () => { owner.active = false; };
   }, [patientId]);
   const currentWorkflow = () => lifetime.current.active && lifetime.current.patientId === patientId
@@ -60,6 +61,7 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
     const previous = rebookAttempt.current;
     if (previous && previous.plannedVisitId !== visit.id) return;
     if (!previous) {
+      if (visit.durationWarning && !window.confirm(`${visit.durationWarning}\nالمدة الأصلية: ${visit.durationMinutes} دقيقة. هل راجعتها وتريد إعادة الحجز بهذه المدة؟`)) return;
       if (!visit.canRebook || !visit.appointmentId) return;
       if (!/^[a-f0-9]{32}$/.test(visit.rebookGeneration)) {
         setScheduleError({ text: "تعذّر التحقق من نسخة الجلسة. حدّث الملف قبل إعادة الحجز." });
@@ -77,10 +79,12 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
         setScheduleError({ field: "reason", text: "اكتب سبب إعادة الحجز من 3 أحرف على الأقل، بحد أقصى 500 حرف." });
         reasonField.current?.focus(); return;
       }
+      if (!returnContext.ready || !returnContext.isCurrent()) { setScheduleError({ text: "تحقق من سياق الحالة والطبيب المسؤول قبل الحجز." }); return; }
+      setAttemptedVisitId(visit.id);
       rebookAttempt.current = { plannedVisitId: visit.id, uncertain: false, body: JSON.stringify({
         expectedAppointmentId: visit.appointmentId, expectedGeneration: visit.rebookGeneration,
         date: scheduleDate, time: scheduleTime,
-        reason: rebookReason.trim(), requestId: crypto.randomUUID(),
+        reason: rebookReason.trim(), requestId: crypto.randomUUID(), ...returnContext.intrinsicPayload,
       }) };
     }
     const attempt = rebookAttempt.current!;
@@ -91,10 +95,10 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
     setScheduleError(null);
     setMessage(null);
     try {
-      const response = await fetch(`/api/planned-visits/${visit.id}/rebook`, {
+      const response = await bookingFetch(`/api/planned-visits/${visit.id}/rebook`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: attempt.body,
         signal: AbortSignal.timeout(30_000),
-      });
+      }, isCurrent);
       const payload = await response.json().catch(() => null);
       if (!isCurrent()) {
         attempt.uncertain = true;
@@ -106,14 +110,17 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
       }
       if (response.ok && Number.isSafeInteger(payload?.appointmentId) && payload.appointmentId > 0) {
         rebookAttempt.current = null;
+        setAttemptedVisitId(null);
         setRebookUncertain(false);
         setScheduleFor(null);
-        setMessage("تمت إعادة حجز الجلسة. بقي الموعد السابق وحالته محفوظين في السجل.");
+        setMessage(`تمت إعادة حجز الجلسة. بقي الموعد السابق وحالته محفوظين في السجل.${typeof payload?.doctorName === "string" ? ` الطبيب: ${payload.doctorName}` : ""}`);
         onChanged();
         return;
       }
       if (!response.ok && response.status < 500 && !attempt.uncertain) {
+        returnContext.handleRejection(payload);
         rebookAttempt.current = null;
+        setAttemptedVisitId(null);
         setScheduleError({ text: payload?.message ?? "لم تُقبل إعادة الحجز. راجع الموعد والصلاحية ثم حاول مجددًا." });
         return;
       }
@@ -133,23 +140,26 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
   };
 
   const schedule = async (plannedVisitId: number) => {
-    if (scheduleInFlight.current || rebookAttempt.current || !currentWorkflow()) return;
+    if (scheduleInFlight.current || rebookAttempt.current || !currentWorkflow() || !returnContext.ready || !returnContext.isCurrent()) return;
+    const proposal = summary.plannedVisits.find(visit => visit.id === plannedVisitId);
+    if (proposal?.durationWarning && !window.confirm(`${proposal.durationWarning}\nالمدة الأصلية: ${proposal.durationMinutes} دقيقة. هل راجعتها وتريد الحجز بهذه المدة؟`)) return;
     scheduleInFlight.current = true;
     setScheduleBusy(true);
     setMessage(null);
     try {
-      const response = await fetch(`/api/planned-visits/${plannedVisitId}/schedule`, {
+      const response = await bookingFetch(`/api/planned-visits/${plannedVisitId}/schedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date: scheduleDate, time: scheduleTime }),
-      });
+        body: JSON.stringify({ date: scheduleDate, time: scheduleTime, ...returnContext.intrinsicPayload }),
+      }, currentWorkflow);
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
+        returnContext.handleRejection(payload);
         setMessage(payload?.message ?? "تعذّر حجز الجلسة.");
         return;
       }
       setScheduleFor(null);
-      setMessage("تم حجز الجلسة القادمة — العلاج يُقرأ من الخطة بلا إعادة إدخال.");
+      setMessage(`تم حجز الجلسة القادمة — العلاج يُقرأ من الخطة بلا إعادة إدخال.${typeof payload?.doctorName === "string" ? ` الطبيب: ${payload.doctorName}` : ""}`);
       onChanged();
     } catch {
       setMessage("تعذّر الاتصال بالخادم.");
@@ -187,6 +197,7 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
   };
 
   return <>
+      {nearbyBookingDialog}
       {message ? (
         <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
           {message}
@@ -202,7 +213,7 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
           <ul className="space-y-2">
             {summary.plannedVisits.map((visit) => {
               const terminalAppointment = visit.appointmentStatus === "no_show" || visit.appointmentStatus === "cancelled";
-              const isRebooking = terminalAppointment || rebookAttempt.current?.plannedVisitId === visit.id;
+              const isRebooking = terminalAppointment || attemptedVisitId === visit.id;
               const errorId = `planned-visit-${visit.id}-error`;
               const historyId = `planned-visit-${visit.id}-history`;
               return (
@@ -261,6 +272,7 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
                       if (isRebooking) void rebook(visit); else void schedule(visit.id);
                     }}
                     className="mt-2 flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
+                    <div className="w-full">{returnContext.view}</div>
                     <label className="text-[11px] font-bold text-slate-600">
                       التاريخ
                       <input ref={dateField} type="date" value={scheduleDate} min={clinicToday()} required
@@ -287,7 +299,7 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
                       <span className="font-normal">مطلوب، من 3 إلى 500 حرف. لا تغيّر إعادة الحجز السجل السابق أو الحساب المالي.</span>
                     </label> : null}
                     {scheduleError ? <p id={errorId} role="alert" className="w-full text-xs font-bold text-amber-900">{scheduleError.text}</p> : null}
-                    <button type="submit" disabled={scheduleBusy || (isRebooking && !rebookUncertain && !visit.canRebook)}
+                    <button type="submit" disabled={scheduleBusy || (!rebookUncertain && !returnContext.ready) || (isRebooking && !rebookUncertain && !visit.canRebook)}
                       className="min-w-32 cursor-pointer rounded-xl bg-navy-800 px-4 py-2 text-xs font-bold text-white hover:bg-navy-700 active:bg-navy-900 disabled:cursor-not-allowed disabled:opacity-50">
                       {scheduleBusy ? "جارٍ الحجز…" : rebookUncertain ? "إعادة الطلب نفسه" : isRebooking ? "تأكيد إعادة الحجز" : "احجز"}
                     </button>

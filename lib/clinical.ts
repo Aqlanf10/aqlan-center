@@ -70,6 +70,8 @@ export interface ClinicalVisitInput {
 }
 
 export interface ProcedureLine {
+  labWork?: import("./lab-work-intent-contract").LabWorkDraft;
+  labWorkOrderId?: number | null;
   /** رقم سطر الإجراء — هو مصدر الفوترة (`source_id`) في سطر الفاتورة. */
   id: number;
   serviceId: number;

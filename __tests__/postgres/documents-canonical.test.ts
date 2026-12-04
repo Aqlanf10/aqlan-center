@@ -123,3 +123,42 @@ describe("reads, hide and photo", () => {
     expect((await q("SELECT removed_at FROM patient_documents WHERE id=$1", [otherDoc.document.id]))[0].removed_at).toBeNull();
   });
 });
+
+it("applies live Ortho field, download, export and adjustment lock policy to an otherwise readable clinical document", async () => {
+  const patientId = ids.mine;
+  const caseId = (await q("INSERT INTO ortho_cases(patient_id,created_by) VALUES($1,'SYN') RETURNING id", [patientId]))[0].id;
+  const adjustment = (await q("INSERT INTO ortho_adjustments(case_id,recorded_by) VALUES($1,'SYN') RETURNING id", [caseId]))[0].id;
+  const owner = await fx.session("owner");
+  const result = await docs.commandCanonicalDocumentUpload(owner, String(patientId),
+    form({ kind: "photo", title: "صورة تقويم وهمية", orthoCaseId: String(caseId), adjustmentId: String(adjustment) }));
+  if (result.kind !== "stored") throw new Error("Synthetic Ortho attachment not stored");
+  const id = result.document.id;
+  await expect(docs.commandCanonicalDocumentUpload(await fx.session("doctor"), String(patientId),
+    form({ kind: "photo", title: "صورة مرفوضة", orthoCaseId: String(caseId) }))).rejects.toMatchObject({ code: "ortho_media_denied" });
+  const titles = async (key: Key) => (await docs.readCanonicalPatientDocuments(await fx.session(key), patientId)).documents.map(row => row.id);
+  const read = async (key: Key, mode: { download?: boolean; export?: boolean } = {}) =>
+    docs.readCanonicalDocumentFile(await fx.session(key), String(id), mode);
+  expect(await titles("doctor")).not.toContain(id);
+  await expect(read("doctor")).rejects.toMatchObject({ code: "ortho_media_denied" });
+  await fx.setGrants("doctor", { "clinical.xrays.view": true, "clinical.xrays.upload": true, "clinical.ortho.view": true }, { patientScope: "own" });
+  expect(await titles("doctor")).toContain(id);
+  expect((await read("doctor")).bytes).toEqual(PNG);
+  const deny = (rule: string, capability: string) => q(`INSERT INTO ortho_permission_rules
+    (id,subject_type,subject_key,permission_key,effect,scope_type,scope_value,created_by,granted_by_is_owner)
+    VALUES($1,'user',$2,$3,'deny','patient',$4,'SYN',true)`, [rule, String(fx.ids.doctor), capability, String(patientId)]);
+  await deny("SYN-DOC-NO-DOWNLOAD", "ortho.photo.download");
+  await deny("SYN-DOC-NO-EXPORT", "ortho.report.export");
+  expect((await read("doctor")).bytes).toEqual(PNG);
+  await expect(read("doctor", { download: true })).rejects.toMatchObject({ status: 403 });
+  await expect(read("doctor", { export: true })).rejects.toMatchObject({ status: 403 });
+  await deny("SYN-DOC-NO-VIEW", "ortho.media.view");
+  expect(await titles("doctor")).not.toContain(id);
+  await expect(read("doctor")).rejects.toMatchObject({ status: 403 });
+  expect((await read("owner", { download: true, export: true })).bytes).toEqual(PNG);
+  const secondAdjustment = (await q("INSERT INTO ortho_adjustments(case_id,recorded_by) VALUES($1,'SYN') RETURNING id", [caseId]))[0].id;
+  await q("INSERT INTO ortho_adjustment_photos(adjustment_id,case_id,patient_id,document_id,uploaded_by) VALUES($1,$2,$3,$4,'SYN')",
+    [secondAdjustment, caseId, patientId, id]);
+  await q("INSERT INTO ortho_adjustment_locks(adjustment_id,locked,approved_by) VALUES($1,true,'SYN')", [secondAdjustment]);
+  await expect(docs.commandCanonicalDocumentHide(owner, String(id), { note: "سبب اصطناعي" })).rejects.toMatchObject({ code: "adjustment_locked" });
+  expect((await q("SELECT removed_at FROM patient_documents WHERE id=$1", [id]))[0].removed_at).toBeNull();
+});

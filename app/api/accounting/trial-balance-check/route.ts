@@ -28,7 +28,7 @@ export async function GET(_request?: Request) {
   if (selected.kind === "canonical") {
     try {
       const result = await runCanonicalReadSnapshot(selected.handle, "read:reports.unified", async (query, scope) => {
-        if (!(scope.isProtectedOwner() || scope.granted("reports.financial.view"))) {
+        if (!(scope.isProtectedOwner() || scope.role !== "reception" && scope.granted("reports.financial.view"))) {
           throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
         }
         return readTrialBalanceMonitorStatus(query);

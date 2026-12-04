@@ -202,7 +202,7 @@ export default function DisplayScreen() {
             <p className="mt-6 text-3xl font-extrabold text-white/85 lg:text-5xl">{topCall.chair ? `يرجى التوجّه إلى غرفة العلاج ${topCall.chair}` : "يرجى التوجّه إلى الاستقبال"}</p>
           </div> : <>
             <p className="text-4xl font-black lg:text-6xl">أهلًا بكم</p>
-            <p className="mt-6 text-xl font-bold text-white/60 lg:text-3xl">يرجى انتظار النداء</p>
+            <p className="mt-6 text-xl font-bold text-white/60 lg:text-3xl">تابعوا الشاشة لمعرفة النداء القادم</p>
           </>}
         </section>
       </main>

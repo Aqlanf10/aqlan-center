@@ -13,7 +13,7 @@ import {
   labDispatchShadeLines,
   formatLabPrescriptionText,
 } from "@/lib/lab";
-import { LabDentalChart } from "./LabDentalChart";
+import { LabDentalChart, LabDispatchDentalChart } from "./LabDentalChart";
 import { toUniversal } from "@/lib/dental";
 import { useSetting } from "./SettingsProvider";
 import { ReportPrintIdentity } from "./ReportPrintHeader";
@@ -321,6 +321,8 @@ export function LabPrescriptionModal({
               <div className={paperSize === "a5" ? "scale-[0.88] origin-top -mb-2" : ""}>
                 <LabDentalChart value={order.toothNumbers} readOnly={true} showSummary={false} />
               </div>
+            ) : order.teeth.length ? (
+              <LabDispatchDentalChart teeth={order.teeth} />
             ) : (
               <p className="rounded-xl border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">
                 المخطط يحتاج أرقام أسنان وأدوارًا محددة؛ راجع البيانات أدناه قبل التنفيذ.

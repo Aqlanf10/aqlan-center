@@ -16,7 +16,7 @@ const ACCOUNTS = {
     role: "reception",
     display: "استقبال اصطناعي",
     patientScope: "all",
-    grants: { "finance.payments.view": true, "finance.payments.collect": true, "finance.receipts.print-own": true, "finance.receipts.print-all": true },
+    grants: { "finance.shifts.view": true, "finance.shifts.operate": true, "finance.reconciliation.view": true, "reports.financial.view": true, "finance.expenses.view": true, "finance.suppliers.view": true, "finance.payments.view": true, "finance.payments.collect": true, "finance.receipts.print-own": true, "finance.receipts.print-all": true },
   },
   supplierClerk: {
     username: "canon-g498-supp",
@@ -231,6 +231,21 @@ it("lets reception collect, print and reprint its own receipt while withholding 
     return (await response.json()) as { id: number; receiptNumber: string };
   };
   const own = await issue(front.cookie, "1000", "synthetic-fin-front-001");
+  const shift = await (await journey.api("/api/shifts", front.cookie)).json();
+  expect(shift.open.id).toBeGreaterThan(0);
+  expect(shift.drawer).toBeNull();
+  expect(shift.open).not.toHaveProperty("expected");
+  expect(shift).not.toHaveProperty("expenses");
+  const refusedClose = await journey.api("/api/shifts", front.cookie, {
+    method: "PATCH", body: JSON.stringify({ id: shift.open.id, counted: { YER: "0" } }),
+  });
+  expect(refusedClose.status).toBe(409);
+  const difference = await refusedClose.json();
+  expect(difference.code).toBe("difference_reason_required");
+  expect(difference).not.toHaveProperty("expected");
+  expect(difference).not.toHaveProperty("difference");
+  expect((await journey.api("/api/finance/reconciliation", front.cookie)).status).toBe(403);
+  expect((await journey.api("/api/finance/report", front.cookie)).status).toBe(403);
   const other = await issue(owner.cookie, "2200", "synthetic-fin-owner-001");
   expect((await journey.api("/print/receipt/" + other.id, front.cookie)).status).toBe(404);
   expect((await journey.api("/api/print-log", front.cookie, {

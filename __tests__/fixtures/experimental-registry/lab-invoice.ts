@@ -5,7 +5,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
-async function reopenLabFromBothScreens(base: string, cookie: string, patientId: number, invoiceId: number, visitId: number, orderId: number) {
+export type SavedLabJourney = { patientId: number; invoiceId: number; visitId: number; orderId: number };
+export async function reopenLabFromBothScreens(base: string, cookie: string, journey: SavedLabJourney, session: "studio" | "canonical") {
+  const { patientId, invoiceId, visitId, orderId } = journey;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   try {
     const separator = cookie.indexOf("=");
@@ -23,6 +25,9 @@ async function reopenLabFromBothScreens(base: string, cookie: string, patientId:
         for (const source of ["invoice", "visit"] as const) {
           const response = await page.goto(source === "invoice" ? `${base}/patients/${patientId}?tab=account` : `${base}/visits/${visitId}`);
           assert.equal(response?.status(), 200);
+          if (source === "invoice" && session === "canonical") {
+            await page.getByTestId("canonical-invoice-lab-orders").locator("summary").click();
+          }
           const scope = source === "invoice" ? page.locator(`[data-invoice-lab-orders="${invoiceId}"]`) : page.locator("main").last();
           if (source === "invoice") await scope.getByRole("button", { name: "إرساليات هذه الفاتورة" }).click();
           const link = scope.locator(`[data-linked-lab-order-id="${orderId}"]`);
@@ -32,7 +37,7 @@ async function reopenLabFromBothScreens(base: string, cookie: string, patientId:
           if (process.env.RUNNER_TEMP) {
             const directory = join(process.env.RUNNER_TEMP, "studio-lab-browser");
             await mkdir(directory, {recursive:true});
-            await page.screenshot({ path: join(directory, `${source}-${width}.png`) });
+            await page.screenshot({ path: join(directory, `${session}-${source}-${width}.png`) });
           }
         }
         assert.deepEqual(mutations, [], "reopening the prescription must read existing clinical and billing records");
@@ -91,9 +96,11 @@ export async function exerciseLabInvoice(pool: Pool, base: string, admin: string
   assert.equal((await api("/api/payments","POST",admin,200,paymentBody,paymentKey)).id,payment.id);
   const linked = await api("/api/invoices/"+invoice.id+"?view=lab-orders","GET",admin,200);
   assert.deepEqual(linked.orderIds, [receipt.orderId]);
-  await reopenLabFromBothScreens(base, admin, patient, invoice.id, visit.id, receipt.orderId);
+  const journey = { patientId: patient, invoiceId: invoice.id, visitId: visit.id, orderId: receipt.orderId };
+  await reopenLabFromBothScreens(base, admin, journey, "studio");
   assert.deepEqual((await pool.query("SELECT id FROM lab_orders WHERE patient_id=$1",[patient])).rows,[{id:receipt.orderId}]);
   assert.deepEqual((await pool.query("SELECT id,total_minor::text AS total FROM invoices WHERE patient_id=$1",[patient])).rows,[{id:invoice.id,total:"1000"}]);
   assert.deepEqual((await pool.query("SELECT id,amount_minor::text AS amount,currency FROM payments WHERE invoice_id=$1",[invoice.id])).rows,[{id:payment.id,amount:"400",currency:"YER"}]);
   console.log("Image lab/invoice: one intent, one order, one invoice of 1000 YER, one collection of 400 YER after replay; reception denied");
+  return journey;
 }

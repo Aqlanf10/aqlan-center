@@ -6,12 +6,13 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  CLINIC_TIME_ZONE, doctorOwnedPatientIds, labWorkForPatients, listAppointmentsByDate,
+  CLINIC_TIME_ZONE, labWorkForPatients, listAppointmentsByDate,
 } from "@/lib/db";
 import { labReadinessFor, type LabReadinessItem } from "@/lib/lab-readiness";
 import { clinicDateString, type Appointment } from "@/lib/schedule";
 import { bookAppointment } from "@/lib/book-appointment";
 import { requireSession } from "@/lib/session";
+import { studioAppointmentDoctorFilter } from "@/lib/studio-appointment-scope";
 import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
@@ -67,21 +68,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
   }
   try {
-    const list = await listAppointmentsByDate(date);
-    /* النطاق الحيّ للمواعيد: "own" يقيّد الموظف بمواعيده ومواعيد مرضاه عبر جهة الطبيب النشطة. */
-    if (liveAccess.appointmentScope === "own") {
-      const doctorPartyId = liveAccess.clinicianPartyId;
-      if (doctorPartyId) {
-        const candidateIds = Array.from(new Set(list.map((a) => a.patientId)));
-        const owned = await doctorOwnedPatientIds(doctorPartyId, candidateIds).catch(() => new Set<number>());
-        return appointmentListResponse(await withLabReadiness(
-          list.filter((a) => !a.doctorId || a.doctorId === doctorPartyId || owned.has(a.patientId)),
-          date,
-        ));
-      }
-      return appointmentListResponse([]);
-    }
-    return appointmentListResponse(await withLabReadiness(list, date));
+    const doctor = studioAppointmentDoctorFilter(liveAccess);
+    if (doctor === "none") return appointmentListResponse([]);
+    const list = doctor === "all" ? await listAppointmentsByDate(date) : await listAppointmentsByDate(date, doctor);
+    const canReadLab = liveAccess.isOwner || liveAccess.effective["lab.orders.view"] || liveAccess.effective["clinical.record.view"];
+    return appointmentListResponse(canReadLab ? await withLabReadiness(list, date) : list);
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل مواعيد اليوم." }, { status: 500 });
   }
@@ -148,7 +139,7 @@ export async function POST(request: Request) {
       returnBookingFingerprint: text("returnBookingFingerprint", 128),
       returnBookingOrigin: (source.returnBookingOrigin ?? null) as never,
     }, {
-      username: session.username,
+      username: session.username, userId: session.userId,
       role: session.role,
       doctorPartyId: liveAccess.clinicianPartyId,
       canOverrideCapacity: liveAccess.effective["appointments.override_capacity"] === true,

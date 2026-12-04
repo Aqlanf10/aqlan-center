@@ -1,6 +1,6 @@
 # Canonical staff entry and whole-clinic cutover contract — WORK, not activation
 
-Source baseline: `74b82cea27d407626fb3c5e691bf68e6defb4598` (bounded inventory units/locations). This document and inventory are a reviewable planning artifact. They do not approve installation, grants, an issuer, routes, credential changes or deployment. Phase 1 remains a **REVIEW release candidate**, quarantined and unregistered; phase 2 and this integration plan remain **WORK**. Passing isolated runtime/inventory fixtures does not promote either to a clinic release.
+The original governance inventory identified units and locations at `74b82cea27d407626fb3c5e691bf68e6defb4598`. The Studio integration inventory records its deployed application base, `53c4be78563dede5f57568d3f3acf26039f201c2`, and both governance source revisions. This document and inventory are a reviewable planning artifact. They do not approve installation, grants, an issuer, routes, credential changes or deployment. Phase 1 remains a **REVIEW release candidate**, quarantined and unregistered; phase 2 and this integration plan remain **WORK**. Passing isolated runtime/inventory fixtures does not promote either to a clinic release.
 
 ## Verified stop condition today
 

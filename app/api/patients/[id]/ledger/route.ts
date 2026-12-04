@@ -45,7 +45,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
 
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["finance.patient_balance.view"]) {
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["finance.patient_balance.view"]) {
     return NextResponse.json(
       { message: "غير مصرّح لك بالاطلاع على حساب هذا المريض." },
       { status: 403 },

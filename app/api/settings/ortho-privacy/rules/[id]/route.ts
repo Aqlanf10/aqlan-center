@@ -8,7 +8,6 @@ import {
   resolveSessionOrthoPermissions,
   revokeOrthoPermissionRuleDb,
 } from "@/lib/ortho-privacy-db";
-import { isAdmin } from "@/lib/roles";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { requireSession } from "@/lib/session";
 
@@ -23,7 +22,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   }
-  if (!isAdmin(session.role)) {
+  if (!["admin", "reception", "doctor"].includes(session.role)) {
     return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403, headers: NO_STORE });
   }
 

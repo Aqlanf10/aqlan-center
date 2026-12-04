@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ session: vi.fn(), buildReport: vi.fn(), getPatient: vi.fn(),
   patientLedger: vi.fn(), getSettingsSafe: vi.fn(), patientPlanCurrencies: vi.fn(), listPatientPlans: vi.fn() }));
+vi.mock("@/lib/patient-access", () => ({
+  canViewPatientMoney: async (session: { username: string }, id: number) => session.username === "synthetic" && id === 17,
+}));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
 vi.mock("@/lib/reports", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/reports")>(), buildReport: mocks.buildReport }));
 vi.mock("@/lib/db", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/db")>(),

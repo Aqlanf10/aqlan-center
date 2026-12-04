@@ -14,7 +14,6 @@ import {
   type OrthoPermissionEffect,
   type OrthoSubjectType,
 } from "@/lib/orthocore/orthoPermissions";
-import { isAdmin } from "@/lib/roles";
 import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { requireSession } from "@/lib/session";
 
@@ -28,7 +27,7 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   }
-  if (!isAdmin(session.role)) {
+  if (!["admin", "reception", "doctor"].includes(session.role)) {
     return NextResponse.json({ message: "إنشاء قواعد خصوصية التقويم للإدارة المخوّلة فقط." }, { status: 403, headers: NO_STORE });
   }
 

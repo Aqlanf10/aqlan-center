@@ -93,7 +93,7 @@ const pageRows = `
 /print/plan/[id]|money handling; plan ID|treatment plan
 /print/post-op/[id]|patient access|postoperative instructions
 /print/prescription/[id]|administrator or doctor and patient access|prescription
-/print/receipt/[id]|canonical payments.view and patient scope; legacy money-view role|receipt amount, currency and provenance
+/print/receipt/[id]|payments.view and print-own or print-all in patient scope, or protected owner; legacy explicit receipt grant; reception limited to own receipts|receipt amount, currency and provenance
 /print/referral/[id]|administrator or doctor and patient access|referral document
 /print/report|report-specific role and finance access|selected report fields
 /print/shift/[id]|money-view role excluding reception|shift closing totals
@@ -135,7 +135,7 @@ const publicData = {
   '/api/book': ['request validation and booking limits', 'submitted booking request', 'receipt acknowledgement'],
   '/api/branding/login-photo': ['public branding handler', 'configured login photo', 'image bytes'],
   '/api/checkin': ['public aggregate; portal authentication for visit or phone lookup', 'waiting room aggregate or signed-in patient', 'waiting count and estimate; own ticket or matched patient details'],
-  '/api/display': ['public waiting-room projection', 'display settings and current calls', 'privacy-filtered calls and announcements'],
+  '/api/display': ['public waiting-room projection', 'display settings and current calls', 'single masked current call, public announcements and voice preferences'],
   '/api/health': ['public readiness probe', 'application availability', 'ready boolean'],
   '/api/ping': ['public liveness probe', 'application availability', 'ok boolean'],
   '/api/portal/login': ['rate-limited matching of phone and patient number', 'matched patient', 'portal cookie, patient number and name'],

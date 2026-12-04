@@ -2190,6 +2190,7 @@ export async function canonicalOrthoPrivacyAuditExportPost(request: Request): Pr
     anonymized?: boolean;
     approvedOnly?: boolean;
     selectedMediaIds?: string[];
+    preview?: boolean;
   };
   try {
     body = await readJsonBody(request, SETTINGS_BODY_LIMIT_BYTES);

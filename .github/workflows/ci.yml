@@ -475,6 +475,7 @@ jobs:
 
       - name: HTTP security integration tests
         env:
+          STUDIO_FINANCIAL_EVIDENCE_DIRECTORY: .settings-ui-artifacts/studio-finance
           HR_EVIDENCE_DIR: /tmp/hr-evidence
         # Raw JSON stays runner-local. Preserve Vitest's original exit status.
         run: npm run test:security-http -- --reporter=default --reporter=json --outputFile.json=${{ runner.temp }}/http-security-raw.json --includeTaskLocation --shard=${{ matrix.shard }}/2
@@ -1216,6 +1217,16 @@ jobs:
         with:
           name: patient-lab-status-refusal-ui-${{ matrix.shard }}
           path: ${{ steps.http_evidence_owners.outputs.evidence_patient_lab_status_refusal_ui_paths }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Studio financial print comparison
+        if: always() && steps.http_evidence_owners.outputs.evidence_studio_financial_print == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-financial-print-comparison-${{ matrix.shard }}
+          path: ${{ steps.http_evidence_owners.outputs.evidence_studio_financial_print_paths }}
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

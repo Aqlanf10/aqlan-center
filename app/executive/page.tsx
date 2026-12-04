@@ -45,7 +45,7 @@ export default function ExecutivePage() {
   }
   if (session.canonical) {
     const access = new Set(session.capabilities ?? []);
-    const financial = session.isOwner === true || access.has("reports.financial.view");
+    const financial = session.isOwner === true || session.role !== "reception" && access.has("reports.financial.view");
     const operational = session.isOwner === true || access.has("reports.operational.view");
     if (financial || operational) return <ExecutiveWorkspace key={session.username}
       financial={financial} operational={operational} allowManual={false} />;

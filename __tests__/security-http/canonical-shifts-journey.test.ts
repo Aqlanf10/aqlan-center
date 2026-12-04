@@ -12,7 +12,7 @@ const ACCOUNTS = {
   reader: { username: "canon-shift-reader", role: "accountant", display: "قارئ الصندوق", grants: { "finance.shifts.view": true } },
   ungrantedAdmin: { username: "canon-shift-admin", role: "admin", display: "مدير بلا منح", grants: {} },
   own: { username: "canon-shift-own", role: "doctor", doctor: true, patientScope: "own", display: "قارئ سندات مرضاه", grants: { "finance.shifts.view": true, "finance.payments.view": true, "finance.receipts.print-all": true } },
-  expenses: { username: "canon-shift-expenses", role: "reception", display: "قارئ المصروفات", grants: { "finance.shifts.view": true, "finance.expenses.view": true } },
+  expenses: { username: "canon-shift-expenses", role: "accountant", display: "قارئ المصروفات", grants: { "finance.shifts.view": true, "finance.expenses.view": true } },
   hybrid: { username: "canon-shift-hybrid", role: "doctor", doctor: true, patientScope: "own", appointmentScope: "all", display: "طبيب بمواعيد المركز", grants: { "appointments.create": true, "appointments.edit": true, "finance.shifts.view": true, "finance.payments.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;

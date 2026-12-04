@@ -19,7 +19,7 @@ import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const WRITE_ROLES = new Set(["admin", "doctor"]);
+const WRITE_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 function extractDocId(raw?: string | number | null): number | null {
   if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;

@@ -1,3 +1,4 @@
+import { filterVisiblePatientDocuments } from "@/lib/ortho-document-access";
 import { NextResponse } from "next/server";
 import {
   DocumentAssociationError, getPool, getSettings, listPatientDocuments, recordAudit, recordDocument,
@@ -59,7 +60,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const patientId = await patientIdFrom(context);
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["patients.documents.view"]) {
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["patients.documents.view"]) {
     if (session.role === "reception") {
       return NextResponse.json(
         { message: "يمكن للاستقبال رفع المستندات الخارجية فقط." },
@@ -68,34 +69,16 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     }
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
-  if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, patientId))) {
+  if (liveAccess.patientScope !== "all" && !(await canAccessPatient(session, patientId))) {
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
 
   try {
-    const [storage, rawDocuments, orthoPerms] = await Promise.all([
+    const [storage, rawDocuments] = await Promise.all([
       storageStatus(),
       listPatientDocuments(patientId, isAdmin(session.role)),
-      resolveSessionOrthoPermissions(session, {
-        patientId: String(patientId),
-        section: "media",
-        tab: "media",
-        field: "media",
-        operation: "view_media",
-      }),
     ]);
-    const canSeeOrthoDocs =
-      orthoPerms.isOwner ||
-      (orthoPerms.permissions["ortho.module.access"] && orthoPerms.permissions["ortho.media.view"]);
-    const documents = canSeeOrthoDocs
-      ? rawDocuments
-      : rawDocuments.filter(
-          (d) =>
-            d.orthoCaseId === null &&
-            d.adjustmentId === null &&
-            (d.kind as string) !== "ceph" &&
-            (d.kind as string) !== "opg",
-        );
+    const documents = await filterVisiblePatientDocuments(getPool(), { ...session, isOwner: liveAccess.isOwner }, patientId, rawDocuments, true);
     return NextResponse.json({
       documents,
       storageReady: storage.ready,
@@ -128,10 +111,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!patientId) return NextResponse.json({ message: "رقم الملف غير صالح." }, { status: 400 });
 
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["patients.documents.upload"]) {
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["patients.documents.upload"]) {
     return NextResponse.json({ message: "غير مصرّح لك برفع مستندات لهذا المريض." }, { status: 403 });
   }
-  if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, patientId))) {
+  if (liveAccess.patientScope !== "all" && !(await canAccessPatient(session, patientId))) {
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
 

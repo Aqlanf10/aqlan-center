@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   portal: vi.fn(), staff: vi.fn(), user: vi.fn(), owns: vi.fn(), patient: vi.fn(),
   document: vi.fn(), bytes: vi.fn(), visits: vi.fn(), limit: vi.fn(), clinical: vi.fn(),
-  attempt: vi.fn(),
+  attempt: vi.fn(), documentBinding: vi.fn(),
+}));
+vi.mock("@/lib/ortho-document-access", async importActual => ({
+  ...await importActual<typeof import("../lib/ortho-document-access")>(), readStudioDocumentBindings: mocks.documentBinding,
 }));
 vi.mock("@/lib/db", () => ({
   findUserByUsername: mocks.user, doctorOwnsPatient: mocks.owns,
@@ -32,6 +35,7 @@ beforeEach(() => {
   mocks.owns.mockResolvedValue(false);
   mocks.visits.mockResolvedValue([]);
   mocks.document.mockResolvedValue({ document: { patientId: 42, removedAt: null, title: "synthetic", mimeType: "image/png" }, storageKey: "test" });
+  mocks.documentBinding.mockResolvedValue([{ isOrthoBound: false }]);
   mocks.bytes.mockResolvedValue(Buffer.from("synthetic"));
   mocks.clinical.mockResolvedValue({ id: 1, patientId: 42 });
 });
@@ -77,6 +81,12 @@ describe("حدود بيانات المرضى", () => {
     expect((await documentGet(new Request("http://localhost/api/documents/1"), { params: Promise.resolve({ id: "1" }) })).status).toBe(200);
     mocks.user.mockResolvedValue({ isActive: true, partyId: 7, permissions: { canViewXrays: false, canViewAllPatients: true } });
     expect((await documentGet(new Request("http://localhost/api/documents/1"), { params: Promise.resolve({ id: "1" }) })).status).toBe(403);
+  });
+  it("يحجب الملف إذا تعذّر إثبات ربط مستند التقويم", async () => {
+    mocks.owns.mockResolvedValue(true);
+    mocks.documentBinding.mockRejectedValue(new Error("fixture lookup unavailable"));
+    expect((await documentGet(new Request("http://localhost/api/documents/1"), { params: Promise.resolve({ id: "1" }) })).status).toBe(500);
+    expect(mocks.bytes).not.toHaveBeenCalled();
   });
   it("الطبيب غير المرتبط وفشل قراءة الصلاحيات لا يفتحان ملفًا", async () => {
     const session = await mocks.staff();

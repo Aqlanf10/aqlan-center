@@ -25,8 +25,8 @@ import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const READ_ROLES = new Set(["admin", "reception", "doctor"]);
-const WRITE_ROLES = new Set(["admin", "doctor"]);
+const READ_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+const WRITE_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;

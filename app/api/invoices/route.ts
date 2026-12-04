@@ -89,6 +89,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+  if (source.labIntent != null) return NextResponse.json({ code: "unsupported_lab_intent", message: "أرفق وصفة المختبر بالبند المحدد قبل حفظ الفاتورة." }, { status: 409 });
   if (hasInvoiceLabWork(source) && session.role !== "admin" && session.role !== "doctor") return NextResponse.json({message:"وصفة المختبر السريرية للطبيب والإدارة فقط."},{status:403});
   const templateIntent = source && typeof source === "object" && !Array.isArray(source)
     && source.templateSelection !== null && typeof source.templateSelection === "object" && !Array.isArray(source.templateSelection);

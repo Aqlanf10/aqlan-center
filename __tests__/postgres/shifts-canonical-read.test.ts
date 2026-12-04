@@ -14,10 +14,11 @@ const RECEIPTS = { ...VIEW, "finance.payments.view": true };
 const ACCOUNTS = {
   owner: { username: "SYN-SHIFT-READ-OWNER", role: "admin" },
   own: { username: "SYN-SHIFT-READ-OWN", role: "doctor", doctor: true, patientScope: "own", grants: RECEIPTS },
-  reader: { username: "SYN-SHIFT-READ-ONLY", role: "reception", grants: VIEW },
-  expenses: { username: "SYN-SHIFT-READ-EXPENSE", role: "reception", grants: { ...VIEW, "finance.expenses.view": true } },
+  reader: { username: "SYN-SHIFT-READ-ONLY", role: "cashier", grants: VIEW },
+  expenses: { username: "SYN-SHIFT-READ-EXPENSE", role: "accountant", grants: { ...VIEW, "finance.expenses.view": true } },
   none: { username: "SYN-SHIFT-READ-NONE", role: "doctor", doctor: true, patientScope: "none", appointmentScope: "all", grants: RECEIPTS },
-  all: { username: "SYN-SHIFT-READ-ALL", role: "reception", patientScope: "all", grants: RECEIPTS },
+  all: { username: "SYN-SHIFT-READ-ALL", role: "cashier", patientScope: "all", grants: RECEIPTS },
+  reception: { username: "SYN-SHIFT-READ-FRONT", role: "reception", patientScope: "all", grants: { ...RECEIPTS, "finance.shifts.operate": true, "finance.expenses.view": true } },
   admin: { username: "SYN-SHIFT-READ-ADMIN", role: "admin", grants: {} },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -72,7 +73,7 @@ it("intersects receipts with patient scope in SQL and never widens it from role 
   expect(own.receiptProvenance).toHaveProperty(String(ownPayment));
   expect(own.receiptProvenance).not.toHaveProperty(String(outsidePayment));
   expect(JSON.stringify(own)).not.toMatch(/SYN-OUTSIDE|SYN-PRIVATE-PAYEE|SYN-PRIVATE-EXPENSE/);
-  expect(all.payments).toHaveLength(5); // reception role + explicit all scope
+  expect(all.payments).toHaveLength(5); // cashier with the explicit all-patient grant
   for (const key of ["reader", "none"] as const) {
     const feed = await read(key);
     for (const field of ["payments", "paymentsTruncated", "receiptProvenance", "expenses", "expensesTruncated"]) expect(feed).not.toHaveProperty(field);
@@ -81,6 +82,13 @@ it("intersects receipts with patient scope in SQL and never widens it from role 
   const expenses = await read("expenses");
   expect(expenses.expenses?.[0]).toMatchObject({ payeeText: "SYN-PRIVATE-PAYEE" });
   expect(expenses).not.toHaveProperty("payments");
+  const front = await read("reception");
+  expect(front.open?.id).toBe(shiftId);
+  expect(front.canOperate).toBe(true);
+  expect(front.drawer).toBeNull();
+  expect(front.recent).toEqual([]);
+  for (const field of ["opening", "expected", "difference", "counted", "note"]) expect(front.open).not.toHaveProperty(field);
+  for (const field of ["payments", "expenses", "receiptProvenance"]) expect(front).not.toHaveProperty(field);
   await expect(read("admin")).rejects.toThrow(/CAPABILITY_DENIED/);
 });
 

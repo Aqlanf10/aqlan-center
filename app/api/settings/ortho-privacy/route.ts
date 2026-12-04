@@ -16,7 +16,6 @@ import {
   OWNER_ONLY_PERMISSIONS,
 } from "@/lib/orthocore/orthoPermissions";
 import type { UserRole } from "@/lib/orthocore/types";
-import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -36,7 +35,7 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   }
-  if (!isAdmin(session.role)) {
+  if (!["admin", "reception", "doctor"].includes(session.role)) {
     return NextResponse.json(
       { message: "إدارة خصوصية التقويم للمالك أو الإدارة المخوّلة فقط." },
       { status: 403, headers: NO_STORE },

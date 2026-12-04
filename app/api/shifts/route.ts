@@ -194,6 +194,10 @@ export async function PATCH(request: Request) {
         );
       }
       /* (P1-3) الجرد أعمى: الفرق يُكشف بعد إدخال المعدود لا قبله، ولا يُقفَل بلا سبب. */
+      if (session.role === "reception") return NextResponse.json(
+        { code: "difference_reason_required", message: "راجع العدّ واكتب سبب الفرق لإقفال الوردية." },
+        { status: 409, headers: NO_STORE },
+      );
       const parts = CURRENCIES
         .filter((currency) => result.difference![currency] !== 0)
         .map((currency) => {

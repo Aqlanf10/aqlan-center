@@ -10,12 +10,13 @@ import { imageSize } from "./imageSize";
 import { DEFAULT_MAX_BYTES, isDocumentKind, validateUpload } from "./storage";
 import { contentMatchesMimeType, SIGNATURE_MISMATCH_MESSAGE } from "./magic-bytes";
 import { CONSENT_RECORD_NOTE_LIMIT, DOCUMENT_NOTE_LIMIT, parseStoredConsent } from "./consent-record";
+import { filterVisiblePatientDocuments, mayAccessBoundDocument, readOrthoDocumentBindings, readOrthoUploadBinding, type OrthoDocumentAction } from "./ortho-document-access";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
 import { readCanonicalPatientRecord } from "./canonical-patient-reads";
 import { NO_STORE, canonicalPatientReadFailure } from "./canonical-patient-http";
 import type { StaffRecordConstraint } from "./staff-capabilities";
 import type { VerifiedDurableSession } from "./staff-durable-session";
-import { staffOperationIdentity, staffOperationPatientScope, withStaffOperation } from "./staff-operation-runtime";
+import { staffOperationCapabilities, staffOperationIsProtectedOwner, staffOperationIdentity, staffOperationPatientScope, withStaffOperation } from "./staff-operation-runtime";
 
 /**
  * Canonical patient documents and X-rays (M2 slice 75, group 3): GET/POST
@@ -70,8 +71,11 @@ export async function readCanonicalPatientDocuments(session: VerifiedDurableSess
   const storage = await storageStatus();
   return readCanonicalPatientRecord(session, "read:documents.list", patientId, async (query, scope) => {
     const removed = scope.granted("patients.documents.delete") || scope.isProtectedOwner();
+    const rows = await listPatientDocumentsWith(query, patientId, removed);
+    const actor = { userId: scope.userId, username: scope.username, role: scope.role, isOwner: scope.isProtectedOwner() };
+    const documents = await filterVisiblePatientDocuments(query, actor, patientId, rows, actor.isOwner || scope.granted("clinical.ortho.view"));
     return {
-      documents: await listPatientDocumentsWith(query, patientId, removed),
+      documents,
       storageReady: storage.ready,
       storageMessage: storage.ready ? null : storage.message,
     };
@@ -79,13 +83,28 @@ export async function readCanonicalPatientDocuments(session: VerifiedDurableSess
 }
 
 /** The admitted download: the bytes, read only after the snapshot admitted the actor. */
-export async function readCanonicalDocumentFile(session: VerifiedDurableSession, rawId: string) {
+export async function readCanonicalDocumentFile(session: VerifiedDurableSession, rawId: string, mode: { download?: boolean; export?: boolean } = {}) {
   const id = positiveId(rawId, "رقم المستند غير صالح.");
   const found = await runCanonicalReadSnapshot(session, "read:documents.file", async (query, scope) => {
     const row = await getDocumentForDownloadWith(query, id);
     if (!row || !await inScope(query, scope.patientScope, row.document.patientId)) throw documentMissing();
     if (row.document.removedAt && !(scope.granted("patients.documents.delete") || scope.isProtectedOwner())) {
       throw new CanonicalDocumentRefusal("document_hidden", 404, "المستند مخفيّ.");
+    }
+    const bindings = (await readOrthoDocumentBindings(query, [id])).get(id);
+    if (!bindings?.length) throw documentMissing();
+    for (const binding of bindings) {
+      if (!binding.isOrthoBound) continue;
+      const actions: OrthoDocumentAction[] = ["view_media"];
+      if (mode.download) actions.push("download_media");
+      if (mode.export) actions.push("export_report");
+      const actor = { userId: scope.userId, username: scope.username, role: scope.role, isOwner: scope.isProtectedOwner() };
+      for (const action of actions) {
+        if ((!actor.isOwner && !scope.granted("clinical.ortho.view"))
+            || !await mayAccessBoundDocument(query, actor, binding, row.document.patientId, action)) {
+          throw new CanonicalDocumentRefusal("ortho_media_denied", 403, "غير مصرح بهذا الاستخدام لوسائط التقويم.");
+        }
+      }
     }
     return row;
   }, { errorPrefix: "STAFF_READ", maxBytes: 64 * 1024 });
@@ -162,6 +181,23 @@ export async function commandCanonicalDocumentUpload(session: VerifiedDurableSes
     if (scope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
     const identity = await staffOperationIdentity(client, handle, "clinical.xrays.upload");
     const actor = { actor: identity.username, actorRole: identity.role };
+    if (!await inScope(client, scope, patientId)) throw new CanonicalDocumentRefusal("patient_not_found", 404, "لا يوجد مريض بهذا الرقم ضمن مرضاك.");
+    if (input.orthoCaseId !== null || input.adjustmentId !== null || input.kind === "ceph" || input.kind === "opg") {
+      try {
+        await validateDocumentAssociations({ patientId, visitId: input.visitId, orthoCaseId: input.orthoCaseId, adjustmentId: input.adjustmentId }, client);
+      } catch (error) {
+        if (error instanceof DocumentAssociationError) throw invalid(error.message);
+        throw error;
+      }
+      const binding = await readOrthoUploadBinding(client, patientId, input.orthoCaseId, input.adjustmentId);
+      if (binding.adjustmentLocked) throw new CanonicalDocumentRefusal("adjustment_locked", 409, "لا يمكن إلحاق صورة بشدّة مقفلة.");
+      const isOwner = await staffOperationIsProtectedOwner(client, handle, "clinical.xrays.upload");
+      const grants = await staffOperationCapabilities(client, handle, "clinical.xrays.upload", ["clinical.ortho.edit"]);
+      if ((!isOwner && !grants.has("clinical.ortho.edit"))
+          || !await mayAccessBoundDocument(client, { ...identity, isOwner }, binding, patientId, "create")) {
+        throw new CanonicalDocumentRefusal("ortho_media_denied", 403, "غير مصرح بإرفاق وسائط التقويم.");
+      }
+    }
     if (input.requestKey) {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('document-upload:' || $1::text || ':' || $2::text))", [identity.userId, input.requestKey]);
       const { rows: [receipt] } = await client.query<{ entity_id: string; fingerprint: string | null }>(
@@ -176,7 +212,6 @@ export async function commandCanonicalDocumentUpload(session: VerifiedDurableSes
         return { kind: "stored" as const, document: { ...first.document, replayed: true } };
       }
     }
-    if (!await inScope(client, scope, patientId)) throw new CanonicalDocumentRefusal("patient_not_found", 404, "لا يوجد مريض بهذا الرقم ضمن مرضاك.");
     const settings = await getSettingsWith(client);
     const configured = Number(settings["documents.max_megabytes"]);
     const maxBytes = Number.isFinite(configured) && configured > 0 ? Math.round(configured * 1024 * 1024) : DEFAULT_MAX_BYTES;
@@ -234,6 +269,18 @@ export async function commandCanonicalDocumentHide(session: VerifiedDurableSessi
     const identity = await staffOperationIdentity(client, handle, "patients.documents.delete");
     const { rows: [row] } = await client.query<{ patient_id: number; title: string }>("SELECT patient_id, title FROM patient_documents WHERE id = $1 FOR UPDATE", [id]);
     if (!row || !await inScope(client, scope, row.patient_id)) throw documentMissing();
+    const bindings = (await readOrthoDocumentBindings(client, [id])).get(id);
+    if (!bindings?.length) throw documentMissing();
+    for (const binding of bindings) {
+      if (!binding.isOrthoBound) continue;
+      if (binding.adjustmentLocked) throw new CanonicalDocumentRefusal("adjustment_locked", 409, "لا يمكن إخفاء صورة شدّة مقفلة.");
+      const isOwner = await staffOperationIsProtectedOwner(client, handle, "patients.documents.delete");
+      const grants = await staffOperationCapabilities(client, handle, "patients.documents.delete", ["clinical.ortho.edit"]);
+      if ((!isOwner && !grants.has("clinical.ortho.edit"))
+          || !await mayAccessBoundDocument(client, { ...identity, isOwner }, binding, row.patient_id, "delete")) {
+        throw new CanonicalDocumentRefusal("ortho_media_denied", 403, "غير مصرح بإخفاء وسائط التقويم.");
+      }
+    }
     const result = await removeDocumentOn(client, { id, actor: identity.username, note });
     if (!result.ok) throw new CanonicalDocumentRefusal("document_hide_refused", note.trim().length < 3 ? 400 : 409, result.message, note.trim().length < 3 ? "note" : undefined);
     await insertAuditRow(client, {

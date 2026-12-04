@@ -47,10 +47,12 @@ describe("immutable agreement patient/service selection", () => {
 
   it("decides registration and its read-only preview with the same locked/unlocked reader", () => {
     expect(body(registration, "writeLegacyTreatment")).toContain("await decideLegacyTreatment(client, document ? { ...input, request: { ...request, remainingMinor: 0, previouslyPaidMinor: 0 } } : input, true)");
-    const preview = body(registration, "previewLegacyTreatment");
-    expect(preview).toContain("await decideLegacyTreatment(client, input, false)");
-    expect(preview).toContain("READ ONLY");
-    expect(preview).not.toMatch(/INSERT|UPDATE |DELETE|setPatientOpeningBalanceInTx|insertPlanV2InTx/);
+    const previewOuter = body(registration, "previewLegacyTreatment");
+    const previewOn = body(registration, "previewLegacyTreatmentOn");
+    expect(previewOuter).toContain("READ ONLY");
+    expect(previewOuter).toContain("await previewLegacyTreatmentOn(client, input)");
+    expect(previewOn).toContain("await decideLegacyTreatment(client as DbClient, input, false)");
+    expect(`${previewOuter}\n${previewOn}`).not.toMatch(/INSERT|UPDATE |DELETE|setPatientOpeningBalanceInTx|insertPlanV2InTx/);
   });
 
   it("patient-scopes the mutable historical case display join", () => {

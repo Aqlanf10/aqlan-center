@@ -37,7 +37,7 @@ const { GET: getPaymentsRoute, POST: postPaymentsRoute } = await import("../app/
 const { GET: getPatientDocsRoute, POST: postPatientDocsRoute } = await import(
   "../app/api/patients/[id]/documents/route"
 );
-const { GET: getDocumentRoute } = await import("../app/api/documents/[id]/route");
+const { GET: getDocumentRoute, DELETE: hideDocumentRoute } = await import("../app/api/documents/[id]/route");
 const { GET: getExpensesRoute } = await import("../app/api/expenses/route");
 const { GET: getLabAccountingRoute } = await import("../app/api/finance/lab-accounting/route");
 const { GET: getReconciliationRoute } = await import("../app/api/finance/reconciliation/route");
@@ -125,7 +125,7 @@ beforeAll(async () => {
     [patientId, ONE_PIXEL_PNG.byteLength],
   );
   clinicalDocId = Number(docRes.rows[0]!.id);
-});
+}, 120_000);
 
 afterAll(async () => {
   await db.resetPoolForTesting();
@@ -134,6 +134,44 @@ afterAll(async () => {
 
 describe("Point 4: Reception Workspace Journeys & Server-Side Privacy Boundaries (#606, #610, #611, #612)", () => {
 
+
+  it("requires a current patient scope for every Studio document grant, including hiding files", async () => {
+    const pool = db.getPool();
+    const suffix = randomUUID();
+    const username = "synthetic-doc-" + suffix.slice(0, 8);
+    const party = (await pool.query<{id:number}>("INSERT INTO parties(name,kind,is_active) VALUES($1,'doctor',true) RETURNING id", [username])).rows[0].id;
+    const account = (await pool.query<{id:number}>("INSERT INTO users(username,display_name,password_hash,role,party_id) VALUES($1,$1,$2,'doctor',$3) RETURNING id", [username, suffix, party])).rows[0].id;
+    const owned = (await pool.query<{id:number}>("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id", [suffix, "مريض بروفة المستند", party])).rows[0].id;
+    const granted = { "patients.documents.view": true, "patients.documents.upload": true, "patients.documents.delete": true };
+    await pool.query("INSERT INTO staff_access_profiles(user_id,grants_json,patient_scope) VALUES ($1,$2,'own')", [account, JSON.stringify(granted)]);
+    mockSession = { userId: account, username, displayName: username, role: "doctor" };
+    const context = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
+    const request = () => new Request("http://localhost/api/documents");
+    const upload = (id: number) => {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(ONE_PIXEL_PNG)], { type: "image/png" }), "synthetic.png");
+      form.append("kind", "photo");
+      return postPatientDocsRoute(new Request(request(), { method: "POST", body: form }), context(id));
+    };
+    const hide = (id: number) => hideDocumentRoute(new Request(request(), { method: "DELETE", body: JSON.stringify({ note: "حذف المستند التجريبي" }) }), context(id));
+    const stored = await upload(owned);
+    expect(stored.status).toBe(201);
+    const { id } = await stored.json();
+    expect((await getPatientDocsRoute(request(), context(owned))).status).toBe(200);
+    expect((await getDocumentRoute(request(), context(id))).status).toBe(200);
+    async function checkDenied(patient: number, document: number) {
+      expect((await getPatientDocsRoute(request(), context(patient))).status).toBe(403);
+      expect((await getDocumentRoute(request(), context(document))).status).toBe(403);
+      expect((await upload(patient)).status).toBe(403);
+      expect((await hide(document)).status).toBe(403);
+    }
+    await checkDenied(patientId, clinicalDocId);
+    await pool.query("UPDATE staff_access_profiles SET patient_scope='none',version=version+1 WHERE user_id=$1", [account]);
+    await checkDenied(owned, id);
+    expect((await pool.query("SELECT count(*)::int AS n FROM patient_documents WHERE patient_id=$1 AND removed_at IS NULL", [owned])).rows[0].n).toBe(1);
+    await pool.query("UPDATE staff_access_profiles SET patient_scope='own',version=version+1 WHERE user_id=$1", [account]);
+    expect((await hide(id)).status).toBe(200);
+  });
 
   it("allows reception to book an appointment, open patient account, and view remaining balance & due installment without leaking clinical notes", async () => {
     mockSession = receptionSession;
@@ -373,4 +411,31 @@ describe("Point 4: Reception Workspace Journeys & Server-Side Privacy Boundaries
     expect(opsReport.result.expenses).toBeUndefined();
     expect(opsReport.result.cashFlow).toBeUndefined();
   });
+  it("revokes patient-specific financial reads and collection when the live patient scope becomes none", async () => {
+    mockSession = receptionSession;
+    const { resolveLiveStaffAccess } = await import("../lib/staff-access-server");
+    const { canViewPatientMoney } = await import("../lib/patient-access");
+    const pool = db.getPool();
+    const before = await resolveLiveStaffAccess(receptionSession);
+    expect(before?.patientScope).toBe("all");
+    expect(await canViewPatientMoney(receptionSession, patientId)).toBe(true);
+    await pool.query("INSERT INTO staff_access_profiles(user_id,version,grants_json,patient_scope,appointment_scope) VALUES($1,2,'{}','none','all')", [receptionSession.userId]);
+    try {
+      const restricted = await resolveLiveStaffAccess(receptionSession);
+      expect(restricted?.effective["finance.patient_balance.view"]).toBe(true);
+      expect(restricted?.patientScope).toBe("none");
+      expect(await canViewPatientMoney(receptionSession, patientId)).toBe(false);
+      const ledger = await getLedgerRoute(new Request("http://localhost/api/patients/" + patientId + "/ledger"), { params: Promise.resolve({ id: String(patientId) }) });
+      expect(ledger.status).toBe(403);
+      const { GET: plans } = await import("../app/api/plans/route");
+      expect((await plans(new Request("http://localhost/api/plans?patientId=" + patientId))).status).toBe(403);
+      const payment = await postPaymentsRoute(new Request("http://localhost/api/payments", { method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+        body: JSON.stringify({ patientId, currency: "YER", amount: "100", method: "cash" }) }));
+      expect(payment.status).toBe(403);
+    } finally {
+      await pool.query("DELETE FROM staff_access_profiles WHERE user_id=$1", [receptionSession.userId]);
+    }
+  });
+
 });

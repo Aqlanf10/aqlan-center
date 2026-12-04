@@ -80,4 +80,11 @@ describe("day receipts", () => {
       expect(await refusal(reads.readCanonicalDayPayments(await fx.session("cashier"), today()))).toMatchObject(denied);
     } finally { await fx.setGrants("cashier", { "finance.payments.view": true, "finance.shifts.view": true }, { patientScope: "all" }); }
   });
+  it("keeps the legacy trial balance scheduler from addressing accounts by role in a sealed registry", async () => {
+    const { runTrialBalanceVerification } = await import("../../lib/trial-balance-monitor");
+    const footprint = async () => (await q("SELECT (SELECT count(*) FROM audit_log WHERE action LIKE 'accounting.trial_balance.%') AS audits, (SELECT count(*) FROM hr_tasks) AS tasks"))[0];
+    const before = await footprint();
+    await expect(runTrialBalanceVerification({ trigger: "cron", actor: "system", actorRole: "system" })).rejects.toThrow("TRIAL_BALANCE_LEGACY_SCHEDULER_UNAVAILABLE");
+    expect(await footprint()).toEqual(before);
+  });
 });

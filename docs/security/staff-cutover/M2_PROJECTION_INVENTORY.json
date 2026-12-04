@@ -1,4 +1,7 @@
 {
+ "/api/accounting/trial-balance-check": [
+  "role !== \"reception\""
+ ],
  "/api/appointments/availability": [
   "role !== \"admin\"",
   "role !== \"doctor\"",
@@ -241,7 +244,6 @@
   "isAdmin("
  ],
  "/api/settings/ortho-privacy": [
-  "isAdmin(",
   "role === \"admin\""
  ],
  "/api/settings/readiness": [

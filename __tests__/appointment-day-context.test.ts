@@ -22,7 +22,12 @@ vi.mock("react", async (original) => {
       }];
     },
     useRef: (initial: unknown) => hooks.values[slot({ current: initial })],
-    useMemo: (fn: () => unknown) => fn(),
+    useMemo: (fn: () => unknown, deps: unknown[]) => {
+      const index = slot(undefined);
+      const previous = hooks.values[index] as { value: unknown; deps: unknown[] } | undefined;
+      if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) hooks.values[index] = { value: fn(), deps };
+      return (hooks.values[index] as { value: unknown }).value;
+    },
     useCallback: (fn: unknown, deps: unknown[]) => {
       const index = slot(undefined);
       const previous = hooks.values[index] as { fn: unknown; deps: unknown[] } | undefined;
@@ -126,6 +131,11 @@ beforeEach(async () => {
       const pending = deferred<ReturnType<typeof response>>();
       reads.push({ date: url.split("date=")[1], pending }); return pending.promise;
     }
+    if (url.startsWith("/api/patients/31/return-booking-context")) {
+      const context = { source: { kind: "clinical_case", id: 41 }, label: "Synthetic clinical case", available: true,
+        doctorId: 10, doctorName: "Synthetic current responsible", settingsTarget: { kind: "clinical", id: 41 } };
+      return response(url.includes("sourceId=41") ? { ...context, ok: true, patientId: 31, fingerprint: "c".repeat(64) } : { contexts: [context] });
+    }
     if (url.startsWith("/api/parties")) return response([
       { id: 9, name: "Synthetic doctor" }, { id: 10, name: "Synthetic other doctor" },
     ]);
@@ -197,6 +207,15 @@ describe("appointment day result ownership (actual page handlers, synthetic tran
       ...appointmentB, id: 20 + index, status, scheduledTime: "9:05", durationMinutes: 5,
     })))); await flush();
     expect(rows()).toEqual([20, 21, 22, 23, 24]);
+  });
+
+  it.each(["success", "failure"])("retires delayed A %s after B succeeds", async (result) => {
+    refresh(); const old = reads[1];
+    changeDate(nextDay);
+    reads[2].pending.resolve(response([appointmentB])); await flush();
+    if (result === "success") old.pending.resolve(response([appointment]));
+    else old.pending.reject(new Error("Late A failure"));
+    await flush(); expect(rows()).toEqual([8]);
   });
 
   it("finds terms from an existing recorded type's full and short labels without losing legacy custom labels", async () => {
@@ -427,5 +446,33 @@ describe("manual reminder page wiring (shared control, synthetic transport)", ()
     const fresh = confirmReminder()(); await flush();
     expect(writes().map(([url]) => url)).toEqual(["/api/appointments/9"]);
     reads[3].pending.resolve(response([])); await fresh;
+  });
+});
+
+
+describe("appointment clinician transfer is an explicit opt-in", () => {
+  function openMove() {
+    (find(node => node.props["data-action"] === "reschedule").props.onClick as () => void)();
+    (find(node => node.props["data-field"] === "reschedule-reason").props.onChange as (event: unknown) => void)({ target: { value: "طلب المريض" } });
+  }
+  function move() { (find(node => node.props["data-action"] === "reschedule-submit").props.onClick as () => void)(); }
+  it("ordinary date/time move does not fetch another clinician or send a transfer/source", async () => {
+    openMove(); expect(find(node => node.props["aria-label"] === "نقل إلى الطبيب المسؤول الحالي").props.checked).toBe(false);
+    move(); await flush(); const body = JSON.parse(writes()[0][1].body);
+    expect(body).toEqual({ action: "reschedule", date: day, time: "10:00", reason: "طلب المريض" });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("return-booking-context"))).toBe(false);
+    reads.at(-1)!.pending.resolve(response([appointment])); await flush();
+  });
+  it("blocks an opted-in transfer until exact context is verified, then sends only its scoped fingerprint", async () => {
+    openMove(); (find(node => node.props["aria-label"] === "نقل إلى الطبيب المسؤول الحالي").props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    render(); move(); expect(writes()).toHaveLength(0); await flush();
+    (find(node => node.props["aria-label"] === "سياق موعد المراجعة").props.onChange as (event: unknown) => void)({ target: { value: "clinical_case:41" } });
+    render(); await flush(); render();
+    expect(text(find(node => node.props["aria-label"] === "الطبيب المسؤول عن موعد المراجعة"))).toContain("Synthetic current responsible");
+    move(); await flush();
+    expect(JSON.parse(writes()[0][1].body)).toMatchObject({ transferToCurrentResponsibleDoctor: true,
+      returnBookingSource: { kind: "clinical_case", id: 41 }, returnBookingFingerprint: "c".repeat(64) });
+    expect(JSON.parse(writes()[0][1].body)).not.toHaveProperty("doctorId");
+    reads.at(-1)!.pending.resolve(response([appointment])); await flush();
   });
 });

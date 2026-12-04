@@ -55,7 +55,8 @@ export async function readCanonicalAccounting(session: VerifiedDurableSession, p
   const accountCurrency = params.get("currency");
   const base = CLINIC_BASE_CURRENCY;
 
-  return runCanonicalReadSnapshot(session, "reports.financial.view", async (query) => {
+  return runCanonicalReadSnapshot(session, "reports.financial.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
     const entries = await journalEntries(LEDGER_HISTORY_START, end, query as DbClient);
     const report = accountingPeriod(entries, start, end);
     if (account) {
@@ -169,6 +170,7 @@ export async function readCanonicalFinanceReport(session: VerifiedDurableSession
   const [start, end] = from <= to ? [from, to] : [to, from];
 
   return runCanonicalReadSnapshot(session, "reports.financial.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
     const summary = await financeSummaryWith(query, start, end);
     const access = canonicalFinanceReportAccess({
       canViewExpenses: scope.granted("finance.expenses.view"),

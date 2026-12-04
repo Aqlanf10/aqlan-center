@@ -15,7 +15,7 @@ import { transferPatientNumberWriter } from "../../../lib/patient-number-transfe
 import type { Pool } from "pg";
 import { openBackupTimestampFixture } from "../../postgres/_backup-timestamp-fixture";
 import { withImageServer } from "./image-server";
-import { exerciseLabInvoice } from "./lab-invoice";
+import { exerciseLabInvoice, reopenLabFromBothScreens, type SavedLabJourney } from "./lab-invoice";
 import { historicalFiles } from "./lineage-files";
 import { prepareSyntheticReadyOwner } from "./ready-owner";
 import { hashPassword } from "../../../lib/auth";
@@ -273,11 +273,12 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
   const explicit=await registry(pool);
   assert.equal(explicit.length,files.length);
   assert.deepEqual(explicit.filter(row=>previous.some(old=>old.version===row.version)),previous);
+  let savedLab: SavedLabJourney | undefined;
   if (lineage==="53c4be78") {
     await withImageServer(pool,async base=>{
       const admin=await login(base,accounts[1].username,accounts[1].password,200);
       const employee=await login(base,accounts[0].username,accounts[0].password,200);
-      await exerciseLabInvoice(pool,base,admin,employee);
+      savedLab = await exerciseLabInvoice(pool,base,admin,employee);
     });
     await restoreFromImage(pool,accounts[1]);
   }
@@ -290,6 +291,10 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
     const verified=await fetch(base+"/api/auth/me",{headers:{cookie}});
     assert.equal(verified.status,200,"durable canonical session across container restart");
     assert.equal((await verified.json()).isOwner,true);
+    if (lineage === "53c4be78") {
+      assert.ok(savedLab, "missing exact Studio lab/invoice proof");
+      await reopenLabFromBothScreens(base, cookie, savedLab, "canonical");
+    }
   });
   assert.deepEqual(await registry(pool),explicit);
   console.log(JSON.stringify({lineage,pg:"18.6",before:previous.length,beforeSha256:digest(previous),

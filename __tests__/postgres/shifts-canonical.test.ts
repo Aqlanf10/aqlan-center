@@ -20,7 +20,7 @@ const { readReceiptProvenance, readReceiptProvenanceWith, readReceiptProvenanceI
 const GRANTS = { "finance.shifts.view": true, "finance.shifts.operate": true };
 const ACCOUNTS = {
   owner: { username: "SYN-SHIFT-OWNER", role: "admin" },
-  operator: { username: "SYN-SHIFT-OPERATOR", role: "reception", grants: GRANTS },
+  operator: { username: "SYN-SHIFT-OPERATOR", role: "cashier", grants: GRANTS },
   doctor: { username: "SYN-SHIFT-DOCTOR", role: "doctor", doctor: true, patientScope: "own", grants: GRANTS },
   reader: { username: "SYN-SHIFT-READER", role: "accountant", grants: { "finance.shifts.view": true } },
   ungrantedAdmin: { username: "SYN-SHIFT-ADMIN", role: "admin", grants: {} },
@@ -36,8 +36,11 @@ const moneySnapshot = async () => (await q(`SELECT
 const counted = (a: CashierShift["expected"]) => ({ YER: toInputAmount(a.YER, "YER"), SAR: toInputAmount(a.SAR, "SAR"), USD: toInputAmount(a.USD, "USD") });
 const open = async (key: Key = "operator", opening = { YER: "1000", SAR: "0", USD: "0" }) =>
   shifts.commandCanonicalShiftOpen(await fx.session(key), { opening, openedBy: "forged-actor" });
-const close = async (shift: CashierShift, key: Key = "operator") =>
-  shifts.commandCanonicalShiftClose(await fx.session(key), { id: shift.id, counted: counted(shift.expected), closedBy: "forged-actor" });
+const close = async (shift: Pick<CashierShift, "id">, key: Key = "operator") => {
+  const current = await db.getOpenShift();
+  const amounts = current?.id === shift.id ? counted(current.expected) : {};
+  return shifts.commandCanonicalShiftClose(await fx.session(key), { id: shift.id, counted: amounts, closedBy: "forged-actor" });
+};
 async function provenanceFixture(number: string) {
   await open();
   const patientId = (await q("INSERT INTO patients(patient_number,full_name) VALUES ($1,'Synthetic provenance patient') RETURNING id", [number]))[0].id;
@@ -68,7 +71,9 @@ describe("canonical shift commands", () => {
     const priorCount = review.recent.find(shift => shift.id === previous.id)?.counted;
     expect(priorCount).toEqual({ YER: 0, SAR: 50_000, USD: 1_500 });
     expect(review.open).toMatchObject({ id: next.id, opening: { YER: 0, SAR: 46_000, USD: 1_500 } });
-    expect(drawerDifference(priorCount!, review.open!.opening)).toEqual({ YER: 0, SAR: -4_000, USD: 0 });
+    const opening = review.open?.opening;
+    if (!priorCount || !opening) throw new Error("Authorized shift review must contain both exact currency totals");
+    expect(drawerDifference(priorCount, opening)).toEqual({ YER: 0, SAR: -4_000, USD: 0 });
     expect(await moneySnapshot()).toEqual(balances);
     expect(await db.journalEntries(day, day)).toEqual(journal);
     const audit = await q("SELECT details FROM audit_log WHERE action='shift.open' AND entity_id=$1", [String(next.id)]);
@@ -179,6 +184,7 @@ describe("canonical shift commands", () => {
       await holder.query("BEGIN");
       const pid = (await holder.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
       await holder.query("SELECT id FROM cashier_shifts WHERE id=$1 FOR UPDATE", [shift.id]);
+      if (!shift.expected) throw new Error("Authorized cashier must receive the expected drawer balances");
       const pending = shifts.commandCanonicalShiftClose(await fx.session("operator", 1500), { id: shift.id, counted: counted(shift.expected) });
       pending.catch(() => undefined);
       try {

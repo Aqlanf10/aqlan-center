@@ -5,11 +5,16 @@ import { readReceiptProvenanceInSnapshot } from "./receipt-provenance-db";
 import type { ReceiptProvenance } from "./receipt-provenance";
 import { CURRENCIES, formatMoney, parseAmount, type Currency } from "./money";
 import type { VerifiedDurableSession } from "./staff-durable-session";
-import { staffOperationIdentity, withStaffOperation } from "./staff-operation-runtime";
+import { staffOperationIsProtectedOwner, staffOperationIdentity, withStaffOperation } from "./staff-operation-runtime";
 import type { Amounts, DrawerBreakdown } from "./shift-close";
 
 export const SHIFT_DETAIL_LIMIT = 1000;
-type ShiftSummary = Omit<CashierShift, "note" | "differenceReason"> & Partial<Pick<CashierShift, "note" | "differenceReason">>;
+type ShiftStatus = Pick<CashierShift, "id" | "status" | "openedBy" | "openedAt" | "closedBy" | "closedAt">;
+type ShiftSummary = ShiftStatus & Partial<Omit<CashierShift, keyof ShiftStatus>>;
+function shiftStatus(shift: CashierShift): ShiftStatus {
+  const { id, status, openedBy, openedAt, closedBy, closedAt } = shift;
+  return { id, status, openedBy, openedAt, closedBy, closedAt };
+}
 type ShiftPayment = Pick<Payment, "id" | "receiptNumber" | "patientId" | "patientName" | "kind" | "amountMinor" | "currency" | "method" | "createdAt" | "note">;
 type ShiftExpense = Pick<Expense, "id" | "voucherNumber" | "category" | "partyName" | "payeeText" | "amountMinor" | "currency" | "createdAt" | "note">;
 export interface CanonicalShiftFeed {
@@ -18,7 +23,7 @@ export interface CanonicalShiftFeed {
   drawer: DrawerBreakdown | null;
   recent: ShiftSummary[];
   canOperate: boolean;
-  projection: { payments: boolean; expenses: boolean; notes: boolean; patientScope: "none" | "own" | "all" };
+  projection: { statusOnly?: boolean; payments: boolean; expenses: boolean; notes: boolean; patientScope: "none" | "own" | "all" };
   payments?: ShiftPayment[];
   receiptProvenance?: Record<string, ReceiptProvenance>;
   paymentsTruncated?: boolean;
@@ -34,6 +39,13 @@ export interface CanonicalShiftFeed {
  * No category/party/patient subtotals or hidden-row counts are published. */
 export async function readCanonicalShifts(session: VerifiedDurableSession): Promise<CanonicalShiftFeed> {
   return runCanonicalReadSnapshot(session, "finance.shifts.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) {
+      const open = await getOpenShiftWith(query);
+      return { clinicTimeZone: CLINIC_TIME_ZONE, open: open ? shiftStatus(open) : null, drawer: null, recent: [],
+        canOperate: scope.granted("finance.shifts.operate"), projection: {
+          statusOnly: true, payments: false, expenses: false, notes: false, patientScope: scope.patientScope.kind,
+        } };
+    }
     const payments = scope.granted("finance.payments.view") && scope.patientScope.kind !== "none";
     const expenses = scope.granted("finance.expenses.view");
     const notes = payments && expenses && scope.patientScope.kind === "all";
@@ -115,7 +127,8 @@ export async function commandCanonicalShiftOpen(session: VerifiedDurableSession,
     await staffOperationIdentity(client, handle, ACTION);
     if (!shift) throw new CanonicalShiftRefusal("shift_already_open", 409, "هناك وردية مفتوحة بالفعل. أغلقها أولًا.");
     await auditShiftOpeningWith(client, shift, identity.role);
-    return shift;
+    return (identity.role === "reception" && !await staffOperationIsProtectedOwner(client, handle, ACTION)
+      ? shiftStatus(shift) : shift) as ShiftSummary;
   });
 }
 
@@ -134,7 +147,9 @@ export async function commandCanonicalShiftClose(session: VerifiedDurableSession
     const identity = await staffOperationIdentity(client, handle, ACTION);
     const result = await closeShiftWith(client, { id, closedBy: identity.username, counted, note, differenceReason });
     if (result.reason === "not_open") throw new CanonicalShiftRefusal("shift_not_open", 409, "الوردية مغلقة بالفعل أو غير موجودة.");
+    const statusOnly = identity.role === "reception" && !await staffOperationIsProtectedOwner(client, handle, ACTION);
     if (result.reason === "difference_reason_required" && result.difference && result.breakdown) {
+      if (statusOnly) throw new CanonicalShiftRefusal("difference_reason_required", 409, "راجع العدّ واكتب سبب الفرق لإقفال الوردية.");
       const parts = CURRENCIES.filter(currency => result.difference![currency] !== 0).map(currency => {
         const value = result.difference![currency];
         return `${value < 0 ? "عجز" : "زيادة"} ${formatMoney(Math.abs(value), currency)}`;
@@ -146,6 +161,6 @@ export async function commandCanonicalShiftClose(session: VerifiedDurableSession
     await insertAuditRow(client, { action: "shift.close", entity: "shift", entityId: id,
       details: { المعدود: counted, المتوقع: result.breakdown?.expected, الفرق: result.difference,
         سبب_الفرق: result.shift?.differenceReason ?? null, ملاحظة: note }, actor: identity.username, actorRole: identity.role });
-    return result.shift;
+    return result.shift && statusOnly ? shiftStatus(result.shift) : result.shift;
   });
 }

@@ -18,8 +18,8 @@ import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const READ_ROLES = new Set(["admin", "reception", "doctor"]);
-const WRITE_ROLES = new Set(["admin", "doctor"]);
+const READ_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+const WRITE_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 const ALLOWED_COMMANDS = new Set<WorkspaceWriteCommand>([
   "update_overview",

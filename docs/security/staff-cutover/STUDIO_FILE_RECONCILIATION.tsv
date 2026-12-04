@@ -1,7 +1,7 @@
 path	last_Studio_commit	common_blob	Studio_blob	governance_and_repairs_blob	candidate_blob	disposition
 .dockerignore	252f03403145	158f064a20bd	58bda85b5581	158f064a20bd	58bda85b5581	Studio bytes retained
 .env.example	252f03403145	bae15ceb5d4a	024c53fa64a2	639948aca191	b089ccbd08a4	integrated content; compare both sources
-.github/workflows/ci.yml	252f03403145	c7de902172d5	842a95c66110	8f3b2e4647f4	540a394b9d06	integrated content; compare both sources
+.github/workflows/ci.yml	252f03403145	c7de902172d5	842a95c66110	8f3b2e4647f4	8ca0952734bd	integrated content; compare both sources
 .github/workflows/insurance-staging-verify.yml	252f03403145	—	d12c27de0b58	—	05d3c4fa456d	integrated content; compare both sources
 .gitignore	252f03403145	7ed9ea87c347	3eebfa05cba7	7ed9ea87c347	3eebfa05cba7	Studio bytes retained
 DESIGN.md	252f03403145	7a9443310b4c	12690975a343	7a9443310b4c	12690975a343	Studio bytes retained
@@ -9,8 +9,8 @@ Dockerfile	252f03403145	06cfc2fc573a	6aee171bf4d3	06cfc2fc573a	6aee171bf4d3	Stud
 __tests__/agreement-reconciliation-ui.test.tsx	252f03403145	86bd1bce5522	445798a7517d	86bd1bce5522	445798a7517d	Studio bytes retained
 __tests__/ai-capacity-enforcement.test.ts	252f03403145	928e6589fcce	6d905a001b71	928e6589fcce	6d905a001b71	Studio bytes retained
 __tests__/ai-chat-contained-confirmation.test.tsx	252f03403145	45d5cee61e05	23bf36f407f6	45d5cee61e05	23bf36f407f6	Studio bytes retained
-__tests__/appointment-conflict-suggestions.test.ts	252f03403145	469b2f35d923	d49b83535180	469b2f35d923	d49b83535180	Studio bytes retained
-__tests__/appointment-day-context.test.ts	252f03403145	90d1d6348974	4c9634a4853f	90d1d6348974	4c9634a4853f	Studio bytes retained
+__tests__/appointment-conflict-suggestions.test.ts	252f03403145	469b2f35d923	d49b83535180	469b2f35d923	469b2f35d923	matches governance source; see feature-level behavior evidence
+__tests__/appointment-day-context.test.ts	252f03403145	90d1d6348974	4c9634a4853f	90d1d6348974	4ce6843b786b	integrated content; compare both sources
 __tests__/appointment-waiting-candidates.test.ts	252f03403145	3006bdfbd608	45d9996fc23d	3006bdfbd608	45d9996fc23d	Studio bytes retained
 __tests__/audit-coverage.test.ts	252f03403145	5c2c54fb50fd	fc4e2a6cd28b	5c2c54fb50fd	5ffc9a4a7f3b	integrated content; compare both sources
 __tests__/billing-classification.test.ts	252f03403145	ac5c3ff64122	f7746d6a7522	ac5c3ff64122	f7746d6a7522	Studio bytes retained
@@ -82,7 +82,7 @@ __tests__/development-runtime-tracing.test.ts	252f03403145	c785ce8c8ec0	597d41f5
 __tests__/diagnosis-choices-contract.test.ts	252f03403145	28f3f129ae64	bae339fa5341	28f3f129ae64	bae339fa5341	Studio bytes retained
 __tests__/display-call-alert.test.ts	252f03403145	—	073a6132c9e3	—	073a6132c9e3	Studio bytes retained
 __tests__/display-local-voice.test.ts	252f03403145	—	d72feb40dc89	—	d72feb40dc89	Studio bytes retained
-__tests__/display-public-feed.test.ts	252f03403145	—	e0d4d1207800	—	e0d4d1207800	Studio bytes retained
+__tests__/display-public-feed.test.ts	252f03403145	—	e0d4d1207800	—	19bde94a16da	integrated content; compare both sources
 __tests__/display-speech.test.ts	252f03403145	eaad025556e0	—	eaad025556e0	eaad025556e0	governance evidence restored
 __tests__/display-visitor-screen.test.ts	252f03403145	—	870329545017	—	870329545017	Studio bytes retained
 __tests__/doctor-patient-list-scope-route.test.ts	252f03403145	063390612a67	a175aefd23bb	063390612a67	a175aefd23bb	Studio bytes retained
@@ -155,7 +155,7 @@ __tests__/lab-pending-document.test.tsx	252f03403145	7cb4287b3260	—	7cb4287b32
 __tests__/lab-prescription-completion.test.ts	252f03403145	9b3c29565012	—	9b3c29565012	9b3c29565012	governance evidence restored
 __tests__/lab-prescription-route.test.ts	252f03403145	b85775e90cd3	—	b85775e90cd3	b85775e90cd3	governance evidence restored
 __tests__/lab-prescription-write.test.ts	252f03403145	3ac996e93627	—	3ac996e93627	3ac996e93627	governance evidence restored
-__tests__/lab-visit-signature.test.ts	252f03403145	8e0d21ea186b	—	8e0d21ea186b	8e0d21ea186b	governance evidence restored
+__tests__/lab-visit-signature.test.ts	252f03403145	8e0d21ea186b	—	8e0d21ea186b	2ef6ee13f756	governance evidence restored
 __tests__/lab-work-command-route.test.ts	252f03403145	5b93aebe2981	—	5b93aebe2981	5b93aebe2981	governance evidence restored
 __tests__/lab-work-intent-contract.test.ts	252f03403145	0997cd9af341	—	0997cd9af341	0997cd9af341	governance evidence restored
 __tests__/lab-work-intent-db.test.ts	252f03403145	834b09b3393a	—	834b09b3393a	834b09b3393a	governance evidence restored
@@ -168,7 +168,7 @@ __tests__/legacy-onboarding-checklist-refresh.test.tsx	252f03403145	0315257a34d3
 __tests__/legacy-onboarding.test.ts	252f03403145	50e451f4a5ba	76de9b655f87	50e451f4a5ba	76de9b655f87	Studio bytes retained
 __tests__/legacy-password-reset.test.mjs	252f03403145	19ee8bf685d2	—	19ee8bf685d2	19ee8bf685d2	governance evidence restored
 __tests__/legacy-staff-evidence.test.ts	252f03403145	d59cf0da213f	—	d59cf0da213f	d59cf0da213f	governance evidence restored
-__tests__/legacy-treatment-identity-scope.test.ts	252f03403145	34bad69fbcad	4b84df0ddec4	34bad69fbcad	4b84df0ddec4	Studio bytes retained
+__tests__/legacy-treatment-identity-scope.test.ts	252f03403145	34bad69fbcad	4b84df0ddec4	34bad69fbcad	34bad69fbcad	matches governance source; see feature-level behavior evidence
 __tests__/legacy-treatment-release-contract.test.ts	252f03403145	599a79f3b863	5d22ce95ee01	599a79f3b863	599a79f3b863	matches governance source; see feature-level behavior evidence
 __tests__/legacy-treatment.test.ts	252f03403145	54cd46288c6c	e2897209f8d4	54cd46288c6c	e2897209f8d4	Studio bytes retained
 __tests__/lint-tooling-runtime.test.mjs	252f03403145	dc3bba844316	—	dc3bba844316	dc3bba844316	governance evidence restored
@@ -215,7 +215,7 @@ __tests__/patient-appointment-history-schema.test.ts	252f03403145	c0889335a32d	3
 __tests__/patient-cases-navigation.test.tsx	252f03403145	a1386efdb2c5	70656005ebb2	a1386efdb2c5	70656005ebb2	Studio bytes retained
 __tests__/patient-create-warning-ui.private.test.tsx	252f03403145	—	663e22fc3c60	—	d1f1c4ada575	integrated content; compare both sources
 __tests__/patient-invoice-recovery-labels.test.tsx	252f03403145	f4957d5b0df0	9d7ad1eae0ec	f4957d5b0df0	9d7ad1eae0ec	Studio bytes retained
-__tests__/patient-lab-query-route.test.ts	252f03403145	0660636debc9	ec09073ee554	0660636debc9	ec09073ee554	Studio bytes retained
+__tests__/patient-lab-query-route.test.ts	252f03403145	0660636debc9	ec09073ee554	0660636debc9	db99d761237b	integrated content; compare both sources
 __tests__/patient-ledger-write-feedback.test.tsx	252f03403145	3cb803c987bd	8c8c5318b760	3cb803c987bd	8c8c5318b760	Studio bytes retained
 __tests__/patient-numbering-allocator.test.ts	252f03403145	743b97e56c50	—	743b97e56c50	743b97e56c50	governance evidence restored
 __tests__/patient-numbering-and-restore-floor.test.ts	d2ba1b9378ec	—	2a97082f33d3	—	2a636211a81f	integrated content; compare both sources
@@ -239,7 +239,7 @@ __tests__/patient-statement-due-now.test.ts	252f03403145	bdd98b816c58	—	bdd98b
 __tests__/patient-statement-evidence.test.ts	252f03403145	b0edeab8852a	—	b0edeab8852a	b0edeab8852a	governance evidence restored
 __tests__/patient-statement-export.test.tsx	252f03403145	1becd73b969b	—	1becd73b969b	1becd73b969b	governance evidence restored
 __tests__/patient-statement-options-scope.test.ts	252f03403145	6bc7ddabbcec	—	6bc7ddabbcec	6bc7ddabbcec	governance evidence restored
-__tests__/patient-statement-print.test.tsx	252f03403145	d288cbcf239e	0a051ed0a486	d288cbcf239e	893a759723c8	integrated content; compare both sources
+__tests__/patient-statement-print.test.tsx	252f03403145	d288cbcf239e	0a051ed0a486	d288cbcf239e	f242143d93f6	integrated content; compare both sources
 __tests__/patient-statement-projection.test.ts	252f03403145	8c997b48e7d1	—	8c997b48e7d1	8c997b48e7d1	governance evidence restored
 __tests__/patient-timeline-display-clock.test.ts	252f03403145	—	4be950345398	—	4be950345398	Studio bytes retained
 __tests__/patient-visit-plan-ux.test.ts	252f03403145	e7367ffca3ef	85a580ce229b	e7367ffca3ef	85a580ce229b	Studio bytes retained
@@ -253,8 +253,8 @@ __tests__/plan-native-currency-display.test.ts	252f03403145	6b4faca514e7	7e6c992
 __tests__/plan-payment-visibility.test.ts	252f03403145	5e7b5840bd1e	658cfc5c0839	5e7b5840bd1e	658cfc5c0839	Studio bytes retained
 __tests__/planned-visit-context.test.ts	252f03403145	c901f313ae24	—	c901f313ae24	c901f313ae24	governance evidence restored
 __tests__/planned-visit-rebooking-route.test.ts	252f03403145	dd567863ddae	faf531b72a99	dd567863ddae	faf531b72a99	Studio bytes retained
-__tests__/planned-visit-rebooking-ui.test.tsx	252f03403145	f7c112b3ece2	534da8fd9e64	f7c112b3ece2	534da8fd9e64	Studio bytes retained
-__tests__/portal-statement-parity.test.tsx	252f03403145	aad258eec7e2	f38c293f4e71	aad258eec7e2	f38c293f4e71	Studio bytes retained
+__tests__/planned-visit-rebooking-ui.test.tsx	252f03403145	f7c112b3ece2	534da8fd9e64	f7c112b3ece2	157bdfc3bddf	integrated content; compare both sources
+__tests__/portal-statement-parity.test.tsx	252f03403145	aad258eec7e2	f38c293f4e71	aad258eec7e2	2b88ad556eab	integrated content; compare both sources
 __tests__/postgres/_canonical-inventory-fixture.ts	252f03403145	6983b9860cd7	—	a4b1d87240a0	a4b1d87240a0	governance evidence restored
 __tests__/postgres/_canonical-ready-fixture.ts	252f03403145	2c4f6bd4353e	—	2c4f6bd4353e	2c4f6bd4353e	governance evidence restored
 __tests__/postgres/_legacy-staff-fixture.ts	252f03403145	f1c2b7c6bb0f	—	f1c2b7c6bb0f	f1c2b7c6bb0f	governance evidence restored
@@ -308,7 +308,7 @@ __tests__/postgres/display-public-snapshot.test.ts	252f03403145	f8338da7eee9	—
 __tests__/postgres/doctor-commission-engine.test.ts	252f03403145	c80f9a6adf66	3470fa3249f9	c80f9a6adf66	3470fa3249f9	Studio bytes retained
 __tests__/postgres/doctor-context.test.ts	252f03403145	1442dd698181	a771159176cc	1442dd698181	a771159176cc	Studio bytes retained
 __tests__/postgres/document-associations.test.ts	252f03403145	0b69e2504afa	73473cb970f5	0b69e2504afa	73473cb970f5	Studio bytes retained
-__tests__/postgres/documents-canonical.test.ts	252f03403145	9737c3aa164d	—	998180a86539	998180a86539	governance evidence restored
+__tests__/postgres/documents-canonical.test.ts	252f03403145	9737c3aa164d	—	998180a86539	8c1bd25da9c4	governance evidence restored
 __tests__/postgres/endo-canonical.test.ts	252f03403145	70635da8b6a3	—	70635da8b6a3	70635da8b6a3	governance evidence restored
 __tests__/postgres/families-canonical.test.ts	252f03403145	ea338a56480b	—	ea338a56480b	ea338a56480b	governance evidence restored
 __tests__/postgres/financial-approval-canonical.test.ts	252f03403145	c751282103e3	—	c751282103e3	c751282103e3	governance evidence restored
@@ -316,7 +316,7 @@ __tests__/postgres/historical-clinical-projection.test.ts	252f03403145	bbe8be90a
 __tests__/postgres/historical-onboarding-canonical.test.ts	252f03403145	fd18777b1b5b	—	fd18777b1b5b	fd18777b1b5b	governance evidence restored
 __tests__/postgres/hr-composed-backup.test.ts	252f03403145	7bf02ac7ba08	e6a92dc6ebb5	ceeea660b346	addad5fdac17	integrated content; compare both sources
 __tests__/postgres/hr-composed-legacy-restore.test.ts	252f03403145	2b099e11f01f	c712b5278a85	716fab392cff	38dd5b4383f3	integrated content; compare both sources
-__tests__/postgres/hr-identity-preview.test.ts	252f03403145	fc892d7dfa0e	7886f94cc025	fc892d7dfa0e	7886f94cc025	Studio bytes retained
+__tests__/postgres/hr-identity-preview.test.ts	252f03403145	fc892d7dfa0e	7886f94cc025	fc892d7dfa0e	fc892d7dfa0e	matches governance source; see feature-level behavior evidence
 __tests__/postgres/hr-report-clinic-day.test.ts	252f03403145	62449e5fad22	9ba209561faa	62449e5fad22	9ba209561faa	Studio bytes retained
 __tests__/postgres/hr-runtime-registration.test.ts	252f03403145	06d5eaf96852	04f15ec79a1d	2a63a3016fec	e4d1a65f35c4	integrated content; compare both sources
 __tests__/postgres/hr-task-reader-transaction.test.ts	252f03403145	22ba0a23d80a	—	22ba0a23d80a	22ba0a23d80a	governance evidence restored
@@ -346,10 +346,10 @@ __tests__/postgres/invoice-create-canonical.test.ts	252f03403145	b692406f6db0	�
 __tests__/postgres/invoice-maintenance-backup.test.ts	252f03403145	c272e47b96a8	—	c272e47b96a8	c272e47b96a8	governance evidence restored
 __tests__/postgres/invoice-maintenance-reset.test.ts	252f03403145	c42514dafec4	—	c42514dafec4	c42514dafec4	governance evidence restored
 __tests__/postgres/invoice-reads-canonical.test.ts	252f03403145	b1f5e569703c	—	b1f5e569703c	dc78a3dccad0	governance evidence restored
-__tests__/postgres/invoice-revision.test.ts	252f03403145	a7208e2ac26a	b8866d4b1691	6a245046affd	de674a077133	integrated content; compare both sources
-__tests__/postgres/invoice-settlement-position.test.ts	252f03403145	bd6eb078226f	1f8ba67f8d7f	bd6eb078226f	1f8ba67f8d7f	Studio bytes retained
+__tests__/postgres/invoice-revision.test.ts	252f03403145	a7208e2ac26a	b8866d4b1691	6a245046affd	00858bef8cf4	integrated content; compare both sources
+__tests__/postgres/invoice-settlement-position.test.ts	252f03403145	bd6eb078226f	1f8ba67f8d7f	bd6eb078226f	bd6eb078226f	matches governance source; see feature-level behavior evidence
 __tests__/postgres/invoice-status-canonical.test.ts	252f03403145	eed653e7042d	—	eed653e7042d	eed653e7042d	governance evidence restored
-__tests__/postgres/lab-accounting-fx-snapshot.test.ts	252f03403145	9cdf89a02bf6	5755820a337c	9cdf89a02bf6	5755820a337c	Studio bytes retained
+__tests__/postgres/lab-accounting-fx-snapshot.test.ts	252f03403145	9cdf89a02bf6	5755820a337c	9cdf89a02bf6	9cdf89a02bf6	matches governance source; see feature-level behavior evidence
 __tests__/postgres/lab-backlog.test.ts	252f03403145	b6bb20e54d7f	71fec1c916da	b6bb20e54d7f	71fec1c916da	Studio bytes retained
 __tests__/postgres/lab-batch-full-allocation.test.ts	252f03403145	74b71abe05b6	7367d8769423	74b71abe05b6	7367d8769423	Studio bytes retained
 __tests__/postgres/lab-canonical-accounting.test.ts	252f03403145	f78f80d3812e	—	f78f80d3812e	f78f80d3812e	governance evidence restored
@@ -434,7 +434,7 @@ __tests__/postgres/patient-statement-reconciliation-composition.test.ts	252f0340
 __tests__/postgres/patient-visit-plan-ux.test.ts	252f03403145	68decfa889e0	3b45e5d69457	68decfa889e0	3b45e5d69457	Studio bytes retained
 __tests__/postgres/patients-canonical-directory.test.ts	252f03403145	b1ea5d7a9e48	—	b1ea5d7a9e48	0213a9cb60d0	governance evidence restored
 __tests__/postgres/patients-canonical-writes.test.ts	252f03403145	be29513d2053	—	be29513d2053	be29513d2053	governance evidence restored
-__tests__/postgres/payment-day-canonical.test.ts	252f03403145	0d42855cedb4	—	23c8391d2883	089bdac56a20	governance evidence restored
+__tests__/postgres/payment-day-canonical.test.ts	252f03403145	0d42855cedb4	—	23c8391d2883	c47b058e3ae0	governance evidence restored
 __tests__/postgres/payment-writes-canonical.test.ts	252f03403145	ff6ceeb442a7	—	ff6ceeb442a7	ff6ceeb442a7	governance evidence restored
 __tests__/postgres/performer-commission-reconciliation.test.ts	252f03403145	9bc01382c71d	951ec25fbdbb	1264ce3b8a4a	385e27ad98e5	integrated content; compare both sources
 __tests__/postgres/periodontal-restore.test.ts	252f03403145	6302a53ca02a	4ffc57964ff7	768a0bca7802	1651df90f700	integrated content; compare both sources
@@ -454,7 +454,7 @@ __tests__/postgres/planned-visits-canonical-schedule.test.ts	252f03403145	e1fd1f
 __tests__/postgres/plans-canonical-clinical.test.ts	252f03403145	35ae2932ff0a	—	35ae2932ff0a	35ae2932ff0a	governance evidence restored
 __tests__/postgres/plans-canonical-proposals.test.ts	252f03403145	c83b3cc83e01	—	c83b3cc83e01	c83b3cc83e01	governance evidence restored
 __tests__/postgres/plans-canonical-template-catalog.test.ts	252f03403145	a657a5a53b4d	—	a657a5a53b4d	a657a5a53b4d	governance evidence restored
-__tests__/postgres/portal-statement-detail-parity.test.ts	252f03403145	da6b7fca2f0a	2c5ea65b1c2f	da6b7fca2f0a	2c5ea65b1c2f	Studio bytes retained
+__tests__/postgres/portal-statement-detail-parity.test.ts	252f03403145	da6b7fca2f0a	2c5ea65b1c2f	da6b7fca2f0a	8d9614cbeb95	integrated content; compare both sources
 __tests__/postgres/print-statement-snapshot.test.ts	252f03403145	c21377f13f17	abf2589341ad	c21377f13f17	abf2589341ad	Studio bytes retained
 __tests__/postgres/problem-create-canonical-command.test.ts	252f03403145	5fad23169bf4	—	5fad23169bf4	5fad23169bf4	governance evidence restored
 __tests__/postgres/problem-status-canonical-command.test.ts	252f03403145	1e13b7459041	—	1e13b7459041	1e13b7459041	governance evidence restored
@@ -482,8 +482,8 @@ __tests__/postgres/schema-ownership.test.ts	252f03403145	2813e880cf48	0a24105f1c
 __tests__/postgres/settings-canonical.test.ts	252f03403145	7f509436c249	—	7f509436c249	7f509436c249	governance evidence restored
 __tests__/postgres/shift-close.test.ts	252f03403145	fd2b5a99cdd5	bfc2d2d1e09d	fd2b5a99cdd5	bfc2d2d1e09d	Studio bytes retained
 __tests__/postgres/shifts-booking-scope-boundary.test.ts	252f03403145	5bad9339f01b	—	5bad9339f01b	5bad9339f01b	governance evidence restored
-__tests__/postgres/shifts-canonical-read.test.ts	252f03403145	ae427619e49b	—	ae427619e49b	ae427619e49b	governance evidence restored
-__tests__/postgres/shifts-canonical.test.ts	252f03403145	40f08f14d202	—	0de375f0e5f9	0de375f0e5f9	governance evidence restored
+__tests__/postgres/shifts-canonical-read.test.ts	252f03403145	ae427619e49b	—	ae427619e49b	efa9a1aee1e7	governance evidence restored
+__tests__/postgres/shifts-canonical.test.ts	252f03403145	40f08f14d202	—	0de375f0e5f9	e570cd62fc90	governance evidence restored
 __tests__/postgres/specialty-cases.test.ts	252f03403145	8073b806945c	170e9a27be71	8073b806945c	170e9a27be71	Studio bytes retained
 __tests__/postgres/staff-account-editor.test.ts	252f03403145	ca54697e969a	—	ca54697e969a	ca54697e969a	governance evidence restored
 __tests__/postgres/staff-capability-editor.test.ts	252f03403145	9b6df2afc06b	—	ddab0b6dbf90	ddab0b6dbf90	governance evidence restored
@@ -508,7 +508,7 @@ __tests__/postgres/visits-canonical-next-session.test.ts	252f03403145	da76a63f69
 __tests__/postgres/visits-canonical-queue.test.ts	252f03403145	68a7b1dbba64	—	68a7b1dbba64	68a7b1dbba64	governance evidence restored
 __tests__/postgres/visits-canonical-readiness.test.ts	252f03403145	76caaad35bee	—	76caaad35bee	76caaad35bee	governance evidence restored
 __tests__/postgres/waiting-list-canonical.test.ts	252f03403145	0ff34c38ca55	—	0ff34c38ca55	0ff34c38ca55	governance evidence restored
-__tests__/prescription-patient-context.test.tsx	252f03403145	87a45014a784	8800a52ca2d4	87a45014a784	8800a52ca2d4	Studio bytes retained
+__tests__/prescription-patient-context.test.tsx	252f03403145	87a45014a784	8800a52ca2d4	87a45014a784	ded7cde40400	integrated content; compare both sources
 __tests__/prescription-print-request-privacy.test.ts	252f03403145	—	2566306ce655	—	2566306ce655	Studio bytes retained
 __tests__/prescription-security.test.ts	252f03403145	2a8d64bb863b	9a8a95382888	2a8d64bb863b	3e1982c325f6	integrated content; compare both sources
 __tests__/prescription-visit-diagnosis-audit.test.ts	252f03403145	56bb78a4c792	add80ee12d3d	56bb78a4c792	add80ee12d3d	Studio bytes retained
@@ -522,7 +522,7 @@ __tests__/provider-blocks-panel-time.test.ts	252f03403145	74611735da59	—	74611
 __tests__/quick-appointment-followup-default.test.ts	252f03403145	8131358afdf7	763c08fff385	8131358afdf7	8131358afdf7	matches governance source; see feature-level behavior evidence
 __tests__/quick-appointment-patient-search.test.ts	252f03403145	eed2921f8ef1	ba28bdab9d85	eed2921f8ef1	eed2921f8ef1	matches governance source; see feature-level behavior evidence
 __tests__/quick-appointment-submission.test.ts	252f03403145	a5cb8c32dccd	f5523408b384	a5cb8c32dccd	a5cb8c32dccd	matches governance source; see feature-level behavior evidence
-__tests__/reception-boundaries-and-collection.test.ts	252f03403145	—	2b4b9d1edebd	—	f83f6223c3ab	integrated content; compare both sources
+__tests__/reception-boundaries-and-collection.test.ts	252f03403145	—	2b4b9d1edebd	—	7b5a13bbaa16	integrated content; compare both sources
 __tests__/reception-ceph-print-boundary.test.tsx	252f03403145	—	df8d42cb0c8c	—	df8d42cb0c8c	Studio bytes retained
 __tests__/reception-lab-reconciliation-financial-boundary.test.ts	252f03403145	—	f805db5cc54a	—	f805db5cc54a	Studio bytes retained
 __tests__/redirect-hardening.test.ts	252f03403145	4a0c0cfc8cc2	c71c410f7c05	4a0c0cfc8cc2	4a0c0cfc8cc2	matches governance source; see feature-level behavior evidence
@@ -547,7 +547,7 @@ __tests__/return-visit-clinic-day.test.ts	252f03403145	501405388e40	—	50140538
 __tests__/reviewed-dependency-overrides.test.mjs	252f03403145	fbcdef4b26d4	6339e4770bcd	7455c2ce4547	7455c2ce4547	matches governance source; see feature-level behavior evidence
 __tests__/reviewed-minimatch-compatibility.test.mjs	252f03403145	64a01b193384	—	3b6c227fc8d4	3b6c227fc8d4	governance evidence restored
 __tests__/role-routes.test.ts	252f03403145	7ebe50ba3c92	211a894a68aa	7ebe50ba3c92	7ebe50ba3c92	matches governance source; see feature-level behavior evidence
-__tests__/scheduling-single-door.test.ts	252f03403145	5182f459691d	0b0a7bfef809	5182f459691d	0b0a7bfef809	Studio bytes retained
+__tests__/scheduling-single-door.test.ts	252f03403145	5182f459691d	0b0a7bfef809	5182f459691d	5182f459691d	matches governance source; see feature-level behavior evidence
 __tests__/schema-ownership.test.ts	252f03403145	f564a860ee18	b6d94157a2a7	ebcebde6b87c	cad064522762	integrated content; compare both sources
 __tests__/schema-preflight-cli.test.ts	252f03403145	9c4184570667	15cd241c1331	f196821423aa	7ff897baa7d1	integrated content; compare both sources
 __tests__/security-access-scoping.test.ts	252f03403145	9a3a8650b569	27d2961d729f	9a3a8650b569	27d2961d729f	Studio bytes retained
@@ -628,7 +628,7 @@ __tests__/security-http/canonical-recall-journey.test.ts	252f03403145	f556ed3bbe
 __tests__/security-http/canonical-referrals-journey.test.ts	252f03403145	79c64039d812	—	05c1a29733de	05c1a29733de	governance evidence restored
 __tests__/security-http/canonical-restore-hold-journey.test.ts	252f03403145	e799adb5e4d5	—	9a588db47884	9a588db47884	governance evidence restored
 __tests__/security-http/canonical-settings-journey.test.ts	252f03403145	8ada37e338de	—	7e99bc412792	7e99bc412792	governance evidence restored
-__tests__/security-http/canonical-shifts-journey.test.ts	252f03403145	ba7471277cb3	—	dfa4696a0396	a52bdc937291	governance evidence restored
+__tests__/security-http/canonical-shifts-journey.test.ts	252f03403145	ba7471277cb3	—	dfa4696a0396	1aa972c7136b	governance evidence restored
 __tests__/security-http/canonical-today-queue-journey.test.ts	252f03403145	56130eb4a898	—	ac8c145a9fbf	ac8c145a9fbf	governance evidence restored
 __tests__/security-http/canonical-visit-clinical-journey.test.ts	252f03403145	d9cfa3c67caf	—	85eab1991ac3	85eab1991ac3	governance evidence restored
 __tests__/security-http/canonical-visit-documentation-journey.test.ts	252f03403145	6fac07e621b2	—	e5cec21e2006	e5cec21e2006	governance evidence restored
@@ -708,7 +708,7 @@ __tests__/security-http/td05-currency-safety-3.test.ts	252f03403145	830a0f271525
 __tests__/security-http/waiting-room-local-voice-ui.test.ts	252f03403145	—	12733c232727	—	12733c232727	Studio bytes retained
 __tests__/security-http/walkout-verified-balances-ui.test.ts	252f03403145	90dda64327d5	6c80ecf13c0a	90dda64327d5	6c80ecf13c0a	Studio bytes retained
 __tests__/security-rate-limit-and-cookies.test.ts	252f03403145	398b05b1da27	0e5d6b39fada	398b05b1da27	0e5d6b39fada	Studio bytes retained
-__tests__/security-routes.test.ts	252f03403145	47cd900c507d	99275f51ef8c	47cd900c507d	47cd900c507d	matches governance source; see feature-level behavior evidence
+__tests__/security-routes.test.ts	252f03403145	47cd900c507d	99275f51ef8c	47cd900c507d	513e59cb7240	integrated content; compare both sources
 __tests__/self-password-session.test.ts	252f03403145	e29dd29bbd49	db1b24c932b7	e29dd29bbd49	a6da5d6abcec	integrated content; compare both sources
 __tests__/server-only-test-boundary.test.ts	252f03403145	fbbb2e6f56e6	—	fbbb2e6f56e6	fbbb2e6f56e6	governance evidence restored
 __tests__/session-transport-parity.test.ts	252f03403145	526bb3eb4e4a	—	526bb3eb4e4a	6471f4f8f898	governance evidence restored
@@ -729,7 +729,7 @@ __tests__/transactions.test.ts	252f03403145	1b41f15c1252	1cf052885874	1b41f15c12
 __tests__/treatment-financial-context.test.ts	252f03403145	e6ffe46edc1c	435d7d9947fd	e6ffe46edc1c	435d7d9947fd	Studio bytes retained
 __tests__/trial-balance-monitor.test.ts	252f03403145	—	9a70384deca5	—	8a26b3dfc571	integrated content; compare both sources
 __tests__/unified-print-non-table.test.tsx	252f03403145	15571749c433	bae4f592c0fc	15571749c433	bae4f592c0fc	Studio bytes retained
-__tests__/unified-print-presentation.test.tsx	252f03403145	afcaff1f6510	3a4f48580ce5	3a057f6e3020	07d57923eebc	integrated content; compare both sources
+__tests__/unified-print-presentation.test.tsx	252f03403145	afcaff1f6510	3a4f48580ce5	3a057f6e3020	d3618496f5ed	integrated content; compare both sources
 __tests__/unified-print-watermark-reports.test.tsx	252f03403145	3c181dc9fb51	c0d402a6410c	3c181dc9fb51	c0d402a6410c	Studio bytes retained
 __tests__/use-inventory-command-headless.test.ts	252f03403145	f01d63c53382	—	f01d63c53382	f01d63c53382	governance evidence restored
 __tests__/use-reference-command-headless.test.ts	252f03403145	faedf84af8d6	—	faedf84af8d6	faedf84af8d6	governance evidence restored
@@ -739,19 +739,19 @@ __tests__/visit-page-checkout-context.test.tsx	252f03403145	2500ff6b23f1	812e5fe
 __tests__/visit-suggestions.test.ts	252f03403145	6f906410aa5f	5e4247c91cdd	6f906410aa5f	5e4247c91cdd	Studio bytes retained
 __tests__/visit-workspace-contract.test.ts	252f03403145	dc6c29675cd9	a738fcda0609	dc6c29675cd9	1fdd43507832	integrated content; compare both sources
 __tests__/waiting-return-booking-context.test.ts	252f03403145	4c1fbf3e828f	—	4c1fbf3e828f	4c1fbf3e828f	governance evidence restored
-__tests__/webceph-records-grid.test.tsx	252f03403145	665fb48f355b	c5ea55623399	665fb48f355b	c5ea55623399	Studio bytes retained
+__tests__/webceph-records-grid.test.tsx	252f03403145	665fb48f355b	c5ea55623399	665fb48f355b	665fb48f355b	matches governance source; see feature-level behavior evidence
 __tests__/workflow.test.ts	252f03403145	0802cfabe81e	eb98cc6e98a4	0802cfabe81e	eb98cc6e98a4	Studio bytes retained
 app/api/accounting/route.ts	252f03403145	de6913fef4b5	f3c7c3099744	d5d63db915b7	15f1271c88ee	integrated content; compare both sources
-app/api/accounting/trial-balance-check/route.ts	252f03403145	—	fddaf3a36462	—	4d99ab5f237d	integrated content; compare both sources
+app/api/accounting/trial-balance-check/route.ts	252f03403145	—	fddaf3a36462	—	1655dd621ca3	integrated content; compare both sources
 app/api/ai/aqlan-ortho/route.ts	252f03403145	—	4c82fe3e0945	79808b751589	eb9532db1322	integrated content; compare both sources
-app/api/appointments/[id]/route.ts	252f03403145	cb26d19fcb55	9ead25608b8a	cb26d19fcb55	becbe0e441e2	integrated content; compare both sources
+app/api/appointments/[id]/route.ts	252f03403145	cb26d19fcb55	9ead25608b8a	cb26d19fcb55	bee1f1788136	integrated content; compare both sources
 app/api/appointments/mine/route.ts	252f03403145	8763ad68707a	3bf392e7d93d	8763ad68707a	8a3508235c77	integrated content; compare both sources
-app/api/appointments/route.ts	252f03403145	e648c5f28721	cc7bacc94ece	e648c5f28721	c2c154dc6acb	integrated content; compare both sources
+app/api/appointments/route.ts	252f03403145	e648c5f28721	cc7bacc94ece	e648c5f28721	3316bfc081f8	integrated content; compare both sources
 app/api/audit/route.ts	252f03403145	01cedf3c440e	e3635cc4b66f	2c5000c23ca2	e9557eb37024	integrated content; compare both sources
 app/api/auth/login/route.ts	252f03403145	5349484e673a	955cc3f5c8fa	5349484e673a	9a358fc6888f	integrated content; compare both sources
 app/api/auth/me/route.ts	252f03403145	20049c893b70	c6c32941bdf5	20049c893b70	d30209b72410	integrated content; compare both sources
 app/api/auth/password/route.ts	252f03403145	08b4c76cb34d	3b241a6d8f28	08b4c76cb34d	551ab0f9799a	integrated content; compare both sources
-app/api/booking-requests/[id]/route.ts	252f03403145	6a6f20c9466a	ae19b89d535f	6a6f20c9466a	93bf576aa711	integrated content; compare both sources
+app/api/booking-requests/[id]/route.ts	252f03403145	6a6f20c9466a	ae19b89d535f	6a6f20c9466a	c4c3b690e1a8	integrated content; compare both sources
 app/api/booking-requests/route.ts	252f03403145	f43260ca4bc4	66a09b1407dd	f43260ca4bc4	01fdc5bfb445	integrated content; compare both sources
 app/api/cases/[id]/route.ts	252f03403145	a0c81d575d87	d7e943291888	a0c81d575d87	35d24ddc304b	integrated content; compare both sources
 app/api/ceph-reference-sets/route.ts	252f03403145	9f69729cf264	8dd44c407e8d	9f69729cf264	9f69729cf264	matches governance source; see feature-level behavior evidence
@@ -762,7 +762,7 @@ app/api/ceph/compare/route.ts	252f03403145	6c12b6e4ce67	4872a6cc51c5	6c12b6e4ce6
 app/api/ceph/superimpose/route.ts	252f03403145	29bc8c9f19db	5188ac8d5b2b	29bc8c9f19db	29bc8c9f19db	matches governance source; see feature-level behavior evidence
 app/api/display/notice/route.ts	252f03403145	fefd9ae312d6	26253895be58	fefd9ae312d6	bb2ebfcbe4dd	integrated content; compare both sources
 app/api/display/route.ts	252f03403145	820f83569228	b55d179191ba	820f83569228	820f83569228	matches governance source; see feature-level behavior evidence
-app/api/documents/[id]/route.ts	252f03403145	5ee09cfa0510	39b3a3e53f8d	27e45fd06b9c	974698b06f11	integrated content; compare both sources
+app/api/documents/[id]/route.ts	252f03403145	5ee09cfa0510	39b3a3e53f8d	27e45fd06b9c	893065880796	integrated content; compare both sources
 app/api/expense-attachments/[id]/route.ts	252f03403145	bc0afb5b746f	9f663eb44cd0	437b0f6c793a	d9ed68e037a5	integrated content; compare both sources
 app/api/expenses/[id]/attachments/route.ts	252f03403145	faedada68aba	08fd8ab514fd	e9428e0e3b3a	8b42fae9e482	integrated content; compare both sources
 app/api/expenses/quote/route.ts	252f03403145	672885970bc0	83d38a45c06e	e810a776a40a	ce170d4ba8d8	integrated content; compare both sources
@@ -792,7 +792,7 @@ app/api/insurance/companies/[id]/route.ts	252f03403145	—	c3a80dd771cb	0f1ad48b
 app/api/insurance/companies/route.ts	252f03403145	—	45839ed3db84	b74e17962f49	9a49d57dbf42	integrated content; compare both sources
 app/api/insurance/payments/route.ts	252f03403145	—	fef49909a51b	778bc5833ebc	dc3837478983	integrated content; compare both sources
 app/api/insurance/receivables/route.ts	252f03403145	—	026705607cdd	3434e0cafcac	ee73da1ba599	integrated content; compare both sources
-app/api/internal/trial-balance/run/route.ts	252f03403145	—	3c7621b381d5	—	3c7621b381d5	Studio bytes retained
+app/api/internal/trial-balance/run/route.ts	252f03403145	—	3c7621b381d5	—	29af1811a35d	integrated content; compare both sources
 app/api/inventory/[id]/movements/route.ts	252f03403145	2b0e170f9335	a75be42f78b4	c4ee602ec7ed	fbf5f20e3e8b	integrated content; compare both sources
 app/api/inventory/procurement/route.ts	252f03403145	212d8d16f312	5893e0b59515	212d8d16f312	212d8d16f312	matches governance source; see feature-level behavior evidence
 app/api/inventory/route.ts	252f03403145	0a5de1de9303	84ceb6f37ba8	7f0be146a51e	65ba0e92a5d4	integrated content; compare both sources
@@ -803,28 +803,28 @@ app/api/invoices/[id]/correct/route.ts	252f03403145	45dbc099ffa3	3b48567988c0	45
 app/api/invoices/[id]/route.ts	252f03403145	998f34baa962	9449aa1c643c	998f34baa962	741255662a0f	integrated content; compare both sources
 app/api/invoices/archive/route.ts	252f03403145	f452082fdaba	—	f452082fdaba	f452082fdaba	governance dependency or surface restored
 app/api/invoices/clinical-preview/route.ts	252f03403145	d1cd6bcde3d3	7d73e06296f3	d1cd6bcde3d3	c68b0c0fc95c	integrated content; compare both sources
-app/api/invoices/route.ts	252f03403145	9043f8f7b545	ce88f6f4e63e	9043f8f7b545	3b02f7f63512	integrated content; compare both sources
+app/api/invoices/route.ts	252f03403145	9043f8f7b545	ce88f6f4e63e	9043f8f7b545	af49c7076199	integrated content; compare both sources
 app/api/lab/[id]/route.ts	252f03403145	3be326c3c7ba	9e473be39e75	3be326c3c7ba	d74442574dfb	integrated content; compare both sources
 app/api/lab/backlog/route.ts	252f03403145	4214548ebba4	52ca94a38af3	4214548ebba4	4214548ebba4	matches governance source; see feature-level behavior evidence
 app/api/lab/pricing/[id]/route.ts	252f03403145	23a336d1cb18	9339639cab25	23a336d1cb18	23a336d1cb18	matches governance source; see feature-level behavior evidence
 app/api/lab/pricing/route.ts	252f03403145	a74ff3231d7f	d84cdea1230a	a74ff3231d7f	5eea700e9844	integrated content; compare both sources
-app/api/lab/route.ts	252f03403145	88b2ab133881	2d41898e3b47	88b2ab133881	be602862ca8d	integrated content; compare both sources
+app/api/lab/route.ts	252f03403145	88b2ab133881	2d41898e3b47	88b2ab133881	4a398ba968f3	integrated content; compare both sources
 app/api/lab/services/[id]/route.ts	252f03403145	781c914a9634	9692490829d2	781c914a9634	781c914a9634	matches governance source; see feature-level behavior evidence
 app/api/lab/services/route.ts	252f03403145	1359623d08b8	5456f13b9217	1359623d08b8	1359623d08b8	matches governance source; see feature-level behavior evidence
 app/api/lab/work-intents/capability/route.ts	252f03403145	96964bc0374e	—	96964bc0374e	96964bc0374e	governance dependency or surface restored
 app/api/laboratories/[id]/route.ts	252f03403145	6f8a1e4283d4	1f26ec4ba22c	6f8a1e4283d4	6f8a1e4283d4	matches governance source; see feature-level behavior evidence
 app/api/laboratories/route.ts	252f03403145	997c56ace8fd	c69b7c5d150a	997c56ace8fd	997c56ace8fd	matches governance source; see feature-level behavior evidence
-app/api/ortho/[id]/adjustments/draft/route.ts	252f03403145	—	7b8a1132dbbf	c13f75546b71	c13f75546b71	matches governance source; see feature-level behavior evidence
+app/api/ortho/[id]/adjustments/draft/route.ts	252f03403145	—	7b8a1132dbbf	c13f75546b71	856d60c6ad75	integrated content; compare both sources
 app/api/ortho/[id]/assessment/route.ts	252f03403145	b0fff08cc2f2	8fba41f12b06	b0fff08cc2f2	b0fff08cc2f2	matches governance source; see feature-level behavior evidence
 app/api/ortho/[id]/followup-coverage/route.ts	252f03403145	82caf461676c	—	82caf461676c	82caf461676c	governance dependency or surface restored
-app/api/ortho/[id]/media/derived/route.ts	252f03403145	—	a8ef00980ff0	895c0f6ca0b6	895c0f6ca0b6	matches governance source; see feature-level behavior evidence
-app/api/ortho/[id]/media/route.ts	252f03403145	—	a6876be53aaf	67e03cfe7db3	251a72de5326	integrated content; compare both sources
+app/api/ortho/[id]/media/derived/route.ts	252f03403145	—	a8ef00980ff0	895c0f6ca0b6	bc64869e6482	integrated content; compare both sources
+app/api/ortho/[id]/media/route.ts	252f03403145	—	a6876be53aaf	67e03cfe7db3	3040701c514b	integrated content; compare both sources
 app/api/ortho/[id]/route.ts	252f03403145	240d740228aa	f230cbfbd9a0	c244a4760678	272ec13c48cd	integrated content; compare both sources
 app/api/ortho/[id]/strategy/route.ts	252f03403145	e6d7c4480a05	342be3be19ab	e6d7c4480a05	e6d7c4480a05	matches governance source; see feature-level behavior evidence
-app/api/ortho/[id]/workspace/route.ts	252f03403145	—	d187db4e29cd	7edbcad79bf6	7edbcad79bf6	matches governance source; see feature-level behavior evidence
+app/api/ortho/[id]/workspace/route.ts	252f03403145	—	d187db4e29cd	7edbcad79bf6	2ee69cee07df	integrated content; compare both sources
 app/api/ortho/adjustments/[id]/approval/route.ts	252f03403145	—	14ae12cdf078	54441fea4098	54441fea4098	matches governance source; see feature-level behavior evidence
 app/api/ortho/adjustments/[id]/billing-decision/route.ts	252f03403145	7f3b9f3e94d6	ab63702319e9	7f3b9f3e94d6	7f3b9f3e94d6	matches governance source; see feature-level behavior evidence
-app/api/ortho/adjustments/[id]/photos/route.ts	252f03403145	—	f19ac5a885b9	3f8855ba17ed	3f8855ba17ed	matches governance source; see feature-level behavior evidence
+app/api/ortho/adjustments/[id]/photos/route.ts	252f03403145	—	f19ac5a885b9	3f8855ba17ed	119f89808681	integrated content; compare both sources
 app/api/ortho/baseline/route.ts	252f03403145	0d3f3c874297	ef0eceba496a	b49b70c87669	78b6104a48de	integrated content; compare both sources
 app/api/ortho/billing-decisions/route.ts	252f03403145	eadca3825769	ab808bfd391c	eadca3825769	eadca3825769	matches governance source; see feature-level behavior evidence
 app/api/ortho/followups/route.ts	252f03403145	261b1f596fa2	864941591a54	261b1f596fa2	ee16b313696b	integrated content; compare both sources
@@ -839,7 +839,7 @@ app/api/patients/[id]/contact/route.ts	252f03403145	c2b9e43c91c7	aa54ae9550b6	c2
 app/api/patients/[id]/debt-repayments/[arrangementId]/collect/route.ts	252f03403145	dd69f348d982	29e73cce21a5	dd69f348d982	dd69f348d982	matches governance source; see feature-level behavior evidence
 app/api/patients/[id]/debt-repayments/route.ts	252f03403145	e1b0c9536caf	4a0852b11833	e1b0c9536caf	e1b0c9536caf	matches governance source; see feature-level behavior evidence
 app/api/patients/[id]/diagnoses/route.ts	252f03403145	a43e1e01e161	c733add2f3d0	a43e1e01e161	a1a34876596e	integrated content; compare both sources
-app/api/patients/[id]/documents/route.ts	252f03403145	c92477b48595	c0ea6dbecd16	5c5cc20d0eff	b8666d43ac9a	integrated content; compare both sources
+app/api/patients/[id]/documents/route.ts	252f03403145	c92477b48595	c0ea6dbecd16	5c5cc20d0eff	9e4cecdc3d79	integrated content; compare both sources
 app/api/patients/[id]/endo/[treatmentId]/crown/route.ts	252f03403145	4ae8c8386d6d	331bf6ba9548	4ae8c8386d6d	765c809e4bd6	integrated content; compare both sources
 app/api/patients/[id]/endo/[treatmentId]/route.ts	252f03403145	e7e39a7270e0	be576270f1f1	e7e39a7270e0	c4e5f672f0ed	integrated content; compare both sources
 app/api/patients/[id]/endo/[treatmentId]/visits/[endoVisitId]/addenda/route.ts	252f03403145	ecfbfb128e3c	e225f6818cfe	ecfbfb128e3c	704b7fac297b	integrated content; compare both sources
@@ -850,7 +850,7 @@ app/api/patients/[id]/historical-documents/[documentId]/correct/route.ts	252f034
 app/api/patients/[id]/historical-documents/preview/route.ts	252f03403145	771961e30cf8	8ea7f8f08778	771961e30cf8	5293c71922f7	integrated content; compare both sources
 app/api/patients/[id]/historical-documents/route.ts	252f03403145	d898f9dcc5cc	bee31ba1a6f3	d898f9dcc5cc	b35fff6e4315	integrated content; compare both sources
 app/api/patients/[id]/intake-history/route.ts	252f03403145	dcd4e0d9243e	2e1eb370036d	dcd4e0d9243e	e57852efe8ed	integrated content; compare both sources
-app/api/patients/[id]/ledger/route.ts	252f03403145	79d9e795cbf0	beaba0b134b2	79d9e795cbf0	c4522d0e6794	integrated content; compare both sources
+app/api/patients/[id]/ledger/route.ts	252f03403145	79d9e795cbf0	beaba0b134b2	79d9e795cbf0	da61f7b92d72	integrated content; compare both sources
 app/api/patients/[id]/legacy-balance-arrangement/route.ts	252f03403145	2cd4a43196a0	500baf3a2e9e	2cd4a43196a0	7c960d7bce39	integrated content; compare both sources
 app/api/patients/[id]/legacy-onboarding/route.ts	252f03403145	659794112fec	56bb28b878a3	659794112fec	131b4f7a9f20	integrated content; compare both sources
 app/api/patients/[id]/legacy-treatments/[agreementId]/void/route.ts	252f03403145	eae113302468	5366e8aedd73	eae113302468	8e38c8ddfc70	integrated content; compare both sources
@@ -865,11 +865,11 @@ app/api/patients/[id]/photo/route.ts	252f03403145	6776dcecc0b0	941658746ea0	6776
 app/api/patients/[id]/plans/route.ts	252f03403145	5204edc1be75	d3107568c614	5204edc1be75	9253f3ffb353	integrated content; compare both sources
 app/api/patients/[id]/prescriptions/route.ts	252f03403145	8655f361a89d	eabc64efa5ec	0802e77c017a	be342bdb7574	integrated content; compare both sources
 app/api/patients/[id]/problems/route.ts	252f03403145	ba549ee2e336	672b862cd51c	ba549ee2e336	84d9f05f68d6	integrated content; compare both sources
-app/api/patients/[id]/reception-read.ts	252f03403145	—	6ab5f691d043	—	6ab5f691d043	Studio bytes retained
+app/api/patients/[id]/reception-read.ts	252f03403145	—	6ab5f691d043	—	fc914b529cdf	integrated content; compare both sources
 app/api/patients/[id]/referrals/route.ts	252f03403145	687f1473f017	13aa9c013e6b	687f1473f017	ebc0404dbb1d	integrated content; compare both sources
 app/api/patients/[id]/responsibility/route.ts	252f03403145	452032bc71e1	—	452032bc71e1	452032bc71e1	governance dependency or surface restored
 app/api/patients/[id]/return-booking-context/route.ts	252f03403145	db5220c7f4df	ab80ef4aff0a	db5220c7f4df	db5220c7f4df	matches governance source; see feature-level behavior evidence
-app/api/patients/[id]/route.ts	252f03403145	578ffd210482	d73f658caa0d	578ffd210482	e907a277b1fd	integrated content; compare both sources
+app/api/patients/[id]/route.ts	252f03403145	578ffd210482	d73f658caa0d	578ffd210482	17392ad1ae90	integrated content; compare both sources
 app/api/patients/[id]/statement/route.ts	252f03403145	69f65bfc8eb2	—	69f65bfc8eb2	69f65bfc8eb2	governance dependency or surface restored
 app/api/patients/[id]/timeline/route.ts	252f03403145	ead00ecf0a23	1d0db3214687	ead00ecf0a23	aa5c978acbdd	integrated content; compare both sources
 app/api/patients/[id]/treatment-financial-context/route.ts	252f03403145	808df9ed3530	63f455702dd8	808df9ed3530	63f455702dd8	Studio bytes retained
@@ -892,8 +892,8 @@ app/api/plans/[id]/reconcile/route.ts	252f03403145	a0392062bde7	1fa528caafe4	a03
 app/api/plans/[id]/route.ts	252f03403145	e2f4564b0d23	fb513327fa2d	e2f4564b0d23	53d5409f67bb	integrated content; compare both sources
 app/api/plans/proposals/route.ts	252f03403145	cace0a07cf08	e56091ca26ba	cace0a07cf08	9c34a21f218f	integrated content; compare both sources
 app/api/plans/reminders/route.ts	252f03403145	898230985281	722608fa8b8e	898230985281	6a31b9c71752	integrated content; compare both sources
-app/api/plans/route.ts	252f03403145	3f8a77d501d6	c1a6e6b1b1b6	3f8a77d501d6	0a21d0db3ea2	integrated content; compare both sources
-app/api/portal/statement/route.ts	252f03403145	abb2b64d217a	7168db639434	abb2b64d217a	7168db639434	Studio bytes retained
+app/api/plans/route.ts	252f03403145	3f8a77d501d6	c1a6e6b1b1b6	3f8a77d501d6	3c24ecaf9eea	integrated content; compare both sources
+app/api/portal/statement/route.ts	252f03403145	abb2b64d217a	7168db639434	abb2b64d217a	abb2b64d217a	matches governance source; see feature-level behavior evidence
 app/api/prescriptions/route.ts	252f03403145	89b8be2ba536	e3c08a8e3a02	f8c35db86c89	7a8a29912a24	integrated content; compare both sources
 app/api/print-log/route.ts	252f03403145	e3e0491c388b	1287cc705243	59504959fb51	81c977ddaa92	integrated content; compare both sources
 app/api/problems/[id]/route.ts	252f03403145	dd5a4029e01f	120425277921	dd5a4029e01f	41f27ac60c71	integrated content; compare both sources
@@ -904,18 +904,18 @@ app/api/referrals/[id]/route.ts	252f03403145	bafb113bbac8	c12edb305663	bafb113bb
 app/api/referrals/[id]/transition/route.ts	252f03403145	772bb834dd67	58d31cb447e5	772bb834dd67	941a75a97dbf	integrated content; compare both sources
 app/api/referrals/mine/route.ts	252f03403145	06f7431a6c6b	e9d6cef5759c	06f7431a6c6b	db2910b35590	integrated content; compare both sources
 app/api/reports/route.ts	252f03403145	c9603b196588	5df1c0aab982	88ee46fa4a52	5a4c67f92483	integrated content; compare both sources
-app/api/settings/ortho-privacy/audit-export/route.ts	252f03403145	—	a3558f84fce0	554010364fa3	1b59aa61f0cf	integrated content; compare both sources
+app/api/settings/ortho-privacy/audit-export/route.ts	252f03403145	—	a3558f84fce0	554010364fa3	ff49451f0e84	integrated content; compare both sources
 app/api/settings/ortho-privacy/delegations/[id]/route.ts	252f03403145	—	76a2648a225a	12d09f8b9e85	12d09f8b9e85	matches governance source; see feature-level behavior evidence
 app/api/settings/ortho-privacy/delegations/route.ts	252f03403145	—	795fbbcd4ea1	5a9f2ed49ee8	5a9f2ed49ee8	matches governance source; see feature-level behavior evidence
-app/api/settings/ortho-privacy/me/route.ts	252f03403145	—	23c632b51bd9	f45dfd2b3c32	f45dfd2b3c32	matches governance source; see feature-level behavior evidence
-app/api/settings/ortho-privacy/presets/route.ts	252f03403145	—	c3b0293d6653	4f38863bd411	4f38863bd411	matches governance source; see feature-level behavior evidence
-app/api/settings/ortho-privacy/route.ts	d2ba1b9378ec	—	9bb0751352c0	98f4d0119ed4	98f4d0119ed4	matches governance source; see feature-level behavior evidence
-app/api/settings/ortho-privacy/rules/[id]/route.ts	252f03403145	—	613affdfd62d	935e90ee56fb	935e90ee56fb	matches governance source; see feature-level behavior evidence
-app/api/settings/ortho-privacy/rules/route.ts	252f03403145	—	3be32d4f7a45	e0bd5a528f0b	e0bd5a528f0b	matches governance source; see feature-level behavior evidence
+app/api/settings/ortho-privacy/me/route.ts	252f03403145	—	23c632b51bd9	f45dfd2b3c32	512d2e687864	integrated content; compare both sources
+app/api/settings/ortho-privacy/presets/route.ts	252f03403145	—	c3b0293d6653	4f38863bd411	7c1284b9f5ab	integrated content; compare both sources
+app/api/settings/ortho-privacy/route.ts	d2ba1b9378ec	—	9bb0751352c0	98f4d0119ed4	8226fb5b1bc6	integrated content; compare both sources
+app/api/settings/ortho-privacy/rules/[id]/route.ts	252f03403145	—	613affdfd62d	935e90ee56fb	61a0b50afadc	integrated content; compare both sources
+app/api/settings/ortho-privacy/rules/route.ts	252f03403145	—	3be32d4f7a45	e0bd5a528f0b	e1612214f08c	integrated content; compare both sources
 app/api/settings/patient-numbering/route.ts	252f03403145	b94f4f3c2806	0d57a13b90fb	30bb1afe4c3b	30bb1afe4c3b	matches governance source; see feature-level behavior evidence
 app/api/settings/reset/route.ts	252f03403145	d282acfb9cd2	b207e56ef990	d282acfb9cd2	d282acfb9cd2	matches governance source; see feature-level behavior evidence
 app/api/settings/route.ts	252f03403145	b4c1fcb19b2c	48b3aa018c19	b4c1fcb19b2c	2dbef549098e	integrated content; compare both sources
-app/api/shifts/route.ts	252f03403145	c3b753075d78	39d099ba3422	b6cfc2e63030	6cd89fb009d2	integrated content; compare both sources
+app/api/shifts/route.ts	252f03403145	c3b753075d78	39d099ba3422	b6cfc2e63030	a899580738b2	integrated content; compare both sources
 app/api/staff-access/[id]/account/route.ts	252f03403145	ab8dadcbc815	—	ab8dadcbc815	ab8dadcbc815	governance dependency or surface restored
 app/api/staff-access/[id]/route.ts	252f03403145	92027926d9fc	b39293bea4de	92027926d9fc	e6193daed5b5	integrated content; compare both sources
 app/api/staff-access/audit/route.ts	252f03403145	—	52db1ca5f400	—	0b668f461209	integrated content; compare both sources
@@ -935,9 +935,9 @@ app/api/visits/route.ts	252f03403145	f061765ec453	0de6d523ab8c	f061765ec453	3bda
 app/api/waiting-list/[id]/route.ts	252f03403145	5f0a7a7f8b49	5d1e1e0c684a	5f0a7a7f8b49	c14a3e122d49	integrated content; compare both sources
 app/api/waiting-list/route.ts	252f03403145	950bcb1d4b1e	16278555665a	950bcb1d4b1e	adb60c48035c	integrated content; compare both sources
 app/appointments/layout.tsx	252f03403145	ff7bd6cc566d	—	ff7bd6cc566d	ff7bd6cc566d	governance dependency or surface restored
-app/appointments/page.tsx	252f03403145	746eaf55ac1d	35e52ef340a6	746eaf55ac1d	35e52ef340a6	Studio bytes retained
-app/display/page.tsx	252f03403145	c46460fbf05e	0a7885916d9a	c46460fbf05e	c46460fbf05e	matches governance source; see feature-level behavior evidence
-app/executive/page.tsx	252f03403145	0da8ec7698f3	4e798d61e243	0da8ec7698f3	f933d9b03322	integrated content; compare both sources
+app/appointments/page.tsx	252f03403145	746eaf55ac1d	35e52ef340a6	746eaf55ac1d	812a25048ff6	integrated content; compare both sources
+app/display/page.tsx	252f03403145	c46460fbf05e	0a7885916d9a	c46460fbf05e	1caad9f71856	integrated content; compare both sources
+app/executive/page.tsx	252f03403145	0da8ec7698f3	4e798d61e243	0da8ec7698f3	6a545783ec79	integrated content; compare both sources
 app/finance/ReceptionShift.tsx	252f03403145	—	9defecb97124	—	9defecb97124	Studio bytes retained
 app/finance/accounting/page.tsx	252f03403145	b98194b411d7	dcf97f44b4af	b98194b411d7	dcf97f44b4af	Studio bytes retained
 app/finance/commissions/page.tsx	252f03403145	888750c1bb2c	7bfd148e53eb	888750c1bb2c	7bfd148e53eb	Studio bytes retained
@@ -956,7 +956,7 @@ app/login/page.tsx	252f03403145	04a10d7a625c	da290a923dd0	04a10d7a625c	0e2d12362
 app/ortho/page.tsx	252f03403145	aea6fafb2aab	cdb3cd1b2655	aea6fafb2aab	7ec9008eb789	integrated content; compare both sources
 app/page.tsx	252f03403145	fd8e0680d519	fe680b43dc4a	fd8e0680d519	fe680b43dc4a	Studio bytes retained
 app/patients/[id]/ReceptionWorkspace.tsx	252f03403145	—	363705e4bb22	—	363705e4bb22	Studio bytes retained
-app/patients/[id]/page.tsx	252f03403145	a8aa4691fec0	6de8d3558a14	a8aa4691fec0	9497b39c955a	integrated content; compare both sources
+app/patients/[id]/page.tsx	252f03403145	a8aa4691fec0	6de8d3558a14	a8aa4691fec0	53ff2a0a5ffa	integrated content; compare both sources
 app/patients/page.tsx	252f03403145	dbe7a6d3c5c6	c13eeb89b88c	dbe7a6d3c5c6	9da45c2f8551	integrated content; compare both sources
 app/portal/page.tsx	252f03403145	a4302db305c4	0274c381d874	a4302db305c4	0274c381d874	Studio bytes retained
 app/print/ceph-compare/page.tsx	252f03403145	9c3fc5d6cce6	9b539fe60b47	9c3fc5d6cce6	9b539fe60b47	Studio bytes retained
@@ -1003,8 +1003,8 @@ components/CanonicalOrthoPendingDecisions.tsx	252f03403145	e40fa388bc98	—	e40f
 components/CanonicalProposalContactEditor.tsx	252f03403145	df8766d51bb5	—	df8766d51bb5	df8766d51bb5	governance dependency or surface restored
 components/CanonicalProposalFollowUp.tsx	252f03403145	2c4b250deb5b	—	2c4b250deb5b	2c4b250deb5b	governance dependency or surface restored
 components/CanonicalShell.tsx	252f03403145	d3e958a86a9a	—	d3e958a86a9a	d3e958a86a9a	governance dependency or surface restored
-components/CanonicalVisitClinical.tsx	252f03403145	280e3405b7da	—	280e3405b7da	280e3405b7da	governance dependency or surface restored
-components/CephTracer.tsx	252f03403145	99852d306259	9c39393a6094	f91f7b0730e3	87c5e95c4326	integrated content; compare both sources
+components/CanonicalVisitClinical.tsx	252f03403145	280e3405b7da	—	280e3405b7da	7108f377f29f	governance dependency or surface restored
+components/CephTracer.tsx	252f03403145	99852d306259	9c39393a6094	f91f7b0730e3	f91f7b0730e3	matches governance source; see feature-level behavior evidence
 components/ClinicalVisit.tsx	252f03403145	5cfb8853963b	7106d23166d7	3bfadcdf84f1	e433fed1d73d	integrated content; compare both sources
 components/ConsentModal.tsx	252f03403145	4e81395f2b00	6afc2c00d650	4e81395f2b00	4e81395f2b00	matches governance source; see feature-level behavior evidence
 components/DentalChart.tsx	252f03403145	687cc9dfd943	84e57650c19a	687cc9dfd943	687cc9dfd943	matches governance source; see feature-level behavior evidence
@@ -1016,10 +1016,10 @@ components/InvoiceArchive.tsx	252f03403145	28694dc2dedc	—	28694dc2dedc	28694dc
 components/InvoiceCorrection.tsx	252f03403145	96a1ce2d8680	7bf33d8a7d03	96a1ce2d8680	96a1ce2d8680	matches governance source; see feature-level behavior evidence
 components/InvoiceGroupedLabLauncher.tsx	252f03403145	—	9b2267f37cd6	—	9b2267f37cd6	Studio bytes retained
 components/LabDeliveryAppointmentModal.tsx	252f03403145	12b1f1ccb248	04bc3302875f	12b1f1ccb248	04bc3302875f	Studio bytes retained
-components/LabDentalChart.tsx	252f03403145	6f1ee237ba1b	10d88668e1b6	6f1ee237ba1b	10d88668e1b6	Studio bytes retained
+components/LabDentalChart.tsx	252f03403145	6f1ee237ba1b	10d88668e1b6	6f1ee237ba1b	6f1ee237ba1b	matches governance source; see feature-level behavior evidence
 components/LabPrescriptionEditor.tsx	252f03403145	c36cc606c5a1	—	c36cc606c5a1	5f31e9520a9f	governance dependency or surface restored
-components/LabPrescriptionModal.tsx	252f03403145	0fcc3d0707e8	2de585d52656	0fcc3d0707e8	372be08662b9	integrated content; compare both sources
-components/LabReconciliationModal.tsx	252f03403145	3bf6dfab3f92	579bfdb882f7	3bf6dfab3f92	579bfdb882f7	Studio bytes retained
+components/LabPrescriptionModal.tsx	252f03403145	0fcc3d0707e8	2de585d52656	0fcc3d0707e8	bb985e53f872	integrated content; compare both sources
+components/LabReconciliationModal.tsx	252f03403145	3bf6dfab3f92	579bfdb882f7	3bf6dfab3f92	12005d838f2a	integrated content; compare both sources
 components/LabWorkDraftFields.tsx	252f03403145	f79efe60e84a	—	d233a63b6799	9668efc56aa5	governance dependency or surface restored
 components/LegacyHistory.tsx	252f03403145	8f9e4cd0bb77	4ff8293cf8f4	8f9e4cd0bb77	8f9e4cd0bb77	matches governance source; see feature-level behavior evidence
 components/LegacyOnboardingChecklist.tsx	252f03403145	fad1b97acc01	4309d791a66d	fad1b97acc01	4309d791a66d	Studio bytes retained
@@ -1035,7 +1035,7 @@ components/PatientDiagnosis.tsx	252f03403145	c7aa62fe02fd	db6f47ea57aa	c7aa62fe0
 components/PatientDocuments.tsx	252f03403145	0eecc4014747	07898910e7cb	a2b288f7b889	19d66a5bd901	integrated content; compare both sources
 components/PatientEndo.tsx	252f03403145	7f04efa7751c	5b2fc17814b3	7f04efa7751c	7f04efa7751c	matches governance source; see feature-level behavior evidence
 components/PatientFamilyPanel.tsx	252f03403145	d166027071b7	7605d50f9bb9	d166027071b7	7605d50f9bb9	Studio bytes retained
-components/PatientLabOrders.tsx	252f03403145	32a307de5905	9fae2159d070	32a307de5905	9fae2159d070	Studio bytes retained
+components/PatientLabOrders.tsx	252f03403145	32a307de5905	9fae2159d070	32a307de5905	f1a2ad5504f9	integrated content; compare both sources
 components/PatientLedger.tsx	252f03403145	f6df2d297456	841d1e5eb2f3	e2414779fbe2	2aeff97279fe	integrated content; compare both sources
 components/PatientOrtho.tsx	252f03403145	d065969969b7	4425b1e92d84	fa4b1b20539b	1bdd8cef141a	integrated content; compare both sources
 components/PatientOrthoLegacyRoot.tsx	252f03403145	—	a6895ef94389	—	a6895ef94389	Studio bytes retained
@@ -1051,19 +1051,19 @@ components/QuickPatientModal.tsx	252f03403145	274a3b013baa	cf6ce7ad1528	274a3b01
 components/SessionProvider.tsx	252f03403145	6d9d6b28955b	c30ced844867	6d9d6b28955b	2d234412855a	integrated content; compare both sources
 components/SettingsProvider.tsx	252f03403145	1b7fc0ad0b18	6493d51d7c2f	1b7fc0ad0b18	6493d51d7c2f	Studio bytes retained
 components/VitalsModal.tsx	252f03403145	6c34ee0e10b5	eac104b37d59	6c34ee0e10b5	eac104b37d59	Studio bytes retained
-components/WebCephRecordsGrid.tsx	252f03403145	0bda29126a3d	82b398bc5277	9e293a130f79	c7f15f6d5a38	integrated content; compare both sources
+components/WebCephRecordsGrid.tsx	252f03403145	0bda29126a3d	82b398bc5277	9e293a130f79	9e293a130f79	matches governance source; see feature-level behavior evidence
 components/appointments/CanonicalAppointmentsDay.tsx	252f03403145	dfd7ca6080e7	—	dfd7ca6080e7	dfd7ca6080e7	governance dependency or surface restored
 components/appointments/ProviderBlocksPanel.tsx	252f03403145	68c2d4ddef16	—	68c2d4ddef16	68c2d4ddef16	governance dependency or surface restored
 components/dental/Odontogram.tsx	252f03403145	91dca6ecbe02	bd14704843bc	91dca6ecbe02	bd14704843bc	Studio bytes retained
 components/dental/ToothSelectionDialog.tsx	252f03403145	9d3cf0bef6e3	0fde8e21cd27	9d3cf0bef6e3	0fde8e21cd27	Studio bytes retained
 components/dental/invoice-preview-state.ts	252f03403145	363a4e37df5e	373c97d20b78	363a4e37df5e	363a4e37df5e	matches governance source; see feature-level behavior evidence
 components/dental/invoice-selection-state.ts	252f03403145	e3e9f90f4fe1	a37637df7577	e3e9f90f4fe1	e3e9f90f4fe1	matches governance source; see feature-level behavior evidence
-components/finance/CanonicalShifts.tsx	252f03403145	b0767bd62044	—	b0767bd62044	b0767bd62044	governance dependency or surface restored
+components/finance/CanonicalShifts.tsx	252f03403145	b0767bd62044	—	b0767bd62044	041e951f8380	governance dependency or surface restored
 components/finance/CashShiftTab.tsx	252f03403145	e054fc13dd61	268fa3beb908	e054fc13dd61	268fa3beb908	Studio bytes retained
 components/finance/InsuranceReceivablesWorkspace.tsx	252f03403145	—	60aa40acb6f8	60aa40acb6f8	60aa40acb6f8	Studio bytes retained
 components/finance/InsuranceSettingsWorkspace.tsx	252f03403145	—	1b961e1a4b24	1b961e1a4b24	1b961e1a4b24	Studio bytes retained
 components/finance/ReceivablesLabsTab.tsx	252f03403145	3a86d4279722	75f5a565644d	3a86d4279722	75f5a565644d	Studio bytes retained
-components/finance/useLabBalanceOverview.ts	252f03403145	07189a07db81	b7856972dd7c	07189a07db81	b7856972dd7c	Studio bytes retained
+components/finance/useLabBalanceOverview.ts	252f03403145	07189a07db81	b7856972dd7c	07189a07db81	85c2e7538dd1	integrated content; compare both sources
 components/financeLinks.ts	252f03403145	79bfb322afcc	159721778d96	9ec9d10033a3	159721778d96	Studio bytes retained
 components/hr/AttendancePanel.tsx	252f03403145	223d3df8824a	60c78dc20487	223d3df8824a	60c78dc20487	Studio bytes retained
 components/hr/ContractsPanel.tsx	252f03403145	87e570e69fa3	166976fdb5c0	87e570e69fa3	df8f91a91bda	integrated content; compare both sources
@@ -1101,7 +1101,7 @@ components/leadership/LeadershipOverview.tsx	252f03403145	91ef2dcbcd7a	8f78ef847
 components/leadership/LeadershipTeam.tsx	252f03403145	f3905a5f45b7	c200d169e44a	f3905a5f45b7	c200d169e44a	Studio bytes retained
 components/leadership/LeadershipTrialBalanceCard.tsx	252f03403145	—	621144a80918	—	b4204051a4eb	integrated content; compare both sources
 components/leadership/leadership.module.css	252f03403145	9188dbf6815f	684953714886	9188dbf6815f	684953714886	Studio bytes retained
-components/leadership/useLeadershipRead.ts	252f03403145	1df408fb1d97	b9ea65e3be00	1df408fb1d97	79779d9ad236	integrated content; compare both sources
+components/leadership/useLeadershipRead.ts	252f03403145	1df408fb1d97	b9ea65e3be00	1df408fb1d97	715046de9363	integrated content; compare both sources
 components/legacy-treatment-view.ts	252f03403145	847c859b5ed2	61eab540fbc5	847c859b5ed2	847c859b5ed2	matches governance source; see feature-level behavior evidence
 components/orthocore/AdjustmentCompareModal.tsx	252f03403145	—	f50ba716313f	f50ba716313f	f50ba716313f	Studio bytes retained
 components/orthocore/AdjustmentPhotoCapturePanel.tsx	252f03403145	—	66d12437116e	66d12437116e	66d12437116e	Studio bytes retained
@@ -1161,9 +1161,9 @@ components/patient/PatientIntakeHistory.tsx	252f03403145	a144b0c94210	69dca183f5
 components/patient/PatientNumberEditor.tsx	252f03403145	2040423a65bb	—	2040423a65bb	2040423a65bb	governance dependency or surface restored
 components/patient/PatientPrescriptionHistory.tsx	252f03403145	—	873eff366735	—	873eff366735	Studio bytes retained
 components/patient/PatientTimeline.tsx	252f03403145	7ad864e37f59	2e8c740736b7	7ad864e37f59	2e8c740736b7	Studio bytes retained
-components/patient/PlannedVisitBooking.tsx	252f03403145	—	803b7674f810	—	803b7674f810	Studio bytes retained
+components/patient/PlannedVisitBooking.tsx	252f03403145	—	803b7674f810	—	483992c7ccfc	integrated content; compare both sources
 components/patient/SummaryTab.tsx	252f03403145	0d20077ca359	15dc6213e2fa	0d20077ca359	15dc6213e2fa	Studio bytes retained
-components/patient/TodayVisitTab.tsx	252f03403145	6a1fc70ae352	14599fc018fc	6a1fc70ae352	14599fc018fc	Studio bytes retained
+components/patient/TodayVisitTab.tsx	252f03403145	6a1fc70ae352	14599fc018fc	6a1fc70ae352	3d91bbd3da74	integrated content; compare both sources
 components/reports/PrintableReportDocument.tsx	252f03403145	e5694f7923ac	3bff0cc5a3c1	e5694f7923ac	3bff0cc5a3c1	Studio bytes retained
 components/reports/shared.tsx	252f03403145	26f6a961da42	f256b42e92f8	26f6a961da42	f256b42e92f8	Studio bytes retained
 components/settings/DisplayVoicePreview.tsx	252f03403145	6d3bba6dd107	—	6d3bba6dd107	6d3bba6dd107	governance dependency or surface restored
@@ -3433,17 +3433,17 @@ docs/security/staff-cutover/AUTHORITY_WRITER_CLOSURE.md	252f03403145	d38f535516f
 docs/security/staff-cutover/B2_PER_ACCOUNT_BINDING.md	252f03403145	321b3bb7556a	—	321b3bb7556a	321b3bb7556a	governance evidence restored
 docs/security/staff-cutover/CANONICAL_ACCOUNT_WRITES.md	252f03403145	7e53cc8a0078	—	7e53cc8a0078	7e53cc8a0078	governance evidence restored
 docs/security/staff-cutover/CANONICAL_READ_SNAPSHOTS.md	252f03403145	a799c6a3c332	—	a799c6a3c332	a799c6a3c332	governance evidence restored
-docs/security/staff-cutover/CONTRACT.md	252f03403145	6a9f0a087eab	—	6a9f0a087eab	6a9f0a087eab	governance evidence restored
+docs/security/staff-cutover/CONTRACT.md	252f03403145	6a9f0a087eab	—	6a9f0a087eab	d7c436e00f23	governance evidence restored
 docs/security/staff-cutover/D1_LEGACY_INITIALIZATION_FENCE.md	252f03403145	451b10491486	—	dafb5183d7a8	dafb5183d7a8	governance evidence restored
 docs/security/staff-cutover/HANDOFF.md	252f03403145	0c58de0e51ef	—	ffea1edf1936	ffea1edf1936	governance evidence restored
 docs/security/staff-cutover/LOGIN_SESSION_SECURITY.md	252f03403145	2be80cb9470e	—	2be80cb9470e	2be80cb9470e	governance evidence restored
 docs/security/staff-cutover/M1_ENTRY_SLICE_DESIGN.md	252f03403145	ec8e5280547f	—	ec8e5280547f	ec8e5280547f	governance evidence restored
-docs/security/staff-cutover/M2_PROJECTION_INVENTORY.json	252f03403145	7fa2e6f9171a	—	b2f71641d893	9dda9218e75e	governance evidence restored
-docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json	252f03403145	076821e827fe	—	50826875aa03	e1b94e3011ab	governance evidence restored
+docs/security/staff-cutover/M2_PROJECTION_INVENTORY.json	252f03403145	7fa2e6f9171a	—	b2f71641d893	bdc566d813b8	governance evidence restored
+docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json	252f03403145	076821e827fe	—	50826875aa03	47df691af577	governance evidence restored
 docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.md	252f03403145	7e0403f0ddcd	—	8d7182b1fc18	8d7182b1fc18	governance evidence restored
 docs/security/staff-cutover/OWNER_READINESS_AND_ISSUANCE.md	252f03403145	84403d568424	—	84403d568424	84403d568424	governance evidence restored
 docs/security/staff-cutover/UNIFIED_SETTINGS_INVENTORY.md	252f03403145	1775758b4633	—	1775758b4633	1775758b4633	governance evidence restored
-docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	2dc175804796	governance evidence restored
+docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	e651682e087c	governance evidence restored
 docs/skills/clinic-leadership/SKILL.md	252f03403145	f933e3a24286	—	f933e3a24286	—	Studio removal retained
 docs/system_security_audit_report.md	252f03403145	ed3e8e014d95	—	ed3e8e014d95	—	Studio removal retained
 eslint.config.mjs	252f03403145	8dfe8b12547d	c65b9c830d8f	8dfe8b12547d	4d01fc9767f5	integrated content; compare both sources
@@ -3488,13 +3488,13 @@ lib/canonical-ceph-reference-projection.ts	252f03403145	099b5e2a716c	—	099b5e2
 lib/canonical-ceph-references.ts	252f03403145	6fa231f4d235	—	6fa231f4d235	6fa231f4d235	governance dependency or surface restored
 lib/canonical-clinical-records.ts	252f03403145	f36c42a09b08	—	f36c42a09b08	f36c42a09b08	governance dependency or surface restored
 lib/canonical-display-notice.ts	252f03403145	00a2baec0374	—	00a2baec0374	00a2baec0374	governance dependency or surface restored
-lib/canonical-documents.ts	252f03403145	4e7956de24b9	—	4e7956de24b9	4e7956de24b9	governance dependency or surface restored
+lib/canonical-documents.ts	252f03403145	4e7956de24b9	—	4e7956de24b9	8d9ba5c8bb30	governance dependency or surface restored
 lib/canonical-endo.ts	252f03403145	42dadc9a6cd2	—	42dadc9a6cd2	42dadc9a6cd2	governance dependency or surface restored
 lib/canonical-families.ts	252f03403145	e895a396c8a8	—	e895a396c8a8	e895a396c8a8	governance dependency or surface restored
 lib/canonical-historical-onboarding.ts	252f03403145	8aabf1bf2210	—	b01518bc12d2	b01518bc12d2	governance dependency or surface restored
 lib/canonical-invoice-add-service.ts	252f03403145	bf2549f2248e	—	bf2549f2248e	bf2549f2248e	governance dependency or surface restored
 lib/canonical-invoice-corrections.ts	252f03403145	52ab05c154ef	—	67fa02afed84	67fa02afed84	governance dependency or surface restored
-lib/canonical-invoice-create.ts	252f03403145	adb1599987df	—	adb1599987df	adb1599987df	governance dependency or surface restored
+lib/canonical-invoice-create.ts	252f03403145	adb1599987df	—	adb1599987df	3f97d0740d19	governance dependency or surface restored
 lib/canonical-invoice-reads.ts	252f03403145	2743372aedab	—	2743372aedab	508555bd2305	governance dependency or surface restored
 lib/canonical-invoice-writes.ts	252f03403145	f590fb9c163f	—	f590fb9c163f	f590fb9c163f	governance dependency or surface restored
 lib/canonical-lab-accounting.ts	252f03403145	7bb39f7c01b1	—	7bb39f7c01b1	7bb39f7c01b1	governance dependency or surface restored
@@ -3504,7 +3504,7 @@ lib/canonical-lab-directory.ts	252f03403145	790aed4d4756	—	790aed4d4756	790aed
 lib/canonical-lab-http.ts	252f03403145	5ca0578acde4	—	5ca0578acde4	5ca0578acde4	governance dependency or surface restored
 lib/canonical-lab-orders.ts	252f03403145	157d2d4aac3f	—	157d2d4aac3f	157d2d4aac3f	governance dependency or surface restored
 lib/canonical-lab-pricing.ts	252f03403145	196157a45cf6	—	196157a45cf6	196157a45cf6	governance dependency or surface restored
-lib/canonical-lab-reads.ts	252f03403145	c51126a782e4	—	c51126a782e4	c51126a782e4	governance dependency or surface restored
+lib/canonical-lab-reads.ts	252f03403145	c51126a782e4	—	c51126a782e4	a089b6cf8725	governance dependency or surface restored
 lib/canonical-navigation.ts	252f03403145	fa4d95fca0e3	—	f8db9d17822a	b67d72834d94	governance dependency or surface restored
 lib/canonical-next-session.ts	252f03403145	86ccfdf4d707	—	86ccfdf4d707	86ccfdf4d707	governance dependency or surface restored
 lib/canonical-ortho-assessment-command.ts	252f03403145	c50521ddec3d	—	c50521ddec3d	c50521ddec3d	governance dependency or surface restored
@@ -3533,9 +3533,9 @@ lib/canonical-patient-account.ts	252f03403145	0caa763f127c	—	0caa763f127c	0caa
 lib/canonical-patient-http.ts	252f03403145	90db29f1be8f	—	90db29f1be8f	90db29f1be8f	governance dependency or surface restored
 lib/canonical-patient-lifecycle.ts	252f03403145	1508986b78a8	—	1508986b78a8	1508986b78a8	governance dependency or surface restored
 lib/canonical-patient-number.ts	252f03403145	a86a11a4a345	—	a86a11a4a345	a86a11a4a345	governance dependency or surface restored
-lib/canonical-patient-reads.ts	252f03403145	fd1f190f2d2c	—	fd1f190f2d2c	fd1f190f2d2c	governance dependency or surface restored
+lib/canonical-patient-reads.ts	252f03403145	fd1f190f2d2c	—	fd1f190f2d2c	bff5fe1d5d3c	governance dependency or surface restored
 lib/canonical-patient-writes.ts	252f03403145	c1169f75a517	—	c1169f75a517	c1169f75a517	governance dependency or surface restored
-lib/canonical-payment-reads.ts	252f03403145	441351c70a29	—	4308fe419f70	4bc3fc29077c	governance dependency or surface restored
+lib/canonical-payment-reads.ts	252f03403145	441351c70a29	—	4308fe419f70	33fd6c68891b	governance dependency or surface restored
 lib/canonical-payment-writes.ts	252f03403145	82cc06c9aa36	—	82cc06c9aa36	82cc06c9aa36	governance dependency or surface restored
 lib/canonical-plan-agreements.ts	252f03403145	318c0fb418ae	—	318c0fb418ae	318c0fb418ae	governance dependency or surface restored
 lib/canonical-plan-case-command.ts	252f03403145	37b70277051b	—	37b70277051b	37b70277051b	governance dependency or surface restored
@@ -3565,7 +3565,7 @@ lib/canonical-record-reads.ts	252f03403145	df5ba3a17540	—	9b318fdf33d4	1849c7f
 lib/canonical-referrals.ts	252f03403145	f2bb18f6d4c8	—	f2bb18f6d4c8	f2bb18f6d4c8	governance dependency or surface restored
 lib/canonical-route.ts	252f03403145	02f30f2d2dfc	—	02f30f2d2dfc	02f30f2d2dfc	governance dependency or surface restored
 lib/canonical-settings.ts	252f03403145	97450625e578	—	97450625e578	97450625e578	governance dependency or surface restored
-lib/canonical-shifts.ts	252f03403145	865521fdb849	—	13600c59326a	13600c59326a	governance dependency or surface restored
+lib/canonical-shifts.ts	252f03403145	865521fdb849	—	13600c59326a	37e2106a9348	governance dependency or surface restored
 lib/canonical-staff-directory.ts	252f03403145	52a879dc4b5a	—	52a879dc4b5a	52a879dc4b5a	governance dependency or surface restored
 lib/canonical-visit-clinical.ts	252f03403145	2f543b1ca78a	—	2f543b1ca78a	2f543b1ca78a	governance dependency or surface restored
 lib/canonical-visit-documentation.ts	252f03403145	fdb64cee2fe4	—	fdb64cee2fe4	fdb64cee2fe4	governance dependency or surface restored
@@ -3584,7 +3584,7 @@ lib/clinical-navigation-db.ts	252f03403145	36b936c21e33	42ac51d24ab1	36b936c21e3
 lib/clinical-save-failure-message.ts	252f03403145	29993d26258a	—	29993d26258a	29993d26258a	governance dependency or surface restored
 lib/clinical-sign-messages.ts	252f03403145	1da4ee87f1ee	—	1da4ee87f1ee	1da4ee87f1ee	governance dependency or surface restored
 lib/clinical-visit-browser-lock.ts	252f03403145	653dd2eea99f	—	653dd2eea99f	653dd2eea99f	governance dependency or surface restored
-lib/clinical.ts	252f03403145	9f3927a12bb4	a860b27478f7	9f3927a12bb4	665e6e7891fd	integrated content; compare both sources
+lib/clinical.ts	252f03403145	9f3927a12bb4	a860b27478f7	9f3927a12bb4	9f3927a12bb4	matches governance source; see feature-level behavior evidence
 lib/collection-attempts.ts	252f03403145	de61439c7a0d	760b1cf65931	de61439c7a0d	de61439c7a0d	matches governance source; see feature-level behavior evidence
 lib/commission-access.ts	252f03403145	9f76a5d66a7e	3aa106b7f089	9f76a5d66a7e	3aa106b7f089	Studio bytes retained
 lib/commission-lab-lineage.ts	252f03403145	591d99d3b77d	—	591d99d3b77d	591d99d3b77d	governance dependency or surface restored
@@ -3593,7 +3593,7 @@ lib/csp.ts	252f03403145	141da9f2db7e	1be17b24e878	141da9f2db7e	1be17b24e878	Stud
 lib/daily-clinic-expense-report.ts	252f03403145	254cf6a2c587	338b914375bb	254cf6a2c587	338b914375bb	Studio bytes retained
 lib/database-scope.ts	252f03403145	d47f10492145	1fb9d0c717c0	94b96605bb06	d7273eaa2d5a	integrated content; compare both sources
 lib/db-tls.ts	252f03403145	4d70cf62b2fc	8607150540f5	4d70cf62b2fc	4d70cf62b2fc	matches governance source; see feature-level behavior evidence
-lib/db.ts	d2ba1b9378ec	01f94f24ddeb	d00e1b4910e2	5efa8f4b0026	b69f792fe1a7	integrated content; compare both sources
+lib/db.ts	d2ba1b9378ec	01f94f24ddeb	d00e1b4910e2	5efa8f4b0026	cfa503d47345	integrated content; compare both sources
 lib/debt-account-position.ts	252f03403145	e29e651c7fc0	fe43a836becf	e29e651c7fc0	fe43a836becf	Studio bytes retained
 lib/debt-installment-collection.ts	252f03403145	2e45bf3ff2b0	450df8ec5b62	2e45bf3ff2b0	2e45bf3ff2b0	matches governance source; see feature-level behavior evidence
 lib/debt-installments-db.ts	252f03403145	ecbdb8c5d0b0	6916ab1f3d64	ecbdb8c5d0b0	e466aeab8cc1	integrated content; compare both sources
@@ -3616,7 +3616,7 @@ lib/hr-identity-sources.ts	252f03403145	f20d7ffc57d0	01e12c1be4b2	f20d7ffc57d0	f
 lib/hr-inline-dialog.ts	252f03403145	—	256906694314	—	256906694314	Studio bytes retained
 lib/hr-payroll.ts	252f03403145	69da2fbe0ea2	c27e50ae599c	9619559a90d7	05f58e3f334a	integrated content; compare both sources
 lib/hr.ts	252f03403145	afa360e8f7d0	3fb0d20f69e9	0b6fd4038951	65334c79a158	integrated content; compare both sources
-lib/http-permissions.ts	252f03403145	1c5dbfddec00	84d3a024cb04	9d007a130e9b	fd0bf279f142	integrated content; compare both sources
+lib/http-permissions.ts	252f03403145	1c5dbfddec00	84d3a024cb04	9d007a130e9b	fe9614868853	integrated content; compare both sources
 lib/initial-responsibility-authority.ts	252f03403145	4d17efe7fd15	—	4d17efe7fd15	4d17efe7fd15	governance dependency or surface restored
 lib/insurance-db.ts	252f03403145	—	a6ca29c210cf	fbdafa7f16d9	fbdafa7f16d9	matches governance source; see feature-level behavior evidence
 lib/insurance-schema.ts	252f03403145	—	a166fc3d840c	a166fc3d840c	a166fc3d840c	Studio bytes retained
@@ -3721,8 +3721,8 @@ lib/orthocore/problemExtractor.ts	252f03403145	—	5a8ce8e234be	5a8ce8e234be	5a8
 lib/orthocore/seedCases.ts	252f03403145	—	92dbc62459e1	92dbc62459e1	92dbc62459e1	Studio bytes retained
 lib/orthocore/translations.ts	252f03403145	—	bb549fa11aa3	bb549fa11aa3	bb549fa11aa3	Studio bytes retained
 lib/orthocore/types.ts	252f03403145	—	b22b2dd7dde5	b22b2dd7dde5	b22b2dd7dde5	Studio bytes retained
-lib/patient-access.ts	252f03403145	e8d2b1451ca1	3d162a308755	7673a9730ef5	947144d55a04	integrated content; compare both sources
-lib/patient-appointments-response.ts	252f03403145	c48ceb6c9362	afaf77fc6b5a	c48ceb6c9362	afaf77fc6b5a	Studio bytes retained
+lib/patient-access.ts	252f03403145	e8d2b1451ca1	3d162a308755	7673a9730ef5	856add6417bd	integrated content; compare both sources
+lib/patient-appointments-response.ts	252f03403145	c48ceb6c9362	afaf77fc6b5a	c48ceb6c9362	b5fdf897b14f	integrated content; compare both sources
 lib/patient-create-warning.ts	252f03403145	—	db44d6f075e1	—	db44d6f075e1	Studio bytes retained
 lib/patient-ledger-payload.ts	252f03403145	b9e2348fd796	—	b9e2348fd796	b9e2348fd796	governance dependency or surface restored
 lib/patient-navigation.ts	252f03403145	d7bad591d085	57c8906967af	d7bad591d085	57c8906967af	Studio bytes retained
@@ -3750,7 +3750,7 @@ lib/planned-visit-rebooking.ts	252f03403145	aa6f8dfed682	ee7d2e21e6a4	aa6f8dfed6
 lib/planned-visit-schedule.ts	252f03403145	c6580a77e8f6	—	c6580a77e8f6	c6580a77e8f6	governance dependency or surface restored
 lib/portal-intake.ts	252f03403145	—	a03258ea4591	—	a03258ea4591	Studio bytes retained
 lib/portal-server.ts	252f03403145	df887f85c137	f0aadd79ee29	df887f85c137	df887f85c137	matches governance source; see feature-level behavior evidence
-lib/portal-statement.ts	252f03403145	3c19ee2b38df	b559a6b98b20	3c19ee2b38df	b559a6b98b20	Studio bytes retained
+lib/portal-statement.ts	252f03403145	3c19ee2b38df	b559a6b98b20	3c19ee2b38df	3c19ee2b38df	matches governance source; see feature-level behavior evidence
 lib/portal.ts	252f03403145	2eaa4ea599b3	1d23a1467bd5	3f6f278eebcd	faced1d2e757	integrated content; compare both sources
 lib/preflight-provenance.ts	252f03403145	c06547f38f35	bf14914ccf05	c06547f38f35	c06547f38f35	matches governance source; see feature-level behavior evidence
 lib/prescription-print-query.ts	252f03403145	—	024da42f4d72	—	024da42f4d72	Studio bytes retained
@@ -3824,7 +3824,7 @@ lib/staff-starting-templates.ts	252f03403145	bc0880d3c553	—	59695b75a936	59695
 lib/statement-lines.ts	252f03403145	c7023c761bf2	db9ec49e88bf	c7023c761bf2	db9ec49e88bf	Studio bytes retained
 lib/transactions.ts	252f03403145	0a99150e54dd	fc2a363cb388	0a99150e54dd	fc2a363cb388	Studio bytes retained
 lib/treatment-financial-context-db.ts	252f03403145	461e8dcbf057	e6b5a44e5e98	461e8dcbf057	461e8dcbf057	matches governance source; see feature-level behavior evidence
-lib/trial-balance-monitor.ts	252f03403145	—	ace496388d64	—	4fe6971523e8	integrated content; compare both sources
+lib/trial-balance-monitor.ts	252f03403145	—	ace496388d64	—	60a74c43a31e	integrated content; compare both sources
 lib/unavailable-lab-work.ts	252f03403145	—	d08acef45ebf	—	d08acef45ebf	Studio bytes retained
 lib/verified-owner-binding.ts	53c4be78563d	—	aca5cf23c438	—	27a6fb4875b2	integrated content; compare both sources
 lib/visit-financial-context-db.ts	252f03403145	114875b04444	6b995bfc03cb	114875b04444	114875b04444	matches governance source; see feature-level behavior evidence
@@ -3860,17 +3860,17 @@ schema/current-schema-contract.pg18.json	252f03403145	89e8589a3059	36689b54c085	
 schema/preflight-disclosure.pg18.json	252f03403145	b1b9a6eec26f	ad738b9b8fec	63a3e92c90de	63a3e92c90de	matches governance source; see feature-level behavior evidence
 scripts/audits/m2-route-capability-map.test.mjs	252f03403145	b4d9cccb3a01	—	b4d9cccb3a01	b4d9cccb3a01	governance dependency or surface restored
 scripts/audits/m2-route-scan.mjs	252f03403145	b3d0b4ff67b8	—	b3d0b4ff67b8	b3d0b4ff67b8	governance dependency or surface restored
-scripts/audits/staff-cutover-readiness.mjs	252f03403145	b1edac74df01	—	f6485e7d73f5	f6485e7d73f5	governance dependency or surface restored
+scripts/audits/staff-cutover-readiness.mjs	252f03403145	b1edac74df01	—	f6485e7d73f5	c18042efc905	governance dependency or surface restored
 scripts/audits/staff-cutover-readiness.test.mjs	252f03403145	9186eecd21ee	—	bc16500fbd7a	bc16500fbd7a	governance dependency or surface restored
 scripts/backup.mjs	252f03403145	7a636a55788e	3ccacf3ac60d	7a636a55788e	3ccacf3ac60d	Studio bytes retained
 scripts/db-migrate.ts	252f03403145	df677a90a0b8	9b23edfb822e	df677a90a0b8	9b23edfb822e	Studio bytes retained
 scripts/db-preflight.ts	252f03403145	3b681333e7ed	e6aedec3ae9c	3b681333e7ed	53cf558f7802	integrated content; compare both sources
 scripts/db-status.ts	252f03403145	cef5980266b9	f3c9d55b5a89	cef5980266b9	f3c9d55b5a89	Studio bytes retained
 scripts/dependency-security/audit-process.mjs	252f03403145	9c0f7a70686d	1f5c0f0ee40b	9c0f7a70686d	1f5c0f0ee40b	Studio bytes retained
-scripts/dependency-security/http-evidence-owners.json	252f03403145	5c9d2fd8da66	—	5c9d2fd8da66	5c9d2fd8da66	governance dependency or surface restored
+scripts/dependency-security/http-evidence-owners.json	252f03403145	5c9d2fd8da66	—	5c9d2fd8da66	355a914449fd	governance dependency or surface restored
 scripts/dependency-security/http-evidence-ownership.mjs	252f03403145	00e77c64609b	—	00e77c64609b	00e77c64609b	governance dependency or surface restored
 scripts/dependency-security/reviewed-overrides.mjs	252f03403145	eda0b1dadb5c	5379a102a9a2	3d63b275d519	4ffe681481d0	integrated content; compare both sources
-scripts/journeys/insurance-e2e.mjs	53c4be78563d	—	b7d7d4f41f22	—	b7d7d4f41f22	Studio bytes retained
+scripts/journeys/insurance-e2e.mjs	53c4be78563d	—	b7d7d4f41f22	—	09d2fa0984d0	integrated content; compare both sources
 scripts/probes/canonical-readonly-protocol.probe.ts	252f03403145	12b662453482	—	12b662453482	12b662453482	governance dependency or surface restored
 scripts/provision-mini-database.ts	252f03403145	b5a2af6f2250	5939f307e830	b5a2af6f2250	5939f307e830	Studio bytes retained
 scripts/reset-password.mjs	252f03403145	c884100d8691	c81447107a25	c884100d8691	c81447107a25	Studio bytes retained
@@ -3888,6 +3888,6 @@ scripts/verify-workflow.mjs	252f03403145	9af82600e950	0bf27e9736af	9af82600e950	
 tsconfig.json	252f03403145	5cbf295d7104	aa4af5ca32d6	5cbf295d7104	4d4ddbb01460	integrated content; compare both sources
 vitest.config.mts	252f03403145	ce14ebd7a5ac	5a58f1dae7f5	ce14ebd7a5ac	ce14ebd7a5ac	matches governance source; see feature-level behavior evidence
 vitest.config.postgres.mts	252f03403145	9f0a1f615ab0	9a4a59093c45	9f0a1f615ab0	9f0a1f615ab0	matches governance source; see feature-level behavior evidence
-vitest.config.print-visual.mts	252f03403145	2ede0380e7b8	2b3b532ae904	2ede0380e7b8	2b3b532ae904	Studio bytes retained
+vitest.config.print-visual.mts	252f03403145	2ede0380e7b8	2b3b532ae904	2ede0380e7b8	c2c7fc24a959	integrated content; compare both sources
 vitest.config.readonly-probe.mts	252f03403145	bb9092ce222d	—	bb9092ce222d	bb9092ce222d	governance dependency or surface restored
 vitest.config.security.mts	252f03403145	ee6f63dfd803	090678868ea7	9a0b039e59b3	9a0b039e59b3	matches governance source; see feature-level behavior evidence

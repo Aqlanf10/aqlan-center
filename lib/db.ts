@@ -1,3 +1,4 @@
+import type { AppointmentDoctorFilter } from "./studio-appointment-scope";
 import { rotateResetStaffIdentityInTransaction } from "./staff-authority-lifecycle.mjs";
 import { protectInventoryHistoryForReset } from "./inventory-domain/reset-protection";
 import type { OrthoCaseSummary, OrthoClinicalDetail } from "./ortho";
@@ -4808,13 +4809,9 @@ const APPOINTMENT_SELECT = `
     JOIN patients p ON p.id = a.patient_id
     LEFT JOIN parties doc ON doc.id = a.doctor_id`;
 
-export async function listAppointmentsByDate(date: string): Promise<Appointment[]> {
+export async function listAppointmentsByDate(date: string, doctorPartyId: number | null = null): Promise<Appointment[]> {
   await ensureSchema();
-  const { rows } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 ORDER BY a.scheduled_time`,
-    [date],
-  );
-  return rows.map(toAppointment);
+  return listAppointmentsByDateWith(getPool(), date, doctorPartyId);
 }
 
 /** One day's appointments in the caller's snapshot (canonical, M2 slice 15). A clinician
@@ -6178,7 +6175,7 @@ export interface PatientFile {
  * التاريخ محدود بعدد معقول لكل جزء: ملف مريض تقويم بعد عامين فيه عشرات الزيارات،
  * وتحميلها كلها في هاتف الاستقبال يبطئ الصفحة بلا أن يقرأها أحد.
  */
-export async function getPatientFile(id: number): Promise<PatientFile | null> {
+export async function getPatientFile(id: number, appointmentFilter: AppointmentDoctorFilter = "all"): Promise<PatientFile | null> {
   await ensureSchema();
   const pool = getPool();
   const { rows: patients } = await pool.query<PatientRow>(
@@ -6191,10 +6188,11 @@ export async function getPatientFile(id: number): Promise<PatientFile | null> {
       `SELECT * FROM visits WHERE patient_id = $1 ORDER BY arrived_at DESC LIMIT 50`,
       [id],
     ),
-    pool.query<AppointmentRow>(
+    appointmentFilter === "none" ? Promise.resolve({ rows: [] }) : pool.query<AppointmentRow>(
       `${APPOINTMENT_SELECT} WHERE a.patient_id = $1
+        ${appointmentFilter === "all" ? "" : "AND a.doctor_id = $2"}
         ORDER BY a.scheduled_date DESC, a.scheduled_time DESC LIMIT 50`,
-      [id],
+      appointmentFilter === "all" ? [id] : [id, appointmentFilter],
     ),
   ]);
 
@@ -7588,6 +7586,11 @@ const LAB_SELECT = `
  * الصفوف على هاتف الاستقبال تُفتح مرة ثم تُهجَر. الأرشيف الكامل يظهر في ملف المريض.
  * الفلاتر (المختبرات V2) اختيارية — بلاها سلوك الشاشة اليومية كما كان.
  */
+export async function withLabReadSnapshot<T>(read: (client: DbClient) => Promise<T>): Promise<T> {
+  await ensureSchema();
+  return withFinancialReadSnapshot(getPool(), runner => read(runner as DbClient), pgliteInstance !== null);
+}
+
 export async function listLabOrders(filters?: {
   status?: string;
   patientId?: number;
@@ -7703,7 +7706,7 @@ export async function listLabServices(includeInactive = false): Promise<LabServi
   await ensureSchema();
   return listLabServicesWith(getPool(), includeInactive);
 }
-export async function listLabServicesWith(q: Pick<DbClient, "query">, includeInactive = false): Promise<LabService[]> {
+export async function listLabServicesWith(q: Pick<DbClient, "query">, includeInactive = false, scopeDoctorPartyId: number | null = null): Promise<LabService[]> {
   const { rows } = await q.query<{
     id: number; name: string; code: string | null; category: string;
     tooth_scope: string; requires_shade: boolean;
@@ -7717,9 +7720,11 @@ export async function listLabServicesWith(q: Pick<DbClient, "query">, includeIna
             COUNT(lo.id)::int AS total_orders_count
        FROM lab_services ls
        LEFT JOIN lab_orders lo ON lo.lab_service_id = ls.id
+         ${scopeDoctorPartyId === null ? "" : `AND EXISTS (SELECT 1 FROM patients WHERE patients.id=lo.patient_id AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$1")})`}
       ${includeInactive ? "" : "WHERE ls.is_active = TRUE"}
       GROUP BY ls.id
       ORDER BY ls.sort_order ASC, ls.name ASC`,
+    scopeDoctorPartyId === null ? [] : [scopeDoctorPartyId],
   );
   return rows.map((row) => ({
     id: row.id,
@@ -9579,10 +9584,12 @@ export async function listLabNames(): Promise<{ labName: string; labPhone: strin
 // ─── الاستدعاء ومتابعة المتغيّبين ────────────────────────────────────────────
 
 import { FOLLOW_UP_LOOKBACK_DAYS, daysBetween, type OpenPastAppointment, type RecallRow } from "./recall";
-export async function listLabNamesWith(q: Pick<DbClient, "query">): Promise<{ labName: string; labPhone: string | null }[]> {
+export async function listLabNamesWith(q: Pick<DbClient, "query">, scopeDoctorPartyId: number | null = null): Promise<{ labName: string; labPhone: string | null }[]> {
   const { rows } = await q.query<{ lab_name: string; lab_phone: string | null }>(
-    `SELECT lab_name, MAX(lab_phone) AS lab_phone FROM lab_orders
+    `SELECT lab_name, MAX(lab_phone) AS lab_phone FROM lab_orders lo
+      ${scopeDoctorPartyId === null ? "" : `WHERE EXISTS (SELECT 1 FROM patients WHERE patients.id=lo.patient_id AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$1")})`}
       GROUP BY lab_name ORDER BY MAX(created_at) DESC LIMIT 10`,
+    scopeDoctorPartyId === null ? [] : [scopeDoctorPartyId],
   );
   return rows.map((row) => ({ labName: row.lab_name, labPhone: row.lab_phone }));
 }
@@ -26666,14 +26673,15 @@ function toPlannedVisit(row: PlannedVisitRow): PlannedVisitView {
   };
 }
 
-export async function listPatientPlannedVisits(patientId: number): Promise<PlannedVisitView[]> {
+export async function listPatientPlannedVisits(patientId: number, appointmentDoctorId?: number): Promise<PlannedVisitView[]> {
   await ensureSchema();
   const { rows } = await getPool().query<PlannedVisitRow>(
     `${PLANNED_VISIT_SELECT}
       WHERE v.patient_id = $1 AND v.status NOT IN ('completed', 'cancelled')
         AND ${plannedVisitReadScopeSql("v")}
+        ${appointmentDoctorId === undefined ? "" : "AND v.doctor_id = $2 AND (v.appointment_id IS NULL OR a.doctor_id = $2)"}
       ORDER BY v.status = 'in_progress' DESC, v.sequence, v.id`,
-    [patientId],
+    appointmentDoctorId === undefined ? [patientId] : [patientId, appointmentDoctorId],
   );
   return rows.map(toPlannedVisit);
 }
@@ -27230,7 +27238,7 @@ export async function patientWorkflow(patientId: number, today: string): Promise
         );
         return rows[0]
           ? {
-              id: rows[0].id, date: rows[0].arrived_at.toISOString().slice(0, 10),
+              id: rows[0].id, date: clinicDateString(rows[0].arrived_at, CLINIC_TIME_ZONE),
               treatmentDone: rows[0].treatment_done,
               proceduresSummary: rows[0].procedures, nextPlan: rows[0].next_plan,
             }
@@ -37393,9 +37401,10 @@ export async function listMyReferrals(partyId: number): Promise<{
  *    بعد: القاعدة قد تحمل أزواجًا مكررة قديمة (تقرير ortho-duplicate-adjustments) تُسوّى بقرار المالك أولًا.
  */
 
-type OrthoSessionRefusal = "not_found" | "closed" | "wrong_patient" | "visit_not_found";
+type OrthoSessionRefusal = "invalid_session" | "not_found" | "closed" | "wrong_patient" | "visit_not_found";
 
 const ORTHO_SESSION_REFUSAL: Record<OrthoSessionRefusal, string> = {
+  invalid_session: "وثّق ما تم، وحدد مدة صحيحة من أسبوع إلى 52 أسبوعًا وإجراء السلك بوضوح.",
   not_found: "الحالة غير موجودة.",
   closed: "الحالة مغلقة — لا تُسجَّل عليها شدّات.",
   wrong_patient: "الزيارة وحالة التقويم لمريضين مختلفين.",

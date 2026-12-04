@@ -41,7 +41,14 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "Studio leadership trial balance. The admitted financial report reader projects per-currency reconciliation in a read-only transaction, including when the old poll query is supplied."
+  "note": "Studio leadership trial balance. The admitted financial report reader projects per-currency reconciliation in a read-only transaction, including when the old poll query is supplied.",
+  "projection": {
+   "legacy": "Studio admin or permitted accountant, never reception",
+   "groups": {
+    "visible": "per-currency trial balance status, last check and differences; strictly read-only"
+   },
+   "rows": "clinic financial report readers with reports.financial.view or protected owner; reception excluded"
+  }
  },
  {
   "route": "/api/accounting/trial-balance-check",
@@ -123,7 +130,7 @@
   "status": "canonical-done",
   "note": "M2 slice 15: record read read:appointments.day in one owning snapshot; X-Clinic-Time-Zone kept; the canonical response is { appointments, projection }.",
   "projection": {
-   "legacy": "every admitted role reads the whole day; a doctor without canViewAllAppointments reads its own, its patients' and unassigned appointments; lab readiness for every row.",
+   "legacy": "A granted Studio day reader sees all rows only with all appointment scope; own scope selects appointments assigned to the active linked clinician. Lab readiness also requires a live clinical or laboratory read grant.",
    "groups": {
     "identity": "the appointment as the schedule shows it — every actor admitted to the day",
     "operational": "lab readiness (has the work arrived; no cost or price) — a clinical grant or patients.operational-summary.view"
@@ -1218,7 +1225,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "accountant"
   ],
   "need": [
@@ -1255,8 +1261,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
-   "doctor",
    "accountant"
   ],
   "need": [
@@ -2198,9 +2202,7 @@
   "route": "/api/insurance/payments",
   "method": "POST",
   "legacyRoles": [
-   "admin",
-   "reception",
-   "cashier"
+   "admin"
   ],
   "need": [],
   "anyOf": [],
@@ -3279,7 +3281,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.view"
@@ -3318,7 +3321,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.view"
@@ -3370,7 +3374,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.edit"
@@ -3385,7 +3390,9 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
-   "doctor"
+   "reception",
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.edit"
@@ -3492,7 +3499,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [],
   "anyOf": [
@@ -3508,7 +3516,9 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
-   "doctor"
+   "reception",
+   "doctor",
+   "assistant"
   ],
   "need": [],
   "anyOf": [
@@ -3556,7 +3566,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.view"
@@ -3579,7 +3590,9 @@
   "method": "PUT",
   "legacyRoles": [
    "admin",
-   "doctor"
+   "reception",
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.edit"
@@ -3654,7 +3667,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.view"
@@ -3669,7 +3683,9 @@
   "method": "PATCH",
   "legacyRoles": [
    "admin",
-   "doctor"
+   "reception",
+   "doctor",
+   "assistant"
   ],
   "need": [],
   "anyOf": [
@@ -3685,7 +3701,9 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
-   "doctor"
+   "reception",
+   "doctor",
+   "assistant"
   ],
   "need": [],
   "anyOf": [
@@ -5831,7 +5849,7 @@
   "anyOf": [],
   "scope": null,
   "status": "self",
-  "note": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together."
+  "note": "A receipt requires payments.view, patient scope and the matching print-own or print-all grant (or protected owner). Reception can log only its own receipt; other canonical documents are held. First print and reprint are audited atomically."
  },
  {
   "route": "/api/problems/[id]",
@@ -6019,6 +6037,7 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
+   "reception",
    "accountant"
   ],
   "need": [
@@ -6804,7 +6823,9 @@
   "route": "/api/settings/ortho-privacy",
   "method": "GET",
   "legacyRoles": [
-   "admin"
+   "admin",
+   "reception",
+   "doctor"
   ],
   "need": [
    "staff.permissions.edit"
@@ -6826,6 +6847,7 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
+   "reception",
    "doctor"
   ],
   "need": [],
@@ -6871,7 +6893,8 @@
   "legacyRoles": [
    "admin",
    "reception",
-   "doctor"
+   "doctor",
+   "assistant"
   ],
   "need": [
    "clinical.ortho.view"
@@ -6885,7 +6908,9 @@
   "route": "/api/settings/ortho-privacy/presets",
   "method": "POST",
   "legacyRoles": [
-   "admin"
+   "admin",
+   "reception",
+   "doctor"
   ],
   "need": [
    "staff.permissions.edit"
@@ -6899,7 +6924,9 @@
   "route": "/api/settings/ortho-privacy/rules",
   "method": "POST",
   "legacyRoles": [
-   "admin"
+   "admin",
+   "reception",
+   "doctor"
   ],
   "need": [
    "staff.permissions.edit"
@@ -6913,7 +6940,9 @@
   "route": "/api/settings/ortho-privacy/rules/[id]",
   "method": "DELETE",
   "legacyRoles": [
-   "admin"
+   "admin",
+   "reception",
+   "doctor"
   ],
   "need": [
    "staff.permissions.edit"
@@ -7023,6 +7052,7 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
+   "reception",
    "doctor",
    "cashier",
    "accountant"
@@ -7049,6 +7079,7 @@
   "method": "PATCH",
   "legacyRoles": [
    "admin",
+   "reception",
    "cashier"
   ],
   "need": [
@@ -7064,6 +7095,7 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
+   "reception",
    "cashier"
   ],
   "need": [
@@ -7086,7 +7118,14 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "Current staff directory with pagination. Studio legacy admission is protected owner or explicitly granted staff visibility."
+  "note": "Current staff directory with pagination. Studio legacy admission is protected owner or explicitly granted staff visibility.",
+  "projection": {
+   "legacy": "Studio staff administration decision",
+   "groups": {
+    "visible": "bounded directory of staff descriptors and clinician linkage, without credentials"
+   },
+   "rows": "staff.view; paginated users in the admitted clinic"
+  }
  },
  {
   "route": "/api/staff-access/[id]",
@@ -7100,7 +7139,14 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "One staff editor target, grants and record scopes inside the owning authorization transaction. Protected owner credentials and clinical data are never in the editor projection."
+  "note": "One staff editor target, grants and record scopes inside the owning authorization transaction. Protected owner credentials and clinical data are never in the editor projection.",
+  "projection": {
+   "legacy": "Studio permission editor enforces target eligibility",
+   "groups": {
+    "visible": "selected staff account, effective capabilities, record scopes and editor permissions"
+   },
+   "rows": "one selected staff account; staff.permissions.edit and target protection"
+  }
  },
  {
   "route": "/api/staff-access/[id]",
@@ -7126,7 +7172,14 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "Staff-only audit projection, actor, target, time and allowlisted account/grant/scope change. Optional exact target and bounded results. No network addresses or unrestricted audit payload."
+  "note": "Staff-only audit projection, actor, target, time and allowlisted account/grant/scope change. Optional exact target and bounded results. No network addresses or unrestricted audit payload.",
+  "projection": {
+   "legacy": "Studio audit view restricted to permitted staff",
+   "groups": {
+    "visible": "bounded staff permission changes with actor, target and changes"
+   },
+   "rows": "audit.view in the admitted clinic"
+  }
  },
  {
   "route": "/api/tasks",

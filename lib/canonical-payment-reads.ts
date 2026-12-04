@@ -17,7 +17,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export async function readCanonicalDayPayments(session: VerifiedDurableSession, requestedDate: string | null) {
   const date = requestedDate && DATE.test(requestedDate) ? requestedDate : clinicDateString(new Date(), CLINIC_TIME_ZONE);
   return runCanonicalReadSnapshot(session, "read:payments.day", async (query, scope) => {
-    if (scope.patientScope.kind === "all" && !scope.granted("finance.shifts.view") && !scope.granted("finance.revenue.view")) {
+    if ((scope.role === "reception" && !scope.isProtectedOwner()) || scope.patientScope.kind === "all" && !scope.granted("finance.shifts.view") && !scope.granted("finance.revenue.view")) {
       throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
     }
     let ids: number[] | null = null;

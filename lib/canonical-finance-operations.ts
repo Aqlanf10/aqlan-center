@@ -862,6 +862,7 @@ export async function readCanonicalOpeningBalances(session: VerifiedDurableSessi
       throw badRequest("invalid_amount", "اكتب المبلغ المصحّح لمعاينة أثره.");
     }
     return runCanonicalReadSnapshot(session, "finance.reconciliation.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
       if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
       const { rows: [exists] } = await query.query<{ id: number }>("SELECT id FROM patients WHERE id = $1", [patientId]);
       if (!exists || (scope.patientScope.kind === "own"
@@ -877,6 +878,7 @@ export async function readCanonicalOpeningBalances(session: VerifiedDurableSessi
     const historyFor = positiveId(historyRaw);
     if (historyFor) {
       return runCanonicalReadSnapshot(session, "finance.reconciliation.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
         if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
         const { rows: [exists] } = await query.query<{ id: number }>("SELECT id FROM patients WHERE id = $1", [historyFor]);
         if (!exists || (scope.patientScope.kind === "own"

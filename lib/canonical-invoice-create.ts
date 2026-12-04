@@ -62,6 +62,7 @@ function patientAdmission(client: DbClient, handle: StaffOperationHandle, patien
 export async function commandCanonicalInvoiceCreate(session: VerifiedDurableSession, body: unknown, pool = getPool()) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new CanonicalInvoiceCreateRefusal("invalid_invoice_input", 400, "طلب غير صالح.");
   const source = body as Record<string, unknown>;
+  if (source.labIntent != null) throw new CanonicalInvoiceCreateRefusal("unsupported_lab_intent", 409, "أرفق وصفة المختبر بالبند المحدد قبل حفظ الفاتورة.");
   return withStaffOperation(pool, session, "finance.invoices.create", async (client, handle) => {
     const identity = await staffOperationIdentity(client, handle, "finance.invoices.create");
     const grants = await invoiceGrants(client, handle);
@@ -156,6 +157,7 @@ export async function commandCanonicalInvoiceCreate(session: VerifiedDurableSess
 export async function readCanonicalInvoicePreview(session: VerifiedDurableSession, body: unknown) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new CanonicalInvoiceCreateRefusal("invalid_invoice_input", 400, "طلب غير صالح.");
   const source = body as Record<string, unknown>;
+  if (source.labIntent != null) throw new CanonicalInvoiceCreateRefusal("unsupported_lab_intent", 409, "أرفق وصفة المختبر بالبند المحدد قبل حفظ الفاتورة.");
   return runCanonicalReadSnapshot(session, "read:invoices.preview", async (query, scope) => {
     const client = query as DbClient;
     const has = (capability: Parameters<typeof scope.granted>[0]) => scope.isProtectedOwner() || scope.granted(capability);

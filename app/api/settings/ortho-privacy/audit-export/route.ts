@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   }
-  if (session.role !== "admin" && session.role !== "doctor") {
+  if (!["admin", "reception", "doctor"].includes(session.role)) {
     return NextResponse.json({ message: "لا تملك صلاحية تصدير أو طباعة تقارير التقويم." }, { status: 403, headers: NO_STORE });
   }
 

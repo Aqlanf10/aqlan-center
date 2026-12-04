@@ -16,7 +16,7 @@ import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const UPLOAD_ROLES = new Set(["admin", "reception", "doctor"]);
+const UPLOAD_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;

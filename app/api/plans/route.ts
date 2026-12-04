@@ -43,7 +43,7 @@ export async function GET(request: Request) {
   if (session.role === "doctor" && !(Number.isInteger(patientId) && patientId > 0)) {
     return NextResponse.json({ message: "حدّد المريض أولًا — القائمة الشاملة للإدارة والاستقبال." }, { status: 403 });
   }
-  if (!financeBalancePlanRead && (liveAccess.patientScope === "own" || (session.role === "doctor" && !liveAccess.hasCustomOverrides))) {
+  if (liveAccess.patientScope === "own" || (session.role === "doctor" && !liveAccess.hasCustomOverrides)) {
     if (Number.isInteger(patientId) && patientId > 0) {
       const doctorPartyId = liveAccess.clinicianPartyId;
       if (doctorPartyId) {
@@ -60,7 +60,7 @@ export async function GET(request: Request) {
     } else {
       return NextResponse.json({ message: "حدّد المريض أولًا — القائمة الشاملة للإدارة والاستقبال." }, { status: 403 });
     }
-  } else if (!financeBalancePlanRead && liveAccess.patientScope === "none") {
+  } else if (liveAccess.patientScope === "none") {
     return NextResponse.json({ message: "غير مصرّح لك بعرض خطط العلاج." }, { status: 403 });
   }
 

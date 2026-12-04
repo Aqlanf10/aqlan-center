@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatMoney, isCurrency, type Currency } from "@/lib/money";
+import { LabWorkOrderLink } from "@/components/LabWorkDraftFields";
 import { useSession } from "@/components/SessionProvider";
 
 /**
@@ -21,7 +22,7 @@ import { useSession } from "@/components/SessionProvider";
  * التقويم أو المالك فقط، والخادم وحده يقرّر (طبيب الحالة المسؤول بإعداد المالك، أو المالك).
  */
 type Line = {
-  id: number; serviceId: number; serviceName: string; toothCode: number | null; surfaces: string | null; quantity: number;
+  labWorkOrderId?: number | null; id: number; serviceId: number; serviceName: string; toothCode: number | null; surfaces: string | null; quantity: number;
   doctorId: number | null; note: string | null; planItemId: number | null; unitPriceMinor?: number; totalMinor?: number; planCurrency?: Currency | null;
 };
 type Outstanding = {
@@ -62,6 +63,7 @@ export function CanonicalVisitClinical({ visitId }: { visitId: number }) {
   const session = useSession();
   const capabilities = session?.capabilities ?? [];
   const canDocument = session?.isOwner === true || capabilities.includes("clinical.visits.document");
+  const canReadLab = session?.isOwner === true || capabilities.includes("clinical.lab.view");
   const canSign = session?.isOwner === true || capabilities.includes("clinical.visits.sign");
   const orthoEdit = session?.isOwner === true || capabilities.includes("clinical.ortho.edit");
   const [visit, setVisit] = useState<CockpitVisit | null>(null);
@@ -293,6 +295,10 @@ export function CanonicalVisitClinical({ visitId }: { visitId: number }) {
         </section>
       ) : null}
 
+      {canReadLab && visit.patientId && [...new Set(visit.procedures.flatMap(line =>
+        typeof line.labWorkOrderId === "number" && line.labWorkOrderId > 0 ? [line.labWorkOrderId] : []))].map(orderId =>
+        <LabWorkOrderLink key={`${session?.username}:${visit.id}:${orderId}`} orderId={orderId} patientId={visit.patientId!}
+          disabled={busy} readOnly onChanged={() => {}} />)}
       {visit.activeCases.length > 0 || visit.labOrders.length > 0 || visit.ortho ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-4 text-sm" data-testid="canonical-visit-context">
           {visit.ortho ? <p data-testid="canonical-visit-ortho">التقويم: {visit.ortho.appliance} · {visit.ortho.phase}

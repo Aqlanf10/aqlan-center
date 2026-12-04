@@ -1,7 +1,6 @@
 import { doctorOwnsPatient, findUserByUsername, patientHasVisitToday, type DbClient } from "./db";
 import type { SessionPayload } from "./auth";
 import type { DoctorPermissions } from "./doctor-permissions";
-import { canViewMoney } from "./roles";
 import { resolveLiveStaffAccess, type LiveStaffAccessSnapshot } from "./staff-access-server";
 import type { StaffModuleCapability } from "./studio-staff-modules";
 
@@ -112,9 +111,8 @@ export async function canViewPatientMoney(session: SessionPayload, patientId: nu
     const liveAccess = await resolveLiveStaffAccess(session);
     if (!liveAccess || !liveAccess.effective["finance.patient_balance.view"]) return false;
     if (liveAccess.patientScope === "own") return canAccessPatient(session, patientId, "canViewPatientPayments");
-    return true;
+    return liveAccess.patientScope === "all";
   } catch {
-    if (session.role === "doctor") return canAccessPatient(session, patientId, "canViewPatientPayments");
-    return canViewMoney(session.role);
+    return false;
   }
 }

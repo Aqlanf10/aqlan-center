@@ -1,10 +1,13 @@
 {
   "formatVersion": 3,
-  "baseCommit": "74b82cea27d407626fb3c5e691bf68e6defb4598",
+  "baseCommit": "53c4be78563dede5f57568d3f3acf26039f201c2",
+  "governanceInventoryBaseline": "74b82cea27d407626fb3c5e691bf68e6defb4598",
+  "governanceSource": "1bd8db550ec27cd968589b8c9750e073adb5a040",
+  "registryRepairSource": "9c132cb4616d11c3251a5b478c35687ae189423d",
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "945fd210225b9e97326d8d2bccce1f8bfef742fb711b9f187901361f9fbd73e0",
+  "sourceDigest": "4a232f3a26332a787da97049951372b709ba9ea9f36c944d0b9aecabe14fd5ef",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -651,19 +654,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 78
+          "line": 79
         },
         {
           "symbol": "requireSession",
-          "line": 241
+          "line": 247
         }
       ]
     },
@@ -714,11 +717,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 59
+          "line": 60
         },
         {
           "symbol": "requireSession",
-          "line": 109
+          "line": 100
         }
       ]
     },
@@ -834,19 +837,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 14
-        },
-        {
-          "symbol": "requireSession",
-          "line": 53
-        },
-        {
-          "symbol": "findUserByUsername",
           "line": 6
         },
         {
+          "symbol": "requireSession",
+          "line": 44
+        },
+        {
           "symbol": "findUserByUsername",
-          "line": 99
+          "line": 4
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 74
         }
       ]
     },
@@ -988,11 +991,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 140
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 267
+          "line": 174
         }
       ]
     },
@@ -2032,7 +2035,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 103
         },
         {
           "symbol": "findUserByUsername",
@@ -2040,7 +2043,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 63
+          "line": 68
         }
       ]
     },
@@ -2645,15 +2648,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 57
+          "line": 58
         },
         {
           "symbol": "requireSession",
-          "line": 125
+          "line": 108
         }
       ]
     },
@@ -3000,7 +3003,7 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 21
         },
         {
           "symbol": "requireSession",
@@ -3008,15 +3011,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 170
+          "line": 168
         },
         {
           "symbol": "requireSession",
-          "line": 291
+          "line": 289
         }
       ]
     },
@@ -4015,11 +4018,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 19
         }
       ]
     },
@@ -4028,11 +4031,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 34
         }
       ]
     },
@@ -4041,11 +4044,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 21
         }
       ]
     },
@@ -4054,11 +4057,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 26
         }
       ]
     },
@@ -5115,7 +5118,13 @@
       "data": {
         "resource": "/api/accounting/trial-balance-check",
         "operation": "GET",
-        "projection": "Studio leadership trial balance. The admitted financial report reader projects per-currency reconciliation in a read-only transaction, including when the old poll query is supplied."
+        "projection": {
+          "legacy": "Studio admin or permitted accountant, never reception",
+          "groups": {
+            "visible": "per-currency trial balance status, last check and differences; strictly read-only"
+          },
+          "rows": "clinic financial report readers with reports.financial.view or protected owner; reception excluded"
+        }
       },
       "boundary": "read",
       "reason": "Studio leadership trial balance. The admitted financial report reader projects per-currency reconciliation in a read-only transaction, including when the old poll query is supplied.",
@@ -5380,7 +5389,7 @@
         "resource": "/api/appointments",
         "operation": "GET",
         "projection": {
-          "legacy": "every admitted role reads the whole day; a doctor without canViewAllAppointments reads its own, its patients' and unassigned appointments; lab readiness for every row.",
+          "legacy": "A granted Studio day reader sees all rows only with all appointment scope; own scope selects appointments assigned to the active linked clinician. Lab readiness also requires a live clinical or laboratory read grant.",
           "groups": {
             "identity": "the appointment as the schedule shows it — every actor admitted to the day",
             "operational": "lab readiness (has the work arrived; no cost or price) — a clinical grant or patients.operational-summary.view"
@@ -5397,11 +5406,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 59
+          "line": 60
         },
         {
           "symbol": "requireSession",
-          "line": 109
+          "line": 100
         }
       ]
     },
@@ -5443,11 +5452,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 59
+          "line": 60
         },
         {
           "symbol": "requireSession",
-          "line": 109
+          "line": 100
         }
       ]
     },
@@ -5481,19 +5490,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 78
+          "line": 79
         },
         {
           "symbol": "requireSession",
-          "line": 241
+          "line": 247
         }
       ]
     },
@@ -5531,19 +5540,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 30
         },
         {
           "symbol": "requireSession",
-          "line": 78
+          "line": 79
         },
         {
           "symbol": "requireSession",
-          "line": 241
+          "line": 247
         }
       ]
     },
@@ -6078,19 +6087,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
-        },
-        {
-          "symbol": "requireSession",
-          "line": 53
-        },
-        {
-          "symbol": "findUserByUsername",
           "line": 6
         },
         {
+          "symbol": "requireSession",
+          "line": 44
+        },
+        {
           "symbol": "findUserByUsername",
-          "line": 99
+          "line": 4
+        },
+        {
+          "symbol": "findUserByUsername",
+          "line": 74
         }
       ]
     },
@@ -6592,7 +6601,7 @@
       "workflow": "other-review-required",
       "guard": "public waiting-room projection",
       "scope": "display settings and current calls",
-      "data": "privacy-filtered calls and announcements",
+      "data": "single masked current call, public announcements and voice preferences",
       "boundary": "read",
       "reason": "public waiting-room projection",
       "directHelperEvidence": []
@@ -6728,11 +6737,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 140
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 267
+          "line": 174
         }
       ]
     },
@@ -6742,6 +6751,7 @@
       "file": "app/api/documents/[id]/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "doctor"
       ],
       "classification": "staff-canonical-done",
@@ -6779,11 +6789,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 140
+          "line": 47
         },
         {
           "symbol": "requireSession",
-          "line": 267
+          "line": 174
         }
       ]
     },
@@ -8080,7 +8090,6 @@
       "file": "app/api/finance/lab-accounting/route.ts",
       "httpAccess": [
         "admin",
-        "reception",
         "accountant"
       ],
       "classification": "staff-canonical-done",
@@ -8088,7 +8097,6 @@
       "guard": {
         "legacyRoles": [
           "admin",
-          "reception",
           "accountant"
         ],
         "canonical": "canonical-done",
@@ -8174,8 +8182,6 @@
       "file": "app/api/finance/lab-reconciliation/route.ts",
       "httpAccess": [
         "admin",
-        "reception",
-        "doctor",
         "accountant"
       ],
       "classification": "staff-canonical-done",
@@ -8183,8 +8189,6 @@
       "guard": {
         "legacyRoles": [
           "admin",
-          "reception",
-          "doctor",
           "accountant"
         ],
         "canonical": "canonical-done",
@@ -10528,9 +10532,7 @@
       "workflow": "finance-reports",
       "guard": {
         "legacyRoles": [
-          "admin",
-          "reception",
-          "cashier"
+          "admin"
         ],
         "canonical": "canonical-done",
         "requires": [],
@@ -11690,7 +11692,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 103
         },
         {
           "symbol": "findUserByUsername",
@@ -11698,7 +11700,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 63
+          "line": 68
         }
       ]
     },
@@ -11744,7 +11746,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 108
+          "line": 103
         },
         {
           "symbol": "findUserByUsername",
@@ -11752,7 +11754,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 63
+          "line": 68
         }
       ]
     },
@@ -13157,7 +13159,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -13165,7 +13168,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -13255,7 +13259,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -13263,7 +13268,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -13378,7 +13384,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -13386,7 +13393,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -13435,14 +13443,18 @@
       "file": "app/api/ortho/[id]/adjustments/draft/route.ts",
       "httpAccess": [
         "admin",
-        "doctor"
+        "reception",
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
       "guard": {
         "legacyRoles": [
           "admin",
-          "doctor"
+          "reception",
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -13688,7 +13700,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -13696,7 +13709,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [],
@@ -13730,14 +13744,18 @@
       "file": "app/api/ortho/[id]/media/derived/route.ts",
       "httpAccess": [
         "admin",
-        "doctor"
+        "reception",
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
       "guard": {
         "legacyRoles": [
           "admin",
-          "doctor"
+          "reception",
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [],
@@ -13854,7 +13872,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -13862,7 +13881,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -13906,14 +13926,18 @@
       "file": "app/api/ortho/[id]/workspace/route.ts",
       "httpAccess": [
         "admin",
-        "doctor"
+        "reception",
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
       "guard": {
         "legacyRoles": [
           "admin",
-          "doctor"
+          "reception",
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -14029,7 +14053,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -14037,7 +14062,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -14078,14 +14104,18 @@
       "file": "app/api/ortho/adjustments/[id]/photos/route.ts",
       "httpAccess": [
         "admin",
-        "doctor"
+        "reception",
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
       "guard": {
         "legacyRoles": [
           "admin",
-          "doctor"
+          "reception",
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [],
@@ -14127,14 +14157,18 @@
       "file": "app/api/ortho/adjustments/[id]/photos/route.ts",
       "httpAccess": [
         "admin",
-        "doctor"
+        "reception",
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
       "guard": {
         "legacyRoles": [
           "admin",
-          "doctor"
+          "reception",
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [],
@@ -14753,7 +14787,7 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 21
         },
         {
           "symbol": "requireSession",
@@ -14761,15 +14795,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 170
+          "line": 168
         },
         {
           "symbol": "requireSession",
-          "line": 291
+          "line": 289
         }
       ]
     },
@@ -14816,7 +14850,7 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 21
         },
         {
           "symbol": "requireSession",
@@ -14824,15 +14858,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 170
+          "line": 168
         },
         {
           "symbol": "requireSession",
-          "line": 291
+          "line": 289
         }
       ]
     },
@@ -14878,7 +14912,7 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 21
         },
         {
           "symbol": "requireSession",
@@ -14886,15 +14920,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 170
+          "line": 168
         },
         {
           "symbol": "requireSession",
-          "line": 291
+          "line": 289
         }
       ]
     },
@@ -15583,6 +15617,7 @@
       "file": "app/api/patients/[id]/documents/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "doctor"
       ],
       "classification": "staff-canonical-done",
@@ -15616,15 +15651,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 57
+          "line": 58
         },
         {
           "symbol": "requireSession",
-          "line": 125
+          "line": 108
         }
       ]
     },
@@ -15662,15 +15697,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 57
+          "line": 58
         },
         {
           "symbol": "requireSession",
-          "line": 125
+          "line": 108
         }
       ]
     },
@@ -19492,14 +19527,14 @@
         "requires": [],
         "anyOf": []
       },
-      "scope": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together.",
+      "scope": "A receipt requires payments.view, patient scope and the matching print-own or print-all grant (or protected owner). Reception can log only its own receipt; other canonical documents are held. First print and reprint are audited atomically.",
       "data": {
         "resource": "/api/print-log",
         "operation": "POST",
-        "projection": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together."
+        "projection": "A receipt requires payments.view, patient scope and the matching print-own or print-all grant (or protected owner). Reception can log only its own receipt; other canonical documents are held. First print and reprint are audited atomically."
       },
       "boundary": "command or external effect",
-      "reason": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together.",
+      "reason": "A receipt requires payments.view, patient scope and the matching print-own or print-all grant (or protected owner). Reception can log only its own receipt; other canonical documents are held. First print and reprint are audited atomically.",
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
@@ -19971,6 +20006,7 @@
       "file": "app/api/reports/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "accountant"
       ],
       "classification": "staff-canonical-done",
@@ -19978,6 +20014,7 @@
       "guard": {
         "legacyRoles": [
           "admin",
+          "reception",
           "accountant"
         ],
         "canonical": "canonical-done",
@@ -22111,13 +22148,17 @@
       "method": "GET",
       "file": "app/api/settings/ortho-privacy/route.ts",
       "httpAccess": [
-        "admin"
+        "admin",
+        "reception",
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "other-review-required",
       "guard": {
         "legacyRoles": [
-          "admin"
+          "admin",
+          "reception",
+          "doctor"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -22142,11 +22183,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 19
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 34
         }
       ]
     },
@@ -22156,6 +22197,7 @@
       "file": "app/api/settings/ortho-privacy/audit-export/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "doctor"
       ],
       "classification": "staff-canonical-done",
@@ -22163,6 +22205,7 @@
       "guard": {
         "legacyRoles": [
           "admin",
+          "reception",
           "doctor"
         ],
         "canonical": "canonical-done",
@@ -22274,7 +22317,8 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor"
+        "doctor",
+        "assistant"
       ],
       "classification": "staff-canonical-done",
       "workflow": "other-review-required",
@@ -22282,7 +22326,8 @@
         "legacyRoles": [
           "admin",
           "reception",
-          "doctor"
+          "doctor",
+          "assistant"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -22314,13 +22359,17 @@
       "method": "POST",
       "file": "app/api/settings/ortho-privacy/presets/route.ts",
       "httpAccess": [
-        "admin"
+        "admin",
+        "reception",
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "other-review-required",
       "guard": {
         "legacyRoles": [
-          "admin"
+          "admin",
+          "reception",
+          "doctor"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -22339,11 +22388,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 19
         }
       ]
     },
@@ -22352,13 +22401,17 @@
       "method": "POST",
       "file": "app/api/settings/ortho-privacy/rules/route.ts",
       "httpAccess": [
-        "admin"
+        "admin",
+        "reception",
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "other-review-required",
       "guard": {
         "legacyRoles": [
-          "admin"
+          "admin",
+          "reception",
+          "doctor"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -22377,11 +22430,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 18
         },
         {
           "symbol": "requireSession",
-          "line": 27
+          "line": 26
         }
       ]
     },
@@ -22390,13 +22443,17 @@
       "method": "DELETE",
       "file": "app/api/settings/ortho-privacy/rules/[id]/route.ts",
       "httpAccess": [
-        "admin"
+        "admin",
+        "reception",
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "other-review-required",
       "guard": {
         "legacyRoles": [
-          "admin"
+          "admin",
+          "reception",
+          "doctor"
         ],
         "canonical": "canonical-done",
         "requires": [
@@ -22415,11 +22472,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 12
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 21
         }
       ]
     },
@@ -22673,6 +22730,7 @@
       "file": "app/api/shifts/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "doctor",
         "cashier",
         "accountant"
@@ -22682,6 +22740,7 @@
       "guard": {
         "legacyRoles": [
           "admin",
+          "reception",
           "doctor",
           "cashier",
           "accountant"
@@ -22749,6 +22808,7 @@
       "file": "app/api/shifts/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "cashier"
       ],
       "classification": "staff-canonical-done",
@@ -22756,6 +22816,7 @@
       "guard": {
         "legacyRoles": [
           "admin",
+          "reception",
           "cashier"
         ],
         "canonical": "canonical-done",
@@ -22813,6 +22874,7 @@
       "file": "app/api/shifts/route.ts",
       "httpAccess": [
         "admin",
+        "reception",
         "cashier"
       ],
       "classification": "staff-canonical-done",
@@ -22820,6 +22882,7 @@
       "guard": {
         "legacyRoles": [
           "admin",
+          "reception",
           "cashier"
         ],
         "canonical": "canonical-done",
@@ -22894,7 +22957,13 @@
       "data": {
         "resource": "/api/staff-access",
         "operation": "GET",
-        "projection": "Current staff directory with pagination. Studio legacy admission is protected owner or explicitly granted staff visibility."
+        "projection": {
+          "legacy": "Studio staff administration decision",
+          "groups": {
+            "visible": "bounded directory of staff descriptors and clinician linkage, without credentials"
+          },
+          "rows": "staff.view; paginated users in the admitted clinic"
+        }
       },
       "boundary": "read",
       "reason": "Current staff directory with pagination. Studio legacy admission is protected owner or explicitly granted staff visibility.",
@@ -22932,7 +23001,13 @@
       "data": {
         "resource": "/api/staff-access/[id]",
         "operation": "GET",
-        "projection": "One staff editor target, grants and record scopes inside the owning authorization transaction. Protected owner credentials and clinical data are never in the editor projection."
+        "projection": {
+          "legacy": "Studio permission editor enforces target eligibility",
+          "groups": {
+            "visible": "selected staff account, effective capabilities, record scopes and editor permissions"
+          },
+          "rows": "one selected staff account; staff.permissions.edit and target protection"
+        }
       },
       "boundary": "read",
       "reason": "One staff editor target, grants and record scopes inside the owning authorization transaction. Protected owner credentials and clinical data are never in the editor projection.",
@@ -23069,7 +23144,13 @@
       "data": {
         "resource": "/api/staff-access/audit",
         "operation": "GET",
-        "projection": "Staff-only audit projection, actor, target, time and allowlisted account/grant/scope change. Optional exact target and bounded results. No network addresses or unrestricted audit payload."
+        "projection": {
+          "legacy": "Studio audit view restricted to permitted staff",
+          "groups": {
+            "visible": "bounded staff permission changes with actor, target and changes"
+          },
+          "rows": "audit.view in the admitted clinic"
+        }
       },
       "boundary": "read",
       "reason": "Staff-only audit projection, actor, target, time and allowlisted account/grant/scope change. Optional exact target and bounded results. No network addresses or unrestricted audit payload.",
@@ -25989,7 +26070,7 @@
           "canAccessPatient"
         ]
       },
-      "scope": "canonical payments.view and patient scope; legacy money-view role",
+      "scope": "payments.view and print-own or print-all in patient scope, or protected owner; legacy explicit receipt grant; reception limited to own receipts",
       "data": "receipt amount, currency and provenance",
       "reason": "Presentation classification only; the handler and its record scope govern the data.",
       "directHelperEvidence": [

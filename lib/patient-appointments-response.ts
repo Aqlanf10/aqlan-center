@@ -4,12 +4,14 @@ import { canAccessPatient } from "@/lib/patient-access";
 import { CLINIC_TIME_ZONE } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { readPatientAppointments } from "@/lib/patient-appointments-reader";
+import type { LiveStaffAccessSnapshot } from "./staff-access-server";
+import { studioAppointmentDoctorFilter } from "./studio-appointment-scope";
 import { canRemindPatientRole, patientAppointmentId, readPatientAppointmentsPage, readPatientAppointmentsQuery } from "@/lib/patient-appointments-contract";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
 
 /** Called only after the existing patient GET has authenticated and authorized its patient. */
-export async function patientAppointmentsResponse(request: Request, session: SessionPayload, rawId: string) {
+export async function patientAppointmentsResponse(request: Request, session: SessionPayload, rawId: string, access: LiveStaffAccessSnapshot) {
   const patientId = patientAppointmentId(rawId);
   if (patientId === null) return json({ message: "رقم المريض غير صالح." }, 400);
   const params = new URL(request.url).searchParams;
@@ -20,8 +22,13 @@ export async function patientAppointmentsResponse(request: Request, session: Ses
   try {
     // Same patient-file guard; an assistant can read today's patients, never mutate here.
     if (!(await canAccessPatient(session, patientId))) return json({ message: "الملف غير موجود أو لا تملك صلاحية عرضه." }, 404);
+    const doctor = studioAppointmentDoctorFilter(access);
+    if (doctor === "none") return json({ message: "لا تملك صلاحية عرض المواعيد." }, 403);
     const now = new Date();
-    const result = await readPatientAppointments(patientId, query, clinicDateString(now, CLINIC_TIME_ZONE));
+    const today = clinicDateString(now, CLINIC_TIME_ZONE);
+    const result = doctor === "all"
+      ? await readPatientAppointments(patientId, query, today)
+      : await readPatientAppointments(patientId, query, today, doctor);
     if (!result) return json({ message: "الملف غير موجود أو لا تملك صلاحية عرضه." }, 404);
     const payload = {
       patientId,

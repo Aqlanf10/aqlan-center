@@ -79,6 +79,8 @@ it("prints the Studio financial forms in Arabic with each independently seeded n
     const brand = await context.request.get(owned.baseUrl + "/logo.png");
     expect(brand.status()).toBe(200);
     const logoSha256 = digest(await brand.body());
+    // The deployed Studio commit 53c4be7 served these bytes on its production build.
+    expect(logoSha256).toBe("3448eba895802b86d5d07e72d79e31cd42fbeccfe98251ef20e16bd540623a56");
     for(const doc of records){
       const response=await page.goto(owned.baseUrl+doc.path);
       expect(response?.status(),doc.name).toBe(200);
@@ -98,13 +100,25 @@ it("prints the Studio financial forms in Arabic with each independently seeded n
           logo:[...el.querySelectorAll("svg,img")].slice(0,2).map(n=>n.tagName+" "+(n.getAttribute("viewBox")??n.getAttribute("src")??""))};
       });
       expect(style.direction).toBe("rtl");
-      expect(style.logo.some(source=>source.includes("/logo.png"))).toBe(true);
+      expect(style.color).toBe("rgb(0, 0, 0)");
+      expect(style.background).toBe("rgb(255, 255, 255)");
+      expect(style.font).toContain("Noto Naskh Arabic");
+      expect(style.logo).toEqual(Array(doc.name.startsWith("receipt-") ? 1 : 2).fill("IMG /logo.png"));
       const pdf=await page.pdf({format:doc.name.startsWith("receipt-")?"A6":"A4",preferCSSPageSize:true,printBackground:true});
       const text=execFileSync("pdftotext",["-layout","-","-"],{input:pdf,encoding:"utf8"});
       expect(text.trim().length,doc.name+" PDF text").toBeGreaterThan(30);
       const numeric = (s:string)=>s.replace(/[\u0660-\u0669]/g,x=>String(x.charCodeAt(0)-0x660)).replace(/[,\u066c\s]/g,"").replace(/\u066b/g,".");
       for(const amount of doc.expected)expect(numeric(text),doc.name+" PDF amount").toContain(numeric(amount.split(" ")[0]));
       const geometry=execFileSync("pdfinfo",["-"],{input:pdf,encoding:"utf8"}).split("\n").filter(l=>/^Pages:|^Page size:/.test(l)).map(l=>l.replace(/\s+/g," ")).join("; ");
+      const pages = Number(/^Pages: (\d+)/.exec(geometry)?.[1]);
+      expect(pages, doc.name + " Studio page count").toBe(doc.name === "patient-statement" ? 2 : 1);
+      const dimensions = /Page size: ([.\d]+) x ([.\d]+)/.exec(geometry);
+      const expectedSize = doc.name.startsWith("receipt-") ? [298, 420]
+        : doc.path.includes("/print/report?") ? [842, 595] : [596, 843];
+      expect(dimensions, doc.name + " page dimensions").toBeTruthy();
+      for (let axis = 0; axis < 2; axis++) {
+        expect(Math.abs(Number(dimensions![axis + 1]) - expectedSize[axis])).toBeLessThan(2);
+      }
       evidence.push({name:doc.name,nativeAmounts:doc.expected,geometry,style,logoSha256,pdfSha256:digest(pdf),pdfTextSha256:digest(text)});
       if(directory){await writeFile(join(directory,doc.name+".pdf"),pdf);await sheet.screenshot({path:join(directory,doc.name+".png")});}
     }

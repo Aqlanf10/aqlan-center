@@ -1,3 +1,5 @@
+import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
+import { hasLiveCapability } from "./staff-access-server";
 import { withFinancialReadSnapshot } from "./financial-read-snapshot";
 import { createHash } from "node:crypto";
 import {
@@ -536,6 +538,7 @@ async function notifyActiveAdminsOfImbalance(report: TrialBalanceCheckReport): P
       expiresAt: Date.now() + 3_600_000,
       credentialVersion: sessionCredentialVersion(admin.password_hash),
     };
+    if (!await hasLiveCapability(adminSession, "reports.financial.view")) continue;
     const clientRequestId = `tb-alert-${report.clinicDay}-${admin.id}-${report.anomalyFingerprint.slice(0, 16)}`;
     try {
       const taskResult = await createTask(
@@ -588,7 +591,18 @@ export async function runTrialBalanceVerification(options: {
   await ensureSchema();
   const client = await getPool().connect();
   let locked = false;
+  let lifecycleLocked = false;
+  let discard = false;
+  const lifecycleKey = staffLifecycleLockKey();
   try {
+    try {
+      await client.query("SELECT pg_advisory_lock_shared(hashtextextended($1,0))", [lifecycleKey]);
+      lifecycleLocked = true;
+    } catch (error) {
+      discard = true;
+      throw error;
+    }
+    if (await readStaffEntryMode(client) !== "legacy") throw new Error("TRIAL_BALANCE_LEGACY_SCHEDULER_UNAVAILABLE");
     const lockRes = await client.query<{ locked: boolean }>(
       `SELECT pg_try_advisory_lock(hashtext('trial_balance_daily_monitor')) AS locked`,
     );
@@ -670,9 +684,16 @@ export async function runTrialBalanceVerification(options: {
       },
     };
   } finally {
-    if (locked) {
-      await client.query(`SELECT pg_advisory_unlock(hashtext('trial_balance_daily_monitor'))`).catch(() => {});
-    }
-    client.release();
+    try {
+      if (locked) {
+        const released = await client.query("SELECT pg_advisory_unlock(hashtext('trial_balance_daily_monitor')) AS released");
+        if (released.rows[0]?.released !== true) discard = true;
+      }
+      if (lifecycleLocked) {
+        const released = await client.query("SELECT pg_advisory_unlock_shared(hashtextextended($1,0)) AS released", [lifecycleKey]);
+        if (released.rows[0]?.released !== true) discard = true;
+      }
+    } catch { discard = true; }
+    client.release(discard);
   }
 }
