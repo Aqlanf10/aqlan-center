@@ -1243,7 +1243,7 @@ jobs:
             echo "| الجودة والبناء | PostgreSQL | HTTP والمتصفح | الطباعة |"
             echo "|---|---|---|---|"
             echo "| $QUALITY_RESULT | $POSTGRES_RESULT | $HTTP_RESULT | $PRINT_RESULT |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           if [ "$QUALITY_RESULT" != "success" ] || [ "$POSTGRES_RESULT" != "success" ] || [ "$HTTP_RESULT" != "success" ] || [ "$PRINT_RESULT" != "success" ]; then
             echo "::error::Required CI incomplete: quality=$QUALITY_RESULT, postgres_integration=$POSTGRES_RESULT, security_http=$HTTP_RESULT, contract_print_visual=$PRINT_RESULT"
             exit 1
