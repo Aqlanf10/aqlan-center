@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "4a232f3a26332a787da97049951372b709ba9ea9f36c944d0b9aecabe14fd5ef",
+  "sourceDigest": "f79fea50b024912eeff8c22a0646502d785eac658a3bd6fc25b6d04f267245bb",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -144,7 +144,7 @@
       "staff-page": 69,
       "unknown": 0
     },
-    "legacyReferenceFiles": 274,
+    "legacyReferenceFiles": 275,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -4568,6 +4568,19 @@
         {
           "symbol": "requireSession",
           "line": 21
+        }
+      ]
+    },
+    {
+      "file": "app/finance/insurance/settings/page.tsx",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 35
         }
       ]
     },
@@ -25010,12 +25023,24 @@
           "app/finance/layout.tsx",
           "app/layout.tsx"
         ],
-        "pageChecks": []
+        "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "requireSession"
+        ]
       },
       "scope": "insurance configuration",
       "data": "insurers and coverage terms",
       "reason": "Presentation classification only; the handler and its record scope govern the data.",
-      "directHelperEvidence": []
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 35
+        }
+      ]
     },
     {
       "route": "/finance/lab-accounting",
