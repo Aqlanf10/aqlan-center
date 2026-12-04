@@ -12,7 +12,7 @@
  *  5. the standalone server, then Chromium.
  * Logins go through the real password route; no token is minted by the test. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Pool } from "pg";
@@ -20,9 +20,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { openBackupTimestampFixture } from "../postgres/_backup-timestamp-fixture";
 import { httpTestCredential } from "./_credentials";
 import { hashPassword } from "../../lib/auth";
-import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-schema.mjs";
-import { initializeStaffIdentitySubstrate, bindStaffAccountIncarnation } from "../../lib/staff-identity-substrate.mjs";
-import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
+import { prepareSyntheticReadyOwner } from "../fixtures/experimental-registry/ready-owner";
 
 export type RecordScope = "none" | "own" | "all";
 export interface JourneyAccount {
@@ -113,20 +111,7 @@ export async function openCanonicalJourney<K extends string>(options: {
     await options.seed?.(db, ids, parties);
     const c = await db.connect();
     try {
-      await c.query(readFileSync(join(process.cwd(), "__tests__/fixtures/staff-identity/frozen-0076.sql"), "utf8"));
-      await c.query(staffIdentitySubstrateSql("public"));
-      await c.query("BEGIN");
-      let h = await initializeStaffIdentitySubstrate(c, "public");
-      for (const { id } of (await c.query<{ id: number }>("SELECT id FROM users ORDER BY id")).rows)
-        h = await bindStaffAccountIncarnation(c, { userId: id, currentSubjectId: null, expected: { generationId: h.generationId, registryRevision: h.registryRevision } }, "public");
-      await c.query("COMMIT");
-      await c.query(staffRuntimeSchemaSql("public"));
-      await c.query("BEGIN");
-      await c.query("UPDATE users SET authorization_mode='canonical'");
-      await c.query("UPDATE staff_authority_control SET state='prepared',pending_owner_user_id=$1,conversion_digest=repeat('a',64),recovery_reference='synthetic-journey-fixture-not-bootstrap' WHERE singleton", [ids[options.ownerKey]]);
-      await c.query("UPDATE staff_authority_control SET state='active',owner_user_id=$1,pending_owner_user_id=NULL WHERE singleton", [ids[options.ownerKey]]);
-      await c.query("COMMIT");
-      await c.query("UPDATE staff_identity_state SET status='ready',ready_owner_subject_id=(SELECT subject_id FROM staff_identity_current WHERE user_id=$1),ready_control_epoch=(SELECT binding_epoch FROM staff_authority_control) WHERE singleton", [ids[options.ownerKey]]);
+      await prepareSyntheticReadyOwner(c, ids[options.ownerKey]);
       await c.query(`CREATE TABLE public.synthetic_ddl_log(id BIGSERIAL PRIMARY KEY, tag TEXT NOT NULL);
        CREATE FUNCTION public.synthetic_record_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.synthetic_ddl_log(tag) VALUES (tg_tag); END $$;
        CREATE EVENT TRIGGER synthetic_ddl_watch ON ddl_command_start EXECUTE FUNCTION public.synthetic_record_ddl();`);

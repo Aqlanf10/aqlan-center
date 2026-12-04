@@ -1,5 +1,7 @@
 # جاهزية التحويل في ٤ ديسمبر ٢٠٢٦
 
+بروفة فرع الإصلاح التجريبي على PostgreSQL 18.6 تعالج تعارضَي `0095` و`0100` اللذين ظهرا بعد مرشح #52. [دليل الدخول والهجرات في الفرع التجريبي](EXPERIMENTAL_LOGIN_REHEARSAL.md).
+
 **قرار التحويل محجوز.** مرشح واحد على فرع `fix/codex-unified-governance-readiness` في المراجعة المسوّدة رقم 52. أجريت التجارب ببيانات مولّدة على قواعد PostgreSQL 18.7 مستقلة. يربط وصف المراجعة رأس الفرع الكامل بتشغيل CI الخاص به وأعداد النجاح والفشل والتخطي. [المراجعة رقم 52](https://github.com/Aqlanf10/aqlan-center/pull/52) · [تشغيلات الفرع](https://github.com/Aqlanf10/aqlan-center/actions/workflows/ci.yml?query=branch%3Afix%2Fcodex-unified-governance-readiness)
 
 ## متابعة إخفاقات CI ونتيجة المرشح

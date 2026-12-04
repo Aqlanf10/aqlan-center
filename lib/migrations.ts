@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { matchesNumbered0100, applySeriesMigration, verifyStudioStaffCatalog } from "./experimental-migration-lineage";
 import { guardOrthoRevisionMigration, validateOrthoRevisionRegistry } from "./ortho-revision-migration-guard";
 import { BASELINE_VERSION, loadMigrationFiles, type MigrationFile } from "./migration-files";
 import type { DbClient, DbPool } from "./db";
@@ -99,7 +100,12 @@ export const MIGRATION_ADVISORY_LOCK_KEY = parseInt(
  * or use that column as proof of ownership, and verify the catalog without reading rows.
  */
 async function matchesAppliedMigration(client: DbClient, row: AppliedMigrationRow, file: MigrationFile): Promise<boolean> {
-  if (row.checksum === file.checksum) return true;
+  if (row.version !== file.version || (row.adopted && row.version !== BASELINE_VERSION)) return false;
+  if (row.name === file.name && row.checksum === file.checksum) {
+    if (row.version === "0100" && row.name === "staff_capability_grants") await verifyStudioStaffCatalog(client);
+    return true;
+  }
+  if (row.version === "0100") return matchesNumbered0100(client, row, file);
   if (row.adopted || row.version !== "0095" || file.version !== "0095"
     || row.name !== "ortho_privacy_permissions" || file.name !== row.name
     || file.filename !== "0095_ortho_privacy_permissions.sql"
@@ -144,7 +150,7 @@ export async function applyRuntimeMigrationFiles(pool: DbPool, files: MigrationF
       for (const file of files) {
         if (createHash('sha256').update(file.sql).digest('hex') !== file.checksum) throw new Error(`RUNTIME_MIGRATION_SOURCE_MISMATCH: ${file.version}`);
         const row = applied.find(item => item.version === file.version);
-        if (row && (row.name !== file.name || row.adopted || !await matchesAppliedMigration(client, row, file))) {
+        if (row && (row.adopted || !await matchesAppliedMigration(client, row, file))) {
           throw new Error(`RUNTIME_MIGRATION_REGISTRY_MISMATCH: ${file.version}`);
         }
       }
@@ -532,7 +538,12 @@ async function applyMigrationInTransaction(
       validateOrthoRevisionRegistry(file, (await listAppliedMigrations(client)).find(row => row.version === file.version));
       await guardOrthoRevisionMigration(client, file);
     }
-    await client.query(file.sql);
+    if (file.version === "0103") {
+      const previous = (await listAppliedMigrations(client)).find(row => row.version === "0100");
+      await applySeriesMigration(client, file, previous);
+    } else {
+      await client.query(file.sql);
+    }
     await client.query(
       `INSERT INTO schema_migrations (version, name, checksum, adopted)
        VALUES ($1, $2, $3, $4)
