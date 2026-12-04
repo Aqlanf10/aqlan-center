@@ -36,6 +36,8 @@ export async function commandCanonicalCephCreate(session: VerifiedDurableSession
   const input = parseCanonicalCephCreate(rawId, body), action = "clinical.xrays.upload" as const;
   try {
     return await withStaffOperation(pool, session, action, async (client, handle) => {
+      const imageGrants = await staffOperationCapabilities(client, handle, action, ["clinical.xrays.view"]);
+      if (!imageGrants.has("clinical.xrays.view")) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
       let scope = await staffOperationPatientScope(client, handle, action);
       if (scope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
       if (scope.kind === "own" && !await patientInDoctorScopeWith(client, scope.clinicianPartyId, input.patientId)) throw missing();

@@ -61,7 +61,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await db?.end(); });
 
-function upload(links: Record<string, string | undefined> = {}) {
+function upload(links: Record<string, string | undefined> = {}, cookie = h.sessions.doctorA.cookie) {
   const form = new FormData();
   form.set("file", new Blob([new Uint8Array(png)], { type: "image/png" }), "synthetic.png");
   form.set("kind", "photo");
@@ -71,7 +71,7 @@ function upload(links: Record<string, string | undefined> = {}) {
   }
   return fetch(`${baseUrl}/api/patients/${ownPatient}/documents`, {
     method: "POST",
-    headers: { Cookie: h.sessions.doctorA.cookie, Origin: baseUrl, "Sec-Fetch-Site": "same-origin" },
+    headers: { Cookie: cookie, Origin: baseUrl, "Sec-Fetch-Site": "same-origin" },
     body: form,
     redirect: "manual",
   });
@@ -87,6 +87,14 @@ describe("document association boundary over real authenticated HTTP", () => {
     expect((await authedGet(`/api/patients/${ownPatient}`, h.sessions.doctorB)).status).toBe(403);
     expect((await authedGet(`/api/patients/${foreignPatient}`, h.sessions.doctorB)).status).toBe(200);
     expect((await authedGet(`/api/patients/${foreignPatient}`, h.sessions.doctorA)).status).toBe(403);
+  });
+
+  it("legacy reception uploads a document without viewing the patient gallery or its bytes", async () => {
+    const response = await upload({}, h.sessions.reception.cookie);
+    expect(response.status).toBe(201);
+    const document = await response.json();
+    expect((await authedGet(`/api/patients/${ownPatient}/documents`, h.sessions.reception)).status).toBe(403);
+    expect((await authedGet(`/api/documents/${document.id}`, h.sessions.reception)).status).toBe(403);
   });
 
   it("stores and serves a same-patient document with coherent optional links", async () => {

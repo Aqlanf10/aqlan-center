@@ -15,6 +15,7 @@ const numbers = await import("../../lib/canonical-patient-number");
 const MANAGE = { "patients.edit": true, "patients.number.manage": true } as const;
 const ACCOUNTS = {
   owner: { username: "SYN-PN-OWNER", role: "admin" },
+  settingsManager: { username: "SYN-PN-MGR", role: "admin", grants: { "settings.view": true, "settings.operational.edit": true } },
   clerk: { username: "SYN-PN-CLERK", role: "reception", patientScope: "all", grants: { ...MANAGE } },
   doctor: { username: "SYN-PN-DOC", role: "doctor", doctor: true, patientScope: "own", grants: { ...MANAGE } },
   editor: { username: "SYN-PN-EDIT", role: "reception", patientScope: "all", grants: { "patients.edit": true } },
@@ -35,6 +36,43 @@ beforeAll(async () => {
 afterAll(async () => { await fx?.close(); });
 
 describe("number", () => {
+  it("only the protected owner can configure future file numbers", async () => {
+    const settings = await import("../../lib/canonical-settings-users");
+    const owner = await fx.session("owner");
+    const manager = await fx.session("settingsManager");
+    const preview = await settings.canonicalSettingsPatientNumberingGet(owner);
+    expect(preview.status).toBe(200);
+    const { version, nextNumber } = await preview.json();
+    const patch = () => new Request("http://localhost/api/settings/patient-numbering", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: version, expectedNextNumber: nextNumber, minimumNext: "99000", reason: "synthetic numbering proof" }),
+    });
+    expect((await settings.canonicalSettingsPatientNumberingGet(manager)).status).toBe(403);
+    expect((await settings.canonicalSettingsPatientNumberingPatch(patch(), manager)).status).toBe(403);
+    expect((await settings.canonicalSettingsPatientNumberingPatch(patch(), owner)).status).toBe(200);
+  });
+  it("issues one owner-selected series concurrently while preserving earlier P files", async () => {
+    const settings = await import("../../lib/canonical-settings-users");
+    const owner = await fx.session("owner");
+    const before = await (await settings.canonicalSettingsPatientNumberingGet(owner)).json();
+    const patch = () => new Request("http://localhost/api/settings/patient-numbering", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedVersion: before.version, expectedNextNumber: before.nextNumber,
+        prefix: "DX", minimumNext: "40", reason: "Synthetic custom series" }),
+    });
+    expect((await settings.canonicalSettingsPatientNumberingPatch(patch(), await fx.session("settingsManager"))).status).toBe(403);
+    expect(await (await settings.canonicalSettingsPatientNumberingPatch(patch(),owner)).json())
+      .toMatchObject({prefix:"DX",minimumNext:"40",nextNumber:"DX-00040"});
+    const issued = await Promise.all(Array.from({length:8}, () => db.createPatient({fullName:"Synthetic concurrent file",
+      phone:null,altPhone:null,gender:"unknown",birthYear:null,address:null,medicalAlert:null,note:null})));
+    expect(issued.map(p => p.patientNumber).sort()).toEqual(Array.from({length:8},(_,i)=>`DX-0004${i}`));
+    for (const query of ["DX-00040","DX-٠٠٠٤٠"]) {
+      expect((await db.searchPatients(query)).map(row=>row.patientNumber)).toEqual(["DX-00040"]);
+    }
+    // Print views read the stored patient alias; they do not reconstruct it from an ID.
+    expect((await db.getPatient(issued[0].id))?.patientNumber).toBe(issued[0].patientNumber);
+    expect(await q("SELECT patient_number FROM patients WHERE id=$1",[ids.mine])).toEqual([{patient_number:"P-90001"}]);
+  });
   it("reads and changes the number with its audit; the old number is retired; stale and same are refused", async () => {
     const before = await numbers.readCanonicalPatientNumber(await fx.session("clerk"), String(ids.mine));
     expect(before).toMatchObject({ patientId: ids.mine, patientNumber: "P-90001" });

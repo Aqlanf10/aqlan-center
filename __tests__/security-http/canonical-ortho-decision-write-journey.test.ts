@@ -2,18 +2,18 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const EDIT = { "clinical.ortho.view": true, "clinical.ortho.edit": true };
 const ACCOUNTS = {
-  owner: { username: "canon-odw-owner", password: "Canon#DecisionOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-odw-own", password: "Canon#DecisionOwn1", role: "doctor", doctor: true, patientScope: "own", grants: EDIT, display: "الطبيب المسؤول التجريبي" },
-  manager: { username: "canon-odw-manager", password: "Canon#DecisionManager1", role: "admin", doctor: true, patientScope: "all", grants: EDIT, display: "مدير طبيب غير مسؤول" },
-  biller: { username: "canon-odw-biller", password: "Canon#DecisionBiller1", role: "reception", patientScope: "all", grants: { "clinical.ortho.view": true, "finance.invoices.create": true }, display: "رابط فاتورة قائمة" },
-  viewer: { username: "canon-odw-viewer", password: "Canon#DecisionViewer1", role: "admin", patientScope: "all", grants: { "clinical.ortho.view": true }, display: "قارئ فقط" },
-  none: { username: "canon-odw-none", password: "Canon#DecisionNone1", role: "doctor", doctor: true, patientScope: "none", grants: EDIT, display: "بلا نطاق" },
+  owner: { username: "canon-odw-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-odw-own", role: "doctor", doctor: true, patientScope: "own", grants: EDIT, display: "الطبيب المسؤول التجريبي" },
+  manager: { username: "canon-odw-manager", role: "admin", doctor: true, patientScope: "all", grants: EDIT, display: "مدير طبيب غير مسؤول" },
+  biller: { username: "canon-odw-biller", role: "reception", patientScope: "all", grants: { "clinical.ortho.view": true, "finance.invoices.create": true }, display: "رابط فاتورة قائمة" },
+  viewer: { username: "canon-odw-viewer", role: "admin", patientScope: "all", grants: { "clinical.ortho.view": true }, display: "قارئ فقط" },
+  none: { username: "canon-odw-none", role: "doctor", doctor: true, patientScope: "none", grants: EDIT, display: "بلا نطاق" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>, seq = 0;
 // Owner decision 6629149113: the responsible case doctor decides "no charge" only while the
 // owner turns ortho.case_doctor_no_charge on; this journey's doctor scenarios run with it on.
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 67, secret: "canonical-ortho-decision-write-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 67, accounts: ACCOUNTS, ownerKey: "owner",
   async seed(db) { await db.query("INSERT INTO settings(key,value) VALUES('ortho.case_doctor_no_charge','true') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value"); } }); }, 300000);
 afterAll(async () => { await journey?.close(); }, 60000);
 async function scenario(assigned = true) {

@@ -61,12 +61,18 @@ table.items td.num, table.items th.num { text-align: left; white-space: nowrap; 
   padding: 10px 24px; font-size: 14px; font-weight: 700; cursor: pointer;
 }
 
+.receipt-print-instruction { display: none; }
+
 @media screen {
+  .receipt-print-sheet { box-sizing: border-box; max-width: 100%; }
   .print-root { background: #f2f6fb; padding: 16px 0 40px; }
   .sheet { box-shadow: 0 2px 12px rgba(13, 33, 55, 0.15); }
 }
 
 @media print {
+  html:not([data-registered-receipt]) .receipt-print-sheet,
+  html:not([data-registered-receipt]) .print-root:has(.receipt-print-sheet) .reprint-mark { display: none !important; }
+  html:not([data-registered-receipt]) .receipt-print-instruction { display: block; }
   .print-actions,
   .print-root .no-print { display: none !important; }
   .sheet { box-shadow: none; margin: 0; padding: 0; width: auto; min-height: 0; }

@@ -13,11 +13,11 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-svj-owner", password: "Canon#SVJOwner1", role: "admin", display: "المالك التجريبي" },
-  viewer: { username: "canon-svj-view", password: "Canon#SVJView1", role: "accountant", display: "قارئ الأسعار", grants: { "finance.service-prices.view": true } },
-  editor: { username: "canon-svj-edit", password: "Canon#SVJEdit1", role: "reception", display: "محرر الأسعار", grants: { "finance.service-prices.view": true, "finance.service-prices.edit": true } },
-  documenter: { username: "canon-svj-doc", password: "Canon#SVJDoc1", role: "doctor", display: "الطبيب الموثّق", grants: { "clinical.visits.document": true } },
-  materials: { username: "canon-svj-mat", password: "Canon#SVJMat1", role: "reception", display: "منسق المواد", grants: { "settings.view": true, "settings.operational.edit": true, "finance.cost-prices.view": true } },
+  owner: { username: "canon-svj-owner", role: "admin", display: "المالك التجريبي" },
+  viewer: { username: "canon-svj-view", role: "accountant", display: "قارئ الأسعار", grants: { "finance.service-prices.view": true } },
+  editor: { username: "canon-svj-edit", role: "reception", display: "محرر الأسعار", grants: { "finance.service-prices.view": true, "finance.service-prices.edit": true } },
+  documenter: { username: "canon-svj-doc", role: "doctor", display: "الطبيب الموثّق", grants: { "clinical.visits.document": true } },
+  materials: { username: "canon-svj-mat", role: "reception", display: "منسق المواد", grants: { "settings.view": true, "settings.operational.edit": true, "finance.cost-prices.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ const ctx = { service: 0, item: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 148, secret: "canonical-services-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 148, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       ctx.service = (await db.query<{ id: number }>("INSERT INTO services(name,category,price_minor,price_configured,sort_order) VALUES('تنظيف تجريبي','cleaning',4567800,TRUE,9001) RETURNING id")).rows[0].id;
       ctx.item = (await db.query<{ id: number }>("INSERT INTO inventory_items(name,unit,created_by) VALUES('قفازات تجريبية','box','synthetic') RETURNING id")).rows[0].id;

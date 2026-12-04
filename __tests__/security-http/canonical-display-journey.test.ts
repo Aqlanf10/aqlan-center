@@ -4,18 +4,18 @@ import { mkdir } from "node:fs/promises";
 import type { Page } from "playwright";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const ACCOUNTS = {
-  owner: { username: "canon-display-owner", password: "Canon#DisplayOwner1", role: "admin", display: "مالك تجريبي" },
-  operator: { username: "canon-display-operator", password: "Canon#DisplayOperator1", role: "reception", display: "مشغل رسالة التأخير", grants: { "settings.view": true, "settings.operational.edit": true } },
-  controller: { username: "canon-display-controller", password: "Canon#DisplayControl1", role: "reception", display: "مشغل تجريبي", grants: { "settings.view": true, "settings.operational.edit": true }, patientScope: "all" },
-  caller: { username: "canon-display-caller", password: "Canon#DisplayCaller1", role: "doctor", display: "طبيب ينادي تجريبي", grants: { "visits.manage": true }, patientScope: "own", doctor: true },
-  viewer: { username: "canon-display-viewer", password: "Canon#DisplayViewer1", role: "reception", display: "قارئ تجريبي", grants: { "settings.view": true } },
-  own: { username: "canon-display-own", password: "Canon#DisplayOwn1", role: "doctor", display: "طبيب تجريبي", grants: { "patients.create": true }, patientScope: "own", doctor: true },
-  all: { username: "canon-display-all", password: "Canon#DisplayAll1", role: "admin", display: "حساب تجريبي", grants: { "patients.create": true }, patientScope: "all" },
+  owner: { username: "canon-display-owner", role: "admin", display: "مالك تجريبي" },
+  operator: { username: "canon-display-operator", role: "reception", display: "مشغل رسالة التأخير", grants: { "settings.view": true, "settings.operational.edit": true } },
+  controller: { username: "canon-display-controller", role: "reception", display: "مشغل تجريبي", grants: { "settings.view": true, "settings.operational.edit": true }, patientScope: "all" },
+  caller: { username: "canon-display-caller", role: "doctor", display: "طبيب ينادي تجريبي", grants: { "visits.manage": true }, patientScope: "own", doctor: true },
+  viewer: { username: "canon-display-viewer", role: "reception", display: "قارئ تجريبي", grants: { "settings.view": true } },
+  own: { username: "canon-display-own", role: "doctor", display: "طبيب تجريبي", grants: { "patients.create": true }, patientScope: "own", doctor: true },
+  all: { username: "canon-display-all", role: "admin", display: "حساب تجريبي", grants: { "patients.create": true }, patientScope: "all" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 35, secret: "canonical-display-journey-secret-20261030-only", accounts: ACCOUNTS, ownerKey: "owner", seed: async db => {
+  journey = await openCanonicalJourney({ portOffset: 35, accounts: ACCOUNTS, ownerKey: "owner", seed: async db => {
     await db.query("INSERT INTO visits(patient_name,patient_phone,note,status,chair,called_at) VALUES('SYN-CALL SYN-SECRET-LAST','0551234567','SYN-PRIVATE-NOTE','called',1,NOW())");
     await db.query("INSERT INTO settings(key,value) VALUES('clinical.phrases_diagnosis','SYN-INTERNAL-CLINIC-PHRASE') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value");
   } });

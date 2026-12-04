@@ -3,7 +3,7 @@ import { ensureSchema, getPool, insertAuditRow, type DbClient } from "./db";
 import { revalidateSessionInTransaction } from "./session";
 import { isAdmin } from "./roles";
 import { withTransaction } from "./transactions";
-import { parsePatientNumber, parseNumberingFloor, parseNumberingVersion, numberingReason, PATIENT_NUMBER_MAXIMUM, type NumberingPreview, type PatientNumberSnapshot } from "./patient-numbering";
+import { validSeriesPrefix, formatSeriesNumber, parsePatientNumber, parseNumberingFloor, parseNumberingVersion, numberingReason, PATIENT_NUMBER_MAXIMUM, type NumberingPreview, type PatientNumberSnapshot } from "./patient-numbering";
 
 export class PatientNumberingError extends Error {
   constructor(readonly code: "invalid" | "forbidden" | "stale" | "duplicate" | "missing" | "busy", message: string) { super(message); }
@@ -40,42 +40,59 @@ export function numberingDatabaseError(error: unknown): unknown {
 }
 async function preview(client: DbClient): Promise<NumberingPreview> {
   const {rows} = await client.query<{
-    minimum_next: string; version: string; last_value: string; is_called: boolean;
+    prefix: string; minimum_next: string; version: string; last_value: string; is_called: boolean;
     maximum_current: string; maximum_retired: string; next_number: string;
-  }>(`SELECT COALESCE(policy.minimum_next,7000)::text AS minimum_next, COALESCE(policy.version,1)::text AS version, seq.last_value::text, seq.is_called,
-    COALESCE((SELECT max(aqlan_patient_number_numeric(patient_number)) FROM patients),0)::text AS maximum_current,
-    COALESCE((SELECT max(aqlan_patient_number_numeric(patient_number)) FROM retired_patient_numbers),0)::text AS maximum_retired,
-    aqlan_patient_number_next()::text AS next_number
-    FROM patient_number_seq seq LEFT JOIN patient_numbering_policy policy ON policy.singleton`);
+  }>(`WITH config AS (SELECT coalesce(policy.prefix,'P') AS prefix,coalesce(policy.version,1) AS version,
+        coalesce(policy.minimum_next,7000) AS p_floor,seq.last_value,seq.is_called
+        FROM patient_number_seq seq LEFT JOIN patient_numbering_policy policy ON policy.singleton)
+      SELECT c.prefix,c.version::text,
+        (CASE WHEN c.prefix='P' THEN c.p_floor ELSE s.starting_number END)::text AS minimum_next,
+        (CASE WHEN c.prefix='P' THEN c.last_value ELSE greatest(s.last_issued,s.starting_number) END)::text AS last_value,
+        CASE WHEN c.prefix='P' THEN c.is_called ELSE s.last_issued>=s.starting_number END AS is_called,
+        coalesce((SELECT max(aqlan_series_suffix(patient_number,c.prefix)) FROM patients),0)::text AS maximum_current,
+        coalesce((SELECT max(aqlan_series_suffix(patient_number,c.prefix)) FROM retired_patient_numbers),0)::text AS maximum_retired,
+        (CASE WHEN c.prefix='P' THEN aqlan_patient_number_next() ELSE aqlan_series_next(c.prefix) END)::text AS next_number
+      FROM config c LEFT JOIN patient_number_series s ON s.prefix=c.prefix`);
   const row = rows[0];
   if (!row) throw new Error("patient numbering policy is missing");
   const exhausted = BigInt(row.next_number) > PATIENT_NUMBER_MAXIMUM;
-  return {minimumNext: row.minimum_next, version: row.version, sequenceValue: row.last_value,
+  return {...(row.prefix !== "P" ? {prefix: row.prefix} : {}), minimumNext: row.minimum_next, version: row.version, sequenceValue: row.last_value,
     sequenceCalled: row.is_called, maximumCurrent: row.maximum_current, maximumRetired: row.maximum_retired,
-    nextNumber: exhausted ? null : parsePatientNumber(row.next_number), exhausted};
+    nextNumber: exhausted ? null : formatSeriesNumber(row.prefix, row.next_number), exhausted};
 }
 export function previewNumberingOn(client: DbClient): Promise<NumberingPreview> { return preview(client); }
 export async function changeNumberingFloorOn(
   client: DbClient,
-  input: { minimumNext: unknown; expectedVersion: unknown; expectedNextNumber: unknown; reason: unknown },
+  input: { prefix?: unknown; minimumNext: unknown; expectedVersion: unknown; expectedNextNumber: unknown; reason: unknown },
   actor: { username: string; role: string },
   recheck: () => Promise<void>,
 ): Promise<NumberingPreview> {
-  const floor = parseNumberingFloor(input.minimumNext), version = parseNumberingVersion(input.expectedVersion), reason = numberingReason(input.reason);
-  if (!floor || !version || !reason || typeof input.expectedNextNumber !== "string") {
-    throw new PatientNumberingError("invalid", "أدخل حدًا أدنى صحيحًا من 7000 وسبب التغيير ومعاينة حديثة.");
-  }
   const before = await preview(client);
+  const prefix = input.prefix === undefined ? (before.prefix ?? "P") : input.prefix;
+  if (!validSeriesPrefix(prefix)) throw new PatientNumberingError("invalid", "أدخل بادئة من حرف لاتيني كبير إلى ثمانية أحرف.");
+  const floor = parseNumberingFloor(input.minimumNext, prefix), version = parseNumberingVersion(input.expectedVersion), reason = numberingReason(input.reason);
+  if (!floor || !version || !reason || (typeof input.expectedNextNumber !== "string" && !(before.exhausted && input.expectedNextNumber === null))) {
+    throw new PatientNumberingError("invalid", "أدخل بداية صحيحة وسبب التغيير ومعاينة حديثة.");
+  }
   await recheck();
+  await client.query("SELECT aqlan_assert_number_writer()");
   if (before.version !== version || before.nextNumber !== input.expectedNextNumber) {
     throw new PatientNumberingError("stale", "تغيّر الترقيم منذ المعاينة؛ حدّثها قبل الحفظ.");
   }
-  if (BigInt(floor) <= BigInt(before.minimumNext)) {
-    throw new PatientNumberingError("invalid", "الحد الأدنى الجديد يجب أن يزيد عن الحد الحالي؛ لا يمكن إرجاع العداد للخلف.");
+  if (prefix === (before.prefix ?? "P") && BigInt(floor) <= BigInt(before.minimumNext)) {
+    throw new PatientNumberingError("invalid", "الحد الأدنى الجديد يجب أن يزيد عن الحد الحالي.");
+  }
+  if (prefix !== "P") {
+    const { rows: [row] } = await client.query<{ next: string }>("SELECT aqlan_series_next($1)::text AS next", [prefix]);
+    if (BigInt(floor) < BigInt(row.next)) throw new PatientNumberingError("invalid", "البداية تتداخل مع أرقام هذه السلسلة.");
+    await client.query(`INSERT INTO patient_number_series(prefix,starting_number) VALUES($1,$2)
+      ON CONFLICT(prefix) DO UPDATE SET starting_number=excluded.starting_number`, [prefix, floor]);
   }
   await client.query(
-    "INSERT INTO patient_numbering_policy(singleton,minimum_next,version) VALUES(true,$1::bigint,2) ON CONFLICT(singleton) DO UPDATE SET minimum_next=EXCLUDED.minimum_next, version=patient_numbering_policy.version+1",
-    [floor],
+    `INSERT INTO patient_numbering_policy(singleton,minimum_next,version,prefix) VALUES(true,$1,2,$2)
+     ON CONFLICT(singleton) DO UPDATE SET minimum_next=greatest(patient_numbering_policy.minimum_next,excluded.minimum_next),
+      prefix=excluded.prefix,version=patient_numbering_policy.version+1`,
+    [prefix === "P" ? floor : "7000", prefix],
   );
   const after = await preview(client);
   await insertAuditRow(client, {

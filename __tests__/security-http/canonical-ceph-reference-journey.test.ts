@@ -6,17 +6,17 @@ import { join } from "node:path";
 
 const VIEW = { "clinical.xrays.view": true };
 const ACCOUNTS = {
-  owner: { username: "canon-cr-owner", password: "Canon#ReferenceOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-cr-own", password: "Canon#ReferenceOwn1", role: "doctor", doctor: true, display: "قارئ صور تجريبي", patientScope: "own", grants: VIEW },
-  none: { username: "canon-cr-none", password: "Canon#ReferenceNone1", role: "reception", display: "قارئ مراجع بلا مرضى", patientScope: "none", grants: VIEW },
-  all: { username: "canon-cr-all", password: "Canon#ReferenceAll1", role: "reception", display: "قارئ صور عام", patientScope: "all", grants: VIEW },
-  denied: { username: "canon-cr-denied", password: "Canon#ReferenceDenied1", role: "admin", display: "مدير بلا صور", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  owner: { username: "canon-cr-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-cr-own", role: "doctor", doctor: true, display: "قارئ صور تجريبي", patientScope: "own", grants: VIEW },
+  none: { username: "canon-cr-none", role: "reception", display: "قارئ مراجع بلا مرضى", patientScope: "none", grants: VIEW },
+  all: { username: "canon-cr-all", role: "reception", display: "قارئ صور عام", patientScope: "all", grants: VIEW },
+  denied: { username: "canon-cr-denied", role: "admin", display: "مدير بلا صور", patientScope: "all", grants: { "clinical.ortho.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 const ids = { patient: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 48, secret: "canonical-ceph-reference-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 48, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     await seedCanonicalCephReferences(q);
     ids.patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-CR','SYN private reference patient',$1) RETURNING id", [parties.own!])).rows[0].id;
   } });

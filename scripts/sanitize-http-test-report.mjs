@@ -98,14 +98,41 @@ export function readDiagnostic(rawPath, options) {
   catch { return unavailable('malformed', options.sourceSha); }
 }
 
+// Only checked-in test paths and bounded line numbers may enter Actions annotations.
+export function failureAnnotations(report, trackedPaths) {
+  if (report?.availability !== 'available' || !/^[a-f0-9]{40}$/.test(report.sourceSha) || !Array.isArray(report.suites)) return [];
+  const allowed = new Set(trackedPaths.filter(sourcePath));
+  const messages = [];
+  for (const suite of report.suites.slice(0, LIMITS.suites)) {
+    if (!allowed.has(suite?.path) || suite.status !== 'failed' || !Array.isArray(suite.assertions)) continue;
+    const failures = suite.assertions.filter(a => a?.status === 'failed');
+    for (const failure of failures.length ? failures : [null]) {
+      const frames = Array.isArray(failure?.failureFrames) ? failure.failureFrames : [];
+      const frame = frames.find(f => f?.path === suite.path && integer(f.line) > 0);
+      const line = integer(frame?.line) || integer(failure?.line) || 1;
+      messages.push(`::notice file=${suite.path},line=${line},title=HTTP test location::${report.sourceSha} ${suite.path}#L${line}`);
+    }
+  }
+  return messages;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const archived = process.argv[2] === '--locations';
   let result = unavailable('source_unavailable');
   try {
     const root = process.cwd();
     const sourceSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const trackedPaths = execFileSync('git', ['ls-files', '-z', '--', '__tests__/security-http'], { encoding: 'utf8', maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0');
-    result = readDiagnostic(process.argv[2], { root, sourceSha, trackedPaths });
+    if (archived) {
+      const filename = process.argv[3];
+      if (statSync(filename).size <= LIMITS.rawBytes) result = JSON.parse(readFileSync(filename, 'utf8'));
+    } else {
+      result = readDiagnostic(process.argv[2], { root, sourceSha, trackedPaths });
+    }
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      for (const message of failureAnnotations(result, trackedPaths)) console.log(message);
+    }
   } catch { /* No raw command errors, paths, or environment values are emitted. */ }
   // Explicit destination only; failures remain failures rather than being suppressed.
-  writeFileSync(process.argv[3], `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
+  if (!archived) writeFileSync(process.argv[3], `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
 }

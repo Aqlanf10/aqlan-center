@@ -68,6 +68,7 @@ export interface StaffCapabilityTargetView {
  readonly username: string;
  readonly displayName: string;
  readonly roleLabel: string;
+ readonly clinicianSpecialty: string | null;
  readonly isOwner: boolean;
  readonly isSelf: boolean;
  readonly revision: number;
@@ -91,7 +92,7 @@ async function transactionId(client: DbClient): Promise<string> {
 function grantsOf(document: StaffCapabilityDocument): StaffCapability[] {
  return STAFF_CAPABILITIES.filter(capability => document.grants[capability] === true);
 }
-function targetView(actor: ProvedAccountAuthority, target: ProvedAccountAuthority): StaffCapabilityTargetView {
+function targetView(actor: ProvedAccountAuthority, target: ProvedAccountAuthority, clinicianSpecialty: string | null = null): StaffCapabilityTargetView {
  const isSelf = actor.user.id === target.user.id;
  // Editability is the real policy applied to a no-op revision, not a UI guess.
  const editable = validateStaffCapabilityChange({ actor: actor.access, target: target.access, expectedRevision: target.document.revision,
@@ -101,7 +102,7 @@ function targetView(actor: ProvedAccountAuthority, target: ProvedAccountAuthorit
   && (actor.access.isOwner || (capability === "finance.commissions.view-own" ? hasStaffCapability(actor.access, "finance.commissions.view-all") : hasStaffCapability(actor.access, capability))));
  return Object.freeze({
   userId: target.user.id, username: target.user.username, displayName: target.user.displayName || target.user.username,
-  roleLabel: target.user.role, isOwner: target.access.isOwner, isSelf, revision: target.document.revision, confirmation: target.document.confirmation,
+  roleLabel: target.user.role, clinicianSpecialty, isOwner: target.access.isOwner, isSelf, revision: target.document.revision, confirmation: target.document.confirmation,
   patientScope: target.document.patientScope, appointmentScope: target.document.appointmentScope,
   grants: Object.freeze(grantsOf(target.document)), delegable: Object.freeze(actor.access.isOwner && editable ? [...delegable, "staff.permissions.edit" as const] : delegable), editable,
   scopeOptions: Object.freeze({ patient: Object.freeze(scopes(actor.document.patientScope)), appointment: Object.freeze(scopes(actor.document.appointmentScope)) }),
@@ -124,7 +125,11 @@ export async function readStaffCapabilityTargetIn(pool: DbPool, schema: string, 
   if (!claims) refuse("SESSION_EXPIRED");
   const actor = await loadLockedIssuanceAuthority(client, claims.userId, s);
   const target = await targetProof(client, targetUserId, s);
-  return targetView(actor, target);
+  const specialty = target.access.isOwner && target.provider
+   ? (await client.query<{ specialty: string | null }>(
+      `SELECT specialty FROM ${s}.users WHERE id=$1 AND party_id=$2`, [target.user.id, target.provider.partyId])).rows[0]?.specialty
+   : null;
+  return targetView(actor, target, specialty?.trim() || null);
  }, s);
 }
 

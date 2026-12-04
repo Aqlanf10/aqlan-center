@@ -8,14 +8,14 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
-  owner: { username: "canon-l-owner", password: "Canon#LOwner1", role: "admin", display: "المالك التجريبي" },
-  staff: { username: "canon-l-staff", password: "Canon#LStaff1", role: "reception", display: "موظف تجريبي", grants: { "staff.view": true } },
+  owner: { username: "canon-l-owner", role: "admin", display: "المالك التجريبي" },
+  staff: { username: "canon-l-staff", role: "reception", display: "موظف تجريبي", grants: { "staff.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 29, secret: "canonical-login-characterization-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner" });
+  journey = await openCanonicalJourney({ portOffset: 29, accounts: ACCOUNTS, ownerKey: "owner" });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
 

@@ -666,7 +666,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "doctor"
   ],
   "need": [
@@ -4247,7 +4246,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "doctor"
   ],
   "need": [
@@ -5245,7 +5243,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "cashier",
    "accountant"
   ],
@@ -5255,13 +5252,13 @@
   "anyOf": [],
   "scope": "patient",
   "status": "canonical-done",
-  "note": "M2 slice 90a (G4-4): read:payments.day (finance.payments.view) on one snapshot; rows only inside the patient scope (own: the validated clinician's patients), as the debtors list and invoices. Narrower than the map's null scope.",
+  "note": "Single-patient receipt print and the clinic day list have independent admission. Both prove the current payments grant on the read snapshot.",
   "projection": {
-   "legacy": "money roles read every patient's receipts of the day.",
+   "legacy": "Daily receipts require admin, cashier or accountant.",
    "groups": {
     "payments": "the day's receipts (amount, currency, rate, target, receipt number, patient) — finance.payments.view; invoice and ledger grants never substitute"
    },
-   "rows": "patient scope all: every receipt of the day; own: only the validated clinician's patients (the list predicate)"
+   "rows": "All-patient scope also requires finance.shifts.view or finance.revenue.view. Own scope is limited to the validated clinician’s patients."
   }
  },
  {
@@ -5783,7 +5780,7 @@
   "anyOf": [],
   "scope": null,
   "status": "self",
-  "note": "Any admitted canonical session records its own print; no grant."
+  "note": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together."
  },
  {
   "route": "/api/problems/[id]",
@@ -6878,18 +6875,16 @@
  {
   "route": "/api/settings/patient-numbering",
   "method": "GET",
-  "legacyRoles": [
-   "admin"
-  ],
+  "legacyRoles": [],
   "need": [
    "settings.operational.edit"
   ],
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "M2 slice 104: canonical settings.operational.edit operation under numberingLocks + re-assert returning previewNumberingOn.",
+  "note": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
   "projection": {
-   "legacy": "admin reads patient numbering sequence/policy preview under numbering advisory locks.",
+   "legacy": "Denied: legacy admin cannot prove protected ownership.",
    "groups": {
     "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — settings.operational.edit under numberingLocks + re-assert"
    },
@@ -6899,16 +6894,14 @@
  {
   "route": "/api/settings/patient-numbering",
   "method": "PATCH",
-  "legacyRoles": [
-   "admin"
-  ],
+  "legacyRoles": [],
   "need": [
    "settings.operational.edit"
   ],
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "M2 slice 104: canonical settings.operational.edit operation under numberingLocks + CAS + re-assert via changeNumberingFloorOn."
+  "note": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy."
  },
  {
   "route": "/api/settings/production-backup",
@@ -6979,7 +6972,6 @@
   "method": "GET",
   "legacyRoles": [
    "admin",
-   "reception",
    "doctor",
    "cashier",
    "accountant"
@@ -7006,7 +6998,6 @@
   "method": "PATCH",
   "legacyRoles": [
    "admin",
-   "reception",
    "cashier"
   ],
   "need": [
@@ -7022,7 +7013,6 @@
   "method": "POST",
   "legacyRoles": [
    "admin",
-   "reception",
    "cashier"
   ],
   "need": [
@@ -7161,6 +7151,30 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 99: one admitted tasks.use transaction with clientRequestId idempotency and atomic task.comment audit."
+ },
+ {
+  "route": "/api/tasks/[id]/lab-dispatch",
+  "method": "GET",
+  "legacyRoles": [],
+  "need": [
+   "tasks.use"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Current task assignment and one grant per realm, generation, subject and order. Legacy requests are refused."
+ },
+ {
+  "route": "/api/tasks/[id]/lab-dispatch",
+  "method": "PATCH",
+  "legacyRoles": [],
+  "need": [
+   "settings.operational.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Protected owner grants or revokes a single dispatch order for a currently assigned staff account in an audited transaction."
  },
  {
   "route": "/api/tasks/[id]/links",

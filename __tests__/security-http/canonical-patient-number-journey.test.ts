@@ -14,10 +14,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const MANAGE = { "patients.edit": true, "patients.number.manage": true } as const;
 const ACCOUNTS = {
-  owner: { username: "canon-num-owner", password: "Canon#NumOwner1", role: "admin", display: "المالك التجريبي" },
-  clerk: { username: "canon-num-clerk", password: "Canon#NumClerk1", role: "reception", display: "مسؤول الترقيم", patientScope: "all", grants: { ...MANAGE } },
-  doctor: { username: "canon-num-doc", password: "Canon#NumDoc1", role: "doctor", display: "د. ترقيم تجريبي", doctor: true, patientScope: "own", grants: { ...MANAGE } },
-  editor: { username: "canon-num-edit", password: "Canon#NumEdit1", role: "reception", display: "محرر البيانات", patientScope: "all", grants: { "patients.edit": true } },
+  owner: { username: "canon-num-owner", role: "admin", display: "المالك التجريبي" },
+  clerk: { username: "canon-num-clerk", role: "reception", display: "مسؤول الترقيم", patientScope: "all", grants: { ...MANAGE } },
+  doctor: { username: "canon-num-doc", role: "doctor", display: "د. ترقيم تجريبي", doctor: true, patientScope: "own", grants: { ...MANAGE } },
+  editor: { username: "canon-num-edit", role: "reception", display: "محرر البيانات", patientScope: "all", grants: { "patients.edit": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ const ids = { mine: 0, other: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 132, secret: "canonical-patient-number-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 132, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       ids.mine = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('P-91001','مريض الترقيم التجريبي','0500000961',$1) RETURNING id", [parties.doctor!])).rows[0].id;
       ids.other = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('P-91002','مريض بعيد','0500000962') RETURNING id")).rows[0].id;

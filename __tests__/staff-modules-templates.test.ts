@@ -43,8 +43,12 @@ describe("starting templates (owner decision 3)", () => {
       for (const capability of template.grants) expect(capability.startsWith("staff.") || capability === "settings.operational.edit" || capability === "settings.finance.edit").toBe(false);
     }
     const reception = STAFF_STARTING_TEMPLATES.find(template => template.key === "reception")!;
-    for (const capability of reception.grants) expect(capability.startsWith("clinical.")).toBe(false);
+    expect(reception.grants.filter(capability => capability.startsWith("clinical."))).toEqual(["clinical.xrays.upload"]);
     expect(reception.grants).toContain("patients.operational-summary.view");
+    expect(reception.grants).toContain("finance.payments.collect");
+    for (const forbidden of ["finance.shifts.view", "finance.shifts.operate", "finance.cost-prices.view", "finance.suppliers.view", "clinical.xrays.view"]) {
+      expect(reception.grants).not.toContain(forbidden);
+    }
   });
   it("applying a template keeps only what the actor may delegate and reports the rest; nothing else changes", () => {
     const doctor = STAFF_STARTING_TEMPLATES.find(template => template.key === "doctor")!;

@@ -14,6 +14,7 @@ const db = await import("../../lib/db");
 const lab = await import("../../lib/canonical-lab-orders");
 
 const ACCOUNTS = {
+  courier: { username:"SYN-LP-COURIER",role:"reception",patientScope:"none",grants:{"tasks.use":true} },
   owner: { username: "SYN-LP-OWNER", role: "admin" },
   orderOnly: { username: "SYN-LP-ORDER", role: "reception", patientScope: "all", grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
   orderCancel: { username: "SYN-LP-BOTH", role: "reception", patientScope: "all", grants: { "clinical.lab.view": true, "clinical.lab.order": true, "clinical.lab.cancel": true } },
@@ -46,7 +47,7 @@ const MOVES: readonly (readonly [string, string])[] = [
   ["received", "remake"], ["received", "sent"], ["delivered", "remake"], ["remake", "received"],
   ["sent", "cancelled"], ["in_progress", "cancelled"], ["received", "cancelled"], ["needed", "cancelled"],
 ];
-const EXPECTED: Record<Exclude<Key, "owner">, (from: string, to: string) => string> = {
+const EXPECTED: Record<Exclude<Key, "owner" | "courier">, (from: string, to: string) => string> = {
   // The approved rule: only cancel after dispatch is guarded by clinical.lab.cancel.
   orderOnly: (from, to) => to === "cancelled" && from !== "needed" ? "refused:capability" : "allowed",
   orderCancel: () => "allowed",
@@ -61,6 +62,32 @@ beforeAll(async () => {
   labParty = (await q("INSERT INTO parties(name,kind,currency) VALUES('SYN Policy Lab','lab','YER') RETURNING id"))[0].id;
 }, 180_000);
 afterAll(async () => { await fx?.close(); });
+
+it("limits a revocable print grant to the assigned staff identity, task and order",async()=>{
+  const {changeTaskDispatch,listTaskDispatches,readTaskDispatch}=await import("../../lib/lab-task-dispatch");
+  const owner=await fx.session("owner"), courier=await fx.session("courier");
+  const [{id:user}]=await q("SELECT id FROM users WHERE username=$1",[ACCOUNTS.courier.username]);
+  const [{id:staff}]=await q("INSERT INTO hr_staff(full_name,user_id,created_by) VALUES('Synthetic courier',$1,'Synthetic') RETURNING id",[user]);
+  const [{id:task}]=await q(`INSERT INTO hr_tasks(title,owner_user_id,owner_display_name,assignee_staff_id,assignee_user_id,assignee_label,created_by)
+    VALUES('Synthetic delivery',$1,'Synthetic',$2,$1,'Synthetic courier','Synthetic') RETURNING id`,[user,staff]);
+  const first=await order("sent"), other=await order("sent");
+  await expect(readTaskDispatch(courier,task,first)).rejects.toThrow();
+  await expect(changeTaskDispatch(courier,task,first,staff,true)).rejects.toThrow();
+  await changeTaskDispatch(owner,task,first,staff,true);
+  expect(await listTaskDispatches(courier,task)).toEqual([first]);
+  const print=await readTaskDispatch(courier,task,first);
+  expect(print.order).toMatchObject({reference:`RX-${first}`,patientName:null});
+  for (const field of ["patientId","costMinor","payableId","note","details"]) expect(print.order).not.toHaveProperty(field);
+  await expect(readTaskDispatch(courier,task,other)).rejects.toThrow();
+  await expect(readTaskDispatch(courier,task+1,first)).rejects.toThrow();
+  await changeTaskDispatch(owner,task,first,staff,false);
+  await expect(readTaskDispatch(courier,task,first)).rejects.toThrow();
+  await changeTaskDispatch(owner,task,first,staff,true);
+  await q("UPDATE hr_tasks SET status='cancelled' WHERE id=$1",[task]);
+  expect(await listTaskDispatches(courier,task)).toEqual([]);
+  expect(await q("SELECT action FROM audit_log WHERE entity='hr_task' AND entity_id=$1 AND action LIKE 'lab.dispatch.%' ORDER BY id",[String(task)]))
+    .toEqual([{action:"lab.dispatch.grant"},{action:"lab.dispatch.revoke"},{action:"lab.dispatch.grant"}]);
+});
 
 describe("post-dispatch moves by grant set (owner decision 6616155745)", () => {
   it("the guarded list is exactly the cancel (approved rule)", () => {

@@ -5,8 +5,10 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {gzipSync} from "node:zlib";
 import {Client,Pool} from "pg";
+import {transferPatientNumberWriter} from "../../lib/patient-number-transfer";
 import type {SessionPayload} from "../../lib/auth";
-import {assertRealPostgresUrl,dropPublicSchema,stubPostgresEnv} from "./_setup";
+import {assertRealPostgresUrl,stubPostgresEnv} from "./_setup";
+import {openBackupTimestampFixture} from "./_backup-timestamp-fixture";
 import {validatePostgresTestTarget} from "./_safe-target";
 import {validateGeneratedDatabaseName} from "../../scripts/verify-schema-ownership";
 import {validateLocalVerificationTarget} from "../../lib/verification-target-policy.mjs";
@@ -21,8 +23,13 @@ const {validateBackupArchive}=await import("../../lib/restore/validate");
 const {prepareBackupSql}=await import("../../lib/restore/sql.mjs");
 const {stagedRestore}=await import("../../lib/restore/staging");
 let session:SessionPayload;
+const originalUrl=process.env.DATABASE_URL;
+let sourceFixture:Awaited<ReturnType<typeof openBackupTimestampFixture>>;
+
 beforeAll(async()=>{
- await dropPublicSchema(process.env.DATABASE_URL!);await db.ensureSchema();
+ sourceFixture=await openBackupTimestampFixture(process.env);
+ process.env.DATABASE_URL=sourceFixture.source.options.connectionString;
+ await db.ensureSchema();
  const hash=await auth.hashPassword("synthetic-numbering-restore");
  const user=(await db.getPool().query("INSERT INTO users(username,display_name,password_hash,role,is_active) VALUES('numbering-restore','Synthetic restore',$1,'admin',true) RETURNING id",[hash])).rows[0];
  session={userId:user.id,username:"numbering-restore",role:"admin",credentialVersion:auth.sessionCredentialVersion(hash),expiresAt:Date.now()+3600000};
@@ -34,9 +41,14 @@ beforeAll(async()=>{
  await numbering.changeNumberingFloor(session,{minimumNext:"8000",expectedVersion:preview.version,expectedNextNumber:preview.nextNumber,reason:"Synthetic future numbering"});
  await db.getPool().query("SELECT setval('patient_number_seq',9000,true)");
 });
-afterAll(async()=>{await db.resetPoolForTesting();});
+afterAll(async()=>{
+ try { await db.resetPoolForTesting(); } finally {
+   if(originalUrl) process.env.DATABASE_URL=originalUrl; else delete process.env.DATABASE_URL;
+   await sourceFixture?.close();
+ }
+});
 it("official SQL and full-archive payload replay preserves identity, retired aliases, policy, audit and high-water",async()=>{
- const checked=validatePostgresTestTarget(process.env);
+ const checked=validatePostgresTestTarget({...process.env,DATABASE_URL:originalUrl});
  const name=`aqlan_schema_ownership_num_${randomUUID().replaceAll("-","")}`;
  validateGeneratedDatabaseName(name);
  if(name.length>63)throw new Error("Synthetic target name exceeds PostgreSQL identifier limit");
@@ -68,6 +80,12 @@ it("official SQL and full-archive payload replay preserves identity, retired ali
   const tables=["patients","invoices","retired_patient_numbers","patient_numbering_policy","audit_log"];
   const snapshots=new Map<string,unknown>();
   for(const table of tables)snapshots.set(table,(await db.getPool().query(`SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) AS data FROM ${table} t`)).rows[0].data);
+  const subsequent = [];
+  for (let i=0; i<3; i++) {
+    const issued = await db.createPatient({fullName:"Synthetic post-snapshot file",phone:null,altPhone:null,gender:"unknown",birthYear:null,address:null,medicalAlert:null,note:null});
+    subsequent.push(issued.patientNumber);
+  }
+  expect(subsequent).toEqual(["P-09001","P-09002","P-09003"]);
   for(const payload of [sql,archiveSql]){
    // Reuse precisely this newly owned target; never drop or clear a pre-existing DB.
    await target.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
@@ -76,7 +94,7 @@ it("official SQL and full-archive payload replay preserves identity, retired ali
    await target.query(prepareBackupSql(payload).sql);
    for(const table of tables)expect((await target.query(`SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) AS data FROM ${table} t`)).rows[0].data,table).toEqual(snapshots.get(table));
    expect((await target.query("SELECT last_value::text,is_called FROM patient_number_seq")).rows[0]).toEqual({last_value:"9000",is_called:true});
-   expect((await target.query("SELECT aqlan_allocate_patient_number() AS number")).rows[0].number).toBe("P-09001");
+   await expect(target.query("SELECT aqlan_allocate_patient_number()")).rejects.toMatchObject({code:"55000"});
    await expect(target.query("INSERT INTO patients(patient_number,full_name) VALUES('P-07000','Synthetic forbidden reuse')")).rejects.toMatchObject({code:"23505"});
   }
   // Replay must not attach a live alias to a different historical identity.
@@ -99,11 +117,28 @@ it("official SQL and full-archive payload replay preserves identity, retired ali
   }
   // Exercise the official staged full-archive path, not merely its SQL parser.
   await target.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+  const restoreStarted = performance.now();
   const restored=await stagedRestore({archivePath:join(directory,"synthetic.tar.gz"),targetUrl:url.toString(),stagingDir:join(directory,"documents")});
-  expect(restored).toMatchObject({ok:true,errors:[],validationErrors:[],readyForCutover:true});
+  const restoreMs = Math.round(performance.now() - restoreStarted);
+  expect(restored).toMatchObject({ok:true,errors:[],validationErrors:[],readyForCutover:false});
   expect(restored.migrationsApplied).toContain("0080");
   for(const table of tables)expect((await target.query(`SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) AS data FROM ${table} t`)).rows[0].data,table).toEqual(snapshots.get(table));
   expect((await target.query("SELECT last_value::text,is_called FROM patient_number_seq")).rows[0]).toEqual({last_value:"9000",is_called:true});
+  await expect(target.query("INSERT INTO patients(patient_number,full_name) VALUES('P-09001','Synthetic held')")).rejects.toMatchObject({code:"55000"});
+  await expect(transferPatientNumberWriter(target,target)).rejects.toThrow("numbering_writer_mismatch");
+  await transferPatientNumberWriter(db.getPool(),target);
+  await expect(db.getPool().query("SELECT aqlan_allocate_patient_number()")).rejects.toMatchObject({code:"55000"});
+  await transferPatientNumberWriter(db.getPool(),target);
+  const sibling=sourceFixture.archiveTarget;
+  const secondRestore=await stagedRestore({archivePath:join(directory,"synthetic.tar.gz"),targetUrl:sibling.options.connectionString!,stagingDir:join(directory,"sibling-documents")});
+  expect(secondRestore.ok).toBe(true);
+  await expect(transferPatientNumberWriter(db.getPool(),sibling)).rejects.toThrow("numbering_writer_mismatch");
+  await expect(sibling.query("SELECT aqlan_allocate_patient_number()")).rejects.toMatchObject({code:"55000"});
+  const next=(await target.query("INSERT INTO patients(patient_number,full_name) VALUES(aqlan_allocate_patient_number(),'Synthetic restored file') RETURNING patient_number")).rows[0].patient_number;
+  expect(next).toBe("P-09004");
+  await expect(target.query("INSERT INTO patients(patient_number,full_name) VALUES('P-09002','Synthetic old number')")).rejects.toMatchObject({code:"23505"});
+  console.info("Synthetic staged restore", { restoreMs, verifiedTables: tables.length,
+    verifiedRows: [...snapshots.values()].reduce<number>((n, rows) => n + (Array.isArray(rows) ? rows.length : 0), 0) });
  }catch(error){failures.push(error);}
  finally{
   try{await target?.end();}catch(error){failures.push(error);}

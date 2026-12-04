@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { LIMITS, readDiagnostic, sanitizeReport } from '../scripts/sanitize-http-test-report.mjs';
+import { LIMITS, failureAnnotations, readDiagnostic, sanitizeReport } from '../scripts/sanitize-http-test-report.mjs';
 
 const source = '__tests__/security-http/security.test.ts';
 const options = { root: '/repo', sourceSha: 'a'.repeat(40), trackedPaths: [source] };
@@ -17,6 +17,14 @@ describe('HTTP diagnostic allowlist', () => {
     const output = sanitizeReport(report(), options);
     expect(output).toEqual({ version: 1, availability: 'available', sourceSha: options.sourceSha, truncated: false, suiteCount: 1, suites: [{ path: source, status: 'failed', assertionCount: 1, assertions: [{ index: 0, status: 'failed', line: 12, column: 3, failureCount: 1, errorKinds: ['AssertionError'], failureFrames: [] }] }] });
     expect(JSON.stringify(output)).not.toContain(secret);
+  });
+  it('annotates only tracked test frames from current or archived locations', () => {
+    const clean = sanitizeReport(report(), options);
+    clean.suites[0].assertions[0].failureFrames = [{path: source, line: 45}];
+    clean.suites.push({...clean.suites[0], path: secret});
+    expect(failureAnnotations(clean, [source])).toEqual([
+      `::notice file=${source},line=45,title=HTTP test location::${options.sourceSha} ${source}#L45`,
+    ]);
   });
   it('projects tracked failure stack frames without exposing secret-bearing stack context', () => {
     const raw = report();

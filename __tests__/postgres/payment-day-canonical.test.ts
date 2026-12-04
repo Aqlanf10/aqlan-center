@@ -14,7 +14,8 @@ const reads = await import("../../lib/canonical-payment-reads");
 
 const ACCOUNTS = {
   owner: { username: "SYN-PD-OWNER", role: "admin" },
-  cashier: { username: "SYN-PD-CASH", role: "cashier", patientScope: "all", grants: { "finance.payments.view": true } },
+  reception: { username: "SYN-PD-RECEPTION", role: "reception", patientScope: "all", grants: { "finance.payments.view": true } },
+  cashier: { username: "SYN-PD-CASH", role: "cashier", patientScope: "all", grants: { "finance.payments.view": true, "finance.shifts.view": true } },
   invoices: { username: "SYN-PD-INV", role: "accountant", patientScope: "all", grants: { "finance.invoices.view": true, "finance.patient-ledger.view": true } },
   doctor: { username: "SYN-PD-DR", role: "doctor", doctor: true, patientScope: "own", grants: { "finance.payments.view": true } },
 } as const;
@@ -40,7 +41,17 @@ beforeAll(async () => {
 afterAll(async () => { await fx?.close(); });
 
 describe("day receipts", () => {
-  it("finance.payments.view with scope all reads the legacy day list", async () => {
+  it("reception prints an individual receipt, cannot list the clinic day, and loses receipt access after revocation", async () => {
+    const id = (await q("SELECT id FROM payments WHERE patient_id=$1", [ids.other]))[0].id;
+    const reader = await fx.session("reception");
+    expect((await reads.readCanonicalReceiptPrint(reader, id))?.payment.patientId).toBe(ids.other);
+    expect(await refusal(reads.readCanonicalDayPayments(reader, today()))).toMatchObject(denied);
+    expect(await reads.readCanonicalReceiptPrint(await fx.session("doctor"), id)).toBeNull();
+    await fx.setGrants("reception", {}, { patientScope: "all" });
+    expect(await refusal(reads.readCanonicalReceiptPrint(await fx.session("reception"), id))).toMatchObject(denied);
+  });
+
+  it("finance.payments.view with scope all and shift view reads the legacy day list", async () => {
     const read = await reads.readCanonicalDayPayments(await fx.session("cashier"), today());
     expect(JSON.parse(JSON.stringify(read))).toEqual(JSON.parse(JSON.stringify({ date: today(), payments: await db.listPaymentsByDate(today()) })));
     expect(read.payments.map(row => row.patientId).sort()).toEqual([ids.mine, ids.other].sort());
@@ -58,6 +69,6 @@ describe("day receipts", () => {
     await fx.setGrants("cashier", {}, { patientScope: "all" });
     try {
       expect(await refusal(reads.readCanonicalDayPayments(await fx.session("cashier"), today()))).toMatchObject(denied);
-    } finally { await fx.setGrants("cashier", { "finance.payments.view": true }, { patientScope: "all" }); }
+    } finally { await fx.setGrants("cashier", { "finance.payments.view": true, "finance.shifts.view": true }, { patientScope: "all" }); }
   });
 });

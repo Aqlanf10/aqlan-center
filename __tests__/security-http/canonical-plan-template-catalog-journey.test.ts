@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { seedCanonicalPlanTemplateCatalog, SYNTHETIC_PLAN_TEMPLATES } from "../fixtures/canonical-plan-template-catalog";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const ACCOUNTS = {
-  owner: { username: "canon-pt-owner", password: "Canon#TemplateOwner1", role: "admin", display: "مالك تجريبي" },
-  reader: { username: "canon-pt-reader", password: "Canon#TemplateReader1", role: "reception", display: "قارئ قوالب تجريبي", patientScope: "none", grants: { "clinical.plans.view": true } },
-  clinical: { username: "canon-pt-clinical", password: "Canon#TemplateClinical1", role: "doctor", doctor: true, display: "طبيب قوالب تجريبي", patientScope: "own", grants: { "clinical.plans.view": true } },
-  prices: { username: "canon-pt-prices", password: "Canon#TemplatePrices1", role: "reception", display: "قارئ أسعار تجريبي", patientScope: "all", grants: { "clinical.plans.view": true, "finance.service-prices.view": true } },
-  denied: { username: "canon-pt-denied", password: "Canon#TemplateDenied1", role: "admin", display: "مدير بلا قوالب", patientScope: "all", grants: { "clinical.xrays.view": true, "finance.service-prices.view": true } },
+  owner: { username: "canon-pt-owner", role: "admin", display: "مالك تجريبي" },
+  reader: { username: "canon-pt-reader", role: "reception", display: "قارئ قوالب تجريبي", patientScope: "none", grants: { "clinical.plans.view": true } },
+  clinical: { username: "canon-pt-clinical", role: "doctor", doctor: true, display: "طبيب قوالب تجريبي", patientScope: "own", grants: { "clinical.plans.view": true } },
+  prices: { username: "canon-pt-prices", role: "reception", display: "قارئ أسعار تجريبي", patientScope: "all", grants: { "clinical.plans.view": true, "finance.service-prices.view": true } },
+  denied: { username: "canon-pt-denied", role: "admin", display: "مدير بلا قوالب", patientScope: "all", grants: { "clinical.xrays.view": true, "finance.service-prices.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let ids: Awaited<ReturnType<typeof seedCanonicalPlanTemplateCatalog>>, patient = 0;
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 54, secret: "canonical-template-catalog-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 54, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
   ids = await seedCanonicalPlanTemplateCatalog(q);
   patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PT-PATIENT','SYN template patient',$1) RETURNING id", [parties.clinical])).rows[0].id;
 } }); }, 300_000);

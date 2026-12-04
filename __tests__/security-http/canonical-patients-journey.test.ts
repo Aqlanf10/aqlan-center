@@ -11,20 +11,20 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-p-owner", password: "Canon#POwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-p-doctor", password: "Canon#PDoctor1", role: "doctor", display: "طبيب تقويم تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
-  other: { username: "canon-p-other", password: "Canon#POther1", role: "doctor", display: "طبيب آخر تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
-  reception: { username: "canon-p-reception", password: "Canon#PReception1", role: "reception", display: "استقبال تجريبي", patientScope: "all" },
-  noScope: { username: "canon-p-noscope", password: "Canon#PNoScope1", role: "admin", display: "حساب بلا نطاق", grants: { "clinical.plans.view": true, "finance.patient-ledger.view": true } },
-  creator: { username: "canon-p-creator", password: "Canon#PCreator1", role: "reception", display: "استقبال ينشئ الملفات", patientScope: "all", grants: { "patients.create": true } },
-  creatorOwn: { username: "canon-p-creator-own", password: "Canon#PCreatorOwn1", role: "doctor", display: "طبيب ينشئ الملفات", doctor: true, patientScope: "own", grants: { "patients.create": true } },
+  owner: { username: "canon-p-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-p-doctor", role: "doctor", display: "طبيب تقويم تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
+  other: { username: "canon-p-other", role: "doctor", display: "طبيب آخر تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
+  reception: { username: "canon-p-reception", role: "reception", display: "استقبال تجريبي", patientScope: "all" },
+  noScope: { username: "canon-p-noscope", role: "admin", display: "حساب بلا نطاق", grants: { "clinical.plans.view": true, "finance.patient-ledger.view": true } },
+  creator: { username: "canon-p-creator", role: "reception", display: "استقبال ينشئ الملفات", patientScope: "all", grants: { "patients.create": true } },
+  creatorOwn: { username: "canon-p-creator-own", role: "doctor", display: "طبيب ينشئ الملفات", doctor: true, patientScope: "own", grants: { "patients.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 5, secret: "canonical-patients-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 5, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const insert = (number: string, name: string, doctor: number | null, alert: string | null) =>
         db.query("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id,medical_alert) VALUES($1,$2,'0500000000',$3,$4) RETURNING id", [number, name, doctor, alert]);

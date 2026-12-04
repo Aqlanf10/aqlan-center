@@ -7,6 +7,8 @@ import type { CashierShift } from "../../lib/db";
 import { assertRealPostgresUrl, stubPostgresEnv } from "./_setup";
 import { openCanonicalInventoryDatabase, type CanonicalInventoryDatabase } from "./_canonical-inventory-fixture";
 import { capabilityDocument, waitForBlockedBy } from "./_canonical-ready-fixture";
+import { clinicDateString } from "../../lib/schedule";
+import { drawerDifference } from "../../lib/shift-close";
 import { toInputAmount } from "../../lib/money";
 assertRealPostgresUrl();
 stubPostgresEnv();
@@ -55,6 +57,27 @@ beforeEach(async () => {
 afterAll(async () => { await side?.end(); await fx?.close(); });
 
 describe("canonical shift commands", () => {
+  it("reconciles a 500 SAR closing count with a 460 SAR opening from the reviewer's feed without a cash posting", async () => {
+    const balances = await moneySnapshot();
+    const day = clinicDateString(new Date(), db.CLINIC_TIME_ZONE);
+    const journal = await db.journalEntries(day, day);
+    const previous = await open("owner", { YER: "0", SAR: "500", USD: "15" });
+    await close(previous, "owner");
+    const next = await open("owner", { YER: "0", SAR: "460", USD: "15" });
+    const review = await shifts.readCanonicalShifts(await fx.session("reader"));
+    const priorCount = review.recent.find(shift => shift.id === previous.id)?.counted;
+    expect(priorCount).toEqual({ YER: 0, SAR: 50_000, USD: 1_500 });
+    expect(review.open).toMatchObject({ id: next.id, opening: { YER: 0, SAR: 46_000, USD: 1_500 } });
+    expect(drawerDifference(priorCount!, review.open!.opening)).toEqual({ YER: 0, SAR: -4_000, USD: 0 });
+    expect(await moneySnapshot()).toEqual(balances);
+    expect(await db.journalEntries(day, day)).toEqual(journal);
+    const audit = await q("SELECT details FROM audit_log WHERE action='shift.open' AND entity_id=$1", [String(next.id)]);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].details).toMatchObject({ مطابقة_الافتتاح: {
+      previousShiftId: previous.id, counted: priorCount, difference: { YER: 0, SAR: -4_000, USD: 0 },
+    } });
+  });
+
   it("uses the exact grant, never the role label; captures the actor and three currencies atomically", async () => {
     for (const key of ["reader", "ungrantedAdmin"] as const) await expect(open(key)).rejects.toThrow(/CAPABILITY_DENIED/);
     const before = await auditCount();

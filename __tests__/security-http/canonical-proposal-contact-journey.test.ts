@@ -2,17 +2,17 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const GRANTS = { "clinical.plans.edit": true, "clinical.plans.view": true };
 const ACCOUNTS = {
-  owner: { username: "canon-contact-owner", password: "Canon#ProposalOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-contact-own", password: "Canon#ProposalOwn1", role: "doctor", doctor: true, patientScope: "own", grants: GRANTS, display: "متابعة خططي" },
-  all: { username: "canon-contact-all", password: "Canon#ProposalAll1", role: "reception", patientScope: "all", grants: GRANTS, display: "متابعة العروض" },
-  money: { username: "canon-contact-money", password: "Canon#ProposalMoney1", role: "reception", patientScope: "all", grants: { ...GRANTS, "finance.patient-ledger.view": true }, display: "متابعة وحساب" },
-  none: { username: "canon-contact-none", password: "Canon#ProposalNone1", role: "admin", patientScope: "none", grants: GRANTS, display: "بلا نطاق" },
-  viewer: { username: "canon-contact-viewer", password: "Canon#ProposalViewer1", role: "admin", patientScope: "all", grants: { "clinical.plans.view": true }, display: "قارئ الخطط" },
+  owner: { username: "canon-contact-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-contact-own", role: "doctor", doctor: true, patientScope: "own", grants: GRANTS, display: "متابعة خططي" },
+  all: { username: "canon-contact-all", role: "reception", patientScope: "all", grants: GRANTS, display: "متابعة العروض" },
+  money: { username: "canon-contact-money", role: "reception", patientScope: "all", grants: { ...GRANTS, "finance.patient-ledger.view": true }, display: "متابعة وحساب" },
+  none: { username: "canon-contact-none", role: "admin", patientScope: "none", grants: GRANTS, display: "بلا نطاق" },
+  viewer: { username: "canon-contact-viewer", role: "admin", patientScope: "all", grants: { "clinical.plans.view": true }, display: "قارئ الخطط" },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 const ids = { patient: 0, outside: 0, plan: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 65, secret: "canonical-proposal-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 65, accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
     ids.patient = (await db.query("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES('SYN-PROP-own','مريض عرض تجريبي','770000111',$1) RETURNING id", [parties.own!])).rows[0].id;
     ids.outside = (await db.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-PROP-outside','SYN outside proposal') RETURNING id")).rows[0].id;
     ids.plan = (await db.query("INSERT INTO treatment_plans(patient_id,title,total_minor,base_currency,created_at) VALUES($1,'SYN عرض علاج',123456,'YER','2026-10-01 09:00+03') RETURNING id", [ids.patient])).rows[0].id;

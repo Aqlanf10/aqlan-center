@@ -96,7 +96,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   /* صلاحيات الوكيل المساعد + عزل V2: رفع الأشعة بابٌ يغلقه المدير، والعزل قائم
      حتى على المسموح له — الكتابة أضيق من القراءة دائمًا. */
-  if (!(await canAccessPatient(session, patientId, "canUploadXrays"))) {
+  if (!(await canAccessPatient(session, patientId, session.role === "reception" ? undefined : "canUploadXrays"))) {
     return NextResponse.json({ message: "غير مصرّح لك بالوصول إلى مستندات هذا المريض." }, { status: 403 });
   }
 

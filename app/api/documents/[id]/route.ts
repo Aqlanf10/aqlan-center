@@ -47,6 +47,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role !== "admin" && session.role !== "doctor") {
+    return NextResponse.json({ message: "غير مصرّح لك بعرض هذا المستند." }, { status: 403, headers: NO_STORE });
+  }
   const id = await idFrom(context);
   if (!id) return NextResponse.json({ message: "رقم المستند غير صالح." }, { status: 400 });
 

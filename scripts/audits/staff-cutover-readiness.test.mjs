@@ -9,10 +9,18 @@ test('checked-in exhaustive source inventory has no drift or API export mismatch
  assert.equal(new Set(report.routes.map(r=>`${r.method} ${r.route}`)).size,report.routes.length);
 });
 test('public transport is never canonical staff readiness',()=>{
- for(const route of ['/api/auth/login','/api/auth/me','/api/auth/setup'])assert.ok(report.routes.filter(r=>r.route===route).every(r=>r.classification==='staff-legacy-held'));
- assert.equal(report.routes.find(r=>r.route==='/api/portal/me').classification,'public-separate-portal');
- assert.ok(report.routes.filter(r=>r.httpAccess==='shared-media').every(r=>r.classification==='unknown'));
- assert.ok(report.pages.filter(r=>r.route.startsWith('/print/')).every(r=>r.classification==='unknown'));
+ for(const route of ['/api/auth/login','/api/auth/me','/api/auth/setup'])assert.ok(report.routes.filter(r=>r.route===route).every(r=>r.classification==='staff-entry'));
+ assert.equal(report.routes.find(r=>r.route==='/api/portal/me').classification,'portal');
+ assert.ok(report.routes.filter(r=>r.httpAccess==='shared-media').every(r=>r.classification==='shared-authorized-media'));
+ assert.ok(report.pages.filter(r=>r.route.startsWith('/print/')).every(r=>r.classification==='private-print'));
+});
+test('every current route and page names its guard, record scope and projection; classification cannot open cutover',()=>{
+ for(const row of [...report.routes,...report.pages]) {
+  assert.notEqual(row.classification,'unknown',row.route);assert.ok(row.guard&&row.scope&&row.data,row.route);
+ }
+ assert.equal(report.routes.find(r=>r.route==='/manifest.webmanifest').classification,'public-app-manifest');
+ assert.equal(report.pages.find(r=>r.route==='/print/receipt/[id]').classification,'private-print');
+ assert.equal(report.readiness,'NOT_READY');
 });
 test('baseline has no canonical route readiness; finite domain actions are not route acceptance',()=>{
  assert.equal(report.readiness,'NOT_READY');
@@ -26,7 +34,7 @@ test('baseline has no canonical route readiness; finite domain actions are not r
   'inventory.custody.view','inventory.custody.dispatch','inventory.custody.acknowledge','inventory.custody.use',
   'inventory.custody.stocktake','inventory.custody.approve-waste','inventory.custody.settlement.propose',
   'inventory.custody.settlement.object','inventory.reconcile','inventory.costs.view','finance.suppliers.view',
-  'patients.create','patients.edit','settings.view','visits.manage','appointments.edit','appointments.create','appointments.cancel','appointments.schedule.manage','finance.shifts.view','finance.shifts.operate','clinical.xrays.view','clinical.xrays.upload','clinical.plans.view','clinical.plans.edit','clinical.visits.document','clinical.ceph.analyze','clinical.ortho.view','clinical.ortho.edit','finance.invoices.create','finance.agreements.manage','clinical.lab.order','clinical.lab.cancel','clinical.lab.view','clinical.laboratories.manage','finance.lab-prices.edit','finance.payables.record','clinical.referrals.manage','patients.documents.delete','patients.number.manage','patients.merge','patients.delete','visits.delete','finance.payments.collect','finance.payments.void','finance.invoices.cancel','finance.invoices.mark-paid','finance.payments.refund','finance.invoices.correct','finance.legacy.record','finance.legacy.void','patients.history.record','patients.history.correct','finance.service-prices.view','finance.service-prices.edit','finance.cost-prices.view','settings.operational.edit','finance.expenses.view','finance.expenses.create','finance.expenses.void','settings.finance.edit','finance.parties.manage','finance.opening-balances.manage','finance.reconciliation.view','finance.reconciliation.manage','finance.fx.manage','reports.financial.view','finance.journal.post','finance.commissions.manage-rates','staff.profile.edit','tasks.use','hr.directory.view','hr.attendance.record','hr.attendance.correct','hr.staff.manage','hr.leaves.request','hr.leaves.approve','hr.schedules.manage','hr.payroll.manage','hr.reports.view','hr.settings.edit','clinical.prescriptions.write','messages.use','audit.view','audit.export','reports.export','finance.profits.view','reports.operational.view','staff.accounts.create']);
+  'patients.create','patients.edit','settings.view','visits.manage','appointments.edit','appointments.create','appointments.cancel','appointments.schedule.manage','finance.shifts.view','finance.shifts.operate','clinical.xrays.view','clinical.xrays.upload','clinical.plans.view','clinical.plans.edit','clinical.visits.document','clinical.ceph.analyze','clinical.ortho.view','clinical.ortho.edit','finance.invoices.create','finance.agreements.manage','clinical.lab.order','clinical.lab.cancel','clinical.lab.view','clinical.laboratories.manage','finance.lab-prices.edit','finance.payables.record','clinical.referrals.manage','patients.documents.delete','patients.number.manage','patients.merge','patients.delete','visits.delete','finance.payments.view','finance.payments.collect','finance.payments.void','finance.invoices.cancel','finance.invoices.mark-paid','finance.payments.refund','finance.invoices.correct','finance.legacy.record','finance.legacy.void','patients.history.record','patients.history.correct','finance.service-prices.view','finance.service-prices.edit','finance.cost-prices.view','settings.operational.edit','finance.expenses.view','finance.expenses.create','finance.expenses.void','settings.finance.edit','finance.parties.manage','finance.opening-balances.manage','finance.reconciliation.view','finance.reconciliation.manage','finance.fx.manage','reports.financial.view','finance.journal.post','finance.commissions.manage-rates','staff.profile.edit','tasks.use','hr.directory.view','hr.attendance.record','hr.attendance.correct','hr.staff.manage','hr.leaves.request','hr.leaves.approve','hr.schedules.manage','hr.payroll.manage','hr.reports.view','hr.settings.edit','clinical.prescriptions.write','messages.use','audit.view','audit.export','reports.export','finance.profits.view','reports.operational.view','staff.accounts.create']);
 });
 
 test('unknown HTTP classes never become separate/public even on staff auth transport',async()=>{
@@ -35,8 +43,8 @@ test('unknown HTTP classes never become separate/public even on staff auth trans
   assert.equal(classifyHttpAccess(access),'unknown');
   assert.equal(classifyHttpAccess(access,{auth:true}),'unknown');
  }
- for(const access of ['public','portal','webhook','internal'])assert.equal(classifyHttpAccess(access),'public-separate-portal');
- assert.equal(classifyHttpAccess('shared-media'),'unknown');
+ for(const access of ['public','portal','webhook','internal'])assert.equal(classifyHttpAccess(access),access);
+ assert.equal(classifyHttpAccess('shared-media'),'shared-authorized-media');
 });
 
 test('all supported entry/source formats are inventoried; future formats are explicit unknowns',async()=>{

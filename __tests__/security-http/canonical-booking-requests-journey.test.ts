@@ -13,10 +13,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-br-owner", password: "Canon#BROwner1", role: "admin", display: "المالك التجريبي" },
-  desk: { username: "canon-br-desk", password: "Canon#BRDesk1", role: "reception", display: "استقبال الطلبات", appointmentScope: "all", grants: { "appointments.create": true, "appointments.cancel": true, "patients.create": true } },
-  booker: { username: "canon-br-booker", password: "Canon#BRBooker1", role: "reception", display: "حجز بلا ملفات", appointmentScope: "all", grants: { "appointments.create": true } },
-  doctor: { username: "canon-br-doctor", password: "Canon#BRDoctor1", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own", grants: { "appointments.create": true } },
+  owner: { username: "canon-br-owner", role: "admin", display: "المالك التجريبي" },
+  desk: { username: "canon-br-desk", role: "reception", display: "استقبال الطلبات", appointmentScope: "all", grants: { "appointments.create": true, "appointments.cancel": true, "patients.create": true } },
+  booker: { username: "canon-br-booker", role: "reception", display: "حجز بلا ملفات", appointmentScope: "all", grants: { "appointments.create": true } },
+  doctor: { username: "canon-br-doctor", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own", grants: { "appointments.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ const ids: Record<"confirm" | "reject" | "stranger", number> = { confirm: 0, rej
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 19, secret: "canonical-booking-requests-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 19, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       tomorrow = (await db.query<{ d: string }>("SELECT to_char((NOW() AT TIME ZONE 'Asia/Aden')::date + 1, 'YYYY-MM-DD') AS d")).rows[0].d;
       const add = async (name: string, phone: string) => (await db.query<{ id: number }>("INSERT INTO booking_requests(full_name, phone, reason, preferred_date, preferred_period) VALUES($1,$2,'سبب تجريبي',$3::date,'morning') RETURNING id", [name, phone, tomorrow])).rows[0].id;

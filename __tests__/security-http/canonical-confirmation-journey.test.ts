@@ -16,16 +16,16 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-c-owner", password: "Canon#COwner1", role: "admin", display: "المالك التجريبي" },
-  manager: { username: "canon-c-manager", password: "Canon#CManager1", role: "reception", display: "مدير صلاحيات تجريبي", patientScope: "all", appointmentScope: "all",
+  owner: { username: "canon-c-owner", role: "admin", display: "المالك التجريبي" },
+  manager: { username: "canon-c-manager", role: "reception", display: "مدير صلاحيات تجريبي", patientScope: "all", appointmentScope: "all",
     grants: { "staff.view": true, "staff.permissions.edit": true, "appointments.create": true } },
-  pending: { username: "canon-c-pending", password: "Canon#CPending1", role: "reception", display: "موظف بانتظار التأكيد", confirmation: "pending", patientScope: "all",
+  pending: { username: "canon-c-pending", role: "reception", display: "موظف بانتظار التأكيد", confirmation: "pending", patientScope: "all",
     grants: { "staff.view": true } },
-  doctor: { username: "canon-c-doctor", password: "Canon#CDoctor1", role: "doctor", display: "طبيب مقيّد تجريبي", doctor: true, patientScope: "own", appointmentScope: "own",
+  doctor: { username: "canon-c-doctor", role: "doctor", display: "طبيب مقيّد تجريبي", doctor: true, patientScope: "own", appointmentScope: "own",
     grants: { "clinical.plans.view": true, "clinical.visits.document": true } },
-  docManager: { username: "canon-c-docmanager", password: "Canon#CDocManager1", role: "doctor", display: "طبيب مدير تجريبي", doctor: true, patientScope: "own", appointmentScope: "own",
+  docManager: { username: "canon-c-docmanager", role: "doctor", display: "طبيب مدير تجريبي", doctor: true, patientScope: "own", appointmentScope: "own",
     grants: { "staff.view": true, "staff.permissions.edit": true, "clinical.plans.view": true } },
-  titled: { username: "canon-c-titled", password: "Canon#CTitled1", role: "admin", display: "لقب مدير فقط" },
+  titled: { username: "canon-c-titled", role: "admin", display: "لقب مدير فقط" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -33,7 +33,7 @@ let patientId = 0;
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 9, secret: "canonical-confirmation-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 9, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const { rows: [row] } = await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES('SYN-C-1','مريض تجريبي للطبيب','0500000000',$1) RETURNING id", [parties.doctor!]);
       patientId = row.id;

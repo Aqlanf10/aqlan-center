@@ -106,7 +106,6 @@ export const STAFF_CAPABILITY_PREREQUISITES: Readonly<Partial<Record<StaffCapabi
   "inventory.reconcile": Object.freeze(["inventory.references.view"] as const),
   "inventory.costs.view": Object.freeze(["finance.cost-prices.view"] as const),
   "clinical.plans.edit": Object.freeze(["clinical.plans.view"] as const),
-  "clinical.xrays.upload": Object.freeze(["clinical.xrays.view"] as const),
   "finance.invoices.cancel": Object.freeze(["finance.invoices.view"] as const),
   "finance.invoices.mark-paid": Object.freeze(["finance.invoices.view"] as const),
   "finance.payments.refund": Object.freeze(["finance.payments.view"] as const),

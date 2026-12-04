@@ -5,17 +5,17 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const ACCOUNTS = {
-  owner: { username: "canon-pc-owner", password: "Canon#PlanOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-pc-own", password: "Canon#PlanOwn1", role: "doctor", doctor: true, display: "طبيب خطط تجريبي", patientScope: "own", grants: { "clinical.plans.view": true } },
-  all: { username: "canon-pc-all", password: "Canon#PlanAll1", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
-  none: { username: "canon-pc-none", password: "Canon#PlanNone1", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
-  adjacent: { username: "canon-pc-denied", password: "Canon#PlanDenied1", role: "admin", display: "مدير بلا خطط", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  owner: { username: "canon-pc-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-pc-own", role: "doctor", doctor: true, display: "طبيب خطط تجريبي", patientScope: "own", grants: { "clinical.plans.view": true } },
+  all: { username: "canon-pc-all", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
+  none: { username: "canon-pc-none", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
+  adjacent: { username: "canon-pc-denied", role: "admin", display: "مدير بلا خطط", patientScope: "all", grants: { "clinical.xrays.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 const ids = { patient: 0, outside: 0, plan: 0, item: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 50, secret: "canonical-plan-clinical-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 50, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC','SYN clinical plan patient',$1) RETURNING id", [parties.own])).rows[0].id;
     ids.outside = (await q.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-PC-OUT','SYN outside plan patient') RETURNING id")).rows[0].id;
     Object.assign(ids, await seedCanonicalClinicalPlan(q, ids.patient, parties.own));

@@ -65,6 +65,7 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   /** GET /api/payments (?date): the day's receipts, rows inside the patient scope;
    * finance.payments.view (M2 slice 90a, G4-4). */
   "read:payments.day": Object.freeze({ record: "patient", need: Object.freeze(["finance.payments.view"] as const), anyOf: Object.freeze([]) }),
+  "read:payments.receipt": Object.freeze({ record: "patient", need: Object.freeze(["finance.payments.view"] as const), anyOf: Object.freeze([]) }),
   /** POST /api/invoices/clinical-preview: the read-only linkage preview with the same parser and
    * price engine as creation, inside the patient scope (M2 slice 93b, G4-1). */
   "read:invoices.preview": Object.freeze({ record: "patient", need: Object.freeze(["finance.invoices.create"] as const), anyOf: Object.freeze([]) }),

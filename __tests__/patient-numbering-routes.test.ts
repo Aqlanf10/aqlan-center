@@ -25,7 +25,7 @@ it("passes only the exact number command and server session, never body authorit
   expect(mock.change).toHaveBeenCalledWith(mock.session,42,{patientNumber:"7000",expectedVersion:"1",expectedPatientNumber:"P-00042",reason:"Correct paper file"});
 });
 it.each([null,[],"invalid"])("refuses malformed bounded body %s",async(body)=>{mock.session={role:"admin"};expect((await numbers.PATCH(request(body),context)).status).toBe(400);expect(mock.change).not.toHaveBeenCalled();});
-it("uses the dedicated future-only floor command",async()=>{mock.session={role:"admin"};const body={minimumNext:"8000",expectedVersion:"1",expectedNextNumber:"P-07000",reason:"Future files"};expect((await settings.PATCH(request(body))).status).toBe(200);expect(mock.configure).toHaveBeenCalledWith(mock.session,body);});
+it("refuses a legacy admin without protected owner proof",async()=>{mock.session={role:"admin"};const body={minimumNext:"8000",expectedVersion:"1",expectedNextNumber:"P-07000",reason:"Future files"};expect((await settings.PATCH(request(body))).status).toBe(403);expect(mock.configure).not.toHaveBeenCalled();});
 
 it.each(["/api/patients/[id]/number","/api/settings/patient-numbering"])("registers the strict admin-only read/write boundary for %s",pattern=>{
  expect(HTTP_PERMISSIONS[pattern]).toEqual({GET:["admin"],PATCH:["admin"]});

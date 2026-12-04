@@ -13,16 +13,16 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-s-owner", password: "Canon#SOwner1", role: "admin", display: "المالك التجريبي" },
-  operational: { username: "canon-s-ops", password: "Canon#SOps1", role: "reception", display: "منسق تشغيل تجريبي", grants: { "settings.view": true, "settings.operational.edit": true } },
-  viewer: { username: "canon-s-viewer", password: "Canon#SViewer1", role: "accountant", display: "قارئ إعدادات تجريبي", grants: { "settings.view": true } },
-  none: { username: "canon-s-none", password: "Canon#SNone1", role: "admin", display: "حساب بلا إعدادات", grants: { "patients.create": true }, patientScope: "all" },
+  owner: { username: "canon-s-owner", role: "admin", display: "المالك التجريبي" },
+  operational: { username: "canon-s-ops", role: "reception", display: "منسق تشغيل تجريبي", grants: { "settings.view": true, "settings.operational.edit": true } },
+  viewer: { username: "canon-s-viewer", role: "accountant", display: "قارئ إعدادات تجريبي", grants: { "settings.view": true } },
+  none: { username: "canon-s-none", role: "admin", display: "حساب بلا إعدادات", grants: { "patients.create": true }, patientScope: "all" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 7, secret: "canonical-settings-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner" });
+  journey = await openCanonicalJourney({ portOffset: 7, accounts: ACCOUNTS, ownerKey: "owner" });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
 

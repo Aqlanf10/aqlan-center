@@ -7,18 +7,18 @@ import { seedCanonicalCeph } from "../fixtures/canonical-ceph";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
-  owner: { username: "canon-cc-owner", password: "Canon#CephPairOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-cc-own", password: "Canon#CephPairOwn1", role: "doctor", doctor: true, display: "طبيب مقارنة تجريبي", patientScope: "own", grants: { "clinical.xrays.view": true } },
-  all: { username: "canon-cc-all", password: "Canon#CephPairAll1", role: "reception", display: "قارئ مقارنة تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
-  none: { username: "canon-cc-none", password: "Canon#CephPairNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.xrays.view": true } },
-  unlinked: { username: "canon-cc-unlinked", password: "Canon#CephPairUnlinked1", role: "doctor", display: "بلا ارتباط", patientScope: "own", grants: { "clinical.xrays.view": true } },
-  adjacent: { username: "canon-cc-adjacent", password: "Canon#CephPairAdjacent1", role: "admin", display: "مدير بلا أشعة", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  owner: { username: "canon-cc-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-cc-own", role: "doctor", doctor: true, display: "طبيب مقارنة تجريبي", patientScope: "own", grants: { "clinical.xrays.view": true } },
+  all: { username: "canon-cc-all", role: "reception", display: "قارئ مقارنة تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  none: { username: "canon-cc-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.xrays.view": true } },
+  unlinked: { username: "canon-cc-unlinked", role: "doctor", display: "بلا ارتباط", patientScope: "own", grants: { "clinical.xrays.view": true } },
+  adjacent: { username: "canon-cc-adjacent", role: "admin", display: "مدير بلا أشعة", patientScope: "all", grants: { "clinical.ortho.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let ids: Awaited<ReturnType<typeof seedCanonicalCephComparison>>;
 let outside: Awaited<ReturnType<typeof seedCanonicalCephComparison>>, discarded = 0;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 55, secret: "canonical-ceph-pair-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 55, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     const patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-CC-PATIENT','SYN ceph pair patient',$1) RETURNING id", [parties.own])).rows[0].id;
     ids = await seedCanonicalCephComparison(q, patient);
     const other = (await q.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-CC-OUTSIDE','SYN private outside pair') RETURNING id")).rows[0].id;

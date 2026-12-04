@@ -11,7 +11,7 @@ import { dropSyntheticSchema, installSyntheticCanonicalFixture, syntheticClaims,
 assertRealPostgresUrl();
 
 const accounts: SyntheticAccount[] = [
- { id: 1, username: "synthetic-owner", role: "admin", password: "owner-pass" },
+ { id: 1, username: "synthetic-owner", role: "admin", password: "owner-pass", partyId: 24 },
  { id: 2, username: "synthetic-manager", role: "reception", password: "manager-pass", patientScope: "all", appointmentScope: "all",
    grants: { "staff.view": true, "staff.permissions.edit": true, "appointments.create": true, "appointments.edit": true } },
  { id: 3, username: "synthetic-doctor", role: "doctor", password: "doctor-pass", partyId: 20, grants: { "staff.view": true } },
@@ -42,9 +42,17 @@ async function refusal(promise: Promise<unknown>) {
  throw new Error("expected refusal");
 }
 
-beforeAll(async () => { await installSyntheticCanonicalFixture(pool, schema, { ownerId: 1, accounts, doctorParties: [20, 21, 22, 23] }); });
+beforeAll(async () => { await installSyntheticCanonicalFixture(pool, schema, { ownerId: 1, accounts, doctorParties: [20, 21, 22, 23, 24], extraSql: `ALTER TABLE ${schema}.users ADD COLUMN specialty text` }); });
 beforeEach(async () => { vi.restoreAllMocks(); await pool.query(`DELETE FROM ${schema}.login_limits; DELETE FROM ${schema}.staff_login_limits`); });
 afterAll(async () => { vi.restoreAllMocks(); await dropSyntheticSchema(pool, schema); await pool.end(); });
+
+it("shows the linked owner's clinical specialty independently of the administrative role", async () => {
+ const owner = await login("synthetic-owner", "owner-pass");
+ const read = () => readStaffCapabilityTargetIn(pool, schema, owner, 1);
+ expect((await read()).clinicianSpecialty).toBeNull();
+ await pool.query(`UPDATE ${schema}.users SET specialty=$1 WHERE id=1`, ["تقويم الأسنان"]);
+ expect(await read()).toMatchObject({ roleLabel: "admin", isOwner: true, clinicianSpecialty: "تقويم الأسنان" });
+});
 
 it("session admission projects exact current grants; the owner sees every capability", async () => {
  const owner = await admit(await login("synthetic-owner", "owner-pass"));

@@ -120,14 +120,16 @@ describe("M2 Slices 99 & 100 — Canonical HR & Tasks invariants", () => {
     expect(rawJson).not.toContain("35%");
   });
 
-  it("marks all 49 HR & Tasks methods canonical-done in M2_ROUTE_CAPABILITY_MAP.json", () => {
+  it("classifies all HR and task methods and reserves dispatch delegation for the owner", () => {
     const map = JSON.parse(
       fs.readFileSync(new URL("../docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json", import.meta.url), "utf8"),
     ) as Array<{ route: string; method: string; status: string; need: string[] }>;
 
     const hrTasks = map.filter((e) => e.route.startsWith("/api/hr/") || e.route.startsWith("/api/tasks"));
-    expect(hrTasks).toHaveLength(49);
-    expect(hrTasks.every((e) => e.status === "canonical-done")).toBe(true);
+    expect(hrTasks).toHaveLength(51);
+    const delegation = hrTasks.filter(e => e.status !== "canonical-done");
+    expect(delegation).toEqual([expect.objectContaining({route: "/api/tasks/[id]/lab-dispatch", method: "PATCH", status: "owner-only"})]);
+    expect(hrTasks.find(e => e.route === "/api/tasks/[id]/lab-dispatch" && e.method === "GET")?.need).toContain("tasks.use");
 
     const balancePost = map.find((e) => e.route === "/api/hr/leaves/balances" && e.method === "POST");
     expect(balancePost?.need).toEqual(["hr.leaves.approve"]);

@@ -1,3 +1,6 @@
+import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
+import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
+import { PATIENT_NUMBER_SERIES_SQL } from "./patient-number-series-schema";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
 import { clearAccountLoginLimits, consumeSharedLoginLimits, consumeStaffAccountLimit } from "./login-limit-storage";
 import { STAFF_AUTHORITY_COLUMNS, STAFF_AUTHORITY_RELATIONS, readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
@@ -133,7 +136,7 @@ import { consentAllows, consentStates, parseConsentMode, type ConsentChannel, ty
 import type { Allergy, AsaClass, Answer, MedicalHistoryInput, Medication, VitalsInput } from "./medical-history";
 import { ALERT_QUESTION_KEYS, deriveAlerts } from "./medical-history";
 import { catalogPriceIn, type ForeignRates } from "./service-pricing";
-import { PATIENT_HAYSTACK_SQL, likeContains, normalizeSearchText, normalizedSql, patientSearchCondition, searchTokens } from "./patient-search";
+import { normalizeSearchText, normalizedSql, patientSearchCondition, searchTokens } from "./patient-search";
 import type { PatientListFilter, PatientListSort } from "./patient-browse";
 import { CHANNELS, SECRET_FIELDS, mergeSecrets, primarySecret, withDefaults as channelConfigWithDefaults, type Channel, type ChannelConfigMap, type ChannelSecrets } from "./messaging-channels";
 import { decryptSecret, encryptSecret } from "./secretbox";
@@ -161,6 +164,7 @@ import { sslForConnection, stripPgSslQueryParams } from "./db-tls";
 import {
   assertCorrectDatabaseProject,
   allowLocalDemoData,
+  allowLocalSeed,
   databaseUrlForProject,
 } from "./database-scope";
 import {
@@ -379,7 +383,7 @@ export function getPool(): DbPool {
      بمفاتيح صريحة — انظر recordPayment). */
   const poolMax = clampPoolMax(process.env.DB_POOL_MAX);
   const ssl = sslForConnection(connectionString);
-  pool = new Pool({
+  const postgresPool = new Pool({
     connectionString: stripPgSslQueryParams(connectionString),
     ssl,
     max: poolMax,
@@ -388,7 +392,14 @@ export function getPool(): DbPool {
     statement_timeout: 60_000,
     idle_in_transaction_session_timeout: 60_000,
     application_name: "aqlan-center-mini",
-  }) as unknown as DbPool;
+  });
+  // pg emits a socket error separately from the rejected query when a backend
+  // disconnects. Listen on checked-out clients and on the pool for idle ones.
+  postgresPool.on?.("connect", (client) => {
+    client.on("error", (error) => console.error("PostgreSQL connection lost", error.name));
+  });
+  postgresPool.on?.("error", (error) => console.error("PostgreSQL idle connection lost", error.name));
+  pool = postgresPool as unknown as DbPool;
   return pool;
 }
 
@@ -453,6 +464,11 @@ export function ensureSchema(): Promise<void> {
        M1_ENTRY_SLICE_DESIGN §2، D1 §4.2): المسار السريع الخالي من الأقفال آمن للإجابة
        الموجبة لأن أثر السلطة أحادي الاتجاه، أما الإجابة السالبة فيُعاد فحصها تحت السياج. */
     const outerPool = getPool();
+    if (process.env.DATABASE_SCHEMA_MODE) {
+      if (process.env.DATABASE_SCHEMA_MODE !== "migrations") throw new Error("Unknown DATABASE_SCHEMA_MODE");
+      const {verifyMigratedStartup} = await import("./migrated-schema-startup");
+      return verifyMigratedStartup(outerPool);
+    }
     if ((await readStaffEntryMode(outerPool)) === "canonical") return;
 
     const initClient = await outerPool.connect();
@@ -2207,8 +2223,11 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0097", name: "ortho_advanced_workspace_ai", filename: "0097_ortho_advanced_workspace_ai.sql", sql: ORTHO_ADVANCED_WORKSPACE_AI_SQL, checksum: checksumOf(ORTHO_ADVANCED_WORKSPACE_AI_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0098", name: "insurance_billing_automation", filename: "0098_insurance_billing_automation.sql", sql: INSURANCE_BILLING_AUTOMATION_SQL, checksum: checksumOf(INSURANCE_BILLING_AUTOMATION_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0099", name: "insurance_company_settings", filename: "0099_insurance_company_settings.sql", sql: INSURANCE_COMPANY_SETTINGS_SQL, checksum: checksumOf(INSURANCE_COMPANY_SETTINGS_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0100", name: "patient_number_series", filename: "0100_patient_number_series.sql", sql: PATIENT_NUMBER_SERIES_SQL, checksum: checksumOf(PATIENT_NUMBER_SERIES_SQL) }]);
       await getPool().query(HR_STAFF_SQL);
       await getPool().query(HR_TASKS_SQL);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0101", name: "lab_dispatch_and_units", filename: "0101_lab_dispatch_and_units.sql", sql: LAB_DISPATCH_AND_UNITS_SQL, checksum: checksumOf(LAB_DISPATCH_AND_UNITS_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0102", name: "supplier_partial_returns", filename: "0102_supplier_partial_returns.sql", sql: SUPPLIER_PARTIAL_RETURNS_SQL, checksum: checksumOf(SUPPLIER_PARTIAL_RETURNS_SQL) }]);
       await getPool().query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
       await getPool().query(HR_PAYROLL_SQL);
       await getPool().query(HR_PAYROLL_INTEGRITY_SQL);
@@ -2226,6 +2245,8 @@ export function ensureSchema(): Promise<void> {
       // بمعرّفات SERIAL تبدأ من ١، وملف الاستعادة يحمل نفس المعرّفات لأنه بُذر بنفس
       // الطريقة في الأصل — فيصطدم كل إدراج بمفتاح مكرّر ويفشل restore.mjs بالكامل.
       if (process.env.SKIP_SEED === "true") return;
+      await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
+      if (!allowLocalSeed()) return;
 
       /* بذرُ أنواع الإجازات الافتراضية وسياسات الموارد البشرية (ذرّي داخل معاملة واحدة) */
       await runSeedTx(async () => {
@@ -2309,12 +2330,12 @@ export function ensureSchema(): Promise<void> {
         const userCountPre = await initClient.query<{ count: string }>("SELECT COUNT(*) as count FROM users");
         const demoHashes =
           Number(userCountPre.rows[0]?.count ?? 0) === 0
-            ? await Promise.all([
-                hashPassword("admin123456"),
-                hashPassword("doctor123456"),
-                hashPassword("reception123456"),
-                hashPassword("shots-only-local-1234"),
-              ])
+            ? await Promise.all(["ADMIN", "DOCTOR", "RECEPTION", "SHOTS"].map(role => {
+                const password = process.env[`LOCAL_DEMO_${role}_PASSWORD`]
+                  ?? (process.env.NODE_ENV === "test" ? randomBytes(32).toString("base64url") : "");
+                if (password.length < 12) throw new Error(`Set LOCAL_DEMO_${role}_PASSWORD for this local fixture (at least 12 characters).`);
+                return hashPassword(password);
+              }))
             : null;
         await runSeedTx(async () => {
           const userCountRes = await initClient.query<{ count: string }>("SELECT COUNT(*) as count FROM users");
@@ -2331,10 +2352,7 @@ export function ensureSchema(): Promise<void> {
               demoHashes,
             );
           }
-          await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
         });
-      } else {
-        await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
       }
 
       try {
@@ -3575,12 +3593,12 @@ export async function searchPatientsWith(
     `SELECT id, patient_number, full_name, phone, medical_alert FROM patients
       WHERE ${condition.sql}
       ${doctorFilter}
-      ORDER BY CASE WHEN lower(patient_number) = lower($2) THEN 0
+      ORDER BY CASE WHEN ${normalizedSql("patient_number")} = $2 THEN 0
                     WHEN ${normalizedSql("full_name")} LIKE $3 ESCAPE '!' THEN 1
                     ELSE 2 END,
                full_name
       LIMIT $1`,
-    [limit, trimmed, `${tokens[0].replace(/[!%_]/g, (char) => `!${char}`)}%`, ...condition.params,
+    [limit, normalizeSearchText(trimmed), `${tokens[0].replace(/[!%_]/g, (char) => `!${char}`)}%`, ...condition.params,
       ...(scoped ? [doctorPartyId] : [])],
   );
   return rows.map((row) => ({
@@ -10307,6 +10325,18 @@ export async function openShiftWith(q: Pick<DbClient, "query">, input: {
   return rows[0] ? getShiftWith(q, rows[0].id) : null;
 }
 
+/** Compare immutable prior counted cash with this opening. All amounts are native minor units. */
+export async function auditShiftOpeningWith(client: DbClient, shift: CashierShift, actorRole: string) {
+  const prior = await client.query<{id: number; counted_yer: string; counted_sar: string; counted_usd: string}>(
+    `SELECT id,counted_yer,counted_sar,counted_usd FROM cashier_shifts
+     WHERE status='closed' AND id<>$1 ORDER BY closed_at DESC NULLS LAST,id DESC LIMIT 1`, [shift.id]);
+  const row = prior.rows[0];
+  const counted = row && row.counted_yer != null && row.counted_sar != null && row.counted_usd != null
+    ? { YER: toMinor(row.counted_yer), SAR: toMinor(row.counted_sar), USD: toMinor(row.counted_usd) } : null;
+  const comparison = counted ? { previousShiftId: row.id, counted, difference: drawerDifference(counted, shift.opening) } : null;
+  await insertAuditRow(client, { action: "shift.open", entity: "shift", entityId: shift.id,
+    details: { الافتتاحي: shift.opening, مطابقة_الافتتاح: comparison }, actor: shift.openedBy, actorRole });
+}
 export async function getShift(id: number): Promise<CashierShift | null> {
   await ensureSchema();
   return getShiftWith(getPool(), id);
@@ -18818,7 +18848,7 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
 
   for (const table of ordered) {
     // Capability belongs to the target migration, never to restored application data.
-    if (table === "lab_work_intent_schema") continue;
+    if (table === "lab_work_intent_schema" || table === "patient_number_writer" || table === "lab_dispatch_task_grants") continue;
     // Restore protocol B1: identity is not data. The target owns its realm, generations,
     // subjects and control; the manifest carries only a provenance line.
     if (STAFF_AUTHORITY_RELATIONS.includes(table)) {
@@ -18896,6 +18926,15 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   if (tables.includes("patient_numbering_policy")) {
     const {rows: [patientSequence]} = await pool.query("SELECT last_value::text, is_called FROM patient_number_seq");
     yield `${patientNumberSequenceRestoreSql(patientSequence?.last_value, patientSequence?.is_called)}\n`;
+  }
+  if (tables.includes("patient_number_writer")) {
+    const { rows: [writer] } = await pool.query("SELECT instance_id::text AS id, state FROM patient_number_writer WHERE singleton");
+    if (!writer || typeof writer.id !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(writer.id)) {
+      throw new Error("Missing patient number writer identity");
+    }
+    // Only an active writer can originate a witnessable archive. Re-backing up a held
+    // installation must not promote it to an independent numbering authority.
+    yield `SELECT aqlan_hold_restored_numbering(${writer.state === "active" ? "'" + writer.id + "'::uuid" : "NULL"});\n`;
   }
   yield `COMMIT;\n`;
 }
@@ -22389,7 +22428,11 @@ export async function recordToothConditionOn(client: DbClient, input: {
 /** كم مرة طُبع هذا المستند قبل الآن. */
 export async function printCount(docType: string, docId: string | number): Promise<number> {
   await ensureSchema();
-  const { rows } = await getPool().query<{ n: string }>(
+  return printCountWith(getPool(), docType, docId);
+}
+
+export async function printCountWith(query: Pick<DbClient, "query">, docType: string, docId: string | number): Promise<number> {
+  const { rows } = await query.query<{ n: string }>(
     `SELECT COUNT(*)::int AS n FROM document_prints WHERE doc_type = $1 AND doc_id = $2::text`,
     [docType, String(docId)],
   );
@@ -28467,75 +28510,23 @@ export async function updateInventoryItem(
   return item;
 }
 
+function replayInventoryBatches(movements: InventoryMovement[]) {
+  return batchRemaining(movements.map(m => ({
+    id: m.id, kind: m.kind, qty: m.qty, expiryDate: m.expiryDate,
+    createdAt: m.createdAt.toISOString(),
+    movementDay: m.kind === "out" ? clinicDateString(m.createdAt, CLINIC_TIME_ZONE) : undefined,
+  })));
+}
+
 async function usableNonExpiredBalanceWith(
   q: Pick<DbClient, "query">,
   itemId: number,
   today: string,
 ): Promise<number> {
-  const allMovements = await listInventoryMovementsWith(q, itemId, null);
-  const chronological = [...allMovements].reverse();
-  const batches: Array<{ expiryDate: string | null; remaining: number }> = [];
-  let adjustDelta = 0;
-
-  for (const m of chronological) {
-    if (m.kind === "in") {
-      batches.push({ expiryDate: m.expiryDate, remaining: m.qty });
-    } else if (m.kind === "adjust") {
-      adjustDelta += m.qty;
-    } else if (m.kind === "out") {
-      const moveDay = clinicDateString(m.createdAt, CLINIC_TIME_ZONE);
-      let toConsume = m.qty;
-      // Consume non-expired batches on moveDay in FEFO order first (null expiry last)
-      const validOrder = batches
-        .filter((b) => b.remaining > 0 && (b.expiryDate === null || expiryState(b.expiryDate, moveDay) !== "expired"))
-        .sort((a, b) => {
-          if (a.expiryDate === null && b.expiryDate === null) return 0;
-          if (a.expiryDate === null) return 1;
-          if (b.expiryDate === null) return -1;
-          return a.expiryDate.localeCompare(b.expiryDate);
-        });
-      for (const b of validOrder) {
-        if (toConsume <= 0) break;
-        const take = Math.min(b.remaining, toConsume);
-        b.remaining = Math.round((b.remaining - take) * 1000) / 1000;
-        toConsume = Math.round((toConsume - take) * 1000) / 1000;
-      }
-      // Any unallocated remainder (e.g. from positive adjustDelta or pre-guard legacy rows) reduces adjustDelta first, then expired
-      if (toConsume > 0 && adjustDelta > 0) {
-        const takeAdj = Math.min(adjustDelta, toConsume);
-        adjustDelta = Math.round((adjustDelta - takeAdj) * 1000) / 1000;
-        toConsume = Math.round((toConsume - takeAdj) * 1000) / 1000;
-      }
-      if (toConsume > 0) {
-        for (const b of batches) {
-          if (toConsume <= 0) break;
-          if (b.remaining <= 0) continue;
-          const take = Math.min(b.remaining, toConsume);
-          b.remaining = Math.round((b.remaining - take) * 1000) / 1000;
-          toConsume = Math.round((toConsume - take) * 1000) / 1000;
-        }
-      }
-    }
-  }
-
-  // Negative adjustments (e.g. write-offs of expired stock) absorb expired batches first before reducing usable stock!
-  let negativeAdjust = adjustDelta < 0 ? -adjustDelta : 0;
-  const positiveAdjust = adjustDelta > 0 ? adjustDelta : 0;
-  if (negativeAdjust > 0) {
-    for (const b of batches) {
-      if (negativeAdjust <= 0) break;
-      if (b.remaining > 0 && b.expiryDate !== null && expiryState(b.expiryDate, today) === "expired") {
-        const absorb = Math.min(b.remaining, negativeAdjust);
-        b.remaining = Math.round((b.remaining - absorb) * 1000) / 1000;
-        negativeAdjust = Math.round((negativeAdjust - absorb) * 1000) / 1000;
-      }
-    }
-  }
-
-  const validRemaining = batches
-    .filter((b) => b.expiryDate === null || expiryState(b.expiryDate, today) !== "expired")
-    .reduce((sum, b) => sum + b.remaining, 0);
-  return Math.max(0, Math.round((validRemaining + positiveAdjust - negativeAdjust) * 1000) / 1000);
+  const { batches, adjustTotal } = replayInventoryBatches(await listInventoryMovementsWith(q, itemId, null));
+  const usable = batches.filter(lot => lot.expiryDate === null || lot.expiryDate >= today)
+    .reduce((total, lot) => total + lot.remaining, adjustTotal);
+  return Math.max(0, Math.round(usable * 1000) / 1000);
 }
 
 async function inventoryBalanceFor(id: number, row: InventoryItemRow): Promise<InventoryItem> {
@@ -28841,12 +28832,7 @@ export async function getInventoryItemDetailWith(
   if (!rows[0]) return null;
   const allMovements = await listInventoryMovementsWith(q, id, null);
   const movements = allMovements.slice(0, 200);
-  const batches = batchRemaining(
-    [...allMovements].reverse().map((m) => ({
-      id: m.id, kind: m.kind, qty: m.qty,
-      expiryDate: m.expiryDate, createdAt: m.createdAt.toISOString(),
-    })),
-  );
+  const batches = replayInventoryBatches(allMovements);
   return { item: toItem(rows[0]), movements, batches };
 }
 
@@ -35272,8 +35258,9 @@ export async function searchPatientFamiliesWith(
   if (tokens.length === 0) return [];
   const docParam = tokens.length + 2;
   const inScope = doctorPartyId === null ? "TRUE" : DOCTOR_PATIENT_CONDITION.replaceAll(":doc", `$${docParam}`);
-  const parts = tokens.map((_, index) => `(${normalizedSql("f.name")} LIKE $${index + 2} ESCAPE '!'
-      OR EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope} AND ${PATIENT_HAYSTACK_SQL} LIKE $${index + 2} ESCAPE '!'))`);
+  const conditions = tokens.map((token, index) => patientSearchCondition([token], index + 2));
+  const parts = conditions.map((condition, index) => `(${normalizedSql("f.name")} LIKE $${index + 2} ESCAPE '!'
+      OR EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope} AND ${condition.sql}))`);
   const visible = doctorPartyId === null ? "" : ` AND EXISTS (SELECT 1 FROM patients WHERE patients.family_id = f.id AND ${inScope})`;
   const { rows } = await q.query<{ id: number; name: string; member_count: number }>(
     `SELECT f.id, f.name, (SELECT count(*)::int FROM patients WHERE patients.family_id = f.id AND ${inScope}) AS member_count
@@ -35281,7 +35268,7 @@ export async function searchPatientFamiliesWith(
       WHERE ${parts.join(" AND ")}${visible}
       ORDER BY f.name, f.id
       LIMIT $1`,
-    [limit, ...tokens.map(likeContains), ...(doctorPartyId === null ? [] : [doctorPartyId])],
+    [limit, ...conditions.flatMap(condition => condition.params), ...(doctorPartyId === null ? [] : [doctorPartyId])],
   );
   return rows.map((row) => ({ id: row.id, name: row.name, memberCount: row.member_count }));
 }

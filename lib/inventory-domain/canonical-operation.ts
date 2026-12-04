@@ -41,6 +41,7 @@ export interface CanonicalInventoryAuthority { readonly [authorityBrand]: true }
 /** Capabilities that drive data-visibility decisions inside inventory operations. */
 export const INVENTORY_DECISION_CAPABILITIES = Object.freeze([
   "inventory.costs.view",
+  "inventory.receipts.post",
   "inventory.custody.dispatch",
   "inventory.custody.settlement.propose",
   "inventory.requests.approve",

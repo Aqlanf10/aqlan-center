@@ -31,11 +31,7 @@ import { hashPassword } from "../../lib/auth";
 import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-schema.mjs";
 import { initializeStaffIdentitySubstrate, bindStaffAccountIncarnation } from "../../lib/staff-identity-substrate.mjs";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
-import { INVENTORY_PROCUREMENT_SQL } from "../../lib/inventory-domain/schema-proposal";
-import { INVENTORY_CUSTODY_SQL } from "../../lib/inventory-domain/custody-schema-proposal";
-import { INVENTORY_SUPPLIER_FINANCE_SQL } from "../../lib/inventory-domain/supplier-finance-schema-proposal";
 import { INVENTORY_SUPPLIER_NUMBER_SQL } from "../../lib/inventory-domain/supplier-number-schema-proposal";
-import { INVENTORY_COMMAND_LIFECYCLE_SQL } from "../../lib/inventory-domain/command-lifecycle-schema-proposal";
 import { INVENTORY_SUPPLIER_TRANSPORT_SQL } from "../../lib/inventory-domain/supplier-transport-schema-proposal";
 import { valuationSnapshot, type PurchaseOrder, type ReceiptRevision, type RequestRevision } from "../../lib/inventory-domain/procurement";
 
@@ -106,8 +102,13 @@ beforeAll(async () => {
   // 1. Marker-free base schema through the real runtime, in a child process.
   await run(["--import", "tsx", "__tests__/security-http/_schema-bootstrap.mts"],
     { ...process.env, DATABASE_URL: dbUrl, SKIP_SEED: "true", USE_LOCAL_DB: "false", NODE_ENV: "test" });
-  // 2. The unpublished inventory proposals (explicit, never request-time).
-  for (const sql of [INVENTORY_PROCUREMENT_SQL, INVENTORY_CUSTODY_SQL, INVENTORY_SUPPLIER_FINANCE_SQL, INVENTORY_SUPPLIER_NUMBER_SQL, INVENTORY_COMMAND_LIFECYCLE_SQL]) await db.query(sql);
+  // The promoted inventory migrations are already live. Replaying the old supplier
+  // proposal would replace the credited-return guard with its cancellation-only predecessor.
+  const versions = ["0083", "0084", "0085", "0086", "0102"];
+  const registered = await db.query<{version:string}>(
+    "SELECT version FROM schema_migrations WHERE version = ANY($1) ORDER BY version", [versions]);
+  expect(registered.rows.map(row => row.version)).toEqual(versions);
+  await db.query(INVENTORY_SUPPLIER_NUMBER_SQL);
   doctorParty = (await db.query<{ id: number }>("INSERT INTO parties(name,kind,is_active) VALUES('INV doctor','doctor',TRUE) RETURNING id")).rows[0].id;
   for (const [who, account] of Object.entries(ACCOUNTS) as [Who, typeof ACCOUNTS[Who]][]) {
     ids[who] = (await db.query<{ id: number }>(
@@ -253,6 +254,30 @@ const sameIntentEnabled = (page: Page) => page.waitForFunction(() => {
 });
 
 describe("canonical inventory & procurement journey", () => {
+  it("returns stock from a matched receipt through the Arabic supplier panel and records the credit once", async () => {
+    const { order, invoice } = await fixture();
+    const { context, page } = await openInvoice(390, order.id);
+    try {
+      await confirm(page, "post", "ترحيل فاتورة المورد التجريبية");
+      const card = page.getByTestId("supplier-finance-invoice");
+      const returnGoods = card.getByRole("button", {name: "مرتجع جزئي وإشعار دائن", exact: true});
+      await returnGoods.click();
+      const before = await counts();
+      const form = page.getByTestId("supplier-confirmation");
+      await form.getByLabel("بند الاستلام المطابق").selectOption(invoice.lines[0].receiptAllocations[0].id);
+      await form.getByLabel("الكمية المرتجعة بالوحدة الأساسية").fill("50");
+      await form.getByLabel("رقم الإشعار الدائن").fill(`SYN-${randomUUID()}`);
+      await form.getByLabel("مبلغ الإشعار بأصغر وحدة لعملة الفاتورة").fill("10000");
+      await form.getByLabel("سبب العملية").fill("إرجاع عبوة من الاستلام التجريبي");
+      await form.getByRole("button", {name: "تأكيد العملية", exact: true}).click();
+      await form.waitFor({state: "hidden"});
+      const view = await (await get("manager", `?view=supplier-finance&orderId=${order.id}`)).json();
+      expect(view.invoices[0]).toMatchObject({status: "posted", effectiveMinor: 10000, settledMinor: 0, canCancel: false});
+      expect(await counts()).toEqual({...before, stock: before.stock + 1});
+      expect((await db.query("SELECT credit_minor::text AS credit,base_qty::int AS qty FROM supplier_invoice_returns WHERE invoice_id=$1", [invoice.id])).rows)
+        .toEqual([{credit: "10000", qty: 50}]);
+    } finally { await context.close(); }
+  });
   it("navigation is the exact projection of grants over the registered inventory pages", async () => {
     const pagesOf = async (who: Who) => {
       const { context, page } = await browserFor(who, 1280);
@@ -261,9 +286,12 @@ describe("canonical inventory & procurement journey", () => {
         return (await nav.getByRole("link").evaluateAll(links => links.map(a => new URL((a as HTMLAnchorElement).href).pathname))).filter(p => p !== "/");
       } finally { await context.close(); }
     };
-    expect(await pagesOf("requester")).toEqual(["/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
-    expect(await pagesOf("manager")).toEqual(["/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
-    expect(await pagesOf("keeper")).toEqual(["/inventory/custody", "/inventory/procurement/setup"]);
+    expect(await pagesOf("requester")).toEqual(["/inventory", "/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
+    expect(await pagesOf("manager")).toEqual(["/inventory", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
+    expect(await pagesOf("keeper")).toEqual(["/inventory", "/inventory/custody", "/inventory/procurement/setup"]);
+    const requester = await cookieOf("requester");
+    expect((await api("/api/inventory", requester)).status).toBe(200);
+    expect((await api("/api/inventory/value", requester)).status).toBe(403);
     // A nested page never inherits its parent's grant: the requester gets the workspace notice.
     const { context, page } = await browserFor("requester", 390);
     try {

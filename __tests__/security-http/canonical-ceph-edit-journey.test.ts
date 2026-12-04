@@ -3,14 +3,14 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 import { seedCanonicalCeph } from "../fixtures/canonical-ceph";
 const ANALYZE = { "clinical.xrays.view": true, "clinical.ceph.analyze": true };
 const ACCOUNTS = {
-  owner: { username: "canon-edit-owner", password: "Canon#EditOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-edit-own", password: "Canon#EditOwn1", role: "doctor", doctor: true, display: "محلل تجريبي", patientScope: "own", grants: ANALYZE },
-  all: { username: "canon-edit-all", password: "Canon#EditAll1", role: "reception", display: "محلل شامل تجريبي", patientScope: "all", grants: ANALYZE },
-  read: { username: "canon-edit-read", password: "Canon#EditRead1", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
-  none: { username: "canon-edit-none", password: "Canon#EditNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
+  owner: { username: "canon-edit-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-edit-own", role: "doctor", doctor: true, display: "محلل تجريبي", patientScope: "own", grants: ANALYZE },
+  all: { username: "canon-edit-all", role: "reception", display: "محلل شامل تجريبي", patientScope: "all", grants: ANALYZE },
+  read: { username: "canon-edit-read", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  none: { username: "canon-edit-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, sequence = 0, patientId: number, studyId: number;
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 68, secret: "canonical-ceph-edit-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 68, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
 afterAll(async () => { await journey?.close(); }, 60000);
 beforeEach(async () => {
   patientId = (await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'SYN draft edit patient',$2) RETURNING id", [`SYN-CEPH-EDIT-${++sequence}`, journey.parties.own])).rows[0].id;

@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { Pool } from "pg";
 import { chromium, type Browser, type Page } from "playwright";
 import { openBackupTimestampFixture } from "../postgres/_backup-timestamp-fixture";
+import { httpTestCredential } from "./_credentials";
 import { hashPassword } from "../../lib/auth";
 import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-schema.mjs";
 import { initializeStaffIdentitySubstrate, bindStaffAccountIncarnation } from "../../lib/staff-identity-substrate.mjs";
@@ -26,7 +27,6 @@ import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
 export type RecordScope = "none" | "own" | "all";
 export interface JourneyAccount {
   readonly username: string;
-  readonly password: string;
   readonly role: string;
   readonly display: string;
   readonly grants?: Readonly<Record<string, boolean>>;
@@ -51,6 +51,8 @@ export interface CanonicalJourney<K extends string> {
   close(): Promise<void>;
 }
 
+export const journeyPassword = (username: string) => httpTestCredential("canonical-account:" + username);
+
 const capabilityDocument = (account: JourneyAccount) => JSON.stringify({
   schemaVersion: 2, confirmation: account.confirmation ?? "owner", revision: 1, patientScope: account.patientScope ?? "none", appointmentScope: account.appointmentScope ?? "none", grants: account.grants ?? {},
 });
@@ -67,7 +69,7 @@ async function run(command: string[], env: NodeJS.ProcessEnv) {
 
 export async function openCanonicalJourney<K extends string>(options: {
   readonly portOffset: number;
-  readonly secret: string;
+  readonly secret?: string;
   readonly accounts: Readonly<Record<K, JourneyAccount>>;
   readonly ownerKey: NoInfer<K>;
   readonly seed?: (db: Pool, ids: Readonly<Record<K, number>>, parties: Readonly<Partial<Record<K, number>>>) => Promise<void>;
@@ -105,9 +107,9 @@ export async function openCanonicalJourney<K extends string>(options: {
       }
       ids[key] = (await db.query<{ id: number }>(
         "INSERT INTO users(username,display_name,password_hash,role,is_active,party_id,permissions) VALUES($1,$2,$3,$4,TRUE,$5,$6) RETURNING id",
-        [account.username, account.display, await hashPassword(account.password), account.role, party, capabilityDocument(account)])).rows[0].id;
+        [account.username, account.display, await hashPassword(journeyPassword(account.username)), account.role, party, capabilityDocument(account)])).rows[0].id;
     }
-    await db.query("UPDATE users SET permissions=$1 WHERE id<>ALL($2::int[])", [capabilityDocument({ username: "", password: "", role: "", display: "" }), Object.values(ids)]);
+    await db.query("UPDATE users SET permissions=$1 WHERE id<>ALL($2::int[])", [capabilityDocument({ username: "", role: "", display: "" }), Object.values(ids)]);
     await options.seed?.(db, ids, parties);
     const c = await db.connect();
     try {
@@ -132,7 +134,7 @@ export async function openCanonicalJourney<K extends string>(options: {
     storage = mkdtempSync(join(tmpdir(), "canonical-m2-journey-"));
     server = spawn(process.execPath, [".next/standalone/server.js"], { cwd: process.cwd(), env: { ...process.env, DATABASE_URL: dbUrl, TEST_DATABASE_URL: dbUrl,
       APP_ORIGIN: baseUrl, CI: "false", DOCUMENTS_DIR: join(storage, "documents"), DURABLE_STORAGE_ROOT: storage, USE_LOCAL_DB: "false",
-      NODE_ENV: "production", PORT: String(port), HOSTNAME: "127.0.0.1", SESSION_SECRET: options.secret }, stdio: ["ignore", "pipe", "pipe"] });
+      NODE_ENV: "production", PORT: String(port), HOSTNAME: "127.0.0.1", SESSION_SECRET: options.secret ?? httpTestCredential("canonical-session:" + options.portOffset) }, stdio: ["ignore", "pipe", "pipe"] });
     server.stdout?.resume(); server.stderr?.resume();
     const deadline = Date.now() + 120_000;
     for (;;) {
@@ -150,7 +152,7 @@ export async function openCanonicalJourney<K extends string>(options: {
       async login(key) {
         const response = await fetch(`${baseUrl}/api/auth/login`, {
           method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Origin: baseUrl },
-          body: JSON.stringify({ username: options.accounts[key].username, password: options.accounts[key].password }),
+          body: JSON.stringify({ username: options.accounts[key].username, password: journeyPassword(options.accounts[key].username) }),
         });
         return { status: response.status, cookie: (response.headers.get("set-cookie") ?? "").split(";")[0], body: await response.json() as Record<string, unknown> };
       },
@@ -158,7 +160,7 @@ export async function openCanonicalJourney<K extends string>(options: {
       async browserLogin(page, key) {
         await page.goto(`${baseUrl}/login`);
         await page.getByLabel("اسم المستخدم", { exact: true }).fill(options.accounts[key].username);
-        await page.getByLabel("كلمة المرور", { exact: true }).fill(options.accounts[key].password);
+        await page.getByLabel("كلمة المرور", { exact: true }).fill(journeyPassword(options.accounts[key].username));
         await page.locator("#login-submit-btn").click();
         await page.getByTestId("canonical-shell").waitFor();
       },

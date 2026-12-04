@@ -122,11 +122,16 @@ describe("actual ortho route, proxy and canonical patient guard", () => {
     expect(patientCases).toHaveBeenCalledWith(101, expect.any(String));
   });
 
-  it.each(["admin", "reception"] as const)("preserves full authorized %s data without a doctor lookup", async (role) => {
+  it.each(["admin", "reception"] as const)("returns only authorized image metadata for %s without a doctor lookup", async (role) => {
     const req = request(role);
     expect((await proxy(req)).headers.get("x-middleware-next")).toBe("1");
-    expect((await (await list(req)).json()).cases).toEqual(cases.map((row) => ({ ...row, photosVisible: true })));
-    expect(await (await detail(req, context(22))).json()).toEqual({ ...cases[1], photosVisible: true });
+    const photosVisible = role === "admin";
+    const expected = cases.map(row => ({
+      ...row, photosVisible,
+      adjustments: row.adjustments.map(item => ({ ...item, photos: photosVisible ? item.photos : [] })),
+    }));
+    expect((await (await list(req)).json()).cases).toEqual(expected);
+    expect(await (await detail(req, context(22))).json()).toEqual(expected[1]);
     expect(userByName).not.toHaveBeenCalled(); expect(owns).not.toHaveBeenCalled();
   });
 

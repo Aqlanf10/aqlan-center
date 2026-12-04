@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
  *  * إلزامية في CI — ليست اختيارية: رؤوس الأمن وCSP وCSRF وحدود الأجسام
  *    ومصفوفة RBAC لا تُثبت إلا على طلب HTTP حقيقي عبر التطبيق المبني.
  */
+process.env.SECURITY_HTTP_TEST_SEED ??= randomBytes(48).toString("hex");
 export default defineConfig({
   resolve: {
     alias: [

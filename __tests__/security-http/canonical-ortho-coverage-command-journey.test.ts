@@ -5,14 +5,14 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 import type { FollowupCoverageCommand } from "../../lib/ortho-followup-coverage";
 const GRANTS={"finance.agreements.manage":true,"finance.patient-ledger.view":true};
 const ACCOUNTS={
- owner:{username:"canon-cappend-owner",password:"Canon#AppendOwner1",role:"admin",display:"مالك تجريبي"},
- own:{username:"canon-cappend-own",password:"Canon#AppendOwn1",role:"doctor",doctor:true,display:"طبيب تجريبي",patientScope:"own",grants:GRANTS},
- all:{username:"canon-cappend-all",password:"Canon#AppendAll1",role:"reception",display:"مفوّض تجريبي",patientScope:"all",grants:GRANTS},
- none:{username:"canon-cappend-none",password:"Canon#AppendNone1",role:"admin",display:"بلا نطاق",patientScope:"none",grants:GRANTS},
- read:{username:"canon-cappend-read",password:"Canon#AppendRead1",role:"admin",display:"قارئ تجريبي",patientScope:"all",grants:{"clinical.ortho.view":true}},
+ owner:{username:"canon-cappend-owner",role:"admin",display:"مالك تجريبي"},
+ own:{username:"canon-cappend-own",role:"doctor",doctor:true,display:"طبيب تجريبي",patientScope:"own",grants:GRANTS},
+ all:{username:"canon-cappend-all",role:"reception",display:"مفوّض تجريبي",patientScope:"all",grants:GRANTS},
+ none:{username:"canon-cappend-none",role:"admin",display:"بلا نطاق",patientScope:"none",grants:GRANTS},
+ read:{username:"canon-cappend-read",role:"admin",display:"قارئ تجريبي",patientScope:"all",grants:{"clinical.ortho.view":true}},
 }as const;
 let journey:CanonicalJourney<keyof typeof ACCOUNTS>,patientId:number,caseId:number,command:FollowupCoverageCommand,sequence=0;
-beforeAll(async()=>{journey=await openCanonicalJourney({portOffset:97,secret:"canonical-coverage-append-0123456789abcdef",accounts:ACCOUNTS,ownerKey:"owner",async seed(){}});},300000);
+beforeAll(async()=>{journey=await openCanonicalJourney({portOffset:97, accounts:ACCOUNTS,ownerKey:"owner",async seed(){}});},300000);
 beforeEach(async()=>{
  patientId=(await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'مريض تجريبي',$2) RETURNING id",["SYN-CAPPEND-"+(++sequence),journey.parties.own])).rows[0].id;
  const seeded=await seedCanonicalCoverage(journey.db,{patientId,actorId:journey.ids.own,doctorId:journey.parties.own!,save:false});caseId=seeded.ortho;await journey.db.query("UPDATE ortho_cases SET status='active' WHERE id=$1",[caseId]);

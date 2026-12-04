@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShift, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
+import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShiftWith, auditShiftOpeningWith, getPool, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
 import { expenseTotals } from "@/lib/expenses";
 import { CURRENCIES, formatMoney, parseAmount, shiftTotals, type Currency } from "@/lib/money";
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
-import { requireSession } from "@/lib/session";
+import { withTransaction } from "@/lib/transactions";
+import { requireSession, revalidateSessionInTransaction } from "@/lib/session";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
@@ -64,6 +65,7 @@ export async function GET() {
   }
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   /* صلاحيات الوكيل المساعد: الصندوق والورديات من «المالية المخفية» — الطبيب
      يراها بتصريح المدير فقط؛ والفتح والإغلاق يبقيان للإدارة والاستقبال. */
   if (session.role === "doctor") {
@@ -108,6 +110,7 @@ export async function POST(request: Request) {
   if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }
@@ -121,18 +124,19 @@ export async function POST(request: Request) {
   if (!opening) return NextResponse.json({ message: "مبلغ افتتاحي غير صحيح." }, { status: 400 });
 
   try {
-    const shift = await openShift({ openedBy: session.username, opening });
+    const shift = await withTransaction(getPool(), async client => {
+      const current = await revalidateSessionInTransaction(session, client);
+      if (!current) throw new Error("shift_session_changed");
+      const opened = await openShiftWith(client, { openedBy: current.username, opening });
+      if (opened) await auditShiftOpeningWith(client, opened, current.role);
+      return opened;
+    });
     if (!shift) {
       return NextResponse.json(
         { message: "هناك وردية مفتوحة بالفعل. أغلقها أولًا." },
         { status: 409 },
       );
     }
-    await recordAudit({
-      action: "shift.open", entity: "shift", entityId: shift.id,
-      details: { الافتتاحي: shift.opening },
-      actor: session.username, actorRole: session.role,
-    });
     return NextResponse.json(shift, { status: 201 });
   } catch {
     return NextResponse.json({ message: "تعذّر فتح الوردية." }, { status: 500 });
@@ -144,6 +148,7 @@ export async function PATCH(request: Request) {
   if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
+  if (session.role === "reception") return NextResponse.json({ message: "لا توجد صلاحية لإدارة الوردية أو عرض إجمالياتها." }, { status: 403 });
   if (!canHandleMoney(session.role) || (session.role === "cashier" && !session.financeAccess?.operateShift)) {
     return NextResponse.json({ message: "الصندوق والفواتير للإدارة والاستقبال." }, { status: 403 });
   }

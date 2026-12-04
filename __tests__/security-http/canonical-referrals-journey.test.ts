@@ -14,10 +14,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const GRANTS = { "clinical.referrals.manage": true, "clinical.plans.view": true } as const;
 const ACCOUNTS = {
-  owner: { username: "canon-ref-owner", password: "Canon#RefOwner1", role: "admin", display: "المالك التجريبي" },
-  referrer: { username: "canon-ref-a", password: "Canon#RefA1", role: "doctor", display: "د. محيل تجريبي", doctor: true, patientScope: "own", appointmentScope: "own", grants: GRANTS },
-  receiver: { username: "canon-ref-b", password: "Canon#RefB1", role: "doctor", display: "د. مستقبل تجريبي", doctor: true, patientScope: "own", appointmentScope: "own", grants: GRANTS },
-  desk: { username: "canon-ref-desk", password: "Canon#RefDesk1", role: "reception", display: "استقبال", patientScope: "all", appointmentScope: "all", grants: GRANTS },
+  owner: { username: "canon-ref-owner", role: "admin", display: "المالك التجريبي" },
+  referrer: { username: "canon-ref-a", role: "doctor", display: "د. محيل تجريبي", doctor: true, patientScope: "own", appointmentScope: "own", grants: GRANTS },
+  receiver: { username: "canon-ref-b", role: "doctor", display: "د. مستقبل تجريبي", doctor: true, patientScope: "own", appointmentScope: "own", grants: GRANTS },
+  desk: { username: "canon-ref-desk", role: "reception", display: "استقبال", patientScope: "all", appointmentScope: "all", grants: GRANTS },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -26,7 +26,7 @@ const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 122, secret: "canonical-referrals-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 122, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       ids.receiverParty = parties.receiver!;
       ids.patient = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('SYN-RJ-1','مريض الإحالة التجريبي','0500000981',$1) RETURNING id", [parties.referrer!])).rows[0].id;

@@ -51,6 +51,7 @@ interface TargetView {
   username: string;
   displayName: string;
   roleLabel: string;
+  clinicianSpecialty: string | null;
   isOwner: boolean;
   isSelf: boolean;
   revision: number;
@@ -541,6 +542,7 @@ function CapabilityEditor({ userId }: { userId: number }) {
       {view.isOwner ? (
         <p role="note" className="rounded-xl bg-sky-50 p-2 text-xs text-sky-900">
           المالك المحمي يملك كل الصلاحيات، ولا تُعدَّل صلاحياته من هنا.
+          {view.clinicianSpecialty && <span className="block">تخصص الطبيب المرتبط: {view.clinicianSpecialty}</span>}
         </p>
       ) : view.isSelf ? (
         <p role="note" className="rounded-xl bg-sky-50 p-2 text-xs text-sky-900">

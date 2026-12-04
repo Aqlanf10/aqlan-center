@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { Pool } from "pg";
+import { expectedRestoredNumberWriter } from "./_restored-number-writer";
 import { openBackupTimestampFixture } from "./_backup-timestamp-fixture";
 import { fullBackupBlocks } from "../../lib/fullBackup";
 import { stagedRestore } from "../../lib/restore/staging";
@@ -101,7 +102,9 @@ afterAll(async () => {
   }
 });
 async function verify(pool: Pool) {
-  expect(await snapshots(pool)).toEqual(await snapshots(fixture.source));
+  const expected = { ...await snapshots(fixture.source),
+    patient_number_writer: [{ value: await expectedRestoredNumberWriter(fixture.source, pool) }] };
+  expect(await snapshots(pool)).toEqual(expected);
   // Immutable original command receipts remain reconcilable after current owner
   // reassignment; access is checked against the case's current patient.
   expect(await coverage.readFollowupCoverageCommandStatus({ session: actor, patientId: patient, orthoCaseId: ortho, command: firstCommand })).toMatchObject({ state: "committed", revision: { id: firstRevision, commandId: firstCommand.commandId } });
@@ -110,7 +113,7 @@ async function verify(pool: Pool) {
   expect((await q("SELECT billing_class,followup_coverage_revision_id::text FROM ortho_adjustments WHERE id=$1", [adjustment]))[0]).toEqual({ billing_class: "INCLUDED", followup_coverage_revision_id: firstRevision });
   expect((await q("SELECT ortho_followup_coverage_proof FROM visits WHERE id=$1", [visit]))[0].ortho_followup_coverage_proof).toEqual([{ adjustmentId: adjustment, caseId: ortho, revisionId: firstRevision, patientId: patient }]);
   expect((await db.visitWalkout(visit))?.orthoAdjustment).toMatchObject({ billingClass: "INCLUDED", coverageReviewRequired: true, pendingDecision: false });
-  expect(await snapshots(pool)).toEqual(await snapshots(fixture.source));
+  expect(await snapshots(pool)).toEqual(expected);
 }
 it("empty protected reset succeeds, while populated coverage refuses before requesting backup", async () => {
   expect(initialReset).toMatchObject({ ok: true, backupId: "synthetic-empty-reset" }); expect(emptyBackupCalls).toBe(1);

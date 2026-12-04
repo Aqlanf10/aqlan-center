@@ -2,15 +2,15 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const VIEW = { "clinical.ortho.view": true };
 const ACCOUNTS = {
-  owner: { username: "canon-od-owner", password: "Canon#DecisionOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-od-own", password: "Canon#DecisionOwn1", role: "doctor", doctor: true, patientScope: "own", appointmentScope: "none", grants: VIEW, display: "متابعة مراجعة التقويم" },
-  all: { username: "canon-od-all", password: "Canon#DecisionAll1", role: "reception", patientScope: "all", appointmentScope: "none", grants: VIEW, display: "قارئ المراجعة" },
-  none: { username: "canon-od-none", password: "Canon#DecisionNone1", role: "admin", patientScope: "none", grants: VIEW, display: "بلا نطاق" },
-  adjacent: { username: "canon-od-adjacent", password: "Canon#DecisionAdjacent1", role: "admin", patientScope: "all", grants: { "clinical.plans.view": true }, display: "قارئ الخطط" },
+  owner: { username: "canon-od-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-od-own", role: "doctor", doctor: true, patientScope: "own", appointmentScope: "none", grants: VIEW, display: "متابعة مراجعة التقويم" },
+  all: { username: "canon-od-all", role: "reception", patientScope: "all", appointmentScope: "none", grants: VIEW, display: "قارئ المراجعة" },
+  none: { username: "canon-od-none", role: "admin", patientScope: "none", grants: VIEW, display: "بلا نطاق" },
+  adjacent: { username: "canon-od-adjacent", role: "admin", patientScope: "all", grants: { "clinical.plans.view": true }, display: "قارئ الخطط" },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 const ids = { patient: 0, outside: 0, caseId: 0, adjustmentId: 0 };
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 66, secret: "canonical-ortho-decisions-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 66, accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
   for (const key of ["patient", "outside"] as const) {
     ids[key] = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id", [`SYN-OD-${key}`, key === "patient" ? "مريض مراجعة اصطناعي" : "SYN outside decision", key === "patient" ? parties.own : null])).rows[0].id;
     const caseId = (await db.query("INSERT INTO ortho_cases(patient_id,created_by) VALUES($1,'SYN') RETURNING id", [ids[key]])).rows[0].id;

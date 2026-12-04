@@ -34,6 +34,9 @@ describe("patient appointment history index provenance", () => {
       "0097_ortho_advanced_workspace_ai.sql",
       "0098_insurance_billing_automation.sql",
       "0099_insurance_company_settings.sql",
+      "0100_patient_number_series.sql",
+      "0101_lab_dispatch_and_units.sql",
+      "0102_supplier_partial_returns.sql",
     ]);
   });
 

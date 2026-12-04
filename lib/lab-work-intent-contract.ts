@@ -1,7 +1,7 @@
 import { ADULT_FDI_TEETH, PRIMARY_FDI_TEETH } from "./lab";
 import { validateLabPrescription, type LabPrescriptionInput } from "./lab-prescription-input";
 
-export type LabWorkGroupKind = "single" | "bridge";
+export type LabWorkGroupKind = "single" | "bridge" | "multi_crown";
 export interface LabWorkDraft {
   intentId: string;
   memberId: string;
@@ -66,7 +66,7 @@ export function parseLabWorkDraft(value: unknown): LabWorkDraft | null {
   if (value === undefined || value === null) return null;
   if (!record(value)) return fail();
   keysOnly(value, ["intentId", "memberId", "expectedRevision", "groupKind", "prescription"]);
-  if (!revision(value.expectedRevision) || !["single", "bridge"].includes(String(value.groupKind))) return fail();
+  if (!revision(value.expectedRevision) || !["single", "bridge", "multi_crown"].includes(String(value.groupKind))) return fail();
   let prescription: LabPrescriptionInput;
   try { prescription = validateLabPrescription(value.prescription, false); }
   catch { return fail(); }
@@ -113,6 +113,7 @@ export function normalizeLabWorkGroups(rows: readonly LabWorkSourceRow[], retire
     if (row.toothCode === null || !validTeeth.has(row.toothCode)) return fail("unsupported_scope");
     if (!["crown", "bridge", "veneer"].includes(row.category ?? "")) return fail("source_mismatch");
     if ((draft.groupKind === "bridge") !== (row.category === "bridge")) return fail("source_mismatch");
+    if (draft.groupKind === "multi_crown" && (row.category !== "crown" || row.quantity !== 1)) return fail("unsupported_scope");
     if (draft.groupKind === "single" && row.quantity !== 1) return fail("unsupported_scope");
     if (seenMembers.has(draft.memberId)) return fail("duplicate_member");
     seenMembers.add(draft.memberId);
@@ -137,6 +138,7 @@ export function normalizeLabWorkGroups(rows: readonly LabWorkSourceRow[], retire
     group.members.sort((a, b) => a.memberId.localeCompare(b.memberId));
     if (group.members.length > 64) return fail("unsupported_scope");
     if (group.groupKind === "single" && group.members.length !== 1) return fail("conflicting_group");
+    if (group.groupKind === "multi_crown" && new Set(group.members.map(m => m.toothCode)).size !== group.members.length) return fail("source_mismatch");
     if (group.prescription.toothNumbers) {
       const tokens = group.prescription.toothNumbers.split(",").map(token => token.trim());
       const selected = tokens.map(token => Number(token.slice(0, 2)));
@@ -144,6 +146,7 @@ export function normalizeLabWorkGroups(rows: readonly LabWorkSourceRow[], retire
         : group.members[0].category === "veneer" ? ["Veneer"] : ["Crown", "Implant Crown"];
       if (tokens.some(token => !allowedRoles.includes(token.match(/\(([^)]+)\)/)?.[1] ?? ""))) return fail("source_mismatch");
       if (group.members.some(member => !selected.includes(member.toothCode))) return fail("source_mismatch");
+      if (group.groupKind === "multi_crown" && selected.length !== group.members.length) return fail("source_mismatch");
       if (group.groupKind === "single" && selected.length !== 1) return fail("source_mismatch");
     }
   }

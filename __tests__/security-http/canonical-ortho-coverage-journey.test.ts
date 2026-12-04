@@ -7,19 +7,19 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const GRANTS = { "finance.agreements.manage": true, "finance.patient-ledger.view": true };
 const ACCOUNTS = {
-  owner: { username: "canon-cov-owner", password: "Canon#CoverageOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-cov-own", password: "Canon#CoverageOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: GRANTS },
-  all: { username: "canon-cov-all", password: "Canon#CoverageAll1", role: "reception", display: "متابعة الاتفاق", patientScope: "all", grants: GRANTS },
-  ui: { username: "canon-cov-ui", password: "Canon#CoverageUI1", role: "reception", display: "متابعة سريرية واتفاق", patientScope: "all", grants: { ...GRANTS, "clinical.ortho.view": true } },
-  invoice: { username: "canon-cov-invoice", password: "Canon#CoverageInvoice1", role: "reception", display: "متابعة الفواتير", patientScope: "all", grants: { ...GRANTS, "finance.invoices.view": true } },
-  none: { username: "canon-cov-none", password: "Canon#CoverageNone1", role: "admin", display: "بلا نطاق", patientScope: "none", grants: GRANTS },
-  adjacent: { username: "canon-cov-adjacent", password: "Canon#CoverageAdjacent1", role: "admin", display: "منحة مجاورة", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  owner: { username: "canon-cov-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-cov-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: GRANTS },
+  all: { username: "canon-cov-all", role: "reception", display: "متابعة الاتفاق", patientScope: "all", grants: GRANTS },
+  ui: { username: "canon-cov-ui", role: "reception", display: "متابعة سريرية واتفاق", patientScope: "all", grants: { ...GRANTS, "clinical.ortho.view": true } },
+  invoice: { username: "canon-cov-invoice", role: "reception", display: "متابعة الفواتير", patientScope: "all", grants: { ...GRANTS, "finance.invoices.view": true } },
+  none: { username: "canon-cov-none", role: "admin", display: "بلا نطاق", patientScope: "none", grants: GRANTS },
+  adjacent: { username: "canon-cov-adjacent", role: "admin", display: "منحة مجاورة", patientScope: "all", grants: { "clinical.ortho.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let statusCommand: unknown;
 const ids = { patient: 0, ortho: 0, outside: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 63, secret: "canonical-coverage-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 63, accounts: ACCOUNTS, ownerKey: "owner", async seed(db, _users, parties) {
     ids.patient = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-COVJ-own','مريض تجريبي',$1) RETURNING id", [parties.own!])).rows[0].id;
     ids.outside = (await db.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-COVJ-outside','مريض خارج النطاق') RETURNING id")).rows[0].id;
     ids.ortho = (await db.query("INSERT INTO ortho_cases(patient_id,created_by) VALUES($1,'SYN') RETURNING id", [ids.patient])).rows[0].id;

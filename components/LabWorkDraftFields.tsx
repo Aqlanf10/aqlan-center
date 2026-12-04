@@ -40,9 +40,10 @@ export function newLabWorkDraft(groupKind: "single"|"bridge"): LabWorkDraft {
  }};
 }
 
-export function LabWorkDraftFields({value,workLabel,sourceTooth,disabled,onChange,onRetire,bridgeChoices=[]}:{
+export function LabWorkDraftFields({value,workLabel,sourceTooth,disabled,onChange,onRetire,bridgeChoices=[],allowMultiCrown=false}:{
  value:LabWorkDraft;workLabel:string;sourceTooth:number|null;disabled:boolean;
  onChange:(next:LabWorkDraft)=>void;onRetire?:()=>void;
+ allowMultiCrown?:boolean;
  bridgeChoices?:Array<{label:string;value:LabWorkDraft}>;
 }){
  const [labs,setLabs]=useState<Array<{id:number;name:string}>|null>(null);
@@ -59,9 +60,11 @@ export function LabWorkDraftFields({value,workLabel,sourceTooth,disabled,onChang
  return <fieldset disabled={disabled} className="mt-3 min-w-0 rounded-xl border border-sky-200 bg-sky-50/40 p-3" data-lab-intent={value.intentId} data-lab-member={value.memberId}>
   <legend className="px-2 text-xs font-bold">مواصفات المختبر — {workLabel}</legend>
   <p className="mb-3 text-xs text-slate-600">سن المصدر: {sourceTooth??"غير محدد"}. تُحفظ المواصفات مع العمل نفسه؛ الناقص يبقى مسوّدة ولا يُسجّل إرسالًا. عند حفظ الفاتورة أو توقيع الزيارة يُنشأ الطلب المرتبط بحالة «لم يُرسل بعد» حتى مع اكتمال المواصفات. تسجيل الإرسال خطوة مستقلة؛ لا تُرسل رسالة للمختبر تلقائيًا.</p>
-  {value.groupKind==="bridge"&&bridgeChoices.length>0&&value.expectedRevision===0&&<label className="mb-3 block text-xs">ضم هذا العضو إلى جسر محدد صراحةً
+  {allowMultiCrown && value.groupKind==="single" && value.expectedRevision===0 &&
+    <button type="button" className={field} onClick={()=>onChange({...value,groupKind:"multi_crown"})}>إنشاء إرسالية تيجان مستقلة للفكين</button>}
+  {((value.groupKind==="bridge" || allowMultiCrown) && bridgeChoices.length>0)&&value.expectedRevision===0&&<label className="mb-3 block text-xs">ضم السن إلى طلب مختبر محدد
    <select className={field} value="" onChange={event=>{const target=bridgeChoices.find(choice=>choice.value.intentId===event.target.value);if(target)onChange({...target.value,memberId:value.memberId});}}>
-    <option value="">يبقى طلبًا مستقلًا ما لم تختَر جسرًا</option>{bridgeChoices.map(choice=><option key={choice.value.intentId} value={choice.value.intentId}>{choice.label}</option>)}
+    <option value="">اختر طلبًا لضم السن إليه</option>{bridgeChoices.map(choice=><option key={choice.value.intentId} value={choice.value.intentId}>{choice.label}</option>)}
    </select>
   </label>}
   <div className="grid min-w-0 gap-3 sm:grid-cols-2">

@@ -21,6 +21,7 @@ const docs = await import("../../lib/canonical-documents");
 const ACCOUNTS = {
   owner: { username: "SYN-DOC-OWNER", role: "admin" },
   doctor: { username: "SYN-DOC-DOC", role: "doctor", doctor: true, patientScope: "own", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
+  intake: { username: "SYN-DOC-INTAKE", role: "reception", patientScope: "all", grants: { "clinical.xrays.upload": true } },
   viewer: { username: "SYN-DOC-VIEW", role: "reception", patientScope: "all", grants: { "clinical.xrays.view": true } },
   hider: { username: "SYN-DOC-HIDE", role: "reception", patientScope: "all", grants: { "clinical.xrays.view": true, "patients.documents.delete": true, "patients.edit": true } },
 } as const;
@@ -49,6 +50,21 @@ beforeAll(async () => {
 afterAll(async () => { await fx?.close(); rmSync(storageDir, { recursive: true, force: true }); });
 
 describe("upload", () => {
+  it("upload-only reception can file a photo, cannot list or read it, and loses upload when revoked", async () => {
+    const upload = async () => docs.commandCanonicalDocumentUpload(await fx.session("intake"), String(ids.other),
+      form({ kind: "photo", title: "Synthetic intake", requestKey: "syn-doc-intake-0001" }));
+    const result = await upload();
+    expect(result.kind).toBe("stored");
+    if (result.kind !== "stored") throw new Error("Missing synthetic document");
+    const session = await fx.session("intake");
+    await expect(docs.readCanonicalPatientDocuments(session, ids.other)).rejects.toThrow(/CAPABILITY_DENIED/);
+    await expect(docs.readCanonicalDocumentFile(session, String(result.document.id))).rejects.toThrow(/CAPABILITY_DENIED/);
+    const reader = await import("../../lib/canonical-ceph-create-context");
+    await expect(reader.readCanonicalCephCreateContext(session, ids.other)).rejects.toThrow(/CAPABILITY_DENIED/);
+    await fx.setGrants("intake", {}, { patientScope: "all" });
+    await expect(upload()).rejects.toThrow(/CAPABILITY_DENIED/);
+  });
+
   it("stores the file and its row with the audit; a double press with one key keeps one document", async () => {
     const input = form({ kind: "xray", title: "أشعة اصطناعية", requestKey: "syn-doc-upload-key-0001" });
     const [a, b] = await Promise.all([

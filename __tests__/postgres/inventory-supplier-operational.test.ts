@@ -136,6 +136,23 @@ describe("canonical operational supplier transport", () => {
     expect(after.debt).toBe(before.debt + 1);
     expect(after.adjustments).toBe(before.adjustments + 1);
   });
+  it("requires both current stock receipt and supplier correction grants for a posted credit and its replay",async()=>{
+    const invoice=await fixture("YER"), line=invoice.lines[0];
+    await execute("manager",await admit("manager",await intentFor(invoice)));
+    const before=await counts(), intent=await intentFor(invoice,"return");
+    intent.input.returnLine={invoiceLineId:line.id,receiptLineId:line.receiptAllocations[0].receiptLineId,quantity:"1",creditNote:"SYN-"+key(),creditMinor:10000};
+    const admitted=await admit("manager",intent);
+    await fx.setGrants("manager",{...MANAGER_GRANTS,"inventory.receipts.post":false});
+    try {
+      await expect(execute("manager",admitted)).rejects.toMatchObject({code:"forbidden"});
+      expect(await counts()).toEqual(before);
+    } finally {await fx.setGrants("manager",MANAGER_GRANTS);}
+    const done=await execute("manager",admitted);
+    expect(done.result).toMatchObject({stockEffects:1,cashEffects:0,creditMinor:10000,replayed:false});
+    expect((await execute("manager",admitted)).result).toMatchObject({replayed:true});
+    expect((await read("manager",invoice.orderId)).invoices[0]).toMatchObject({effectiveMinor:10000,settledMinor:0,canReturn:true,canCancel:false});
+    expect(await counts()).toEqual({...before,stock:before.stock+1,adjustments:before.adjustments+1});
+  });
   it("lost admission reply returns the exact server key; concurrent nonce replay creates one admission", async () => {
     const i = await fixture(), intent = await intentFor(i);
     const [a, b] = await Promise.all([admit("manager", intent), admit("manager", intent)]);

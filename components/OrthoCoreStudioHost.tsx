@@ -148,8 +148,8 @@ export function OrthoCoreStudioHost({
 
   const requestedOrthoCaseId = context?.orthoCaseId ?? null;
 
-  const loadCases = useCallback(async () => {
-    setLoadingCases(true);
+  const loadCases = useCallback(async (background = false) => {
+    if (!background) setLoadingCases(true);
     setError(null);
     try {
       const res = await fetch(`/api/ortho?patientId=${patientId}`, { cache: "no-store" });
@@ -322,7 +322,8 @@ export function OrthoCoreStudioHost({
 
   const handleSavePatient = async (next: PatientCase, opts?: { clientRequestId?: string }) => {
     const targetCaseId = activeCaseIdRef.current ?? activeCaseId;
-    if (!targetCaseId) return;
+    if (!targetCaseId || !workspaceData) throw new Error("لا توجد حالة نشطة للحفظ.");
+    const requestGeneration = workspaceReqSeqRef.current;
 
     const workspaceIdMismatch = workspaceData && next.id && next.id !== workspaceData.workspace.id;
     const numericCaseMismatch =
@@ -365,6 +366,9 @@ export function OrthoCoreStudioHost({
       workspace?: PatientCase;
       message?: string;
     };
+    if (requestGeneration !== workspaceReqSeqRef.current || activeCaseIdRef.current !== targetCaseId) {
+      throw new Error("تغيرت الحالة النشطة أثناء الحفظ.");
+    }
     if (!res.ok) {
       const msg = data.message || "تعذّر حفظ بيانات التقويم.";
       setError(msg);
@@ -380,32 +384,15 @@ export function OrthoCoreStudioHost({
       throw new Error(msg);
     }
     setVersionConflict(null);
-    if (data.blindEntrySaved) {
-      setWorkspaceData((prev) =>
-        prev
-          ? {
-              ...prev,
-              version: data.version ?? prev.version,
-              workspace: {
-                ...prev.workspace,
-                workspaceVersion: data.version ?? prev.workspace.workspaceVersion,
-                sessions: [],
-                media: [],
-              },
-            }
-          : prev,
-      );
-    } else if (data.workspace) {
-      const syncedWs: PatientCase = {
-        ...data.workspace,
-        workspaceVersion: data.version ?? data.workspace.workspaceVersion,
-      };
-      setWorkspaceData((prev) =>
-        prev ? { ...prev, version: syncedWs.workspaceVersion, workspace: syncedWs } : prev,
-      );
-    }
-    await loadCases();
+    const saved = data.blindEntrySaved
+      ? { ...workspaceData.workspace, sessions: [], media: [], workspaceVersion: data.version }
+      : data.workspace && { ...data.workspace, workspaceVersion: data.version ?? data.workspace.workspaceVersion };
+    if (!saved || !Number.isInteger(saved.workspaceVersion)) throw new Error("تعذّر تأكيد إصدار الملف المحفوظ.");
+    setWorkspaceData((prev) => prev?.caseId === targetCaseId
+      ? { ...prev, version: saved.workspaceVersion, workspace: saved } : prev);
+    void loadCases(true);
     onClinicalChange?.();
+    return saved;
   };
 
   const handleCreateCase = async (e: React.FormEvent) => {

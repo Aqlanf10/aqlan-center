@@ -12,12 +12,12 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-ap-owner", password: "Canon#APOwner1", role: "admin", display: "المالك التجريبي" },
-  reception: { username: "canon-ap-reception", password: "Canon#APReception1", role: "reception", display: "استقبال المواعيد", appointmentScope: "all", grants: { "patients.operational-summary.view": true } },
-  doctor: { username: "canon-ap-doctor", password: "Canon#APDoctor1", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own", patientScope: "own", grants: { "clinical.plans.view": true, "appointments.edit": true, "appointments.cancel": true } },
-  patientsOnly: { username: "canon-ap-patients", password: "Canon#APPatients1", role: "reception", display: "ملفات فقط", patientScope: "all" },
-  desk: { username: "canon-ap-desk", password: "Canon#APDesk1", role: "reception", display: "مكتب الاستقبال", appointmentScope: "all", grants: { "appointments.edit": true, "visits.manage": true, "appointments.cancel": true, "appointments.create": true } },
-  booker: { username: "canon-ap-booker", password: "Canon#APBooker1", role: "reception", display: "حجز المواعيد", appointmentScope: "all", patientScope: "all", grants: { "appointments.create": true } },
+  owner: { username: "canon-ap-owner", role: "admin", display: "المالك التجريبي" },
+  reception: { username: "canon-ap-reception", role: "reception", display: "استقبال المواعيد", appointmentScope: "all", grants: { "patients.operational-summary.view": true } },
+  doctor: { username: "canon-ap-doctor", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own", patientScope: "own", grants: { "clinical.plans.view": true, "appointments.edit": true, "appointments.cancel": true } },
+  patientsOnly: { username: "canon-ap-patients", role: "reception", display: "ملفات فقط", patientScope: "all" },
+  desk: { username: "canon-ap-desk", role: "reception", display: "مكتب الاستقبال", appointmentScope: "all", grants: { "appointments.edit": true, "visits.manage": true, "appointments.cancel": true, "appointments.create": true } },
+  booker: { username: "canon-ap-booker", role: "reception", display: "حجز المواعيد", appointmentScope: "all", patientScope: "all", grants: { "appointments.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ let today = "";
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 17, secret: "canonical-appointments-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 17, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       today = (await db.query<{ today: string }>("SELECT to_char((NOW() AT TIME ZONE 'Asia/Aden')::date, 'YYYY-MM-DD') AS today")).rows[0].today;
       const patient = async (number: string, name: string, doctor: number | null) =>

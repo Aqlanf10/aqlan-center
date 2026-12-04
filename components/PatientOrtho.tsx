@@ -236,7 +236,7 @@ function sessionScope(session: SessionInfo | null) {
   return JSON.stringify(session ? [session.username, session.role, session.permissions ?? null] : null);
 }
 function mayUpload(session: SessionInfo | null) {
-  return !!session?.username?.trim() && (session.role === "admin" || session.role === "reception"
+  return !!session?.username?.trim() && (session.role === "admin"
     || (session.role === "doctor" && session.permissions?.canUploadXrays === true));
 }
 

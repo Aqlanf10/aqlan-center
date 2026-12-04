@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
 import { authedGet, authedMutation, harness } from "./_server";
@@ -10,7 +11,7 @@ import { authedGet, authedMutation, harness } from "./_server";
 let h: Awaited<ReturnType<typeof harness>>;
 let db: Client;
 const PHRASE = "امسح البيانات التجريبية";
-const ADMIN_PASSWORD = "SecAdmin#Pass1";
+const ADMIN_PASSWORD = httpTestCredential("admin");
 
 beforeAll(async () => {
   h = await harness();

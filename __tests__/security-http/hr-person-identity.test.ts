@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import { readFileSync,mkdirSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll,beforeAll,expect,it } from 'vitest';
@@ -22,7 +23,7 @@ function decision(patch:Partial<PersonIdentityDecision>={}):PersonIdentityDecisi
 beforeAll(async()=>{
   h=await harness();isolated=await openHrJourneyServer(h);
   await api('/api/auth/me'); // Finish legacy startup before the proposal is installed in this owned DB only.
-  process.env.SESSION_SECRET='security-http-test-secret-0123456789abcdef';
+  process.env.SESSION_SECRET=httpTestCredential("session");
   reviewer=readSessionToken(h.sessions.admin.token)!;expect(reviewer).not.toBeNull();
   await isolated.db.query(readFileSync(new URL('../../docs/proposals/hr-person-identity.sql',import.meta.url),'utf8'));
   partyId=(await isolated.db.query("INSERT INTO parties(name,kind) VALUES('جهة موظف اصطناعية','employee') RETURNING id")).rows[0].id;

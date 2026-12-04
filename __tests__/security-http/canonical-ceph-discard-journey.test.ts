@@ -6,16 +6,16 @@ import { join } from "node:path";
 
 const ANALYZE = { "clinical.xrays.view": true, "clinical.ceph.analyze": true };
 const ACCOUNTS = {
-  owner: { username: "canon-discard-owner", password: "Canon#DiscardOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-discard-own", password: "Canon#DiscardOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: ANALYZE },
-  all: { username: "canon-discard-all", password: "Canon#DiscardAll1", role: "reception", display: "محلل تجريبي", patientScope: "all", grants: ANALYZE },
-  read: { username: "canon-discard-read", password: "Canon#DiscardRead1", role: "admin", display: "قارئ صور", patientScope: "all", grants: { "clinical.xrays.view": true } },
-  none: { username: "canon-discard-none", password: "Canon#DiscardNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
+  owner: { username: "canon-discard-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-discard-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: ANALYZE },
+  all: { username: "canon-discard-all", role: "reception", display: "محلل تجريبي", patientScope: "all", grants: ANALYZE },
+  read: { username: "canon-discard-read", role: "admin", display: "قارئ صور", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  none: { username: "canon-discard-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, sequence = 0;
 let patientId: number, studyId: number;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 64, secret: "canonical-ceph-discard-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} });
+  journey = await openCanonicalJourney({ portOffset: 64, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
 beforeEach(async () => {

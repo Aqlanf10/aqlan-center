@@ -13,12 +13,12 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-vf-owner", password: "Canon#VfOwner1", role: "admin", display: "المالك التجريبي" },
-  desk: { username: "canon-vf-desk", password: "Canon#VfDesk1", role: "reception", display: "الاستقبال", patientScope: "all",
+  owner: { username: "canon-vf-owner", role: "admin", display: "المالك التجريبي" },
+  desk: { username: "canon-vf-desk", role: "reception", display: "الاستقبال", patientScope: "all",
     grants: { "visits.manage": true, "patients.create": true } },
-  queue: { username: "canon-vf-queue", password: "Canon#VfQueue1", role: "reception", display: "الطابور", patientScope: "all",
+  queue: { username: "canon-vf-queue", role: "reception", display: "الطابور", patientScope: "all",
     grants: { "visits.manage": true } },
-  remover: { username: "canon-vf-del", password: "Canon#VfDel1", role: "reception", display: "حذف الزيارات", patientScope: "all",
+  remover: { username: "canon-vf-del", role: "reception", display: "حذف الزيارات", patientScope: "all",
     grants: { "visits.manage": true, "visits.delete": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -27,7 +27,7 @@ const ids = { file: 0, walkIn: 0, fresh: 0, mistaken: 0, signed: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 138, secret: "canonical-visit-file-journey-secret-0123456789abc", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 138, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       ids.file = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-VJ-1','مريض الربط التجريبي','0500000851') RETURNING id")).rows[0].id;
       const visit = async (name: string, phone: string | null) => (await db.query<{ id: number }>("INSERT INTO visits (patient_name, patient_phone) VALUES ($1,$2) RETURNING id", [name, phone])).rows[0].id;

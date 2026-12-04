@@ -13,10 +13,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const EDIT = { "patients.edit": true } as const;
 const ACCOUNTS = {
-  owner: { username: "canon-w-owner", password: "Canon#WOwner1", role: "admin", display: "المالك التجريبي" },
-  reception: { username: "canon-w-reception", password: "Canon#WReception1", role: "reception", display: "استقبال يعدّل الملفات", patientScope: "all", grants: EDIT },
-  viewer: { username: "canon-w-viewer", password: "Canon#WViewer1", role: "reception", display: "استقبال للاطلاع فقط", patientScope: "all" },
-  doctor: { username: "canon-w-doctor", password: "Canon#WDoctor1", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own", grants: { ...EDIT, "clinical.plans.view": true } },
+  owner: { username: "canon-w-owner", role: "admin", display: "المالك التجريبي" },
+  reception: { username: "canon-w-reception", role: "reception", display: "استقبال يعدّل الملفات", patientScope: "all", grants: EDIT },
+  viewer: { username: "canon-w-viewer", role: "reception", display: "استقبال للاطلاع فقط", patientScope: "all" },
+  doctor: { username: "canon-w-doctor", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own", grants: { ...EDIT, "clinical.plans.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -24,7 +24,7 @@ let mine = 0, other = 0;
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 11, secret: "canonical-patient-writes-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 11, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const insert = async (number: string, name: string, doctor: number | null) =>
         (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id,medical_alert) VALUES($1,$2,'0500000000',$3,'حساسية تجريبية') RETURNING id", [number, name, doctor])).rows[0].id;

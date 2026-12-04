@@ -23,6 +23,7 @@ export type AuditAction =
   | "payment.correct"
   | "expense.create"
   | "shift.open" | "shift.close"
+  | "lab.dispatch.grant" | "lab.dispatch.revoke"
   | "patient.create" | "patient.update" | "patient.number.change" | "patient.numbering.configure"
   /* (P2-7) دمج ملفٍّ مكرَّر في الملف الأصلي. */
   | "patient.merge"
@@ -67,6 +68,7 @@ export type AuditAction =
   /* (COMM-DETAIL-1) نسبة خاصة بحالة/خطة لطبيب — تعيين أو إلغاء بصفٍّ جديد مسبَّب. */
   | "commission.case_override.set" | "commission.case_override.void"
   | "backup.download" | "export.download"
+  | "document.print"
   | "document.reprint"
   | "chart.record" | "perio.record" | "visit.sign" | "visit.addendum"
   /* (LIVE-3) حركات الطابور: من نادى، أعاد النداء، أجلس، أعاد للانتظار، أنهى التشغيل. */
@@ -213,6 +215,8 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "patient.create": "إضافة مريض",
   "patient.update": "تعديل بيانات مريض",
   "patient.number.change": "تعديل رقم ملف المريض",
+  "lab.dispatch.grant": "منح طباعة إرسالية لمهمة",
+  "lab.dispatch.revoke": "سحب طباعة إرسالية من مهمة",
   "patient.numbering.configure": "تعديل حد ترقيم الملفات الجديدة",
   "patient.merge": "دمج ملف مريض مكرر",
   "system.reset": "إعادة ضبط — مسح البيانات التجريبية",
@@ -276,6 +280,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "commission.case_override.void": "إلغاء نسبة عمولة خاصة بحالة",
   "backup.download": "تنزيل نسخة احتياطية",
   "export.download": "تصدير بيانات",
+  "document.print": "تسجيل طلب طباعة مستند",
   "document.reprint": "إعادة طباعة مستند",
   "chart.record": "تثبيت حالة سن",
   "perio.record": "حفظ قياسات اللثة",

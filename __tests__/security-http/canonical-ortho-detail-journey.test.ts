@@ -5,17 +5,17 @@ import { join } from "node:path";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
-  owner: { username: "canon-od-owner", password: "Canon#OCOwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-od-doctor", password: "Canon#OCDoctor1", role: "doctor", doctor: true, display: "طبيب التقويم التجريبي", patientScope: "own", grants: { "clinical.ortho.view": true } },
-  desk: { username: "canon-od-desk", password: "Canon#OCDesk1", role: "reception", display: "متابعة التقويم", patientScope: "all", grants: { "clinical.ortho.view": true } },
-  denied: { username: "canon-od-denied", password: "Canon#OCDenied1", role: "admin", display: "مدير دون منحة التقويم", patientScope: "all", grants: { "clinical.plans.view": true } },
-  none: { username: "canon-od-none", password: "Canon#OCNone1", role: "doctor", doctor: true, display: "طبيب بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true } },
+  owner: { username: "canon-od-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-od-doctor", role: "doctor", doctor: true, display: "طبيب التقويم التجريبي", patientScope: "own", grants: { "clinical.ortho.view": true } },
+  desk: { username: "canon-od-desk", role: "reception", display: "متابعة التقويم", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  denied: { username: "canon-od-denied", role: "admin", display: "مدير دون منحة التقويم", patientScope: "all", grants: { "clinical.plans.view": true } },
+  none: { username: "canon-od-none", role: "doctor", doctor: true, display: "طبيب بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 const ids = { own: 0, outside: 0, empty: 0, active: 0, closed: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 41, secret: "canonical-ortho-detail-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+  journey = await openCanonicalJourney({ portOffset: 41, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       for (const [key, name, doctor] of [["own", "مريض تقويم تجريبي", parties.doctor!], ["outside", "مريض خارج النطاق", null], ["empty", "مريض بلا حالة تقويم", parties.doctor!]] as const) {
         ids[key] = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id", [`SYN-OCJ-${key}`, name, doctor])).rows[0].id;

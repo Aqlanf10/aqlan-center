@@ -15,12 +15,13 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-lo-owner", password: "Canon#LOOwner1", role: "admin", display: "المالك التجريبي" },
-  coordinator: { username: "canon-lo-coord", password: "Canon#LOCoord1", role: "reception", display: "منسق المختبر", patientScope: "all",
+  owner: { username: "canon-lo-owner", role: "admin", display: "المالك التجريبي" },
+  courier: { username: "canon-lo-courier", role: "reception", display: "موظف تسليم تجريبي", grants: { "tasks.use": true } },
+  coordinator: { username: "canon-lo-coord", role: "reception", display: "منسق المختبر", patientScope: "all",
     grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
-  manager: { username: "canon-lo-mgr", password: "Canon#LOMgr1", role: "reception", display: "مدير المختبر", patientScope: "all",
+  manager: { username: "canon-lo-mgr", role: "reception", display: "مدير المختبر", patientScope: "all",
     grants: { "clinical.lab.view": true, "clinical.lab.order": true, "clinical.lab.cancel": true } },
-  doctor: { username: "canon-lo-doc", password: "Canon#LODoc1", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own",
+  doctor: { username: "canon-lo-doc", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -31,7 +32,7 @@ const statusOf = async (id: number) => (await journey.db.query<{ status: string 
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 108, secret: "canonical-lab-orders-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 108, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const patient = async (number: string, name: string, doctor: number | null) =>
         (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ($1,$2,'0500000810',$3) RETURNING id", [number, name, doctor])).rows[0].id;
@@ -138,4 +139,43 @@ it("browser: a coordinator without clinical.lab.cancel sees the moves but no can
   await mine.locator('[data-move="received"]').waitFor();
   expect(await mine.getByTestId("lab-cancel").count()).toBe(0);
   await context.close();
+});
+
+
+it("browser: the assigned employee can print only the granted dispatch and loses it on revocation", async () => {
+  const { rows: [staff] } = await journey.db.query<{id:number}>(
+    "INSERT INTO hr_staff(full_name,user_id,created_by) VALUES('موظف تسليم تجريبي',$1,'Synthetic') RETURNING id", [journey.ids.courier]);
+  const { rows: [task] } = await journey.db.query<{id:number}>(`INSERT INTO hr_tasks
+    (title,owner_user_id,owner_display_name,assignee_staff_id,assignee_user_id,assignee_label,created_by)
+    VALUES('إرسالية مختبر تجريبية',$1,'Synthetic',$2,$3,'Synthetic courier','Synthetic') RETURNING id`,
+    [journey.ids.owner,staff.id,journey.ids.courier]);
+  const owner = await journey.login("owner");
+  const courier = await journey.login("courier");
+  const route = `/api/tasks/${task.id}/lab-dispatch`;
+  const grant = (enabled:boolean) => journey.api(route, owner.cookie, json({enabled,orderId:ids.mine,staffId:staff.id}));
+  const list = async () => {
+    const response = await journey.api(route, courier.cookie);
+    expect(response.status).toBe(200);
+    return (await response.json()).orders;
+  };
+  const path = `${journey.baseUrl}/print/lab/${ids.mine}?task=${task.id}`;
+  const context = await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar",timezoneId:"Asia/Aden"});
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page,"courier");
+    expect(await list()).toEqual([]);
+    expect((await page.goto(path))?.status()).toBe(404);
+    expect((await grant(true)).status).toBe(200);
+    expect(await list()).toEqual([ids.mine]);
+    expect((await page.goto(path))?.status()).toBe(200);
+    await page.emulateMedia({media:"print"});
+    const sheet = page.locator('.sheet[dir="rtl"]');
+    expect(await sheet.innerText()).toContain(`RX-${ids.mine}`);
+    expect(await sheet.innerText()).not.toContain("مريضة الطبيب التجريبية");
+    expect((await page.goto(`${journey.baseUrl}/print/lab/${ids.api}?task=${task.id}`))?.status()).toBe(404);
+    expect((await grant(false)).status).toBe(200);
+    expect(await list()).toEqual([]);
+    expect((await page.goto(path))?.status()).toBe(404);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally { await context.close(); }
 });

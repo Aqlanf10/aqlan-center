@@ -5,14 +5,14 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 import type { FollowupCoverageCommand } from "../../lib/ortho-followup-coverage";
 const GRANTS={"finance.agreements.manage":true,"finance.patient-ledger.view":true};
 const ACCOUNTS={
- owner:{username:"canon-cstatus-owner",password:"Canon#StatusOwner1",role:"admin",display:"مالك تجريبي"},
- own:{username:"canon-cstatus-own",password:"Canon#StatusOwn1",role:"doctor",doctor:true,display:"طبيب تجريبي",patientScope:"own",grants:GRANTS},
- all:{username:"canon-cstatus-all",password:"Canon#StatusAll1",role:"reception",display:"مفوّض تجريبي",patientScope:"all",grants:GRANTS},
- none:{username:"canon-cstatus-none",password:"Canon#StatusNone1",role:"admin",display:"بلا نطاق",patientScope:"none",grants:GRANTS},
- read:{username:"canon-cstatus-read",password:"Canon#StatusRead1",role:"admin",display:"قارئ تجريبي",patientScope:"all",grants:{"clinical.ortho.view":true}},
+ owner:{username:"canon-cstatus-owner",role:"admin",display:"مالك تجريبي"},
+ own:{username:"canon-cstatus-own",role:"doctor",doctor:true,display:"طبيب تجريبي",patientScope:"own",grants:GRANTS},
+ all:{username:"canon-cstatus-all",role:"reception",display:"مفوّض تجريبي",patientScope:"all",grants:GRANTS},
+ none:{username:"canon-cstatus-none",role:"admin",display:"بلا نطاق",patientScope:"none",grants:GRANTS},
+ read:{username:"canon-cstatus-read",role:"admin",display:"قارئ تجريبي",patientScope:"all",grants:{"clinical.ortho.view":true}},
 }as const;
 let journey:CanonicalJourney<keyof typeof ACCOUNTS>,patientId:number,caseId:number,command:FollowupCoverageCommand,sourceSnapshot:unknown,sequence=0;
-beforeAll(async()=>{journey=await openCanonicalJourney({portOffset:95,secret:"canonical-coverage-status-0123456789abcdef",accounts:ACCOUNTS,ownerKey:"owner",async seed(){}});},300000);
+beforeAll(async()=>{journey=await openCanonicalJourney({portOffset:95, accounts:ACCOUNTS,ownerKey:"owner",async seed(){}});},300000);
 beforeEach(async()=>{
  patientId=(await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'مريض تجريبي',$2) RETURNING id",["SYN-CSTATUS-"+(++sequence),journey.parties.own])).rows[0].id;
  const observed={query:async(sql:string,values?:unknown[])=>{const result=await journey.db.query(sql,values);if(sql.startsWith("WITH candidates AS MATERIALIZED"))sourceSnapshot=result.rows[0]?.sources?.[0]?.snapshot;return result;}};

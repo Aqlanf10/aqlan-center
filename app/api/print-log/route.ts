@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { recordAudit, recordPrint } from "@/lib/db";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
+import { registerCanonicalReceiptPrint, registerLegacyReceiptPrint } from "@/lib/receipt-print-audit";
 import { canHandleMoney, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 
@@ -16,8 +19,9 @@ const DOC_TYPES = ["receipt", "invoice", "voucher", "statement", "prescription"]
  * وعدّه طباعةً يجعل كل سند يُراجَع مرةً يظهر «معاد طبعه» زورًا — فتفقد العلامة معناها.
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
+  const selected = await selectRequestStaffEnvelope();
+  const session = selected.kind === "legacy" ? await requireSession() : null;
+  if (!session && selected.kind !== "canonical") {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
 
@@ -31,6 +35,19 @@ export async function POST(request: Request) {
   if (!(DOC_TYPES as readonly string[]).includes(docType) || !docId) {
     return NextResponse.json({ message: "مستند غير معروف." }, { status: 400 });
   }
+
+  if (docType === "receipt") {
+    const id = Number(docId);
+    if (!/^[1-9][0-9]*$/.test(docId) || !Number.isSafeInteger(id)) return NextResponse.json({ message: "رقم سند غير صالح." }, { status: 400, headers: NO_STORE });
+    try {
+      const result = selected.kind === "canonical"
+        ? await registerCanonicalReceiptPrint(selected.handle, id)
+        : session ? await registerLegacyReceiptPrint(session, id) : null;
+      if (!result) return NextResponse.json({ message: "السند غير متاح." }, { status: 404, headers: NO_STORE });
+      return NextResponse.json(result, { headers: NO_STORE });
+    } catch (error) { return canonicalErrorResponse(error); }
+  }
+  if (!session) return NextResponse.json({ message: "تسجيل هذه الوثيقة غير متاح." }, { status: 403, headers: NO_STORE });
 
   /* الوصفات وثائق سريرية: طباعتها وإعادة طباعتها للطبيب والمدير — والسندات
      المالية للإدارة والاستقبال. فحص النوع قبل فحص الدور. */

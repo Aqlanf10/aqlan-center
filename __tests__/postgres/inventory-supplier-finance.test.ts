@@ -3,8 +3,6 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { assertRealPostgresUrl, stubPostgresEnv } from "./_setup";
 import { withTransaction } from "../../lib/transactions";
-import { INVENTORY_PROCUREMENT_SQL } from "../../lib/inventory-domain/schema-proposal";
-import { INVENTORY_SUPPLIER_FINANCE_SQL } from "../../lib/inventory-domain/supplier-finance-schema-proposal";
 import {
   createSupplierInvoiceFinanceService,
   supplierInvoiceDigest,
@@ -51,8 +49,10 @@ const cancel = (invoice: SupplierInvoiceRevision, k = key()) =>
 beforeAll(async () => {
   vi.stubEnv("INVENTORY_INTEGRATION_ENABLED", "true");
   await db.ensureSchema();
-  await db.getPool().query(INVENTORY_PROCUREMENT_SQL);
-  await db.getPool().query(INVENTORY_SUPPLIER_FINANCE_SQL);
+  // Use the installed numbered chain. Replaying the old proposal here would replace
+  // current source guards with the historical cancellation-only implementation.
+  expect((await db.getPool().query("SELECT version FROM schema_migrations WHERE version IN ('0083','0085','0102') ORDER BY version")).rows)
+    .toEqual([{version:"0083"},{version:"0085"},{version:"0102"}]);
   for (const role of ["admin", "doctor"]) {
     const username = `SYN-SFIN-${key()}`,
       id = (
@@ -105,7 +105,8 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await db.resetPoolForTesting();
 });
-async function fixture(currency: Currency = "SAR", missingValuation = false) {
+async function fixture(currency: Currency = "SAR", missingValuation = false, partial = false) {
+  const ordered = partial ? "10" : "2", received = partial ? "6" : "2", price = partial ? 100 : 10000;
   const supplierId = (
     await db
       .getPool()
@@ -131,20 +132,20 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
     requestedBy: doctor.userId,
     reason: "Synthetic needed supplies",
     proposedSupplierPartyId: supplierId,
-    value: { currency, amountMinor: 20000 },
-    lines: [{ id: key(), itemId, quantity: "2", conversion }],
+    value: { currency, amountMinor: Number(ordered)*price },
+    lines: [{ id: key(), itemId, quantity: ordered, conversion }],
   };
   await store.submitPurchaseRequest(doctor, key(), r);
   await store.approvePurchaseRequest(admin, key(), {
     requestId: r.id,
     version: 1,
     decisions: [
-      { lineId: r.lines[0].id, quantity: "2", reason: "Synthetic approval" },
+      { lineId: r.lines[0].id, quantity: ordered, reason: "Synthetic approval" },
     ],
     valuation: valuationSnapshot({
       purpose: "approval_estimate",
       currency,
-      amountMinor: 20000,
+      amountMinor: Number(ordered)*price,
       rateToBase: rate,
       capturedAt: "2026-10-26T01:00:00Z",
       sourceRef: "synthetic frozen quote",
@@ -163,12 +164,12 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
         id: key(),
         itemId,
         kind: "stock",
-        quantity: "2",
+        quantity: ordered,
         conversion,
         price: {
           state: "known",
           currency,
-          unitPriceMinor: 10000,
+          unitPriceMinor: price,
           reason: "Synthetic quote",
         },
         trackLot: true,
@@ -179,7 +180,7 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
             id: key(),
             requestId: r.id,
             requestLineId: r.lines[0].id,
-            baseQuantity: "2",
+            baseQuantity: ordered,
           },
         ],
       },
@@ -198,11 +199,11 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
     lines: [
       {
         orderLineId: o.lines[0].id,
-        arrivedQuantity: "2",
+        arrivedQuantity: received,
         portions: [
           {
             id: receiptLine,
-            quantity: "2",
+            quantity: received,
             disposition: "accepted",
             lotCode: "SYN-SFIN",
             expiryDate: null,
@@ -233,7 +234,7 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
       : valuationSnapshot({
           purpose: "invoice_valuation",
           currency,
-          amountMinor: 20000,
+          amountMinor: Number(received)*price,
           rateToBase: rate,
           capturedAt: "2026-10-26T01:00:00Z",
           sourceRef: "Synthetic invoice FX",
@@ -242,14 +243,14 @@ async function fixture(currency: Currency = "SAR", missingValuation = false) {
       {
         id: lineId,
         orderLineId: o.lines[0].id,
-        quantity: "2",
+        quantity: received,
         price: o.lines[0].price,
         receiptAllocations: [
           {
             id: key(),
             invoiceLineId: lineId,
             receiptLineId: receiptLine,
-            baseQuantity: "2",
+            baseQuantity: received,
           },
         ],
       },
@@ -267,7 +268,7 @@ async function counts() {
       )
   ).rows[0];
 }
-async function payment(invoice: SupplierInvoiceRevision, payableId: number) {
+async function payment(invoice: SupplierInvoiceRevision, payableId: number, amountMinor=100) {
   return tx((c) =>
     db.recordExpenseInTx(
       c,
@@ -275,7 +276,7 @@ async function payment(invoice: SupplierInvoiceRevision, payableId: number) {
         category: "supplier",
         partyId: invoice.supplierPartyId,
         payeeText: null,
-        amountMinor: 100,
+        amountMinor,
         currency: invoice.currency,
         baseCurrency: "YER",
         exchangeRate: Number(invoice.valuation!.rateToBase),
@@ -606,6 +607,30 @@ describe("prepared supplier invoice finance core", () => {
         }),
       ),
     ).rejects.toMatchObject({ code: "invoice_identity_mismatch" });
+  });
+  it("partially returns one accepted, invoiced unit after payment without another cash movement",async()=>{
+    const invoice=await fixture("YER",false,true);
+    const posted=await post(invoice);
+    expect((await payment(invoice,posted.payableId,400)).reason).toBeNull();
+    const query=async(sql:string,values:unknown[]=[]) => (await db.getPool().query(sql,values)).rows;
+    const line=invoice.lines[0], allocation=line.receiptAllocations[0];
+    const stock=async()=> (await query(`SELECT sum(CASE WHEN m.kind='out' THEN -a.qty ELSE a.qty END)::int AS qty
+      FROM stock_lots l JOIN inventory_movement_allocations a ON a.lot_id=l.id JOIN inventory_movements m ON m.id=a.movement_id
+      WHERE l.receipt_line_id=$1`,[allocation.receiptLineId]))[0].qty;
+    const input={...expectation(invoice),returnLine:{invoiceLineId:line.id,receiptLineId:allocation.receiptLineId,quantity:"1",creditNote:"SYN-"+key(),creditMinor:100}};
+    const before=await counts(), op=key();
+    expect(await stock()).toBe(6);
+    const returns=await Promise.all([1,2].map(()=>tx(c=>service.return(c,admin,op,input))));
+    expect(returns.map(r=>r.replayed).sort()).toEqual([false,true]);
+    expect(returns[0]).toMatchObject({creditMinor:100,cashEffects:0});
+    expect(await stock()).toBe(5);
+    const after=await counts();
+    expect(after).toMatchObject({...before,adjustments:before.adjustments+1,stock:before.stock+1});
+    expect(await query(`SELECT ${db.payableAmountSql("p")}::int AS net,
+       (${db.payableAmountSql("p")}-${db.payableSettledTotalSql("p")})::int AS outstanding FROM payables p WHERE id=$1`,[posted.payableId]))
+      .toEqual([{net:500,outstanding:100}]);
+    await expect(tx(c=>service.return(c,admin,key(),input))).rejects.toMatchObject({code:"23505"});
+    expect(await stock()).toBe(5);
   });
   it("requires explicit payment void, then cancels without inventing cash", async () => {
     const invoice = await fixture(),

@@ -551,6 +551,21 @@ function TaskDetailModal({ timeZone, detail, session, oversight, onRefresh, onRe
   onReloadDetail: () => Promise<void>;
 }) {
   const { task } = detail;
+  const [dispatchOrder, setDispatchOrder] = useState("");
+  const [dispatches, setDispatches] = useState<number[]>([]);
+  useEffect(() => {
+    setDispatches([]);
+    if (!session?.canonical || !task.assigneeStaffId || task.isPrivate) return;
+    const abort = new AbortController();
+    fetch(`/api/tasks/${task.id}/lab-dispatch`, {cache:"no-store",signal:abort.signal})
+      .then(async response => {
+        if (!response.ok) return;
+        const body = await response.json();
+        if (!abort.signal.aborted && Array.isArray(body.orders)) setDispatches(body.orders.filter((id:unknown)=>Number.isSafeInteger(id)));
+      }).catch(()=>{});
+    return () => abort.abort();
+  }, [session?.canonical,session?.username,task.id,task.assigneeStaffId,task.isPrivate,detail]);
+
   const [comment, setComment] = useState("");
   const [checklistLabel, setChecklistLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -662,6 +677,15 @@ function TaskDetailModal({ timeZone, detail, session, oversight, onRefresh, onRe
         {task.description && <p className="whitespace-pre-wrap rounded-xl bg-navy-50 p-3 text-sm">{task.description}</p>}
         {task.plannedFor && <p className="text-xs text-navy-600">تاريخ التخطيط: <span className="ltr-nums">{task.plannedFor}</span>{task.dueAt ? <> — موعد الاستحقاق: <span className="ltr-nums">{fmtDate(task.dueAt,timeZone)}</span></> : null}</p>}
 
+        {session?.canonical && dispatches.map(id => <a key={id} className="underline" href={`/print/lab/${id}?task=${task.id}`}>طباعة إرسالية المختبر RX-{id}</a>)}
+        {session?.isOwner && !task.isPrivate && task.assigneeStaffId && !["completed","cancelled"].includes(task.status) &&
+          <fieldset className="space-y-2 rounded border p-3" disabled={busy}>
+            <legend>طباعة المختبر للموظف المسند إليه</legend>
+            <label>رقم الإرسالية <input inputMode="numeric" value={dispatchOrder} onChange={event=>setDispatchOrder(event.target.value)} /></label>
+            {[true,false].map(enabled=><button type="button" className="btn btn-secondary" key={String(enabled)} disabled={!/^[1-9][0-9]{0,9}$/.test(dispatchOrder)}
+              onClick={()=>void post("lab-dispatch",{enabled,staffId:task.assigneeStaffId,orderId:Number(dispatchOrder)},"PATCH")}>
+              {enabled ? "منح الطباعة لهذه المهمة" : "سحب إذن الطباعة"}</button>)}
+          </fieldset>}
         {/* التحرير الإداري — لمن يملك canManage (صاحبها أو الإدارة المخولة) */}
         {detail.permissions.canManage && !editOpen && (
           <button onClick={() => { setEditOpen(true); setEditTitle(task.title); setEditPriority(task.priority); setEditDueAt(taskDeadlineInput(task.dueAt,timeZone)); setEditPlannedFor(task.plannedFor ?? ""); setEditAssignee(task.assigneeStaffId ? String(task.assigneeStaffId) : ""); }}

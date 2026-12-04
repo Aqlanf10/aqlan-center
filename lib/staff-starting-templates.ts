@@ -25,8 +25,8 @@ export const STAFF_STARTING_TEMPLATES: readonly StaffStartingTemplate[] = Object
     key: "reception", label: "استقبال", description: "تسجيل المرضى والمواعيد والوصول، والتحصيل في وردية الصندوق، مع الملخص التشغيلي دون البيانات السريرية.",
     patientScope: "all", appointmentScope: "all",
     grants: ["patients.create", "patients.edit", "patients.operational-summary.view", "appointments.create", "appointments.edit", "appointments.cancel",
-      "visits.manage", "finance.patient-ledger.view", "finance.invoices.view", "finance.invoices.create", "finance.payments.view", "finance.payments.collect",
-      "finance.shifts.view", "finance.shifts.operate", "finance.service-prices.view", ...COMMON],
+      "visits.manage", "clinical.xrays.upload", "finance.patient-ledger.view", "finance.invoices.view", "finance.invoices.create", "finance.payments.view", "finance.payments.collect",
+      "finance.service-prices.view", ...COMMON],
   },
   {
     key: "cashier", label: "كاشير", description: "التحصيل وورديات الصندوق وكشف حساب المريض، دون المواعيد أو البيانات السريرية.",

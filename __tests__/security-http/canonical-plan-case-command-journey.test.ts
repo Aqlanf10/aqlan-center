@@ -5,16 +5,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ACCOUNTS = {
-  owner: { username: "canon-case-write-owner", password: "Canon#CaseWriteOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-case-write-own", password: "Canon#CaseWriteOwn1", role: "doctor", doctor: true, display: "طبيب حالات تجريبي", patientScope: "own", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
-  all: { username: "canon-case-write-all", password: "Canon#CaseWriteAll1", role: "reception", display: "محرر خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
-  read: { username: "canon-case-write-read", password: "Canon#CaseWriteRead1", role: "admin", display: "قارئ فقط", patientScope: "all", grants: { "clinical.plans.view": true } },
-  none: { username: "canon-case-write-none", password: "Canon#CaseWriteNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
+  owner: { username: "canon-case-write-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-case-write-own", role: "doctor", doctor: true, display: "طبيب حالات تجريبي", patientScope: "own", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
+  all: { username: "canon-case-write-all", role: "reception", display: "محرر خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
+  read: { username: "canon-case-write-read", role: "admin", display: "قارئ فقط", patientScope: "all", grants: { "clinical.plans.view": true } },
+  none: { username: "canon-case-write-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 const ids = { patient: 0, plan: 0, item: 0, caseId: 0, newCase: 0, prerequisite: 0, problemId: 0, outside: 0, outsideItem: 0, outsideCase: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 56, secret: "canonical-plan-case-write-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 56, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = Number((await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-CASE-WRITE','SYN case command patient',$1) RETURNING id", [parties.own])).rows[0].id);
     Object.assign(ids, await seedCanonicalPatientCases(q, ids.patient, parties.own));
     ids.newCase = Number((await q.query("INSERT INTO clinical_cases(patient_id,specialty,title,created_by) VALUES($1,'general','SYN new case','SYN') RETURNING id", [ids.patient])).rows[0].id);

@@ -13,11 +13,11 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const MANAGE = { "visits.manage": true } as const;
 const ACCOUNTS = {
-  owner: { username: "canon-q-owner", password: "Canon#QOwner1", role: "admin", display: "المالك التجريبي" },
-  reception: { username: "canon-q-reception", password: "Canon#QReception1", role: "reception", display: "استقبال الصالة", patientScope: "all", grants: { ...MANAGE, "patients.operational-summary.view": true } },
-  viewer: { username: "canon-q-viewer", password: "Canon#QViewer1", role: "reception", display: "شاشة اطلاع", patientScope: "all" },
-  doctor: { username: "canon-q-doctor", password: "Canon#QDoctor1", role: "doctor", display: "طبيب تقويم تجريبي", doctor: true, patientScope: "own", grants: { ...MANAGE, "clinical.plans.view": true } },
-  other: { username: "canon-q-other", password: "Canon#QOther1", role: "doctor", display: "طبيب آخر تجريبي", doctor: true, patientScope: "own" },
+  owner: { username: "canon-q-owner", role: "admin", display: "المالك التجريبي" },
+  reception: { username: "canon-q-reception", role: "reception", display: "استقبال الصالة", patientScope: "all", grants: { ...MANAGE, "patients.operational-summary.view": true } },
+  viewer: { username: "canon-q-viewer", role: "reception", display: "شاشة اطلاع", patientScope: "all" },
+  doctor: { username: "canon-q-doctor", role: "doctor", display: "طبيب تقويم تجريبي", doctor: true, patientScope: "own", grants: { ...MANAGE, "clinical.plans.view": true } },
+  other: { username: "canon-q-other", role: "doctor", display: "طبيب آخر تجريبي", doctor: true, patientScope: "own" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ let mine = 0, theirs = 0;
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 13, secret: "canonical-today-queue-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 13, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const patient = async (number: string, name: string, doctor: number) =>
         (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES($1,$2,'0500000000',$3) RETURNING id", [number, name, doctor])).rows[0].id;

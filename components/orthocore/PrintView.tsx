@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { EyeOff, FileCheck2, Printer, Settings2, X } from 'lucide-react';
 import { ClinicSettings, Language, PatientCase, ToothStatus } from "@/lib/orthocore/types";
 import { STAGE_LABELS, tr } from "@/lib/orthocore/translations";
-import { CEPH_NORM_BANDS, computeBoltonAndSpace } from "@/lib/orthocore/orthoMath";
+import { CEPH_NORM_BANDS, computeBoltonAndSpace, reportableCephMetrics } from "@/lib/orthocore/orthoMath";
 import { evaluateDocumentFinality, filterCaseToOfficiallyApprovedOnly } from "@/lib/orthocore/approvalGovernance";
 import { scrubCaseForAnonymizedExport } from "@/lib/orthocore/aqlanAiEngine";
 import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
@@ -539,7 +539,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
                     </p>
                     <div dir="ltr">
                       <svg viewBox="0 0 640 215" className="w-full h-auto">
-                        {cephAnalysis.metrics
+                        {reportableCephMetrics(cephAnalysis.metrics)
                           .filter((m) => m.value !== null && CEPH_NORM_BANDS[m.key])
                           .slice(0, 8)
                           .map((m, idx) => {
@@ -589,7 +589,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {cephAnalysis.metrics.map((m) => (
+                      {reportableCephMetrics(cephAnalysis.metrics).map((m) => (
                         <tr key={m.key}>
                           <td className="p-2 font-medium text-slate-900">{lang === 'ar' ? m.labelAr : m.labelEn}</td>
                           <td className="p-2 text-end font-mono tabular-nums font-semibold">

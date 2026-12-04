@@ -16,10 +16,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const PRICE = 43219;
 const ACCOUNTS = {
-  owner: { username: "canon-vd-owner", password: "Canon#VdOwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-vd-dr", password: "Canon#VdDoctor1", role: "doctor", display: "الطبيب", doctor: true, patientScope: "own",
+  owner: { username: "canon-vd-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-vd-dr", role: "doctor", display: "الطبيب", doctor: true, patientScope: "own",
     grants: { "clinical.visits.document": true } },
-  assistant: { username: "canon-vd-asst", password: "Canon#VdAsst1", role: "assistant", display: "المساعد", patientScope: "all",
+  assistant: { username: "canon-vd-asst", role: "assistant", display: "المساعد", patientScope: "all",
     grants: { "clinical.visits.document": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -28,7 +28,7 @@ const ids = { mine: 0, today: 0, old: 0, signed: 0, service: 0, item: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 144, secret: "canonical-visit-documentation-journey-secret-012345", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 144, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const doctor = parties.doctor ?? null;
       ids.mine = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('SYN-VDJ-1','مريض التوثيق التجريبي',NULL,$1) RETURNING id", [doctor])).rows[0].id;
