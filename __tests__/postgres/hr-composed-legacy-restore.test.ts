@@ -45,7 +45,15 @@ it('restores the actual pre-HR archive on the current migration chain without in
   const result = await stagedRestore({ archivePath: join(directory, 'legacy.tar.gz'), targetUrl: fixture.sqlTarget.options.connectionString!, stagingDir: join(directory, 'legacy-documents') });
   expect(result.errors).toEqual([]); expect(result.validationErrors).toEqual([]); expect(result.ok).toBe(true);
   const source = await applicationRows(fixture.source), target = await applicationRows(fixture.sqlTarget);
-  for (const [table, values] of Object.entries(source)) expect(target[table], table).toEqual(values);
+  for (const [table, values] of Object.entries(source)) {
+    if (table === 'patients') {
+      // Migration 0080 adds an initial row revision; compare every archived field.
+      const decode = (rows: unknown[]) => rows.map(row => JSON.parse((row as { value: string }).value));
+      expect(decode(target[table]), table).toEqual(decode(values).map(row => ({ ...row, patient_number_version: 1 })));
+    } else expect(target[table], table).toEqual(values);
+  }
+  expect(target.retired_patient_numbers).toEqual([]);
+  expect(target.patient_numbering_policy).toEqual([]);
   for (const [table, values] of Object.entries(target)) if (table.startsWith('hr_')) expect(values, table).toEqual([]);
   // The internal ID sequence is restored. This archive predates numbering provenance.
   const next = await fixture.sqlTarget.query("SELECT nextval(pg_get_serial_sequence('patients','id')) AS id");
@@ -79,7 +87,12 @@ it('rolls back every restored data row on a late SQL failure, keeping append-onl
   const result = await stagedRestore({ archivePath: path, targetUrl: fixture.archiveTarget.options.connectionString!, stagingDir: join(directory, 'failed-documents') });
   expect(result.validationErrors).toEqual([]); expect(result.ok).toBe(false); expect(result.readyForCutover).toBe(false);
   expect(result.errors.join(' ')).toContain('division by zero');
-  for (const [table, values] of Object.entries(await applicationRows(fixture.archiveTarget))) expect(values, table).toEqual([]);
+  // The migration-owned marker must survive; archived application rows must not.
+  for (const [table, values] of Object.entries(await applicationRows(fixture.archiveTarget))) {
+    if (table === 'lab_work_intent_schema') {
+      expect(values, table).toEqual([{ value: '{"version": 1, "singleton": true}' }]);
+    } else expect(values, table).toEqual([]);
+  }
   expect((await fixture.archiveTarget.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual((await loadMigrationFiles()).map(file => file.version));
   expect((await fixture.archiveTarget.query("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O'")).rows).toEqual([]);
   expect((await fixture.archiveTarget.query('SHOW session_replication_role')).rows[0].session_replication_role).toBe('origin');

@@ -20449,6 +20449,13 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     dependsOn.get("agreement_reconciliations")?.add(dependency);
   if (dependsOn.has("lab_prescription_source_memberships"))
     dependsOn.get("lab_work_intents")?.add("lab_prescription_source_memberships");
+  // Signed visits name an immutable follow-up decision by ID in their manifest.
+  // Its validation runs on INSERT, before the related adjustment is restored.
+  if (dependsOn.has("ortho_followup_coverage_revisions"))
+    dependsOn.get("visits")?.add("ortho_followup_coverage_revisions");
+  // The immutable supplement validator reads item count beyond declared FKs.
+  if (dependsOn.has("invoice_items"))
+    dependsOn.get("invoice_service_additions")?.add("invoice_items");
   // The immutable supplier invoice must replay all accepted revisions before
   // its payable link seals them. The deferred posting guards still validate
   // the exact revision and payable together at the end of the restore.
@@ -20521,6 +20528,8 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     // Immutable revisions must restore in stream order, never physical heap order.
     const restoreOrder = table === "debt_repayment_revisions" ? " ORDER BY arrangement_id, version"
       : table === "legacy_treatment_document_revisions" ? " ORDER BY document_id, version"
+      : table === "ortho_followup_coverage_revisions" ? " ORDER BY ortho_case_id, version"
+      : table === "invoice_archive_events" ? " ORDER BY invoice_id, version"
       : table === "supplier_invoice_revisions" ? " ORDER BY invoice_id, version"
       : table === "hr_effective_revisions" ? " ORDER BY stream_id, revision" : "";
     const { rows } = await pool.query(`SELECT ${backupSelectColumns(columnRows)} FROM "${table}"${restoreOrder}`);
