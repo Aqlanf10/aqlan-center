@@ -20379,6 +20379,26 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   )) as { rows: { table_name: string }[] };
   const tables = tableRows.map((row) => row.table_name);
 
+  // Supplier number claims are reconstructed, not copied. Reject a snapshot
+  // before emitting any SQL if reconstruction would change the claim history.
+  if (tables.includes("supplier_invoice_number_claims")) {
+    const { rows } = await pool.query(`
+      WITH claims AS (
+        SELECT duplicate_key, invoice_id, first_version, document, created_by, created_at
+        FROM supplier_invoice_number_claims
+      ), sources AS (
+        SELECT duplicate_key, invoice_id, first_version, document, created_by, created_at
+        FROM inventory_supplier_number_sources
+      )
+      SELECT EXISTS (
+        (SELECT * FROM claims EXCEPT ALL SELECT * FROM sources)
+        UNION ALL
+        (SELECT * FROM sources EXCEPT ALL SELECT * FROM claims)
+      ) AS drift
+    `);
+    if (rows[0]?.drift !== false) throw new Error("supplier_number_reconstruction_drift");
+  }
+
   // الترتيب من مفاتيح القاعدة نفسها لا من قائمة مكتوبة بيد: قائمةٌ يدوية تنسى جدولًا
   // يُضاف غدًا، فتفشل الاستعادة بخطأ مفتاح أجنبي في أسوأ لحظة.
   const { rows: fkRows } = (await pool.query(
@@ -20429,6 +20449,11 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     dependsOn.get("agreement_reconciliations")?.add(dependency);
   if (dependsOn.has("lab_prescription_source_memberships"))
     dependsOn.get("lab_work_intents")?.add("lab_prescription_source_memberships");
+  // The immutable supplier invoice must replay all accepted revisions before
+  // its payable link seals them. The deferred posting guards still validate
+  // the exact revision and payable together at the end of the restore.
+  if (dependsOn.has("supplier_invoice_revisions"))
+    dependsOn.get("supplier_invoice_payable_links")?.add("supplier_invoice_revisions");
   const ordered = insertionOrder(
     tables.map((table) => ({ table, dependsOn: [...(dependsOn.get(table) ?? [])] })),
   );
@@ -20496,6 +20521,7 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     // Immutable revisions must restore in stream order, never physical heap order.
     const restoreOrder = table === "debt_repayment_revisions" ? " ORDER BY arrangement_id, version"
       : table === "legacy_treatment_document_revisions" ? " ORDER BY document_id, version"
+      : table === "supplier_invoice_revisions" ? " ORDER BY invoice_id, version"
       : table === "hr_effective_revisions" ? " ORDER BY stream_id, revision" : "";
     const { rows } = await pool.query(`SELECT ${backupSelectColumns(columnRows)} FROM "${table}"${restoreOrder}`);
     yield `\n-- ${table} (${rows.length})\n`;
