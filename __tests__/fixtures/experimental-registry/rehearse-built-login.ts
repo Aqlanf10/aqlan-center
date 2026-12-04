@@ -1,15 +1,19 @@
-// Built-server rehearsal. The fixture only allocates and drops databases it owns on a local PG test service.
+// Deployment image rehearsal. The fixture only allocates and drops databases it owns on a local PG test service.
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
+import { fullBackupBlocks } from "../../../lib/fullBackup";
+import { stagedRestore } from "../../../lib/restore/staging";
+import { transferPatientNumberWriter } from "../../../lib/patient-number-transfer";
 import type { Pool } from "pg";
 import { openBackupTimestampFixture } from "../../postgres/_backup-timestamp-fixture";
+import { withImageServer } from "./image-server";
+import { exerciseLabInvoice } from "./lab-invoice";
 import { historicalFiles } from "./lineage-files";
 import { prepareSyntheticReadyOwner } from "./ready-owner";
 import { hashPassword } from "../../../lib/auth";
@@ -32,40 +36,6 @@ async function bootStudio(pool: Pool) {
       DATABASE_URL:pool.options.connectionString,TEST_DATABASE_URL:pool.options.connectionString}});
 }
 
-async function withBuiltServer(pool: Pool, check: (base: string) => Promise<void>) {
-  const socket = createServer().listen(0,"127.0.0.1");
-  await once(socket,"listening");
-  const address = socket.address();
-  assert.ok(address && typeof address === "object");
-  await new Promise<void>((resolve,reject) => socket.close(error => error ? reject(error) : resolve()));
-  const base = "http://127.0.0.1:" + address.port;
-  const storage = await mkdtemp(join(process.cwd(),".next","aqlan-login-proof-"));
-  const child = spawn(process.execPath, [".next/standalone/server.js"], {
-    env: { ...process.env, HOSTNAME:"127.0.0.1", PORT:String(address.port), APP_ORIGIN:base,
-      NODE_ENV:"production", USE_LOCAL_DB:"false", SKIP_SEED:"true", CLINIC_TIME_ZONE:"Asia/Aden",
-      TEST_DATABASE_URL:pool.options.connectionString, DATABASE_URL:pool.options.connectionString,
-      SESSION_SECRET:randomBytes(48).toString("hex"), DURABLE_STORAGE_ROOT:storage, DOCUMENTS_DIR:join(storage,"documents") },
-    stdio:"ignore",
-  });
-  const exit = once(child,"exit");
-  try {
-    const deadline = Date.now()+60_000;
-    for (;;) {
-      assert.equal(child.exitCode,null,"built server exited early");
-      const response = await fetch(base+"/api/health").catch(()=>null);
-      if (response?.ok) break;
-      assert.ok(Date.now()<deadline,"built health timed out");
-      await delay(200);
-    }
-    assert.equal((await fetch(base+"/login")).status,200,"login page");
-    await check(base);
-  } finally {
-    child.kill("SIGTERM");
-    const timeout = setTimeout(()=>child.kill("SIGKILL"),5000);
-    try { await exit; } finally { clearTimeout(timeout); await rm(storage,{recursive:true,force:true}); }
-  }
-}
-
 async function login(base: string, username: string, password: string, expected: number) {
   const response = await fetch(base+"/api/auth/login",{method:"POST",redirect:"manual",
     headers:{"Content-Type":"application/json",Origin:base},body:JSON.stringify({username,password})});
@@ -74,6 +44,57 @@ async function login(base: string, username: string, password: string, expected:
   if (expected===401) { assert.ok(!cookie,"credential cookie on denied login"); return ""; }
   assert.ok(cookie);
   return cookie.split(";")[0];
+}
+
+async function restoreFromImage(source: Pool, account: {username:string;password:string}) {
+  const owned=await openBackupTimestampFixture(process.env);
+  const target=owned.archiveTarget;
+  const directory=await mkdtemp(join(tmpdir(),"aqlan-image-archive-"));
+  const archivePath=join(directory,"studio.tar.gz");
+  const issue=async(base:string,cookie:string)=>{
+    const response=await fetch(base+"/api/patients",{method:"POST",
+      headers:{cookie,Origin:base,"Content-Type":"application/json"},
+      body:JSON.stringify({fullName:"Synthetic restored file "+randomUUID(),gender:"unknown",confirmDuplicate:true})});
+    const body=await response.json();
+    assert.equal(response.status,201,"create numbered patient: "+(body.message??""));
+    assert.match(body.patientNumber,/^P-[0-9]+$/);
+    return BigInt(body.patientNumber.slice(2));
+  };
+  try {
+    const client=await source.connect();
+    try {
+      const chunks:Buffer[]=[];
+      for await (const block of fullBackupBlocks({source:client,readDocument:async()=>{throw Error("unexpected document in image rehearsal");}})) chunks.push(Buffer.from(block));
+      await writeFile(archivePath,gzipSync(Buffer.concat(chunks)));
+    } finally {client.release();}
+    const later: bigint[]=[];
+    await withImageServer(source,async base=>{
+      const cookie=await login(base,account.username,account.password,200);
+      later.push(await issue(base,cookie),await issue(base,cookie));
+    });
+    const result=await stagedRestore({archivePath,targetUrl:target.options.connectionString!,stagingDir:join(directory,"documents")});
+    assert.deepEqual(result.errors,[]);
+    assert.ok(result.ok && !result.readyForCutover);
+    const origin=(await source.query("SELECT instance_id FROM patient_number_writer")).rows[0].instance_id;
+    const restored=(await target.query("SELECT instance_id,archive_writer,state FROM patient_number_writer")).rows[0];
+    assert.notEqual(restored.instance_id,origin);
+    assert.equal(restored.archive_writer,origin);
+    assert.equal(restored.state,"restored");
+    await assert.rejects(target.query("SELECT aqlan_allocate_patient_number()"),{code:"55000"});
+    for(const table of ["lab_orders","invoices","payments","staff_access_profiles","staff_access_audit","staff_owner_bindings"]) {
+      const rows=async(pool: Pool)=>(await pool.query(`SELECT * FROM ${table} ORDER BY 1`)).rows;
+      assert.deepEqual(await rows(target),await rows(source),table);
+    }
+    await withImageServer(target,async base=>{
+      const cookie=await login(base,account.username,account.password,200);
+      await transferPatientNumberWriter(source,target);
+      const next=await issue(base,cookie);
+      assert.ok(later.every(value=>next>value));
+      await assert.rejects(source.query("SELECT aqlan_allocate_patient_number()"),{code:"55000"});
+      console.log(JSON.stringify({imageRestore:true,distinctWriter:true,heldBeforeTransfer:true,sourceFenced:true,
+        afterSnapshot:later.map(String),restoredNext:String(next),financeAndLabRowsEqual:true}));
+    });
+  } finally {try {await owned.close();} finally {await rm(directory,{recursive:true,force:true});}}
 }
 
 async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) {
@@ -125,10 +146,18 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
       assert.equal((await fetch(base+"/api/settings/patient-numbering",{headers})).status,canonical && i===1?200:403);
     }
   };
-  await withBuiltServer(pool,async base=>{
+  let restartRegistry: Awaited<ReturnType<typeof registry>> = [];
+  await withImageServer(pool,async (base,restart)=>{
     // This request triggers the real legacy startup against a pristine or historical database.
     await login(base,"absent-"+randomUUID(),randomBytes(24).toString("hex"),401);
     if (lineage==="fresh") await insertAccounts();
+    await checkAccounts(base,false);
+    const session=await login(base,accounts[0].username,accounts[0].password,200);
+    restartRegistry=await registry(pool);
+    await restart();
+    const admitted=await fetch(base+"/api/auth/me",{headers:{cookie:session}});
+    assert.equal(admitted.status,200,"session issued before restart");
+    assert.equal((await admitted.json()).username,accounts[0].username);
     await checkAccounts(base,false);
   });
   const runtime=await registry(pool);
@@ -144,13 +173,20 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
   if (lineage!=="fresh") assert.deepEqual((await pool.query("SELECT patient_number FROM patients")).rows,[{patient_number:"P-00087"}]);
   const issued=await Promise.all([1,2].map(()=>pool.query("INSERT INTO patients(patient_number,full_name) VALUES(aqlan_allocate_patient_number(),'Synthetic after upgrade') RETURNING patient_number")));
   assert.equal(new Set(issued.map(result=>result.rows[0].patient_number)).size,2);
-  await withBuiltServer(pool,base=>checkAccounts(base,false));
-  assert.deepEqual(await registry(pool),runtime);
+  assert.deepEqual(restartRegistry,runtime);
   await migrate(pool,{files,apply:true});
   await verifyMigratedStartup(pool);
   const explicit=await registry(pool);
   assert.equal(explicit.length,files.length);
   assert.deepEqual(explicit.filter(row=>previous.some(old=>old.version===row.version)),previous);
+  if (lineage==="53c4be78") {
+    await withImageServer(pool,async base=>{
+      const admin=await login(base,accounts[1].username,accounts[1].password,200);
+      const employee=await login(base,accounts[0].username,accounts[0].password,200);
+      await exerciseLabInvoice(pool,base,admin,employee);
+    });
+    await restoreFromImage(pool,accounts[1]);
+  }
   const client=await pool.connect();
   try {
     // Only the trusted-ready test fixture converts legacy permission documents.
@@ -159,11 +195,18 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
     })]);
     await prepareSyntheticReadyOwner(client,accounts[1].id);
   } finally { client.release(); }
-  await withBuiltServer(pool,base=>checkAccounts(base,true));
+  await withImageServer(pool,async (base,restart)=>{
+    await checkAccounts(base,true);
+    const cookie=await login(base,accounts[1].username,accounts[1].password,200);
+    await restart();
+    const verified=await fetch(base+"/api/auth/me",{headers:{cookie}});
+    assert.equal(verified.status,200,"durable canonical session across container restart");
+    assert.equal((await verified.json()).isOwner,true);
+  });
   assert.deepEqual(await registry(pool),explicit);
   console.log(JSON.stringify({lineage,pg:"18.6",before:previous.length,beforeSha256:digest(previous),
     builtRuntime:runtime.length,runtimeSha256:digest(runtime),explicit:explicit.length,explicitSha256:digest(explicit),
-    launches:3,health:200,loginPage:200,valid:200,wrong:401,unknown:401,owner:200,employee:403,unboundAdmin:403}));
+    sessionAfterRestart:200,health:200,loginPage:200,valid:200,wrong:401,unknown:401,owner:200,employee:403,unboundAdmin:403}));
 }
 
 async function main() {
