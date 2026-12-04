@@ -9,36 +9,18 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Pool } from "pg";
-import { openBackupTimestampFixture } from "../__tests__/postgres/_backup-timestamp-fixture";
-import { prepareSyntheticReadyOwner } from "../__tests__/fixtures/experimental-registry/ready-owner";
-import { hashPassword } from "../lib/auth";
-import { checksumOf, loadMigrationFiles, migrate, type MigrationFile } from "../lib/migrations";
-import { verifyMigratedStartup } from "../lib/migrated-schema-startup";
+import { openBackupTimestampFixture } from "../../postgres/_backup-timestamp-fixture";
+import { historicalFiles } from "./lineage-files";
+import { prepareSyntheticReadyOwner } from "./ready-owner";
+import { hashPassword } from "../../../lib/auth";
+import { checksumOf, loadMigrationFiles, migrate, type MigrationFile } from "../../../lib/migrations";
+import { verifyMigratedStartup } from "../../../lib/migrated-schema-startup";
 
 type Lineage = "fresh" | "53c4be78" | "dc281da6";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const registry = async (pool: Pool) => (await pool.query("SELECT version,name,checksum,adopted FROM public.schema_migrations ORDER BY version")).rows;
 const history = async (pool: Pool) => Promise.all(["staff_owner_bindings","staff_access_profiles","staff_access_audit"]
   .map(async table => (await pool.query(`SELECT * FROM public.${table} ORDER BY 1`)).rows));
-
-async function historicalFiles(lineage: Exclude<Lineage, "fresh">, files: MigrationFile[]) {
-  const manifest = (await readFile("docs/security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv", "utf8")).trim().split("\n");
-  const index = manifest[0].split("\t").indexOf(lineage);
-  assert.ok(index > 2);
-  const checked: MigrationFile[] = [];
-  for (const line of manifest.slice(1)) {
-    const fields = line.split("\t");
-    if (fields[index] !== "file") continue;
-    const [version,name,checksum] = fields;
-    const filename = version + "_" + name + ".sql";
-    const sql = files.find(file => file.checksum === checksum)?.sql ??
-      await readFile(join("__tests__/fixtures/experimental-registry", filename), "utf8");
-    assert.equal(checksumOf(sql), checksum, filename);
-    checked.push({version,name,filename,checksum,sql});
-  }
-  assert.equal(checked.length, lineage === "53c4be78" ? 72 : 83);
-  return checked;
-}
 
 async function bootStudio(pool: Pool) {
   const checkout = process.env.STUDIO_TEST_CHECKOUT;

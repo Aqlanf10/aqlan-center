@@ -418,7 +418,7 @@ jobs:
           NODE_ENV: test
           USE_LOCAL_DB: "false"
           STUDIO_TEST_CHECKOUT: ${{ github.workspace }}/.historical-studio
-        run: node --import tsx scripts/verify-experimental-login.ts
+        run: node --import tsx __tests__/fixtures/experimental-registry/rehearse-built-login.ts
       - name: Build read-only preflight artifact for HTTP runtime verification
         run: npm run build:preflight
       - name: Verify built-app runtime dependency boundaries

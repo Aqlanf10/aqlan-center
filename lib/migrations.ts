@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { matchesNumbered0100, applySeriesMigration, verifyStudioStaffCatalog } from "./experimental-migration-lineage";
+import { matchesNumbered0100, applySeriesMigration, verifyStudioStaffCatalog, hasStudioPrivacyCatalog, STUDIO_PRIVACY_SHA } from "./experimental-migration-lineage";
 import { guardOrthoRevisionMigration, validateOrthoRevisionRegistry } from "./ortho-revision-migration-guard";
 import { BASELINE_VERSION, loadMigrationFiles, type MigrationFile } from "./migration-files";
 import type { DbClient, DbPool } from "./db";
@@ -109,30 +109,10 @@ async function matchesAppliedMigration(client: DbClient, row: AppliedMigrationRo
   if (row.adopted || row.version !== "0095" || file.version !== "0095"
     || row.name !== "ortho_privacy_permissions" || file.name !== row.name
     || file.filename !== "0095_ortho_privacy_permissions.sql"
-    || row.checksum !== "20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667"
+    || row.checksum !== STUDIO_PRIVACY_SHA
     || file.checksum !== "46efbd89ab5c9c084ababa076ec38211b932f24d572b6ac448e67f9188e4a0a3") return false;
 
-  const { rows } = await client.query<{ compatible: boolean }>(`
-    SELECT (
-      EXISTS (SELECT 1 FROM information_schema.columns
-        WHERE table_schema='public' AND table_name='users' AND column_name='is_owner'
-          AND data_type='boolean' AND is_nullable='NO' AND column_default='false')
-      AND NOT EXISTS (
-        SELECT 1 FROM (VALUES
-          ('ortho_permission_rules','granted_by_is_owner','boolean'),
-          ('ortho_permission_delegations','created_by_is_owner','boolean'),
-          ('ortho_permission_delegations','allowed_doctors_json','text'),
-          ('ortho_permission_delegations','allowed_cases_json','text'),
-          ('ortho_permission_audit_logs','details','text')
-        ) AS expected(table_name,column_name,data_type)
-        WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c
-          WHERE c.table_schema='public' AND c.table_name=expected.table_name
-            AND c.column_name=expected.column_name AND c.data_type=expected.data_type
-            AND c.is_nullable='NO')
-      )
-    ) AS compatible
-  `);
-  return rows.length === 1 && rows[0].compatible === true;
+  return hasStudioPrivacyCatalog(client);
 }
 
 /** Register additive runtime extensions under the very same lock and per-file

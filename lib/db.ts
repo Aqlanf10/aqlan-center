@@ -1,5 +1,6 @@
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
+import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
 import { STAFF_CAPABILITY_HISTORY_SQL } from "./staff-capability-history-schema";
 import { PATIENT_NUMBER_SERIES_SQL } from "./patient-number-series-schema";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
@@ -18873,9 +18874,13 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     // classify a durable admission as uncommitted. Payload/actor/key stay exact.
     // B2: the identity columns 0076 adds to users/parties are target-owned too.
     const authorityColumns: readonly string[] = table === "users" ? STAFF_AUTHORITY_COLUMNS.users : table === "parties" ? STAFF_AUTHORITY_COLUMNS.parties : [];
+    // The old Studio boolean has no ownership provenance. Omit only that verified
+    // column from portable archives. Keep the original binding, profile and audit history.
+    const studioFlag = table === "users" && columnRows.some(row => row.column_name === "is_owner");
+    if (studioFlag) await assertStudioOwnerFlagForArchive(pool);
     const restoredColumns = (table === "inventory_command_bindings"
       ? columnRows.filter((row) => row.column_name !== "created_xid") : columnRows)
-      .filter((row) => !authorityColumns.includes(row.column_name));
+      .filter((row) => !authorityColumns.includes(row.column_name) && !(studioFlag && row.column_name === "is_owner"));
     const columns = restoredColumns.map((row) => row.column_name);
     if (columns.length === 0) continue;
     /* (P1.14) التسلسل واعٍ بأنواع الأعمدة: jsonb يُكتب JSON، وARRAY literal

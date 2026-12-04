@@ -1,8 +1,42 @@
 import { createHash } from "node:crypto";
-import type { DbClient } from "./db";
+import type { DbClient, Queryable } from "./db";
 import type { MigrationFile } from "./migration-files";
 import type { AppliedMigrationRow } from "./migrations";
 import { STAFF_CAPABILITY_HISTORY_SQL } from "./staff-capability-history-schema";
+
+export const STUDIO_PRIVACY_SHA = "20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667";
+
+export async function hasStudioPrivacyCatalog(client: Queryable) {
+  const { rows } = await client.query(`
+    SELECT (
+      EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='users' AND column_name='is_owner'
+          AND data_type='boolean' AND is_nullable='NO' AND column_default='false')
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('ortho_permission_rules','granted_by_is_owner','boolean'),
+          ('ortho_permission_delegations','created_by_is_owner','boolean'),
+          ('ortho_permission_delegations','allowed_doctors_json','text'),
+          ('ortho_permission_delegations','allowed_cases_json','text'),
+          ('ortho_permission_audit_logs','details','text')
+        ) AS expected(table_name,column_name,data_type)
+        WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c
+          WHERE c.table_schema='public' AND c.table_name=expected.table_name
+            AND c.column_name=expected.column_name AND c.data_type=expected.data_type
+            AND c.is_nullable='NO')
+      )
+    ) AS compatible
+  `);
+  return rows.length === 1 && rows[0].compatible === true;
+}
+
+export async function assertStudioOwnerFlagForArchive(source: Queryable) {
+  const receipt = await source.query(`SELECT 1 FROM public.schema_migrations
+    WHERE version='0095' AND name='ortho_privacy_permissions' AND checksum=$1 AND NOT adopted`, [STUDIO_PRIVACY_SHA]);
+  if (receipt.rows.length !== 1 || !await hasStudioPrivacyCatalog(source)) {
+    throw new Error("BACKUP_UNVERIFIED_STUDIO_OWNER_FLAG");
+  }
+}
 
 const STAFF_SHA = "c41fafdce9298d1e6299bfee2f5e25ab557b32ab9bdc96b3f0513d9eb083cdda";
 const NUMBER_SHA = "48cca935c7cf01b6d4443ba99a86e1b6d2c234b261625b7de8ebf266314735a5";
@@ -55,7 +89,7 @@ async function verifyHistoricalNumbering(client: Pick<DbClient, "query">) {
 export async function verifyStudioStaffCatalog(client: DbClient) {
   const old = await client.query(`SELECT 1 FROM public.schema_migrations WHERE version='0095'
     AND name='ortho_privacy_permissions' AND NOT adopted AND checksum=$1`,
-    ["20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667"]);
+    [STUDIO_PRIVACY_SHA]);
   if (old.rows.length && await catalogDigest(client, false) !== STAFF_CATALOG_SHA) {
     throw new Error("HISTORICAL_0100_STAFF_CATALOG_MISMATCH");
   }

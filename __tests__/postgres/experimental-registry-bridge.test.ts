@@ -5,7 +5,15 @@ import { applyRuntimeMigrationFiles, loadMigrationFiles, migrate, migrationStatu
 import { matchesNumbered0100 } from "../../lib/experimental-migration-lineage";
 import { verifyMigratedStartup } from "../../lib/migrated-schema-startup";
 import { prepareSyntheticReadyOwner } from "../fixtures/experimental-registry/ready-owner";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
+import { historicalFiles } from "../fixtures/experimental-registry/lineage-files";
+import { fullBackupBlocks } from "../../lib/fullBackup";
+import { stagedRestore } from "../../lib/restore/staging";
+import { transferPatientNumberWriter } from "../../lib/patient-number-transfer";
+import { assertStudioOwnerFlagForArchive } from "../../lib/experimental-migration-lineage";
 import { checksumOf } from "../../lib/migration-files";
 
 let fixture: Awaited<ReturnType<typeof openBackupTimestampFixture>>;
@@ -71,4 +79,46 @@ it("requires the historical 0095 and staff catalogs as well as the reviewed SHA-
   await expect(applyRuntimeMigrationFiles(pool,[files.at(-1)!])).rejects.toThrow("RUNTIME_MIGRATION_REGISTRY_MISMATCH: 0095");
   expect((await pool.query("SELECT checksum FROM schema_migrations WHERE version='0095'")).rows)
     .toEqual([{checksum:checksumOf(artifact)}]);
+},120_000);
+
+it("restores an upgraded Studio archive without carrying its untrusted owner flag or reissuing later numbers", async () => {
+  const fx = await openBackupTimestampFixture(process.env);
+  const directory = await mkdtemp(join(tmpdir(),"studio-number-restore-"));
+  try {
+    const {source,archiveTarget:target} = fx;
+    const files = await loadMigrationFiles();
+    await migrate(source,{apply:true,files:await historicalFiles("53c4be78",files)});
+    const id = (await source.query("INSERT INTO users(username,display_name,password_hash,role,is_owner) VALUES('SYN-STUDIO','Synthetic','unused','reception',true) RETURNING id")).rows[0].id;
+    await source.query("INSERT INTO staff_access_profiles(user_id,grants_json) VALUES($1,$2)",[id,'{"settings.view":false}']);
+    await source.query("INSERT INTO staff_access_audit(target_user_id,target_username,actor_username,actor_role,version_before,version_after) VALUES($1,'SYN-STUDIO','Synthetic','admin',1,2)",[id]);
+    await source.query("INSERT INTO patients(patient_number,full_name) VALUES('P-00087','Synthetic existing file')");
+    await migrate(source,{apply:true,files});
+    const client = await source.connect();
+    const archivePath = join(directory,"studio.tar.gz");
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of fullBackupBlocks({source:client,readDocument:async()=>{throw new Error("unexpected synthetic document");}})) chunks.push(Buffer.from(chunk));
+      await writeFile(archivePath,gzipSync(Buffer.concat(chunks)));
+    } finally {client.release();}
+    const issue = async (pool: Pool) => (await pool.query("INSERT INTO patients(patient_number,full_name) VALUES(aqlan_allocate_patient_number(),'Synthetic issued file') RETURNING patient_number")).rows[0].patient_number;
+    const later = [await issue(source),await issue(source)];
+    const replay = await stagedRestore({archivePath,targetUrl:target.options.connectionString!,stagingDir:join(directory,"documents")});
+    expect(replay.errors).toEqual([]);
+    expect(replay).toMatchObject({ok:true,readyForCutover:false});
+    expect((await target.query("SELECT id,username,role FROM users")).rows).toEqual((await source.query("SELECT id,username,role FROM users")).rows);
+    expect((await target.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='is_owner'")).rows).toEqual([]);
+    expect((await source.query("SELECT is_owner FROM users WHERE id=$1",[id])).rows).toEqual([{is_owner:true}]);
+    for(const table of ["staff_access_profiles","staff_access_audit","staff_owner_bindings"]) {
+      expect((await target.query(`SELECT * FROM ${table}`)).rows).toEqual((await source.query(`SELECT * FROM ${table}`)).rows);
+    }
+    expect((await target.query("SELECT patient_number FROM patients")).rows).toEqual([{patient_number:"P-00087"}]);
+    await expect(issue(target)).rejects.toMatchObject({code:"55000"});
+    await transferPatientNumberWriter(source,target);
+    const next = await issue(target);
+    expect(Number(next.slice(2))).toBeGreaterThan(Math.max(...later.map(number=>Number(number.slice(2)))));
+    await expect(issue(source)).rejects.toMatchObject({code:"55000"});
+    await expect(assertStudioOwnerFlagForArchive(target)).rejects.toThrow("BACKUP_UNVERIFIED_STUDIO_OWNER_FLAG");
+  } finally {
+    try {await fx.close();} finally {await rm(directory,{recursive:true,force:true});}
+  }
 },120_000);
