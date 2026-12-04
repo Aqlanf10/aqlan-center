@@ -58,10 +58,19 @@ it("unavailable activation remains unavailable, without DDL or an invented exclu
   try { expect(await read("owner")).toMatchObject({ enabled: false, current: null, applicable: false, invoiceSources: { state: "allowed", items: [] } }); }
   finally { await fx.pool.query("ALTER TABLE visits ENABLE TRIGGER ortho_followup_visit_manifest"); }
 });
-it("shares the exact legacy commercial fingerprint and valid source selection", async () => {
-  const legacy = await store.readFollowupCoverage({ session: { userId: fx.ids.owner, username: "SYN", role: "admin", expiresAt: Date.now() + 30000 }, patientId: base.patient, orthoCaseId: base.ortho });
+it("retains the exact historical commercial fingerprint without opening legacy access in canonical mode", async () => {
+  await expect(store.readFollowupCoverage({
+    session: { userId: fx.ids.owner, username: ACCOUNTS.owner.username, role: ACCOUNTS.owner.role, expiresAt: Date.now() + 30000 },
+    patientId: base.patient, orthoCaseId: base.ortho,
+  })).rejects.toMatchObject({ status: 403, code: "coverage_forbidden" });
+  const { rows: [saved] } = await fx.pool.query<{ source_fingerprint: string }>(
+    "SELECT source_fingerprint FROM ortho_followup_coverage_revisions WHERE id=$1", [base.revision],
+  );
   const current = await store.readFollowupCoverageSnapshotWith(fx.pool, base.patient, base.ortho);
-  expect(current.sources).toEqual(legacy.sources); expect(current.applicable).toBe(legacy.applicable); expect(current.current).toEqual(legacy.current);
+  expect(current.sources).toEqual([base.source]);
+  expect(current.sources[0].fingerprint).toBe(saved.source_fingerprint);
+  expect(current.applicable).toBe(true);
+  expect(current.current).toMatchObject({ id: base.revision, decision: "included" });
 });
 it.each(["invoice", "plan", "lineage", "site", "origin"])("changed %s source never silently changes the immutable decision", async field => {
   const f = await episode();
