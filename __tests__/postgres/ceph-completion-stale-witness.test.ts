@@ -14,11 +14,22 @@ async function scenario(key: string, degenerate: boolean) {
   await q.query("INSERT INTO ceph_measurements(analysis_id,code,value) VALUES($1,'ANB',99)", [id]); return id;
 }
 it("baseline legitimate geometry completes and refreshes its current known measurement", async () => {
-  const id = await scenario("valid", false), result = await db.completeCephAnalysis(id, "SYN examiner"); expect(result.ok).toBe(true);
-  expect((await db.getPool().query("SELECT value FROM ceph_measurements WHERE analysis_id=$1 AND code='ANB'", [id])).rows[0].value).not.toBe(99);
+  const id = await scenario("valid", false), result = await db.completeCephAnalysis(id, "SYN examiner");
+  expect(result.ok).toBe(true);
+  const currentANB = result.measurements?.find(m => m.code === "ANB")?.value;
+  expect(typeof currentANB).toBe("number");
+  expect(currentANB).not.toBe(99);
+  const { rows: [stored] } = await db.getPool().query("SELECT a.status,m.value FROM ceph_analyses a JOIN ceph_measurements m ON m.analysis_id=a.id AND m.code='ANB' WHERE a.id=$1", [id]);
+  expect(stored).toEqual({ status: "completed", value: currentANB });
+  const { rows: [audit] } = await db.getPool().query("SELECT count(*)::int AS n FROM audit_log WHERE entity='ceph_analysis' AND entity_id=$1 AND action='ceph.complete'", [String(id)]);
+  expect(audit.n).toBe(1);
 });
 it("must not present a retained measurement as approved when current geometry cannot compute it", async () => {
   const id = await scenario("degenerate", true), result = await db.completeCephAnalysis(id, "SYN examiner");
   const row = (await db.getPool().query("SELECT a.status,m.value FROM ceph_analyses a JOIN ceph_measurements m ON m.analysis_id=a.id AND m.code='ANB' WHERE a.id=$1", [id])).rows[0];
-  expect({ ok: result.ok, status: row.status, storedANB: row.value, currentANB: result.measurements?.find(m => m.code === "ANB")?.value ?? null }).not.toEqual({ ok: true, status: "completed", storedANB: 99, currentANB: null });
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain("لا تنتجها المعالم الحالية");
+  expect(row).toEqual({ status: "draft", value: 99 });
+  const { rows: [audit] } = await db.getPool().query("SELECT count(*)::int AS n FROM audit_log WHERE entity='ceph_analysis' AND entity_id=$1 AND action='ceph.complete'", [String(id)]);
+  expect(audit.n).toBe(0);
 });

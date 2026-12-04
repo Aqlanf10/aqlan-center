@@ -31274,70 +31274,13 @@ export async function completeCephAnalysis(
   id: number, by: string,
 ): Promise<CephCompleteResult> {
   await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query<CephAnalysisDbRow>(
-      `SELECT * FROM ceph_analyses WHERE id = $1 FOR UPDATE`, [id],
-    );
-    const analysis = rows[0];
-    if (!analysis) { await client.query("ROLLBACK"); return { ok: false, message: "التحليل غير موجود." }; }
-    if (analysis.status === "completed") {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "التحليل معتمد سلفًا." };
-    }
-    if (analysis.status !== "draft") {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "التحليل مرفوض — لا يُعتمد." };
-    }
-    if (analysis.mm_per_pixel == null) {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "اعتمد بلا معايرة ممنوع: عاير الشععة أولًا حتى تكون الأطوال بالمليمتر." };
-    }
-
-    const { rows: lm } = await client.query<{ code: string; x: number; y: number }>(
-      `SELECT code, x, y FROM ceph_landmarks WHERE analysis_id = $1`, [id],
-    );
-    const map: LandmarkMap = {};
-    for (const r of lm) if (isCephLandmarkCode(r.code)) map[r.code as LandmarkCode] = { x: r.x, y: r.y };
-    const missing = REQUIRED_LANDMARKS.filter((c) => map[c] == null);
-    if (missing.length > 0) {
-      await client.query("ROLLBACK");
-      return { ok: false, message: `المعالم ناقصة: ${missing.join("، ")}` };
-    }
-
-    const results = computeAll(map, analysis.mm_per_pixel);
-    const stamped = results.filter((r) => r.value != null) as { code: string; value: number }[];
-    for (const r of stamped) {
-      await client.query(
-        `INSERT INTO ceph_measurements (analysis_id, code, value) VALUES ($1, $2, $3)
-         ON CONFLICT (analysis_id, code) DO UPDATE SET value = EXCLUDED.value`,
-        [id, r.code, r.value],
-      );
-    }
-    await client.query(
-      `UPDATE ceph_analyses SET status='completed', completed_by=$2, completed_at=NOW() WHERE id=$1`,
-      [id, by],
-    );
-    await client.query("COMMIT");
-
-    const summary = summarize(results);
-    await recordAudit({
-      action: "ceph.complete", entity: "ceph_analysis", entityId: String(id),
-      entityLabel: `ANB=${stamped.find((r) => r.code === "ANB")?.value ?? "—"} · FMA=${stamped.find((r) => r.code === "FMA")?.value ?? "—"} · ${summary.skeletal}`,
-      actor: by,
+  return withTransaction(getPool(), async client => {
+    const done = await completeCephAnalysisInTransaction(client, id, by);
+    if (done.result.ok) await insertAuditRow(client, {
+      action: "ceph.complete", entity: "ceph_analysis", entityId: id, entityLabel: done.auditLabel, actor: by,
     });
-    return {
-      ok: true,
-      measurements: stamped.map((r) => ({ code: r.code, value: r.value })),
-      summary: `${summary.skeletal} · ${summary.vertical}`,
-    };
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+    return done.result;
+  });
 }
 
 /** رفض مسودة — بدل حذفٍ صامت: الرفض يُوثَّق باسم رافضه. */
@@ -31364,31 +31307,14 @@ export async function discardCephAnalysis(
   id: number, by: string, note: string | null,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   await ensureSchema();
-  const client = await getPool().connect();
-  try {
-    await client.query("BEGIN");
-    const { rows } = await client.query<{ status: string }>(
-      `SELECT status FROM ceph_analyses WHERE id = $1 FOR UPDATE`, [id],
-    );
-    if (!rows[0]) { await client.query("ROLLBACK"); return { ok: false, message: "التحليل غير موجود." }; }
-    if (rows[0].status !== "draft") {
-      await client.query("ROLLBACK");
-      return { ok: false, message: "المعتمد لا يُرفض — تاريخُ ما قُرئ لا يُمحى. افتح نسخةً للتصحيح." };
-    }
-    await client.query(
-      `UPDATE ceph_analyses SET status='discarded', note=$2 WHERE id=$1`,
-      [id, note?.trim() || null],
-    );
-    await client.query("COMMIT");
-    await recordAudit({
-      action: "ceph.discard", entity: "ceph_analysis", entityId: String(id),
-      entityLabel: note?.trim() ? note.trim().slice(0, 120) : null,
-      actor: by,
+  return withTransaction(getPool(), async client => {
+    const result = await discardCephAnalysisInTransaction(client, id, note);
+    if (result.ok) await insertAuditRow(client, {
+      action: "ceph.discard", entity: "ceph_analysis", entityId: id,
+      entityLabel: note?.trim() ? note.trim().slice(0, 120) : null, actor: by,
     });
-    return { ok: true };
-  } finally {
-    client.release();
-  }
+    return result;
+  });
 }
 
 /**
