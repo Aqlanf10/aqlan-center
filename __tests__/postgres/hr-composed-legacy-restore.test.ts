@@ -91,6 +91,12 @@ it('rolls back every restored data row on a late SQL failure, keeping append-onl
   for (const [table, values] of Object.entries(await applicationRows(fixture.archiveTarget))) {
     if (table === 'lab_work_intent_schema') {
       expect(values, table).toEqual([{ value: '{"version": 1, "singleton": true}' }]);
+    } else if (table === 'patient_number_writer') {
+      const decode = (rows: unknown[]) => rows.map(row => JSON.parse((row as { value: string }).value));
+      expect(decode(values), table).toEqual([{
+        instance_id: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+        state: 'active', singleton: true, successor: null, archive_writer: null,
+      }]);
     } else expect(values, table).toEqual([]);
   }
   expect((await fixture.archiveTarget.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map(row => row.version)).toEqual((await loadMigrationFiles()).map(file => file.version));
