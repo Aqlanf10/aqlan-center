@@ -15,13 +15,13 @@ const buttonClass = "min-h-11 rounded-xl border border-slate-200 bg-white px-4 p
 const inputClass = "mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm";
 class StatementAuthorityError extends Error {}
 
-export function PatientStatementDialog({ patientId, disabled = false }: { patientId: number; disabled?: boolean }) {
+export function PatientStatementDialog({ patientId, disabled = false, buttonLabel = "كشف حساب" }: { patientId: number; disabled?: boolean; buttonLabel?: string }) {
   const session = useSession();
   const [open, setOpen] = useState(false);
   if (!session || !canViewMoney(session.role) || ((session.role === "cashier" || session.role === "accountant") && !financeAccessFor(session.role, session.permissions?.financeAccess).viewPatientLedger)) return null;
   const permissionKey = JSON.stringify(session.permissions?.financeAccess ?? null);
   return <>
-    <button type="button" className={buttonClass} disabled={disabled} onClick={() => setOpen(true)}>كشف حساب</button>
+    <button type="button" className={buttonClass} disabled={disabled} onClick={() => setOpen(true)}>{buttonLabel}</button>
     {open ? <StatementComposer key={`${patientId}:${session.username}:${session.role}:${permissionKey}`} patientId={patientId}
       username={session.username} role={session.role} onClose={() => setOpen(false)} /> : null}
   </>;

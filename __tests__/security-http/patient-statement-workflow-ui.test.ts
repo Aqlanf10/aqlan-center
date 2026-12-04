@@ -89,11 +89,12 @@ async function fixture(width = 1280) {
   const errors: string[] = [];
   page.on("pageerror",error=>errors.push(error.message));
   await page.goto(`${baseUrl}/patients/${patientId}?tab=account`);
-  await page.getByRole("button",{name:"كشف حساب",exact:true}).waitFor();
+  await page.getByRole("button",{name:"معاينة وتصدير الكشف",exact:true}).waitFor();
+  expect(await page.getByRole("link",{name:"كشف حساب",exact:true}).getAttribute("href")).toBe(`/print/statement/${patientId}`);
   return {context,page,external,errors};
 }
 async function open(page: Page) {
-  await page.getByRole("button",{name:"كشف حساب",exact:true}).click();
+  await page.getByRole("button",{name:"معاينة وتصدير الكشف",exact:true}).click();
   return page.getByRole("dialog");
 }
 async function waitForPrepared(dialog: Locator, label: string) {
