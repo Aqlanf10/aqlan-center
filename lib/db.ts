@@ -29428,7 +29428,7 @@ export async function listPendingOrthoDecisions(options: { doctorPartyId: number
        JOIN patients p ON p.id = c.patient_id
        LEFT JOIN visits v ON v.id = a.visit_id
        LEFT JOIN parties d ON d.id = COALESCE(v.doctor_id, c.responsible_doctor_id)
-      WHERE a.billing_class = 'OUTSIDE_CONTRACT' AND a.billing_decision IS NULL
+      WHERE a.billing_class IN ('OUTSIDE_CONTRACT','REVIEW_REQUIRED') AND a.billing_decision IS NULL
         AND ($1::int IS NULL OR v.doctor_id = $1 OR c.responsible_doctor_id = $1)
       ORDER BY a.done_on ASC, a.id ASC
       LIMIT 300`,
@@ -29453,49 +29453,7 @@ export async function decideOrthoAdjustmentBilling(input: {
   invoiceNumber: string | null; actor: string; actorRole: string | null;
 }): Promise<OrthoDecisionResult> {
   await ensureSchema();
-  const reason = input.reason?.trim() || null;
-  if (input.decision === "no_charge" && (!reason || reason.length < 3 || reason.length > 300)) {
-    return { ok: false, status: 400, message: "اكتب سبب «بلا رسوم» (من ٣ أحرف إلى ٣٠٠)." };
-  }
-  if (input.decision === "billed" && !input.invoiceNumber?.trim()) {
-    return { ok: false, status: 400, message: "اكتب رقم الفاتورة التي فوترت الشدّة." };
-  }
-  return withTransaction(getPool(), async (client): Promise<OrthoDecisionResult> => {
-    const { rows: [row] } = await client.query<{
-      id: number; patient_id: number; billing_class: string | null; billing_decision: string | null; full_name: string;
-    }>(
-      `SELECT a.id, c.patient_id, a.billing_class, a.billing_decision, p.full_name
-         FROM ortho_adjustments a JOIN ortho_cases c ON c.id = a.case_id JOIN patients p ON p.id = c.patient_id
-        WHERE a.id = $1 FOR UPDATE OF a`, [input.adjustmentId]);
-    if (!row) return { ok: false, status: 404, message: "الشدّة غير موجودة." };
-    if (row.billing_class !== "OUTSIDE_CONTRACT" || row.billing_decision !== null) {
-      return { ok: false, status: 409, message: "هذه الشدّة ليست بانتظار قرار فوترة — مشمولة أو حُسم قرارها." };
-    }
-    let invoiceId: number | null = null;
-    if (input.decision === "billed") {
-      const { rows: [invoice] } = await client.query<{ id: number }>(
-        `SELECT id FROM invoices WHERE invoice_number = $1 AND patient_id = $2 AND status <> 'cancelled'`,
-        [input.invoiceNumber!.trim(), row.patient_id]);
-      if (!invoice) return { ok: false, status: 409, message: "لا فاتورة سارية بهذا الرقم لهذا المريض." };
-      invoiceId = invoice.id;
-    }
-    await client.query(
-      `UPDATE ortho_adjustments
-          SET billing_decision = $2, billing_decision_reason = $3::text, billing_decided_by = $4,
-              billing_decided_at = NOW(), billing_invoice_id = $5::int
-        WHERE id = $1`,
-      [row.id, input.decision, input.decision === "no_charge" ? reason : null, input.actor, invoiceId]);
-    await insertAuditRow(client, {
-      action: "ortho.billing_decision", entity: "ortho_adjustments", entityId: row.id, entityLabel: row.full_name,
-      details: {
-        القرار: input.decision === "billed" ? "فوتِرت" : "بلا رسوم",
-        ...(reason && input.decision === "no_charge" ? { السبب: reason } : {}),
-        ...(invoiceId ? { الفاتورة: input.invoiceNumber!.trim() } : {}),
-      },
-      actor: input.actor, actorRole: input.actorRole,
-    });
-    return { ok: true, decision: input.decision };
-  });
+  return withTransaction(getPool(), (client) => decideOrthoAdjustmentBillingInTransaction(client, input));
 }
 
 /** Existing decision writer on the admitted owning transaction; no schema initialization. */
