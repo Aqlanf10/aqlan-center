@@ -13,10 +13,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const VIEW = { "clinical.lab.view": true } as const;
 const ACCOUNTS = {
-  owner: { username: "canon-lpj-owner", password: "Canon#LPJOwner1", role: "admin", display: "المالك التجريبي" },
-  labViewer: { username: "canon-lpj-lab", password: "Canon#LPJLab1", role: "reception", display: "منسق المختبر", grants: { ...VIEW } },
-  editor: { username: "canon-lpj-edit", password: "Canon#LPJEdit1", role: "reception", display: "محرر الأسعار", grants: { ...VIEW, "finance.lab-prices.edit": true } },
-  costViewer: { username: "canon-lpj-cost", password: "Canon#LPJCost1", role: "accountant", display: "المحاسب", grants: { ...VIEW, "finance.cost-prices.view": true } },
+  owner: { username: "canon-lpj-owner", role: "admin", display: "المالك التجريبي" },
+  labViewer: { username: "canon-lpj-lab", role: "reception", display: "منسق المختبر", grants: { ...VIEW } },
+  editor: { username: "canon-lpj-edit", role: "reception", display: "محرر الأسعار", grants: { ...VIEW, "finance.lab-prices.edit": true } },
+  costViewer: { username: "canon-lpj-cost", role: "accountant", display: "المحاسب", grants: { ...VIEW, "finance.cost-prices.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -24,7 +24,7 @@ const ctx = { lab: 0, service: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 116, secret: "canonical-lab-pricing-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 116, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       ctx.lab = (await db.query<{ id: number }>("INSERT INTO parties(name,kind,currency) VALUES('مختبر السعر التجريبي','lab','YER') RETURNING id")).rows[0].id;
       ctx.service = (await db.query<{ id: number }>("INSERT INTO lab_services(name,code,category,tooth_scope) VALUES('تاج تسعير تجريبي','SYN-LPJ-CROWN','prostho','single_tooth') RETURNING id")).rows[0].id;

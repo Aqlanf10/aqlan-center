@@ -6,8 +6,8 @@
 if (!process.env.DATABASE_URL && !process.env.USE_LOCAL_DB) {
   process.env.USE_LOCAL_DB = "true";
 }
-if (!process.env.SESSION_SECRET) {
-  process.env.SESSION_SECRET = "aqlan-clinic-session-secret-gemini-provider-2026-secure-key";
+if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+  throw new Error("Configure the installation encryption secret before setting a provider.");
 }
 
 import { ensureSchema, getPool } from "../lib/db";

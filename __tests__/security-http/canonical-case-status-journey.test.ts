@@ -6,16 +6,16 @@ import { join } from "node:path";
 
 const EDIT = { "clinical.plans.view": true, "clinical.plans.edit": true };
 const ACCOUNTS = {
-  owner: { username: "canon-case-status-owner", password: "Canon#CaseStatusOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-case-status-own", password: "Canon#CaseStatusOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: EDIT },
-  all: { username: "canon-case-status-all", password: "Canon#CaseStatusAll1", role: "reception", display: "محرر تجريبي", patientScope: "all", grants: EDIT },
-  read: { username: "canon-case-status-read", password: "Canon#CaseStatusRead1", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
-  none: { username: "canon-case-status-none", password: "Canon#CaseStatusNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: EDIT },
+  owner: { username: "canon-case-status-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-case-status-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: EDIT },
+  all: { username: "canon-case-status-all", role: "reception", display: "محرر تجريبي", patientScope: "all", grants: EDIT },
+  read: { username: "canon-case-status-read", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
+  none: { username: "canon-case-status-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: EDIT },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 const ids = { patient: 0, caseId: 0, outside: 0 }; let seq=0;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 60, secret: "canonical-case-status-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 60, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = Number((await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-CASE-STATUS','SYN case status patient',$1) RETURNING id", [parties.own])).rows[0].id);
     Object.assign(ids, await seedCanonicalPatientCases(q, ids.patient, parties.own));
     const other=Number((await q.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-CASE-STATUS-OUT','SYN outside status patient') RETURNING id")).rows[0].id);

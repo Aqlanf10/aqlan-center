@@ -5,15 +5,15 @@ import { join } from "node:path";
 import { assessmentCommandV2 } from "../fixtures/ortho-assessment-schema2";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const ACCOUNTS = {
-  reader: { username: "canon-oaw-reader", password: "Canon#OAWReader1", role: "admin", display: "قارئ اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true } },
-  none: { username: "canon-oaw-none", password: "Canon#OAWNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
-  owner: { username: "canon-oaw-owner", password: "Canon#OAWOwner1", role: "admin", display: "مالك اصطناعي" },
-  doctor: { username: "canon-oaw-doctor", password: "Canon#OAWDoctor1", role: "doctor", doctor: true, display: "طبيب اصطناعي", patientScope: "own", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
+  reader: { username: "canon-oaw-reader", role: "admin", display: "قارئ اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  none: { username: "canon-oaw-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
+  owner: { username: "canon-oaw-owner", role: "admin", display: "مالك اصطناعي" },
+  doctor: { username: "canon-oaw-doctor", role: "doctor", doctor: true, display: "طبيب اصطناعي", patientScope: "own", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let caseId = 0, patientId = 0, outsideCase = 0;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 101, secret: "canonical-assessment-write-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+  journey = await openCanonicalJourney({ portOffset: 101, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _accounts, parties) {
       const patient = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-OAW-1','مريض اصطناعي',$1) RETURNING id", [parties.doctor!])).rows[0].id;
       patientId = patient;

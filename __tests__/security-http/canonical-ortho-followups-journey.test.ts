@@ -5,18 +5,18 @@ import { seedCanonicalOrthoFollowups } from "../fixtures/canonical-ortho-followu
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
-  owner: { username: "canon-of-owner", password: "Canon#FollowOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-of-own", password: "Canon#FollowOwn1", role: "doctor", doctor: true, display: "طبيب متابعة تجريبي", patientScope: "own", appointmentScope: "none", grants: { "clinical.ortho.view": true } },
-  all: { username: "canon-of-all", password: "Canon#FollowAll1", role: "reception", display: "قارئ متابعة تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.ortho.view": true } },
-  schedule: { username: "canon-of-schedule", password: "Canon#FollowSchedule1", role: "doctor", doctor: true, display: "طبيب جدول تجريبي", patientScope: "all", appointmentScope: "own", grants: { "clinical.ortho.view": true } },
-  denied: { username: "canon-of-denied", password: "Canon#FollowDenied1", role: "admin", display: "مدير بلا تقويم", patientScope: "all", appointmentScope: "all", grants: { "clinical.xrays.view": true } },
-  none: { username: "canon-of-none", password: "Canon#FollowNone1", role: "doctor", display: "بلا نطاق مرضى", patientScope: "none", appointmentScope: "all", grants: { "clinical.ortho.view": true } },
+  owner: { username: "canon-of-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-of-own", role: "doctor", doctor: true, display: "طبيب متابعة تجريبي", patientScope: "own", appointmentScope: "none", grants: { "clinical.ortho.view": true } },
+  all: { username: "canon-of-all", role: "reception", display: "قارئ متابعة تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.ortho.view": true } },
+  schedule: { username: "canon-of-schedule", role: "doctor", doctor: true, display: "طبيب جدول تجريبي", patientScope: "all", appointmentScope: "own", grants: { "clinical.ortho.view": true } },
+  denied: { username: "canon-of-denied", role: "admin", display: "مدير بلا تقويم", patientScope: "all", appointmentScope: "all", grants: { "clinical.xrays.view": true } },
+  none: { username: "canon-of-none", role: "doctor", display: "بلا نطاق مرضى", patientScope: "none", appointmentScope: "all", grants: { "clinical.ortho.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let caseId = 0;
 let ids: Awaited<ReturnType<typeof seedCanonicalOrthoFollowups>>;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 52, secret: "canonical-ortho-followups-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 52, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Aden", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     ids = await seedCanonicalOrthoFollowups(q, parties.own!, parties.schedule!, today); caseId = ids.caseId;
   } });

@@ -8,13 +8,11 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ACCOUNTS = {
   owner: {
     username: "canon-f50-owner",
-    password: "Canon#F50Owner1",
     role: "admin",
     display: "المالك التجريبي",
   },
   opsCoord: {
     username: "canon-f50-ops",
-    password: "Canon#F50Ops123",
     role: "reception",
     patientScope: "all",
     display: "منسق التشغيل",
@@ -30,7 +28,6 @@ const ACCOUNTS = {
   },
   ownDoc: {
     username: "canon-f50-doc",
-    password: "Canon#F50Doc123",
     role: "doctor",
     doctor: true,
     patientScope: "own",
@@ -49,7 +46,6 @@ let journey: CanonicalJourney<Key>;
 beforeAll(async () => {
   journey = await openCanonicalJourney({
     portOffset: 154,
-    secret: "canonical-m2-final50-journey-secret-0123456789abcdef",
     accounts: ACCOUNTS,
     ownerKey: "owner",
     async seed(db) {

@@ -5780,7 +5780,7 @@
   "anyOf": [],
   "scope": null,
   "status": "self",
-  "note": "Any admitted canonical session records its own print; no grant."
+  "note": "The actor records their own print request. A receipt uses the same finance.payments.view grant and own/all patient scope as its page; canonical logging of other document types remains held. The receipt row and first/reprint audit commit together."
  },
  {
   "route": "/api/problems/[id]",

@@ -164,6 +164,7 @@ import { sslForConnection, stripPgSslQueryParams } from "./db-tls";
 import {
   assertCorrectDatabaseProject,
   allowLocalDemoData,
+  allowLocalSeed,
   databaseUrlForProject,
 } from "./database-scope";
 import {
@@ -2244,6 +2245,8 @@ export function ensureSchema(): Promise<void> {
       // بمعرّفات SERIAL تبدأ من ١، وملف الاستعادة يحمل نفس المعرّفات لأنه بُذر بنفس
       // الطريقة في الأصل — فيصطدم كل إدراج بمفتاح مكرّر ويفشل restore.mjs بالكامل.
       if (process.env.SKIP_SEED === "true") return;
+      await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
+      if (!allowLocalSeed()) return;
 
       /* بذرُ أنواع الإجازات الافتراضية وسياسات الموارد البشرية (ذرّي داخل معاملة واحدة) */
       await runSeedTx(async () => {
@@ -2327,12 +2330,12 @@ export function ensureSchema(): Promise<void> {
         const userCountPre = await initClient.query<{ count: string }>("SELECT COUNT(*) as count FROM users");
         const demoHashes =
           Number(userCountPre.rows[0]?.count ?? 0) === 0
-            ? await Promise.all([
-                hashPassword("admin123456"),
-                hashPassword("doctor123456"),
-                hashPassword("reception123456"),
-                hashPassword("shots-only-local-1234"),
-              ])
+            ? await Promise.all(["ADMIN", "DOCTOR", "RECEPTION", "SHOTS"].map(role => {
+                const password = process.env[`LOCAL_DEMO_${role}_PASSWORD`]
+                  ?? (process.env.NODE_ENV === "test" ? randomBytes(32).toString("base64url") : "");
+                if (password.length < 12) throw new Error(`Set LOCAL_DEMO_${role}_PASSWORD for this local fixture (at least 12 characters).`);
+                return hashPassword(password);
+              }))
             : null;
         await runSeedTx(async () => {
           const userCountRes = await initClient.query<{ count: string }>("SELECT COUNT(*) as count FROM users");
@@ -2349,10 +2352,7 @@ export function ensureSchema(): Promise<void> {
               demoHashes,
             );
           }
-          await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
         });
-      } else {
-        await initClient.query(`UPDATE users SET role = 'reception' WHERE role = 'receptionist'`);
       }
 
       try {
@@ -10325,6 +10325,18 @@ export async function openShiftWith(q: Pick<DbClient, "query">, input: {
   return rows[0] ? getShiftWith(q, rows[0].id) : null;
 }
 
+/** Compare immutable prior counted cash with this opening. All amounts are native minor units. */
+export async function auditShiftOpeningWith(client: DbClient, shift: CashierShift, actorRole: string) {
+  const prior = await client.query<{id: number; counted_yer: string; counted_sar: string; counted_usd: string}>(
+    `SELECT id,counted_yer,counted_sar,counted_usd FROM cashier_shifts
+     WHERE status='closed' AND id<>$1 ORDER BY closed_at DESC NULLS LAST,id DESC LIMIT 1`, [shift.id]);
+  const row = prior.rows[0];
+  const counted = row && row.counted_yer != null && row.counted_sar != null && row.counted_usd != null
+    ? { YER: toMinor(row.counted_yer), SAR: toMinor(row.counted_sar), USD: toMinor(row.counted_usd) } : null;
+  const comparison = counted ? { previousShiftId: row.id, counted, difference: drawerDifference(counted, shift.opening) } : null;
+  await insertAuditRow(client, { action: "shift.open", entity: "shift", entityId: shift.id,
+    details: { الافتتاحي: shift.opening, مطابقة_الافتتاح: comparison }, actor: shift.openedBy, actorRole });
+}
 export async function getShift(id: number): Promise<CashierShift | null> {
   await ensureSchema();
   return getShiftWith(getPool(), id);

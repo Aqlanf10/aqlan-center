@@ -45,7 +45,7 @@ function runJourney(journey) {
     // is not needed for one isolated journey; scripts still execute for real.
     const child = spawn(process.execPath, ["--import", "tsx", journey.script], {
       stdio: "inherit",
-      env: process.env,
+      env: { ...process.env, ENABLE_LOCAL_SEED: "true" },
       cwd: fileURLToPath(new URL("..", import.meta.url)),
     });
     child.on("error", (error) => {

@@ -71,6 +71,11 @@ describe("canonical shift commands", () => {
     expect(drawerDifference(priorCount!, review.open!.opening)).toEqual({ YER: 0, SAR: -4_000, USD: 0 });
     expect(await moneySnapshot()).toEqual(balances);
     expect(await db.journalEntries(day, day)).toEqual(journal);
+    const audit = await q("SELECT details FROM audit_log WHERE action='shift.open' AND entity_id=$1", [String(next.id)]);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].details).toMatchObject({ مطابقة_الافتتاح: {
+      previousShiftId: previous.id, counted: priorCount, difference: { YER: 0, SAR: -4_000, USD: 0 },
+    } });
   });
 
   it("uses the exact grant, never the role label; captures the actor and three currencies atomically", async () => {

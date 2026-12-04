@@ -8,27 +8,23 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ACCOUNTS = {
   owner: {
     username: "canon-g498-owner",
-    password: "Canon#G498Owner1",
     role: "admin",
     display: "المالك التجريبي",
   },
   supplierClerk: {
     username: "canon-g498-supp",
-    password: "Canon#G498Supp1",
     role: "accountant",
     display: "محاسب الموردين",
     grants: { "finance.suppliers.view": true, "finance.payables.record": true },
   },
   revReporter: {
     username: "canon-g498-rev",
-    password: "Canon#G498Rev1",
     role: "accountant",
     display: "قارئ الإيرادات",
     grants: { "reports.financial.view": true },
   },
   fullAccountant: {
     username: "canon-g498-acc",
-    password: "Canon#G498Acc1",
     role: "accountant",
     display: "المحاسب الكامل",
     patientScope: "all",
@@ -43,7 +39,6 @@ const ACCOUNTS = {
   },
   docOwn: {
     username: "canon-g498-doc",
-    password: "Canon#G498Doc1",
     role: "doctor",
     doctor: true,
     patientScope: "own",
@@ -59,7 +54,6 @@ const ctx = { otherDoctorId: 0, supplierId: 0 };
 beforeAll(async () => {
   journey = await openCanonicalJourney({
     portOffset: 150,
-    secret: "canonical-finance-g4-9798-journey-secret-0123456789ab",
     accounts: ACCOUNTS,
     ownerKey: "owner",
     async seed(db, _ids, parties) {

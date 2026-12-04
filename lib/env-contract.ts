@@ -258,7 +258,7 @@ export function checkPostgresMajor(major: number): ContractViolation | null {
       message: `قاعدة PostgreSQL الحالية إصدار ${major} — عقد الاختبار/التطوير هو `
         + `${SUPPORTED_POSTGRES_MAJOR} حصرًا (CI يشغّل postgres:${SUPPORTED_POSTGRES_MAJOR}-alpine، `
         + `وعقد baseline/المخطط مُولَّد على ${SUPPORTED_POSTGRES_MAJOR}). محليًّا: docker compose up -d pg18 `
-        + `ثم TEST_DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/aqlan_p1_test?sslmode=disable. `
+        + `ثم TEST_DATABASE_URL=postgresql://ci:<local-password>@127.0.0.1:54329/aqlan_p1_test?sslmode=disable. `
         + `انظر docs/ENVIRONMENT_CI_PARITY.md.`,
     };
   }

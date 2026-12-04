@@ -14,14 +14,14 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-chart-owner", password: "Canon#ChartOwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-chart-doc", password: "Canon#ChartDoc1", role: "doctor", display: "د. مخطط تجريبي", doctor: true, patientScope: "own",
+  owner: { username: "canon-chart-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-chart-doc", role: "doctor", display: "د. مخطط تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.visits.document": true } },
-  nurse: { username: "canon-chart-nurse", password: "Canon#ChartNurse1", role: "assistant", display: "مساعدة تجريبية", patientScope: "all",
+  nurse: { username: "canon-chart-nurse", role: "assistant", display: "مساعدة تجريبية", patientScope: "all",
     grants: { "clinical.visits.document": true } },
-  viewer: { username: "canon-chart-view", password: "Canon#ChartView1", role: "reception", display: "مطّلع", patientScope: "all",
+  viewer: { username: "canon-chart-view", role: "reception", display: "مطّلع", patientScope: "all",
     grants: { "clinical.plans.view": true } },
-  front: { username: "canon-chart-front", password: "Canon#ChartFront1", role: "reception", display: "استقبال", patientScope: "all",
+  front: { username: "canon-chart-front", role: "reception", display: "استقبال", patientScope: "all",
     grants: { "appointments.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -32,7 +32,7 @@ const post = (patientId: number, cookie: string, body: Record<string, unknown>) 
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 140, secret: "canonical-chart-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 140, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       ids.mine = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('SYN-CJ-1','مريض المخطط التجريبي','0500000971',$1) RETURNING id", [parties.doctor!])).rows[0].id;
       ids.other = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-CJ-2','مريض بعيد','0500000972') RETURNING id")).rows[0].id;

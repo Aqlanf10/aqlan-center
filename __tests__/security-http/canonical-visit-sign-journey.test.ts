@@ -15,9 +15,9 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ARABIC = /[؀-ۿ]/;
 const SIGN = { "clinical.visits.document": true, "clinical.visits.sign": true };
 const ACCOUNTS = {
-  owner: { username: "canon-vs-owner", password: "Canon#VsOwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-vs-dr", password: "Canon#VsDoctor1", role: "doctor", display: "طبيب التوقيع", doctor: true, patientScope: "all", grants: SIGN },
-  caseDoctor: { username: "canon-vs-case", password: "Canon#VsCase1", role: "doctor", display: "طبيب الحالة", doctor: true, patientScope: "all",
+  owner: { username: "canon-vs-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-vs-dr", role: "doctor", display: "طبيب التوقيع", doctor: true, patientScope: "all", grants: SIGN },
+  caseDoctor: { username: "canon-vs-case", role: "doctor", display: "طبيب الحالة", doctor: true, patientScope: "all",
     grants: { ...SIGN, "clinical.ortho.view": true, "clinical.ortho.edit": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -26,7 +26,7 @@ const ids = { plain: 0, plainPatient: 0, ortho: 0, adjustment: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 146, secret: "canonical-visit-sign-journey-secret-0123456789abcd", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 146, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const patient = async (number: string, name: string) => (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name) VALUES ($1,$2) RETURNING id", [number, name])).rows[0].id;
       const service = (await db.query<{ id: number }>("INSERT INTO services(name,price_minor,is_active,price_configured,category) VALUES('تحضير تاج تجريبي',31000,TRUE,TRUE,'restorative') RETURNING id")).rows[0].id;

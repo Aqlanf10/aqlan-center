@@ -4,13 +4,13 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 import { seedCanonicalCeph } from "../fixtures/canonical-ceph";
 const ACCOUNTS = {
- owner: { username: "canon-newui-owner", password: "Canon#NewUIOwner1", role: "admin", display: "مالك تجريبي" },
- own: { username: "canon-newui-own", password: "Canon#NewUIOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
- read: { username: "canon-newui-read", password: "Canon#NewUIRead1", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
- none: { username: "canon-newui-none", password: "Canon#NewUINone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
+ owner: { username: "canon-newui-owner", role: "admin", display: "مالك تجريبي" },
+ own: { username: "canon-newui-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
+ read: { username: "canon-newui-read", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.xrays.view": true } },
+ none: { username: "canon-newui-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, patientId: number, documentId: number, sequence = 0;
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 93, secret: "canonical-ceph-newui-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300_000);
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 93, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
 beforeEach(async () => {
  patientId = Number((await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'مريض تجريبي',$2) RETURNING id", [`SYN-CEPH-NEWUI-${++sequence}`, journey.parties.own])).rows[0].id);

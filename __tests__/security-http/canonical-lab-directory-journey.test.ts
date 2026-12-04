@@ -12,10 +12,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-ld-owner", password: "Canon#LDOwner1", role: "admin", display: "المالك التجريبي" },
-  viewer: { username: "canon-ld-view", password: "Canon#LDView1", role: "reception", display: "مطّلع", grants: { "clinical.lab.view": true } },
-  finance: { username: "canon-ld-fin", password: "Canon#LDFin1", role: "accountant", display: "المحاسب", grants: { "clinical.lab.view": true, "finance.payables.record": true } },
-  manager: { username: "canon-ld-mgr", password: "Canon#LDMgr1", role: "reception", display: "مدير المختبرات", grants: { "clinical.lab.view": true, "clinical.laboratories.manage": true } },
+  owner: { username: "canon-ld-owner", role: "admin", display: "المالك التجريبي" },
+  viewer: { username: "canon-ld-view", role: "reception", display: "مطّلع", grants: { "clinical.lab.view": true } },
+  finance: { username: "canon-ld-fin", role: "accountant", display: "المحاسب", grants: { "clinical.lab.view": true, "finance.payables.record": true } },
+  manager: { username: "canon-ld-mgr", role: "reception", display: "مدير المختبرات", grants: { "clinical.lab.view": true, "clinical.laboratories.manage": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -25,7 +25,7 @@ const party = async (name: string) => (await journey.db.query("SELECT id, phone,
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 114, secret: "canonical-lab-directory-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 114, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       seeded = (await db.query<{ id: number }>("INSERT INTO parties(name,kind,currency,expense_account_code) VALUES('مختبر البدر التجريبي','lab','USD','5188') RETURNING id")).rows[0].id;
     },

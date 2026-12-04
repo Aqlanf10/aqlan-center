@@ -13,12 +13,12 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-endo-owner", password: "Canon#EndoOwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-endo-doc", password: "Canon#EndoDoc1", role: "doctor", display: "د. جذور تجريبي", doctor: true, patientScope: "own",
+  owner: { username: "canon-endo-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-endo-doc", role: "doctor", display: "د. جذور تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.visits.document": true } },
-  nurse: { username: "canon-endo-nurse", password: "Canon#EndoNurse1", role: "assistant", display: "مساعدة تجريبية", patientScope: "all",
+  nurse: { username: "canon-endo-nurse", role: "assistant", display: "مساعدة تجريبية", patientScope: "all",
     grants: { "clinical.visits.document": true } },
-  viewer: { username: "canon-endo-view", password: "Canon#EndoView1", role: "reception", display: "مطّلع", patientScope: "all",
+  viewer: { username: "canon-endo-view", role: "reception", display: "مطّلع", patientScope: "all",
     grants: { "clinical.xrays.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -27,7 +27,7 @@ const ids = { mine: 0, other: 0, caseMine: 0, caseOther: 0, visit: 0, treatment:
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 130, secret: "canonical-endo-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 130, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       ids.mine = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('SYN-EJ-1','مريض الجذور التجريبي','0500000991',$1) RETURNING id", [parties.doctor!])).rows[0].id;
       ids.other = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-EJ-2','مريض بعيد','0500000992') RETURNING id")).rows[0].id;

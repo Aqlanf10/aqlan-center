@@ -1,5 +1,5 @@
 import "server-only";
-import { CLINIC_TIME_ZONE, closeShiftWith, getOpenShiftWith, getPool, insertAuditRow, listShiftExpensesWith, listShiftPaymentsWith, listShiftsWith, openShiftWith, shiftDrawerBreakdown, type CashierShift, type Payment, type Expense } from "./db";
+import { auditShiftOpeningWith, CLINIC_TIME_ZONE, closeShiftWith, getOpenShiftWith, getPool, insertAuditRow, listShiftExpensesWith, listShiftPaymentsWith, listShiftsWith, openShiftWith, shiftDrawerBreakdown, type CashierShift, type Payment, type Expense } from "./db";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
 import { readReceiptProvenanceInSnapshot } from "./receipt-provenance-db";
 import type { ReceiptProvenance } from "./receipt-provenance";
@@ -114,8 +114,7 @@ export async function commandCanonicalShiftOpen(session: VerifiedDurableSession,
     // INSERT may itself wait on a concurrently inserted unique open row.
     await staffOperationIdentity(client, handle, ACTION);
     if (!shift) throw new CanonicalShiftRefusal("shift_already_open", 409, "هناك وردية مفتوحة بالفعل. أغلقها أولًا.");
-    await insertAuditRow(client, { action: "shift.open", entity: "shift", entityId: shift.id,
-      details: { الافتتاحي: shift.opening }, actor: identity.username, actorRole: identity.role });
+    await auditShiftOpeningWith(client, shift, identity.role);
     return shift;
   });
 }

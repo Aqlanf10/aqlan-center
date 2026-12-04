@@ -6,20 +6,30 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const GRANTS = { "finance.shifts.view": true, "finance.shifts.operate": true };
 const ACCOUNTS = {
-  owner: { username: "canon-shift-owner", password: "Canon#ShiftOwner1", role: "admin", display: "المالك التجريبي" },
-  operator: { username: "canon-shift-operator", password: "Canon#ShiftOperator1", role: "reception", display: "مسؤول الصندوق", grants: GRANTS },
-  doctor: { username: "canon-shift-doctor", password: "Canon#ShiftDoctor1", role: "doctor", doctor: true, patientScope: "own", display: "طبيب مفوض", grants: GRANTS },
-  reader: { username: "canon-shift-reader", password: "Canon#ShiftReader1", role: "accountant", display: "قارئ الصندوق", grants: { "finance.shifts.view": true } },
-  ungrantedAdmin: { username: "canon-shift-admin", password: "Canon#ShiftAdmin1", role: "admin", display: "مدير بلا منح", grants: {} },
-  own: { username: "canon-shift-own", password: "Canon#ShiftOwn1", role: "doctor", doctor: true, patientScope: "own", display: "قارئ سندات مرضاه", grants: { "finance.shifts.view": true, "finance.payments.view": true } },
-  expenses: { username: "canon-shift-expenses", password: "Canon#ShiftExpense1", role: "reception", display: "قارئ المصروفات", grants: { "finance.shifts.view": true, "finance.expenses.view": true } },
-  hybrid: { username: "canon-shift-hybrid", password: "Canon#ShiftHybrid1", role: "doctor", doctor: true, patientScope: "own", appointmentScope: "all", display: "طبيب بمواعيد المركز", grants: { "appointments.create": true, "appointments.edit": true, "finance.shifts.view": true, "finance.payments.view": true } },
+  owner: { username: "canon-shift-owner", role: "admin", display: "المالك التجريبي" },
+  operator: { username: "canon-shift-operator", role: "reception", display: "مسؤول الصندوق", grants: GRANTS },
+  doctor: { username: "canon-shift-doctor", role: "doctor", doctor: true, patientScope: "own", display: "طبيب مفوض", grants: GRANTS },
+  reader: { username: "canon-shift-reader", role: "accountant", display: "قارئ الصندوق", grants: { "finance.shifts.view": true } },
+  ungrantedAdmin: { username: "canon-shift-admin", role: "admin", display: "مدير بلا منح", grants: {} },
+  own: { username: "canon-shift-own", role: "doctor", doctor: true, patientScope: "own", display: "قارئ سندات مرضاه", grants: { "finance.shifts.view": true, "finance.payments.view": true } },
+  expenses: { username: "canon-shift-expenses", role: "reception", display: "قارئ المصروفات", grants: { "finance.shifts.view": true, "finance.expenses.view": true } },
+  hybrid: { username: "canon-shift-hybrid", role: "doctor", doctor: true, patientScope: "own", appointmentScope: "all", display: "طبيب بمواعيد المركز", grants: { "appointments.create": true, "appointments.edit": true, "finance.shifts.view": true, "finance.payments.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 let ownPatient: number, outsidePatient: number, ownPayment: number, outsidePayment: number;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 33, secret: "canonical-shifts-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", seed: async (db, _ids, parties) => {
+  journey = await openCanonicalJourney({ portOffset: 33, accounts: ACCOUNTS, ownerKey: "owner", seed: async (db, _ids, parties) => {
+    await db.query(`CREATE TABLE synthetic_refused_receipt(id int PRIMARY KEY);
+      CREATE FUNCTION synthetic_refuse_reprint_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.action = 'document.reprint' AND EXISTS (
+          SELECT 1 FROM synthetic_refused_receipt WHERE id::text = NEW.entity_id
+        ) THEN RAISE EXCEPTION 'synthetic audit failure'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER synthetic_refuse_reprint BEFORE INSERT ON audit_log
+        FOR EACH ROW EXECUTE FUNCTION synthetic_refuse_reprint_audit()`);
     ownPatient = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-SH-OWN','مريض ظاهر للصندوق',$1) RETURNING id", [parties.own])).rows[0].id;
     outsidePatient = (await db.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-SH-OUT','SYN-HIDDEN-PATIENT') RETURNING id")).rows[0].id;
   } });
@@ -161,6 +171,60 @@ it.each([390, 1280])("browser: scoped read at %ipx mounts only the canonical fee
     // Browser printing can only contain the same admitted DOM. No alternate feed.
     await page.emulateMedia({ media: "print" });
     expect(await page.locator("body").innerText()).not.toMatch(/SYN-HIDDEN/);
+  } finally { await context.close(); }
+});
+
+it("registers only in-scope receipts and serializes simultaneous print requests with their audits", async () => {
+  const own = await journey.login("own"), reader = await journey.login("reader");
+  const register = (id: number, cookie: string) => journey.api("/api/print-log", cookie, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: journey.baseUrl },
+    body: JSON.stringify({ docType: "receipt", docId: id }),
+  });
+  const before = (await journey.db.query("SELECT count(*)::int AS n FROM document_prints")).rows[0].n;
+  expect((await register(outsidePayment, own.cookie)).status).toBe(404);
+  expect((await register(ownPayment, reader.cookie)).status).toBe(403);
+  expect((await journey.db.query("SELECT count(*)::int AS n FROM document_prints")).rows[0].n).toBe(before);
+  const replies = await Promise.all([register(ownPayment, own.cookie), register(ownPayment, own.cookie)]);
+  expect(replies.map(r => r.status)).toEqual([200, 200]);
+  expect((await Promise.all(replies.map(r => r.json()))).sort((a,b) => a.previous-b.previous))
+    .toEqual([{ previous: 0, reprint: false }, { previous: 1, reprint: true }]);
+  expect((await journey.db.query("SELECT action,actor FROM audit_log WHERE entity='receipt' AND entity_id=$1 AND action IN ('document.print','document.reprint') ORDER BY id", [String(ownPayment)])).rows)
+    .toEqual([{ action: "document.print", actor: ACCOUNTS.own.username }, { action: "document.reprint", actor: ACCOUNTS.own.username }]);
+  await journey.db.query("INSERT INTO synthetic_refused_receipt(id) VALUES($1)", [ownPayment]);
+  try {
+    expect((await register(ownPayment, own.cookie)).status).toBe(500);
+    expect((await journey.db.query("SELECT count(*)::int AS n FROM document_prints")).rows[0].n).toBe(before + 2);
+  } finally {
+    await journey.db.query("DELETE FROM synthetic_refused_receipt WHERE id=$1", [ownPayment]);
+  }
+});
+
+for (const width of [390, 1280]) it(`records a receipt reprint before opening the browser dialog in Arabic at ${width}px`, async () => {
+  const context = await journey.browser.newContext({ viewport: { width, height: 900 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => { window.print = () => { document.body.dataset.printDialog = "opened"; }; });
+    await journey.browserLogin(page, "own");
+    await page.goto(`${journey.baseUrl}/print/receipt/${ownPayment}`);
+    expect(await page.locator("html").getAttribute("dir")).toBe("rtl");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.emulateMedia({ media: "print" });
+    expect(await page.locator(".receipt-print-sheet").isVisible()).toBe(false);
+    expect(await page.locator(".receipt-print-instruction").isVisible()).toBe(true);
+    await page.emulateMedia({ media: "screen" });
+    if (width === 1280) await page.keyboard.press("Control+p");
+    else await page.getByRole("button", { name:"اطبع" }).click();
+    await page.waitForFunction(() => document.body.dataset.printDialog === "opened");
+    expect(await page.locator("html").getAttribute("data-reprint")).toBe("true");
+    await page.emulateMedia({ media: "print" });
+    expect(await page.locator(".receipt-print-sheet").isVisible()).toBe(true);
+    await page.evaluate(() => { window.dispatchEvent(new Event("afterprint")); delete document.body.dataset.printDialog; });
+    expect(await page.locator(".receipt-print-sheet").isVisible()).toBe(false);
+    await page.emulateMedia({ media: "screen" });
+    await page.route("**/api/print-log", route => route.abort());
+    await page.getByRole("button", { name:"اطبع" }).click();
+    await page.getByRole("alert").waitFor();
+    expect(await page.locator("body").getAttribute("data-print-dialog")).toBeNull();
   } finally { await context.close(); }
 });
 

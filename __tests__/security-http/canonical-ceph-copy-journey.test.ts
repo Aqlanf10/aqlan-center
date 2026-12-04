@@ -6,16 +6,16 @@ import { join } from "node:path";
 
 const ANALYZE = { "clinical.xrays.view": true, "clinical.ceph.analyze": true };
 const ACCOUNTS = {
-  owner: { username: "canon-copy-owner", password: "Canon#CopyOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-copy-own", password: "Canon#CopyOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: ANALYZE },
-  all: { username: "canon-copy-all", password: "Canon#CopyAll1", role: "reception", display: "محلل تجريبي", patientScope: "all", grants: ANALYZE },
-  read: { username: "canon-copy-read", password: "Canon#CopyRead1", role: "admin", display: "قارئ صور", patientScope: "all", grants: { "clinical.xrays.view": true } },
-  none: { username: "canon-copy-none", password: "Canon#CopyNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
+  owner: { username: "canon-copy-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-copy-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: ANALYZE },
+  all: { username: "canon-copy-all", role: "reception", display: "محلل تجريبي", patientScope: "all", grants: ANALYZE },
+  read: { username: "canon-copy-read", role: "admin", display: "قارئ صور", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  none: { username: "canon-copy-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, sequence = 0;
 let patientId: number, studyId: number;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 63, secret: "canonical-ceph-copy-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} });
+  journey = await openCanonicalJourney({ portOffset: 63, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
 beforeEach(async () => {

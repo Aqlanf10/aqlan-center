@@ -8,13 +8,11 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 const ACCOUNTS = {
   owner: {
     username: "canon-hrt100-owner",
-    password: "Canon#Hrt100Owner1",
     role: "admin",
     display: "المالك التجريبي",
   },
   hrManagerNoPay: {
     username: "canon-hrt100-mgr",
-    password: "Canon#Hrt100Mgr1",
     role: "admin",
     display: "مدير الموارد بدون رواتب",
     grants: {
@@ -27,7 +25,6 @@ const ACCOUNTS = {
   },
   payrollOfficer: {
     username: "canon-hrt100-pay",
-    password: "Canon#Hrt100Pay1",
     role: "accountant",
     display: "مسؤول الرواتب",
     grants: {
@@ -39,7 +36,6 @@ const ACCOUNTS = {
   },
   doctorSelf: {
     username: "canon-hrt100-doc",
-    password: "Canon#Hrt100Doc1",
     role: "doctor",
     doctor: true,
     patientScope: "own",
@@ -57,7 +53,6 @@ let journey: CanonicalJourney<Key>;
 beforeAll(async () => {
   journey = await openCanonicalJourney({
     portOffset: 152,
-    secret: "canonical-hr-tasks-99-100-journey-secret-0123456789ab",
     accounts: ACCOUNTS,
     ownerKey: "owner",
     async seed(db) {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from "node:crypto";
 import "./load-env.mjs";
 import { createHash } from "node:crypto";
 import { Client } from "pg";
@@ -33,7 +34,7 @@ const withDatabase = (url, name) => {
 
 const temporary = `portal_check_${Date.now()}`;
 process.env.DATABASE_URL = withDatabase(source, temporary);
-process.env.SESSION_SECRET = process.env.SESSION_SECRET ?? "f".repeat(48);
+process.env.SESSION_SECRET ??= randomBytes(48).toString("hex");
 const admin = new Client({ connectionString: source, ssl: sslFor(source) });
 let failed = false;
 const check = (label, ok, extra = "") => {

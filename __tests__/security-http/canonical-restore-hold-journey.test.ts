@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
 import { Client, Pool } from "pg";
-import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
+import { journeyPassword, openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 import { openBackupTimestampFixture } from "../postgres/_backup-timestamp-fixture";
 import { createSessionToken, sessionCredentialVersion } from "../../lib/auth";
 import { SESSION_COOKIE } from "../../lib/sessionCookie";
@@ -35,8 +35,8 @@ import { MIGRATION_ADVISORY_LOCK_KEY } from "../../lib/migrations";
 const ARABIC = /[؀-ۿ]/;
 const SECRET = process.env.SESSION_SECRET ?? "";
 const ACCOUNTS = {
-  owner: { username: "canon-rh-owner", password: "Canon#RHOwner1", role: "admin", display: "المالك التجريبي" },
-  reception: { username: "canon-rh-reception", password: "Canon#RHReception1", role: "reception", display: "استقبال تجريبي", patientScope: "all", grants: { "patients.create": true } },
+  owner: { username: "canon-rh-owner", role: "admin", display: "المالك التجريبي" },
+  reception: { username: "canon-rh-reception", role: "reception", display: "استقبال تجريبي", patientScope: "all", grants: { "patients.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let source: CanonicalJourney<Key>;
@@ -53,7 +53,7 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const call = (path: string, cookie = "", init: RequestInit = {}) => fetch(`${baseUrl}${path}`, {
   ...init, redirect: "manual", headers: { ...(cookie ? { cookie } : {}), Origin: baseUrl, "Content-Type": "application/json", ...(init.headers as Record<string, string> ?? {}) },
 });
-const login = (key: Key) => call("/api/auth/login", "", { method: "POST", body: JSON.stringify({ username: ACCOUNTS[key].username, password: ACCOUNTS[key].password }) });
+const login = (key: Key) => call("/api/auth/login", "", { method: "POST", body: JSON.stringify({ username: ACCOUNTS[key].username, password: journeyPassword(ACCOUNTS[key].username) }) });
 const tables = async () => (await target.query<{ name: string }>("SELECT relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' ORDER BY relname")).rows.map(row => row.name);
 
 async function startTargetServer() {

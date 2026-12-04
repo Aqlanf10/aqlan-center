@@ -68,6 +68,7 @@ export type AuditAction =
   /* (COMM-DETAIL-1) نسبة خاصة بحالة/خطة لطبيب — تعيين أو إلغاء بصفٍّ جديد مسبَّب. */
   | "commission.case_override.set" | "commission.case_override.void"
   | "backup.download" | "export.download"
+  | "document.print"
   | "document.reprint"
   | "chart.record" | "perio.record" | "visit.sign" | "visit.addendum"
   /* (LIVE-3) حركات الطابور: من نادى، أعاد النداء، أجلس، أعاد للانتظار، أنهى التشغيل. */
@@ -279,6 +280,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "commission.case_override.void": "إلغاء نسبة عمولة خاصة بحالة",
   "backup.download": "تنزيل نسخة احتياطية",
   "export.download": "تصدير بيانات",
+  "document.print": "تسجيل طلب طباعة مستند",
   "document.reprint": "إعادة طباعة مستند",
   "chart.record": "تثبيت حالة سن",
   "perio.record": "حفظ قياسات اللثة",

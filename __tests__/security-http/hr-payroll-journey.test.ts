@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import {afterAll,beforeAll,describe,expect,it} from "vitest";
 import {chromium,type APIResponse,type Browser,type BrowserContext,type Page,type Response as BrowserResponse,type CDPSession} from "playwright";
 import {Pool} from "pg";
@@ -267,7 +268,7 @@ for(const width of [390,1280]){
    console.info(`night ${width}: role and spoofing checks passed`);
    // An independent real admin logs in using the fixture's existing synthetic password hash.
    await db.query("INSERT INTO users(username,display_name,password_hash,role) SELECT $1,'Synthetic reviewer',password_hash,'admin' FROM users WHERE username='secadmin' ON CONFLICT(username) DO NOTHING",[`nightreviewer${width}`]);
-   const login=await fetch(`${baseUrl}/api/auth/login`,{method:"POST",headers:{origin:baseUrl,"content-type":"application/json"},body:JSON.stringify({username:`nightreviewer${width}`,password:"SecAdmin#Pass1"})});expect(login.status).toBe(200);
+   const login=await fetch(`${baseUrl}/api/auth/login`,{method:"POST",headers:{origin:baseUrl,"content-type":"application/json"},body:JSON.stringify({username:`nightreviewer${width}`,password:httpTestCredential("admin")})});expect(login.status).toBe(200);
    console.info(`night ${width}: reviewer logged in`);
    const pair=login.headers.getSetCookie().map(c=>c.split(";")[0]).find(c=>c.startsWith("aqlan_flow_session="))!;expect(pair).toBeTruthy();
    reviewerContext=await browser.newContext({viewport:{width,height:900}});const split=pair.indexOf("=");await reviewerContext.addCookies([{name:pair.slice(0,split),value:pair.slice(split+1),url:baseUrl}]);

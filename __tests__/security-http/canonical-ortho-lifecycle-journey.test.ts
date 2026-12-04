@@ -2,14 +2,14 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const ANALYZE = { "clinical.ortho.view": true, "clinical.ortho.edit": true };
 const ACCOUNTS = {
-  owner: { username: "canon-lifecycle-owner", password: "Canon#LifecycleOwner1", role: "admin", display: "المالك التجريبي" },
-  own: { username: "canon-lifecycle-own", password: "Canon#LifecycleOwn1", role: "doctor", doctor: true, display: "محلل تجريبي", patientScope: "own", grants: ANALYZE },
-  all: { username: "canon-lifecycle-all", password: "Canon#LifecycleAll1", role: "reception", display: "محلل شامل تجريبي", patientScope: "all", grants: ANALYZE },
-  read: { username: "canon-lifecycle-read", password: "Canon#LifecycleRead1", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.ortho.view": true } },
-  none: { username: "canon-lifecycle-none", password: "Canon#LifecycleNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
+  owner: { username: "canon-lifecycle-owner", role: "admin", display: "المالك التجريبي" },
+  own: { username: "canon-lifecycle-own", role: "doctor", doctor: true, display: "محلل تجريبي", patientScope: "own", grants: ANALYZE },
+  all: { username: "canon-lifecycle-all", role: "reception", display: "محلل شامل تجريبي", patientScope: "all", grants: ANALYZE },
+  read: { username: "canon-lifecycle-read", role: "admin", display: "قارئ تجريبي", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  none: { username: "canon-lifecycle-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: ANALYZE },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, sequence = 0, patientId: number, caseId: number;
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 70, secret: "canonical-ortho-lifecycle-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 70, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
 afterAll(async () => { await journey?.close(); }, 60000);
 beforeEach(async () => {
   patientId = (await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'SYN case lifecycle patient',$2) RETURNING id", [`SYN-ORTHO-LIFECYCLE-${++sequence}`, journey.parties.own])).rows[0].id;

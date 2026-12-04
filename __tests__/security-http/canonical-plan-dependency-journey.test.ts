@@ -6,16 +6,16 @@ import { join } from "node:path";
 
 const EDIT = { "clinical.plans.view": true, "clinical.plans.edit": true };
 const ACCOUNTS = {
-  owner: { username: "canon-dep-owner", password: "Canon#DepOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-dep-own", password: "Canon#DepOwn1", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: EDIT },
-  all: { username: "canon-dep-all", password: "Canon#DepAll1", role: "reception", display: "محرر تجريبي", patientScope: "all", grants: EDIT },
-  none: { username: "canon-dep-none", password: "Canon#DepNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: EDIT },
-  read: { username: "canon-dep-read", password: "Canon#DepRead1", role: "admin", display: "قارئ فقط", patientScope: "all", grants: { "clinical.plans.view": true } },
+  owner: { username: "canon-dep-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-dep-own", role: "doctor", doctor: true, display: "طبيب تجريبي", patientScope: "own", grants: EDIT },
+  all: { username: "canon-dep-all", role: "reception", display: "محرر تجريبي", patientScope: "all", grants: EDIT },
+  none: { username: "canon-dep-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: EDIT },
+  read: { username: "canon-dep-read", role: "admin", display: "قارئ فقط", patientScope: "all", grants: { "clinical.plans.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 const ids = { patient: 0, item: 0, prerequisite: 0, plan: 0, next: 0, outsideItem: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 58, secret: "canonical-plan-dependency-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 58, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = Number((await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-DEP-WRITE','SYN dependency patient',$1) RETURNING id", [parties.own])).rows[0].id);
     Object.assign(ids, await seedCanonicalPatientCases(q, ids.patient, parties.own));
     ids.next = Number((await q.query("INSERT INTO plan_items(plan_id,service_name) VALUES($1,'SYN next treatment') RETURNING id", [ids.plan])).rows[0].id);

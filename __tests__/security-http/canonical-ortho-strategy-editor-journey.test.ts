@@ -6,17 +6,17 @@ import type { Page } from "playwright";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
-  owner: { username: "canon-osw-owner", password: "Canon#OSWOwner1", role: "admin", display: "مالك اصطناعي" },
-  doctor: { username: "canon-osw-doctor", password: "Canon#OSWDoctor1", role: "doctor", doctor: true, display: "طبيب اصطناعي", patientScope: "own", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
-  reader: { username: "canon-osw-reader", password: "Canon#OSWReader1", role: "admin", display: "قارئ اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true } },
-  none: { username: "canon-osw-none", password: "Canon#OSWNone1", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
-  planView: { username: "canon-osw-planview", password: "Canon#OSWPlanView1", role: "reception", display: "قارئ خطط اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true, "clinical.plans.view": true } },
-  planEdit: { username: "canon-osw-planedit", password: "Canon#OSWPlanEdit1", role: "reception", display: "محرر مخول اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true, "clinical.plans.view": true, "clinical.plans.edit": true } },
+  owner: { username: "canon-osw-owner", role: "admin", display: "مالك اصطناعي" },
+  doctor: { username: "canon-osw-doctor", role: "doctor", doctor: true, display: "طبيب اصطناعي", patientScope: "own", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
+  reader: { username: "canon-osw-reader", role: "admin", display: "قارئ اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true } },
+  none: { username: "canon-osw-none", role: "doctor", doctor: true, display: "بلا نطاق", patientScope: "none", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
+  planView: { username: "canon-osw-planview", role: "reception", display: "قارئ خطط اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true, "clinical.plans.view": true } },
+  planEdit: { username: "canon-osw-planedit", role: "reception", display: "محرر مخول اصطناعي", patientScope: "all", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true, "clinical.plans.view": true, "clinical.plans.edit": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let caseId = 0, problemId = 0, patientId = 0, outsideCase = 0, planItem = 0;
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 104, secret: "canonical-strategy-editor-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+  journey = await openCanonicalJourney({ portOffset: 104, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _accounts, parties) {
       const patient = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-OSW-1','مريض استراتيجية اصطناعي',$1) RETURNING id", [parties.doctor])).rows[0].id;
       patientId = patient;

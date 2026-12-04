@@ -12,10 +12,10 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-laj-owner", password: "Canon#LAJOwner1", role: "admin", display: "المالك التجريبي" },
-  accountant: { username: "canon-laj-acc", password: "Canon#LAJAcc1", role: "accountant", display: "المحاسب", patientScope: "all",
+  owner: { username: "canon-laj-owner", role: "admin", display: "المالك التجريبي" },
+  accountant: { username: "canon-laj-acc", role: "accountant", display: "المحاسب", patientScope: "all",
     grants: { "clinical.lab.view": true, "finance.payables.record": true } },
-  coordinator: { username: "canon-laj-coord", password: "Canon#LAJCoord1", role: "reception", display: "منسق المختبر", patientScope: "all",
+  coordinator: { username: "canon-laj-coord", role: "reception", display: "منسق المختبر", patientScope: "all",
     grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -26,7 +26,7 @@ const posted = async () => (await journey.db.query<{ is_posted: boolean }>("SELE
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 118, secret: "canonical-lab-accounting-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 118, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       const patient = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-LAJ-1','مريض محاسبة تجريبي','0500000850') RETURNING id")).rows[0].id;
       const lab = (await db.query<{ id: number }>("INSERT INTO parties(name,kind,currency) VALUES('مختبر الحساب التجريبي','lab','YER') RETURNING id")).rows[0].id;

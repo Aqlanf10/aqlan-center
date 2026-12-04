@@ -1,8 +1,37 @@
 type RailwayEnvironment = Readonly<Record<string, string | undefined>>;
 
-/** بيانات المحاكي وحساباته لا تدخل قاعدة تشغيل فعلية. */
+/** Reference and demonstration fixtures are confined to local test storage. */
+export function allowLocalSeed(environment: RailwayEnvironment = process.env): boolean {
+  if (environment.SKIP_SEED === "true" || environment.NODE_ENV === "production"
+    || environment.RAILWAY_PROJECT_ID || environment.RAILWAY_SERVICE_ID || environment.RAILWAY_ENVIRONMENT) return false;
+  if (environment.NODE_ENV !== "test" && environment.ENABLE_LOCAL_SEED !== "true") return false;
+  if (environment.USE_LOCAL_DB === "true") return true;
+  const connection = [environment.DATABASE_URL, environment.POSTGRES_URL, environment.POSTGRES_PRISMA_URL,
+    environment.POSTGRES_URL_NON_POOLING].find(value => value?.trim());
+  if (!connection) return false;
+  try {
+    const target = new URL(connection);
+    return ["postgres:", "postgresql:"].includes(target.protocol)
+      && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)
+      && ![...target.searchParams.keys()].some(key => ["host", "hostaddr", "service"].includes(key));
+  } catch { return false; }
+}
 export function allowLocalDemoData(environment: RailwayEnvironment = process.env): boolean {
-  return environment.USE_LOCAL_DB === "true" && environment.NODE_ENV !== "production" && !environment.RAILWAY_PROJECT_ID;
+  return environment.USE_LOCAL_DB === "true" && allowLocalSeed(environment);
+}
+
+/** Recognize the disposable build database independently of its generated password. */
+export function isCiPlaceholderDatabase(value: string, environment: RailwayEnvironment = process.env): boolean {
+  try {
+    const url = new URL(value);
+    const isolatedHttpFixture = url.pathname === "/aqlan_sec_http"
+      && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+      && environment.CI === "false" && Boolean(environment.SECURITY_HTTP_TEST_SEED)
+      && !environment.RAILWAY_PROJECT_ID && !environment.RAILWAY_SERVICE_ID
+      && !environment.RAILWAY_ENVIRONMENT
+      && ![...url.searchParams.keys()].some(key => ["host", "hostaddr", "service"].includes(key));
+    return url.pathname === "/aqlan_center_ci" || (url.username === "ci" && !isolatedHttpFixture);
+  } catch { return false; }
 }
 
 /** Railway project that owns Aqlan Center Mini and its PostgreSQL service. */

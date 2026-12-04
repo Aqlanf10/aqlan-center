@@ -3,16 +3,16 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 import { mkdirSync } from "node:fs";
 const ACCOUNTS = {
-  owner: { username: "syn-next-owner", password: "Synthetic#NextOwner1", role: "admin", display: "المالك التجريبي" },
-  desk: { username: "syn-next-desk", password: "Synthetic#NextDesk1", role: "reception", display: "منسق تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true } },
-  reader: { username: "syn-next-reader", password: "Synthetic#NextReader1", role: "admin", display: "قارئ تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true } },
-  scheduler: { username: "syn-next-scheduler", password: "Synthetic#NextScheduler1", role: "reception", display: "حاجز تجريبي", patientScope: "all", appointmentScope: "all", grants: { "appointments.create": true } },
-  own: { username: "syn-next-own", password: "Synthetic#NextOwn1", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true, "finance.payments.view": true } },
+  owner: { username: "syn-next-owner", role: "admin", display: "المالك التجريبي" },
+  desk: { username: "syn-next-desk", role: "reception", display: "منسق تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true } },
+  reader: { username: "syn-next-reader", role: "admin", display: "قارئ تجريبي", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true } },
+  scheduler: { username: "syn-next-scheduler", role: "reception", display: "حاجز تجريبي", patientScope: "all", appointmentScope: "all", grants: { "appointments.create": true } },
+  own: { username: "syn-next-own", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true, "finance.payments.view": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>;
 let patientId = 0, visitId = 0, doctorId = 0, date = "";
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 37, secret: "synthetic-canonical-next-session-20261030", accounts: ACCOUNTS, ownerKey: "owner", async seed(db) {
+  journey = await openCanonicalJourney({ portOffset: 37, accounts: ACCOUNTS, ownerKey: "owner", async seed(db) {
     date = (await db.query("SELECT to_char((NOW() AT TIME ZONE 'Asia/Aden')::date + 7,'YYYY-MM-DD') AS d")).rows[0].d;
     doctorId = (await db.query("INSERT INTO parties(kind,name,is_active) VALUES ('doctor','طبيب الحالة التجريبي',TRUE) RETURNING id")).rows[0].id;
     patientId = (await db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES ('SYN-NEXT-1','مريض الجلسة التجريبي',$1) RETURNING id", [doctorId])).rows[0].id;

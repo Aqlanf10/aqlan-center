@@ -5,18 +5,18 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const ACCOUNTS = {
-  owner: { username: "canon-case-owner", password: "Canon#CaseOwner1", role: "admin", display: "مالك تجريبي" },
-  own: { username: "canon-case-own", password: "Canon#CaseOwn1", role: "doctor", doctor: true, display: "طبيب حالات تجريبي", patientScope: "own", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
-  all: { username: "canon-case-all", password: "Canon#CaseAll1", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
-  care: { username: "canon-case-care", password: "Canon#CaseCare1", role: "assistant", display: "قارئ حالات تجريبي", patientScope: "all", grants: { "clinical.visits.document": true } },
-  none: { username: "canon-case-none", password: "Canon#CaseNone1", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
-  adjacent: { username: "canon-case-denied", password: "Canon#CaseDenied1", role: "admin", display: "مدير بلا صلاحية سريرية", patientScope: "all", grants: { "appointments.create": true, "finance.patient-ledger.view": true } },
+  owner: { username: "canon-case-owner", role: "admin", display: "مالك تجريبي" },
+  own: { username: "canon-case-own", role: "doctor", doctor: true, display: "طبيب حالات تجريبي", patientScope: "own", grants: { "clinical.plans.view": true, "clinical.plans.edit": true } },
+  all: { username: "canon-case-all", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
+  care: { username: "canon-case-care", role: "assistant", display: "قارئ حالات تجريبي", patientScope: "all", grants: { "clinical.visits.document": true } },
+  none: { username: "canon-case-none", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
+  adjacent: { username: "canon-case-denied", role: "admin", display: "مدير بلا صلاحية سريرية", patientScope: "all", grants: { "appointments.create": true, "finance.patient-ledger.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 const ids = { patient: 0, outside: 0, plan: 0, item: 0, caseId: 0, prerequisite: 0, problemId: 0, ortho: 0 };
 beforeAll(async () => {
-  journey = await openCanonicalJourney({ portOffset: 55, secret: "canonical-patient-cases-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
+  journey = await openCanonicalJourney({ portOffset: 55, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = Number((await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-CASE','SYN case patient',$1) RETURNING id", [parties.own])).rows[0].id);
     Object.assign(ids, await seedCanonicalPatientCases(q, ids.patient, parties.own));
     ids.outside = Number((await q.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-CASE-OUT','SYN private outside patient') RETURNING id")).rows[0].id);

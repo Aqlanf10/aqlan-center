@@ -295,6 +295,14 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
       }
 
       await page.setViewportSize({ width: 1280, height: 1000 });
+      // Exercise the application print command; Playwright supplies the PDF printer.
+      const registerPdfPrint = async () => {
+        await page.emulateMedia({ media: "screen" });
+        await page.evaluate(() => { window.print = () => {}; });
+        await page.getByRole("button", { name: "اطبع", exact: true }).click();
+        await page.waitForFunction(() => document.documentElement.dataset.registeredReceipt === "true");
+        await page.emulateMedia({ media: "print" });
+      };
       for (const spec of [
         { scene: "original", payment: original, title: "سند قبض", references: [reversal, replacement] },
         { scene: "reversal", payment: reversal, title: "قيد عكس لتصحيح سند", references: [original] },
@@ -327,7 +335,7 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
           evidence.push({ filename: `receipt-provenance-${spec.scene}-screen.png`, mime: "image/png",
             bytes: await page.screenshot({ path: `${artifacts}/receipt-provenance-${spec.scene}-screen.png`, fullPage: true }) });
         }
-        await page.emulateMedia({ media: "print" });
+        await registerPdfPrint();
         await settled(page);
         expect(await sheet.innerText()).toBe(content);
         expect(await page.getByRole("button", { name: "اطبع", exact: true }).isVisible()).toBe(false);
@@ -349,6 +357,7 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
           try {
             await provenance.evaluate(element => (element as HTMLElement).style.setProperty("visibility", "hidden", "important"));
             const negative = `${artifacts}/receipt-provenance-hidden-control.pdf`;
+            await registerPdfPrint();
             await page.pdf({ path: negative, format: "A6", displayHeaderFooter: false, printBackground: true });
             const [negativePage] = await pdfPages(page, negative);
             const negativeText = plain(execFileSync("pdftotext", ["-layout", "-enc", "UTF-8", negative, "-"], { encoding: "utf8" }));

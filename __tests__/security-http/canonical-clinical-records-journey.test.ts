@@ -12,12 +12,12 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-cr-owner", password: "Canon#CROwner1", role: "admin", display: "المالك التجريبي" },
-  doctor: { username: "canon-cr-doc", password: "Canon#CRDoc1", role: "doctor", display: "د. توثيق تجريبي", doctor: true, patientScope: "own",
+  owner: { username: "canon-cr-owner", role: "admin", display: "المالك التجريبي" },
+  doctor: { username: "canon-cr-doc", role: "doctor", display: "د. توثيق تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.visits.document": true, "clinical.plans.view": true } },
-  nurse: { username: "canon-cr-nurse", password: "Canon#CRNurse1", role: "assistant", display: "ممرضة تجريبية", patientScope: "all",
+  nurse: { username: "canon-cr-nurse", role: "assistant", display: "ممرضة تجريبية", patientScope: "all",
     grants: { "clinical.visits.document": true } },
-  viewer: { username: "canon-cr-view", password: "Canon#CRView1", role: "reception", display: "مطّلع", patientScope: "all",
+  viewer: { username: "canon-cr-view", role: "reception", display: "مطّلع", patientScope: "all",
     grants: { "clinical.plans.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -27,7 +27,7 @@ const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 124, secret: "canonical-clinical-records-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 124, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       ids.mine = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ('SYN-CRJ-1','مريض التوثيق التجريبي','0500000961',$1) RETURNING id", [parties.doctor!])).rows[0].id;
       ids.other = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-CRJ-2','مريض بعيد','0500000962') RETURNING id")).rows[0].id;

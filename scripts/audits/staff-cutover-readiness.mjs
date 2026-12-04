@@ -2,6 +2,7 @@
  * --write updates only the checked-in report; default verifies drift.
  * --require-ready additionally exits nonzero while cutover remains unproved. */
 import fs from 'node:fs';
+import { pageContracts, manifests, externalContract, ownerData } from './staff-surface-contracts.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import ts from 'typescript';
@@ -9,10 +10,15 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const reportPath = 'docs/security/staff-cutover/inventory.json';
 const nonStaffClasses = new Set(['public','portal','webhook','internal']);
-export function classifyHttpAccess(access, { mismatch=false, nonApi=false, auth=false }={}) {
- if(mismatch||nonApi||(!Array.isArray(access)&&!nonStaffClasses.has(access)&&access!=='shared-media'))return 'unknown';
- if(auth||Array.isArray(access))return 'staff-legacy-held';
- return nonStaffClasses.has(access)?'public-separate-portal':'unknown';
+export function classifyHttpAccess(access, { mismatch=false, nonApi=false, auth=false, route='', method='GET', mapped }={}) {
+ if(mismatch) return 'unknown';
+ if(nonApi) return method==='GET' && manifests.has(route)?'public-app-manifest':'unknown';
+ if(!Array.isArray(access)&&!nonStaffClasses.has(access)&&access!=='canonical'&&access!=='shared-media') return 'unknown';
+ if(auth) return 'staff-entry';
+ if(access==='shared-media') return 'shared-authorized-media';
+ if(access==='canonical') return 'canonical-staff-administration';
+ if(Array.isArray(access)) return mapped ? 'staff-'+mapped.status : 'staff-legacy-held';
+ return nonStaffClasses.has(access)?access:'unknown';
 }
 export const isSourceFile = file => /\.(js|jsx|cjs|mjs|ts|tsx|cts|mts)$/.test(file);
 export function discoverEntries(files) {
@@ -70,6 +76,9 @@ function family(route) {
  return 'other-review-required';
 }
 return function buildInventory() {
+ const mapFile='docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json';
+ const mapping = fs.existsSync(path.join(root,mapFile)) ? JSON.parse(read(mapFile)) : [];
+ const permissions = new Map(mapping.map(row=>[row.method+' '+row.route,row]));
  const matrix=constants('lib/http-permissions.ts').HTTP_PERMISSIONS;
  const proxy=constants('proxy.ts');
  const discovery=discoverEntries(walk('app'));
@@ -92,19 +101,36 @@ return function buildInventory() {
    const mismatch=!file||!exported.includes(method)||(!nonApi&&access===null);
    if(mismatch)mismatches.push({route,method,file:file??null,access});
    const auth=route.startsWith('/api/auth/');
-   const classification=classifyHttpAccess(access,{mismatch,nonApi,auth});
-   routes.push({route,method,file:file??null,httpAccess:access,classification,workflow:family(route),boundary:method==='GET'||method==='HEAD'?'read-snapshot-required-if-staff':'transaction-or-external-effect-boundary-required-if-staff',reason:mismatch?'matrix/export mismatch':nonApi?'Non-API route outside HTTP_PERMISSIONS; explicit proxy/handler review required':auth?'Public transport exemption is staff entry, not canonical admission':Array.isArray(access)?'Legacy staff proxy/session; no reviewed canonical route acceptance':access==='shared-media'?'Mixed portal/staff admission: staff branch held; separate portal branch requires independent regression':nonStaffClasses.has(access)?'Non-staff transport class; this is not a claim of marker-bearing runtime acceptance':'Unrecognized HTTP access class; review required',directHelperEvidence:file?evidence(file):[]});
+   const mapped=permissions.get(method+' '+route);
+   const classification=classifyHttpAccess(access,{mismatch,nonApi,auth,method,route,mapped});
+   const external=externalContract(route,method,access);
+   const contract=mapped ? {
+    guard:{legacyRoles:mapped.legacyRoles,canonical:mapped.status,requires:mapped.need,anyOf:mapped.anyOf},
+    scope:mapped.scope || (mapped.status==='owner-only'?'protected owner; installation-wide operation':mapped.note||'operation-specific'),
+    data:{resource:route,operation:method,projection:mapped.projection||ownerData[method+' '+route]||mapped.note},
+   } : external ?? {guard:access,scope:'unreviewed',data:'unreviewed'};
+   routes.push({route,method,file:file??null,httpAccess:access,classification,workflow:family(route),
+    ...contract,boundary:method==='GET'||method==='HEAD'?'read':'command or external effect',
+    reason:mismatch?'matrix/export mismatch':mapped?.note??external?.guard??'unreviewed',
+    directHelperEvidence:file?evidence(file):[]});
   }
  }
  const pages=files.filter(f=>entryKind(f)==='page').map(file=> {
-  const route=routeOf(file);const publicPath=proxy.PUBLIC_PATHS.includes(route)||route.startsWith('/portal/');
-  return {route,file,classification:['/login','/setup'].includes(route)?'staff-legacy-held':publicPath?'public-separate-portal':route.startsWith('/print/')?'unknown':'staff-legacy-held',workflow:family(route),reason:publicPath?'Proxy public page; root layout still has legacy session dependencies, marker-bearing regression unproved':'Staff or print surface; proxy/root layout and data authorization require migration',directHelperEvidence:evidence(file)};
+  const route=routeOf(file), publicPath=proxy.PUBLIC_PATHS.includes(route)||route.startsWith('/portal/');
+  const contract=pageContracts.get(route);
+  const classification=!contract?'unknown':route.startsWith('/print/')?'private-print':route==='/portal'?'patient-portal':
+   ['/login','/setup'].includes(route)?'staff-entry':publicPath?'public-page':'staff-page';
+  const ancestors=files.filter(f=>entryKind(f)==='layout'&&file.startsWith(path.dirname(f)+'/'));
+  const guard={proxy:publicPath?'public transport':'staff page admission',layouts:ancestors,
+   pageChecks:[...new Set(read(file).match(/\b(?:can[A-Z]\w*|requireSession\w*|selectRequestStaffEnvelope|readCanonical\w+)\s*(?=\()/g)??[])]};
+  return {route,file,classification,workflow:family(route),guard,scope:contract?.scope??'unreviewed',data:contract?.data??'unreviewed',
+   reason:'Presentation classification only; the handler and its record scope govern the data.',directHelperEvidence:evidence(file)};
  });
  const sourceFiles=[...walk('app'),...walk('components'),...walk('lib'),'proxy.ts'].filter(isSourceFile);
  const directCanonicalReferences=sourceFiles.filter(f=>/^(app|components)\//.test(f)).flatMap(file=>evidence(file).filter(e=>['readVerifiedDurableSession','withStaffOperation','assertStaffOperation'].includes(e.symbol)).map(e=>({file,...e})));
  const legacyReferences=sourceFiles.filter(f=>/^(app|components)\//.test(f)).map(file=>({file,evidence:evidence(file).filter(e=>!['readVerifiedDurableSession','withStaffOperation','assertStaffOperation'].includes(e.symbol))})).filter(e=>e.evidence.length);
- const count=rows=>Object.fromEntries(['public-separate-portal','staff-legacy-held','canonical-ready','unknown'].map(k=>[k,rows.filter(r=>r.classification===k).length]));
- return {formatVersion:2,baseCommit:'74b82cea27d407626fb3c5e691bf68e6defb4598',readiness:'NOT_READY',readinessMeaning:'Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.',scope:'All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.',sourceDigest:hash(sourceFiles.sort().map(f=>`${f}\0${hash(read(f))}`).join('\n')),runtimeActions:constants('lib/staff-operation-runtime.ts').actions,summary:{routeMethods:routes.length,routeClassifications:count(routes),pages:pages.length,pageClassifications:count(pages),legacyReferenceFiles:legacyReferences.length,canonicalDirectReferences:directCanonicalReferences.length},sourceEntries:files,sourceIssues,matrixExportMismatches:mismatches,canonicalDirectReferences:directCanonicalReferences,legacyReferenceFiles:legacyReferences,layouts:files.filter(f=>entryKind(f)==='layout').map(file=>({file,directHelperEvidence:evidence(file)})),routes,pages};
+ const count=rows=>Object.fromEntries([...new Set(['canonical-ready','unknown',...rows.map(r=>r.classification)])].sort().map(k=>[k,rows.filter(r=>r.classification===k).length]));
+ return {formatVersion:3,baseCommit:'74b82cea27d407626fb3c5e691bf68e6defb4598',readiness:'NOT_READY',readinessMeaning:'Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.',scope:'All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.',sourceDigest:hash(sourceFiles.sort().map(f=>`${f}\0${hash(read(f))}`).join('\n')),runtimeActions:constants('lib/staff-operation-runtime.ts').actions,summary:{routeMethods:routes.length,routeClassifications:count(routes),pages:pages.length,pageClassifications:count(pages),legacyReferenceFiles:legacyReferences.length,canonicalDirectReferences:directCanonicalReferences.length},sourceEntries:files,sourceIssues,matrixExportMismatches:mismatches,canonicalDirectReferences:directCanonicalReferences,legacyReferenceFiles:legacyReferences,layouts:files.filter(f=>entryKind(f)==='layout').map(file=>({file,directHelperEvidence:evidence(file)})),routes,pages};
 }
 }
 export function buildInventory(rootDir=root) { return inventoryReader(rootDir)(); }

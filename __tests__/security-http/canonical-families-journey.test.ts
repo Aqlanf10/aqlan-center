@@ -13,13 +13,13 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-fam-owner", password: "Canon#FamOwner1", role: "admin", display: "المالك التجريبي" },
-  reception: { username: "canon-fam-rec", password: "Canon#FamRec1", role: "reception", display: "استقبال العائلات", patientScope: "all",
+  owner: { username: "canon-fam-owner", role: "admin", display: "المالك التجريبي" },
+  reception: { username: "canon-fam-rec", role: "reception", display: "استقبال العائلات", patientScope: "all",
     grants: { "patients.edit": true } },
-  viewer: { username: "canon-fam-view", password: "Canon#FamView1", role: "reception", display: "مطّلع", patientScope: "all" },
-  ledger: { username: "canon-fam-ledger", password: "Canon#FamLedger1", role: "accountant", display: "محاسب الحسابات", patientScope: "all",
+  viewer: { username: "canon-fam-view", role: "reception", display: "مطّلع", patientScope: "all" },
+  ledger: { username: "canon-fam-ledger", role: "accountant", display: "محاسب الحسابات", patientScope: "all",
     grants: { "finance.patient-ledger.view": true } },
-  doctor: { username: "canon-fam-doc", password: "Canon#FamDoc1", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own" },
+  doctor: { username: "canon-fam-doc", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own" },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -28,7 +28,7 @@ const send = (method: string, body?: unknown) => ({ method, ...(body === undefin
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 120, secret: "canonical-families-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 120, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const patient = async (number: string, name: string, phone: string, doctor: number | null) =>
         (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ($1,$2,$3,$4) RETURNING id", [number, name, phone, doctor])).rows[0].id;

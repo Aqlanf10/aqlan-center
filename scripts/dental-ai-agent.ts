@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomBytes } from "node:crypto";
 /**
  * وكيل الذكاء الاصطناعي السريري والإداري — فحص واختبار جاهزية مركز طب الأسنان
  *
@@ -63,8 +64,8 @@ if (!process.env.DATABASE_URL) {
   (process.env as Record<string, string | undefined>).NODE_ENV = "test";
   process.env.RAILWAY_PROJECT_ID = "";
 }
-if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
-  process.env.SESSION_SECRET = "dental-agent-super-secret-session-key-for-testing-32chars";
+if (!process.env.SESSION_SECRET && process.env.USE_LOCAL_DB === "true" && !process.env.DATABASE_URL) {
+  process.env.SESSION_SECRET = randomBytes(48).toString("hex");
 }
 
 interface TestScore {

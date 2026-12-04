@@ -8,6 +8,7 @@
  * exact new scope; direct API denials; legacy/canonical envelope separation; and a
  * DDL event log proving that no canonical request (cold start included) initializes schema.
  */
+import { httpTestCredential } from "./_credentials";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -23,14 +24,14 @@ import { staffIdentitySubstrateSql } from "../../lib/staff-identity-substrate-sc
 import { initializeStaffIdentitySubstrate, bindStaffAccountIncarnation } from "../../lib/staff-identity-substrate.mjs";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
 
-const SECRET = "canonical-journey-test-secret-0123456789abcdef";
+const SECRET = httpTestCredential("canonical-entry-session");
 const port = Number(process.env.SECURITY_HTTP_PORT ?? 3217) + 3;
 const baseUrl = `http://127.0.0.1:${port}`;
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
- owner: { username: "canon-owner", password: "Canon#Owner1", role: "admin", display: "المالك التجريبي" },
- manager: { username: "canon-manager", password: "Canon#Manager1", role: "reception", display: "مدير الصلاحيات التجريبي" },
- target: { username: "canon-target", password: "Canon#Target1", role: "reception", display: "موظف استقبال تجريبي" },
+ owner: { username: "canon-owner", password: httpTestCredential("canon-owner"), role: "admin", display: "المالك التجريبي" },
+ manager: { username: "canon-manager", password: httpTestCredential("canon-manager"), role: "reception", display: "مدير الصلاحيات التجريبي" },
+ target: { username: "canon-target", password: httpTestCredential("canon-target"), role: "reception", display: "موظف استقبال تجريبي" },
 } as const;
 const doc = (grants: Record<string, boolean>, scope: "none" | "all" = "none") => JSON.stringify({ schemaVersion: 2, confirmation: "owner", revision: 1, patientScope: scope, appointmentScope: scope, grants });
 
@@ -140,7 +141,7 @@ it("cold login page renders; bad credentials are generic, limited persistently a
  expect(wrong.response.status).toBe(401);
  expect(wrong.body.message).toMatch(ARABIC);
  expect(wrong.setCookie).toBe("");
- const missing = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", Origin: baseUrl }, body: JSON.stringify({ username: "canon-nobody", password: "x" }) });
+ const missing = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", Origin: baseUrl }, body: JSON.stringify({ username: "canon-nobody", password: httpTestCredential("canon-nobody") }) });
  expect(missing.status).toBe(401);
  expect(Number((await db.query("SELECT count(*) FROM staff_login_limits")).rows[0].count)).toBeGreaterThan(0);
  expect(await ddlLog()).toEqual([]);

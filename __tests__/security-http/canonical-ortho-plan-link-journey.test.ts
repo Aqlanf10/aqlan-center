@@ -2,14 +2,14 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const GRANTS = { "clinical.ortho.view": true, "clinical.ortho.edit": true, "clinical.plans.view": true, "clinical.plans.edit": true };
 const ACCOUNTS = {
- owner: { username: "canon-olink-owner", password: "Canon#PlanLinkOwner1", role: "admin", display: "مالك تجريبي" },
- own: { username: "canon-olink-own", password: "Canon#PlanLinkOwn1", role: "doctor", doctor: true, patientScope: "own", display: "طبيب تجريبي", grants: GRANTS },
- all: { username: "canon-olink-all", password: "Canon#PlanLinkAll1", role: "reception", patientScope: "all", display: "مفوّض تجريبي", grants: GRANTS },
- none: { username: "canon-olink-none", password: "Canon#PlanLinkNone1", role: "doctor", doctor: true, patientScope: "none", display: "بلا نطاق", grants: GRANTS },
- clinical: { username: "canon-olink-clinical", password: "Canon#PlanLinkClinical1", role: "admin", patientScope: "all", display: "سريري فقط", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
+ owner: { username: "canon-olink-owner", role: "admin", display: "مالك تجريبي" },
+ own: { username: "canon-olink-own", role: "doctor", doctor: true, patientScope: "own", display: "طبيب تجريبي", grants: GRANTS },
+ all: { username: "canon-olink-all", role: "reception", patientScope: "all", display: "مفوّض تجريبي", grants: GRANTS },
+ none: { username: "canon-olink-none", role: "doctor", doctor: true, patientScope: "none", display: "بلا نطاق", grants: GRANTS },
+ clinical: { username: "canon-olink-clinical", role: "admin", patientScope: "all", display: "سريري فقط", grants: { "clinical.ortho.view": true, "clinical.ortho.edit": true } },
 } as const;
 let journey: CanonicalJourney<keyof typeof ACCOUNTS>, patientId: number, caseId: number, planId: number, sequence = 0;
-beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 100, secret: "canonical-planlink-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
+beforeAll(async () => { journey = await openCanonicalJourney({ portOffset: 100, accounts: ACCOUNTS, ownerKey: "owner", async seed() {} }); }, 300000);
 afterAll(async () => { await journey?.close(); }, 60000);
 beforeEach(async () => {
  patientId = (await journey.db.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,'SYN plan link patient',$2) RETURNING id", [`SYN-OLINK-${++sequence}`, journey.parties.own])).rows[0].id;

@@ -13,14 +13,14 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-lb-owner", password: "Canon#LBOwner1", role: "admin", display: "المالك التجريبي" },
-  coordinator: { username: "canon-lb-coord", password: "Canon#LBCoord1", role: "reception", display: "منسق المختبر", patientScope: "all",
+  owner: { username: "canon-lb-owner", role: "admin", display: "المالك التجريبي" },
+  coordinator: { username: "canon-lb-coord", role: "reception", display: "منسق المختبر", patientScope: "all",
     grants: { "clinical.lab.view": true, "tasks.use": true } },
-  finance: { username: "canon-lb-fin", password: "Canon#LBFin1", role: "accountant", display: "المحاسب", patientScope: "all",
+  finance: { username: "canon-lb-fin", role: "accountant", display: "المحاسب", patientScope: "all",
     grants: { "clinical.lab.view": true, "finance.cost-prices.view": true } },
-  doctor: { username: "canon-lb-doc", password: "Canon#LBDoc1", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own",
+  doctor: { username: "canon-lb-doc", role: "doctor", display: "طبيب تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.lab.view": true } },
-  noLab: { username: "canon-lb-nolab", password: "Canon#LBNoLab1", role: "reception", display: "استقبال", patientScope: "all", grants: {} },
+  noLab: { username: "canon-lb-nolab", role: "reception", display: "استقبال", patientScope: "all", grants: {} },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -28,7 +28,7 @@ const ids = { overdue: 0, mine: 0 };
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 106, secret: "canonical-lab-board-journey-secret-0123456789abcdef", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 106, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       const patient = async (number: string, name: string, doctor: number | null) =>
         (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ($1,$2,'0500000800',$3) RETURNING id", [number, name, doctor])).rows[0].id;

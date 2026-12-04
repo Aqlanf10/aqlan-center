@@ -6,16 +6,16 @@ import {mkdirSync} from "node:fs";
 import {join} from "node:path";
 const VIEW={"clinical.xrays.view":true};
 const ACCOUNTS={
- owner:{username:"canon-cl-owner",password:"Canon#CephOwner1",role:"admin",display:"المالك التجريبي"},
- own:{username:"canon-cl-own",password:"Canon#CephOwn1",role:"doctor",doctor:true,display:"طبيب الصور التجريبي",patientScope:"own",grants:VIEW},
- all:{username:"canon-cl-all",password:"Canon#CephAll1",role:"reception",display:"متابعة الصور",patientScope:"all",grants:VIEW},
- denied:{username:"canon-cl-denied",password:"Canon#CephDenied1",role:"admin",display:"مدير دون منحة الصور",patientScope:"all",grants:{"clinical.ortho.view":true}},
- none:{username:"canon-cl-none",password:"Canon#CephNone1",role:"doctor",doctor:true,display:"بلا نطاق",patientScope:"none",grants:VIEW},
+ owner:{username:"canon-cl-owner",role:"admin",display:"المالك التجريبي"},
+ own:{username:"canon-cl-own",role:"doctor",doctor:true,display:"طبيب الصور التجريبي",patientScope:"own",grants:VIEW},
+ all:{username:"canon-cl-all",role:"reception",display:"متابعة الصور",patientScope:"all",grants:VIEW},
+ denied:{username:"canon-cl-denied",role:"admin",display:"مدير دون منحة الصور",patientScope:"all",grants:{"clinical.ortho.view":true}},
+ none:{username:"canon-cl-none",role:"doctor",doctor:true,display:"بلا نطاق",patientScope:"none",grants:VIEW},
 } as const;
 type Key=keyof typeof ACCOUNTS;let journey:CanonicalJourney<Key>;
 const ids={own:0,outside:0,empty:0,completed:0,draft:0};
 beforeAll(async()=>{
- journey=await openCanonicalJourney({portOffset:46,secret:"canonical-ceph-list-secret-0123456789abcdef",accounts:ACCOUNTS,ownerKey:"owner",async seed(q,_accounts,parties){
+ journey=await openCanonicalJourney({portOffset:46, accounts:ACCOUNTS,ownerKey:"owner",async seed(q,_accounts,parties){
   for(const key of ["own","outside","empty"] as const)ids[key]=(await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id",[`SYN-CL-${key}`,`مريض سيفالو تجريبي ${key}`,key==="outside"?null:parties.own!])).rows[0].id;
   ids.completed=(await seedCanonicalCeph(q,{patientId:ids.own})).id;
   ids.draft=(await seedCanonicalCeph(q,{patientId:ids.own,status:"draft"})).id;

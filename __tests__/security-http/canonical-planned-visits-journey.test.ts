@@ -12,9 +12,9 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-pv-owner", password: "Canon#PVOwner1", role: "admin", display: "المالك التجريبي" },
-  desk: { username: "canon-pv-desk", password: "Canon#PVDesk1", role: "reception", display: "منسّق المواعيد", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true } },
-  reader: { username: "canon-pv-reader", password: "Canon#PVReader1", role: "reception", display: "اطلاع على الخطط", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true } },
+  owner: { username: "canon-pv-owner", role: "admin", display: "المالك التجريبي" },
+  desk: { username: "canon-pv-desk", role: "reception", display: "منسّق المواعيد", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true, "appointments.create": true } },
+  reader: { username: "canon-pv-reader", role: "reception", display: "اطلاع على الخطط", patientScope: "all", appointmentScope: "all", grants: { "clinical.plans.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -22,7 +22,7 @@ let patientId = 0, plannedId = 0, doctorId = 0, tomorrow = "", missedId = 0, old
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 21, secret: "canonical-planned-visits-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 21, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db) {
       tomorrow = (await db.query<{ d: string }>("SELECT to_char((NOW() AT TIME ZONE 'Asia/Aden')::date + 1, 'YYYY-MM-DD') AS d")).rows[0].d;
       doctorId = (await db.query<{ id: number }>("INSERT INTO parties(kind,name,is_active) VALUES ('doctor','طبيبة الحالة التجريبية',TRUE) RETURNING id")).rows[0].id;

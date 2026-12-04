@@ -12,13 +12,13 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-pb-owner", password: "Canon#PBOwner1", role: "admin", display: "المالك التجريبي" },
-  manager: { username: "canon-pb-manager", password: "Canon#PBManager1", role: "reception", display: "منسّق المواعيد", appointmentScope: "all",
+  owner: { username: "canon-pb-owner", role: "admin", display: "المالك التجريبي" },
+  manager: { username: "canon-pb-manager", role: "reception", display: "منسّق المواعيد", appointmentScope: "all",
     grants: { "appointments.schedule.manage": true } },
-  reader: { username: "canon-pb-reader", password: "Canon#PBReader1", role: "reception", display: "استقبال", appointmentScope: "all", grants: {} },
-  doctor: { username: "canon-pb-doctor", password: "Canon#PBDoctor1", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own",
+  reader: { username: "canon-pb-reader", role: "reception", display: "استقبال", appointmentScope: "all", grants: {} },
+  doctor: { username: "canon-pb-doctor", role: "doctor", display: "طبيب تجريبي", doctor: true, appointmentScope: "own",
     grants: { "appointments.schedule.manage": true } },
-  other: { username: "canon-pb-other", password: "Canon#PBOther1", role: "doctor", display: "طبيب آخر", doctor: true, appointmentScope: "own", grants: {} },
+  other: { username: "canon-pb-other", role: "doctor", display: "طبيب آخر", doctor: true, appointmentScope: "own", grants: {} },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -26,7 +26,7 @@ let today = "";
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 31, secret: "canonical-provider-blocks-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 31, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, _ids, parties) {
       today = (await db.query<{ d: string }>("SELECT ((NOW() AT TIME ZONE 'Asia/Aden')::date)::text AS d")).rows[0].d;
       const patient = (await db.query<{ id: number }>("INSERT INTO patients(patient_number,full_name,phone) VALUES ('SYN-PBJ-1','مريض موعده في وقت الحجب','0500000600') RETURNING id")).rows[0].id;

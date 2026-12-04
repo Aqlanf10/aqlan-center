@@ -11,16 +11,17 @@
  *   commission change is recorded in the same transaction, the old session and the old
  *   password stop working, the new password works with the new link.
  */
+import { httpTestCredential } from "./_credentials";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ARABIC = /[؀-ۿ]/;
 const ACCOUNTS = {
-  owner: { username: "canon-a-owner", password: "Canon#AOwner1", role: "admin", display: "المالك التجريبي" },
-  manager: { username: "canon-a-manager", password: "Canon#AManager1", role: "reception", display: "مدير حسابات تجريبي", patientScope: "all", appointmentScope: "all",
+  owner: { username: "canon-a-owner", role: "admin", display: "المالك التجريبي" },
+  manager: { username: "canon-a-manager", role: "reception", display: "مدير حسابات تجريبي", patientScope: "all", appointmentScope: "all",
     grants: { "staff.view": true, "staff.profile.edit": true, "staff.accounts.disable": true } },
-  reception: { username: "canon-a-reception", password: "Canon#AReception1", role: "reception", display: "استقبال تجريبي", grants: { "staff.view": true } },
-  doctor: { username: "canon-a-doctor", password: "Canon#ADoctor1", role: "doctor", display: "طبيب تجريبي", doctor: true, grants: { "staff.view": true } },
+  reception: { username: "canon-a-reception", role: "reception", display: "استقبال تجريبي", grants: { "staff.view": true } },
+  doctor: { username: "canon-a-doctor", role: "doctor", display: "طبيب تجريبي", doctor: true, grants: { "staff.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
@@ -28,7 +29,7 @@ let secondDoctor = 0;
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
-    portOffset: 27, secret: "canonical-account-editor-journey-secret-0123456789", accounts: ACCOUNTS, ownerKey: "owner",
+    portOffset: 27, accounts: ACCOUNTS, ownerKey: "owner",
     async seed(db, ids) {
       secondDoctor = (await db.query<{ id: number }>("INSERT INTO parties(name,kind,is_active) VALUES('SYN طبيب ثان للربط','doctor',TRUE) RETURNING id")).rows[0].id;
       await db.query("UPDATE users SET commission_config=$2 WHERE id=$1", [ids.doctor,
@@ -126,7 +127,7 @@ it("browser + HTTP: the owner relinks a clinician and sets a temporary password 
   const editor = page.getByTestId("account-editor");
   await expect.poll(() => editor.getByLabel("ربط بطبيب").isDisabled()).toBe(false);
   await editor.getByLabel("ربط بطبيب").selectOption(String(secondDoctor));
-  await editor.getByLabel("كلمة مرور مؤقتة (اتركها فارغة لعدم التغيير)").fill("Temporary#Pass9");
+  await editor.getByLabel("كلمة مرور مؤقتة (اتركها فارغة لعدم التغيير)").fill(httpTestCredential("account-editor-new-password"));
   await editor.getByRole("button", { name: "حفظ الحساب" }).click();
   const preview = editor.getByTestId("account-preview");
   expect(await preview.textContent()).toMatch(/ربط الطبيب[\s\S]*كلمة مرور مؤقتة/);
@@ -137,7 +138,7 @@ it("browser + HTTP: the owner relinks a clinician and sets a temporary password 
   expect((await userRow("doctor")).party_id).toBe(secondDoctor);
   expect((await journey.api("/api/staff-access", doctorBefore.cookie)).status).toBe(401);
   expect((await journey.login("doctor")).status).not.toBe(200);
-  const fresh = await journey.api("/api/auth/login", "", { method: "POST", body: JSON.stringify({ username: ACCOUNTS.doctor.username, password: "Temporary#Pass9" }) });
+  const fresh = await journey.api("/api/auth/login", "", { method: "POST", body: JSON.stringify({ username: ACCOUNTS.doctor.username, password: httpTestCredential("account-editor-new-password") }) });
   expect(fresh.status).toBe(200);
   const cookie = (fresh.headers.get("set-cookie") ?? "").split(";")[0];
   expect(await (await journey.api("/api/auth/me", cookie)).json()).toMatchObject({ doctorPartyId: secondDoctor });
@@ -147,6 +148,7 @@ it("browser + HTTP: the owner relinks a clinician and sets a temporary password 
   expect(Number((await journey.db.query("SELECT count(*) FROM audit_log WHERE action='doctor.commission.update'")).rows[0].count)).toBe(commissionBefore + 2);
   const { rows: [audit] } = await journey.db.query("SELECT details::text AS text, details FROM audit_log WHERE action='staff.account.update' AND entity_id=$1::text ORDER BY id DESC LIMIT 1", [journey.ids.doctor]);
   expect(audit.details).toMatchObject({ changes: { clinicianPartyId: [firstParty, secondDoctor] }, credentialReset: true, sessionsRevoked: true });
-  expect(audit.text).not.toMatch(/Temporary#Pass9|scrypt/);
+  expect(audit.text).not.toContain(httpTestCredential("account-editor-new-password"));
+  expect(audit.text).not.toMatch(/scrypt/);
   expect(await journey.ddlLog()).toEqual([]);
 });
