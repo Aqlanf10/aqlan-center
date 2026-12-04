@@ -92,6 +92,43 @@ export const MIGRATION_ADVISORY_LOCK_KEY = parseInt(
   16,
 );
 
+/**
+ * The experimental Studio release 53c4be78 installed these exact 0095 bytes.
+ * The only SQL difference from the current artifact is the old, non-authoritative
+ * users.is_owner column. Accept only the reviewed pair, never rewrite the ledger
+ * or use that column as proof of ownership, and verify the catalog without reading rows.
+ */
+async function matchesAppliedMigration(client: DbClient, row: AppliedMigrationRow, file: MigrationFile): Promise<boolean> {
+  if (row.checksum === file.checksum) return true;
+  if (row.adopted || row.version !== "0095" || file.version !== "0095"
+    || row.name !== "ortho_privacy_permissions" || file.name !== row.name
+    || file.filename !== "0095_ortho_privacy_permissions.sql"
+    || row.checksum !== "20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667"
+    || file.checksum !== "46efbd89ab5c9c084ababa076ec38211b932f24d572b6ac448e67f9188e4a0a3") return false;
+
+  const { rows } = await client.query<{ compatible: boolean }>(`
+    SELECT (
+      EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='users' AND column_name='is_owner'
+          AND data_type='boolean' AND is_nullable='NO' AND column_default='false')
+      AND NOT EXISTS (
+        SELECT 1 FROM (VALUES
+          ('ortho_permission_rules','granted_by_is_owner','boolean'),
+          ('ortho_permission_delegations','created_by_is_owner','boolean'),
+          ('ortho_permission_delegations','allowed_doctors_json','text'),
+          ('ortho_permission_delegations','allowed_cases_json','text'),
+          ('ortho_permission_audit_logs','details','text')
+        ) AS expected(table_name,column_name,data_type)
+        WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c
+          WHERE c.table_schema='public' AND c.table_name=expected.table_name
+            AND c.column_name=expected.column_name AND c.data_type=expected.data_type
+            AND c.is_nullable='NO')
+      )
+    ) AS compatible
+  `);
+  return rows.length === 1 && rows[0].compatible === true;
+}
+
 /** Register additive runtime extensions under the very same lock and per-file
  * transaction as the CLI migrator. Legacy runtime DDL remains unregistered:
  * startup must not replay historical financial/data backfills merely to add HR.
@@ -107,7 +144,7 @@ export async function applyRuntimeMigrationFiles(pool: DbPool, files: MigrationF
       for (const file of files) {
         if (createHash('sha256').update(file.sql).digest('hex') !== file.checksum) throw new Error(`RUNTIME_MIGRATION_SOURCE_MISMATCH: ${file.version}`);
         const row = applied.find(item => item.version === file.version);
-        if (row && (row.name !== file.name || row.checksum !== file.checksum || row.adopted)) {
+        if (row && (row.name !== file.name || row.adopted || !await matchesAppliedMigration(client, row, file))) {
           throw new Error(`RUNTIME_MIGRATION_REGISTRY_MISMATCH: ${file.version}`);
         }
       }
@@ -255,11 +292,19 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
   let emptyDatabase = false;
   let probe = { ok: true, missing: [] as string[] };
   let baselineDiff: BaselineSchemaDiff | null = null;
+  const checksumMismatches: MigrationStatus["checksumMismatches"] = [];
+  const fileVersions = new Map(migrationFiles.map((file) => [file.version, file]));
   try {
     applied = await listAppliedMigrations(client);
     emptyDatabase = await databaseIsEmpty(client);
     const appliedVersionSet = new Set(applied.map((row) => row.version));
     probe = await criticalSchemaProbe(client, appliedVersionSet);
+    for (const row of applied) {
+      const file = fileVersions.get(row.version);
+      if (file && !await matchesAppliedMigration(client, row, file)) {
+        checksumMismatches.push({ version: row.version, appliedChecksum: row.checksum, fileChecksum: file.checksum });
+      }
+    }
 
     // (P1-FIX-1) المجسّ القوي في وضع المرشّح للاعتماد فقط: قاعدة غير فارغة ولم
     // يُسجَّل الأساس بعد — هذا سيناريو «قاعدة إنتاج قائمة» حيث يعرض db:status
@@ -273,21 +318,8 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
   }
 
   const appliedVersions = new Set(applied.map((row) => row.version));
-  const fileVersions = new Map(migrationFiles.map((file) => [file.version, file]));
-
   const pending = migrationFiles.filter((file) => !appliedVersions.has(file.version));
   const unknownApplied = applied.filter((row) => !fileVersions.has(row.version));
-  const checksumMismatches = [];
-  for (const row of applied) {
-    const file = fileVersions.get(row.version);
-    if (file && file.checksum !== row.checksum) {
-      checksumMismatches.push({
-        version: row.version,
-        appliedChecksum: row.checksum,
-        fileChecksum: file.checksum,
-      });
-    }
-  }
 
   const consistent =
     pending.length === 0
@@ -453,7 +485,7 @@ async function migrateHoldingLock(
     if (applied.some((row) => row.version === file.version)) {
       // مطبَّقة سابقًا: تحقق البصمة — أي تعديل لملفٍ مرَّ تطبيقه يوقف كل شيء.
       const row = applied.find((entry) => entry.version === file.version);
-      if (row && row.checksum !== file.checksum) {
+      if (row && !await matchesAppliedMigration(client, row, file)) {
         throw new Error(
           `بصمة الهجرة ${file.version} لا تطابق المسجَّلة — الملف عُدِّل بعد التطبيق. `
           + "استعد الملف الأصلي أو اكتب هجرة جديدة؛ لا يُعدَّل ما طُبِّق أبدًا.",
