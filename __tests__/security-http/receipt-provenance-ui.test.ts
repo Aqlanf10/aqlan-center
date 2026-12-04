@@ -245,8 +245,20 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
     const [name, ...value] = h.sessions.admin.cookie.split("=");
     await context.addCookies([{ name, value: value.join("="), url: baseUrl }]);
     const unexpected: string[] = [], errors: string[] = [];
+    let expectedPrintId: number | null = null;
+    const acceptedPrints: number[] = [];
     const guard = await guardBrowserRoutes(context, baseUrl, unexpected, async route => {
       const request = route.request(), url = new URL(request.url());
+      if (expectedPrintId !== null && url.origin === baseUrl && url.pathname === "/api/print-log"
+        && !url.search && request.method() === "POST") {
+        const payload = request.postDataJSON();
+        if (payload?.docType === "receipt" && payload.docId === expectedPrintId && Object.keys(payload).length === 2) {
+          acceptedPrints.push(expectedPrintId);
+          expectedPrintId = null;
+          await route.continue();
+          return;
+        }
+      }
       if (url.origin !== baseUrl || !["GET", "HEAD"].includes(request.method())) {
         unexpected.push(`${request.method()} ${url.origin}${url.pathname}`); await route.abort();
       } else await route.continue();
@@ -296,7 +308,8 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
 
       await page.setViewportSize({ width: 1280, height: 1000 });
       // Exercise the application print command; Playwright supplies the PDF printer.
-      const registerPdfPrint = async () => {
+      const registerPdfPrint = async (id: number) => {
+        expectedPrintId = id;
         await page.emulateMedia({ media: "screen" });
         await page.evaluate(() => { window.print = () => {}; });
         await page.getByRole("button", { name: "اطبع", exact: true }).click();
@@ -335,7 +348,7 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
           evidence.push({ filename: `receipt-provenance-${spec.scene}-screen.png`, mime: "image/png",
             bytes: await page.screenshot({ path: `${artifacts}/receipt-provenance-${spec.scene}-screen.png`, fullPage: true }) });
         }
-        await registerPdfPrint();
+        await registerPdfPrint(spec.payment.id);
         await settled(page);
         expect(await sheet.innerText()).toBe(content);
         expect(await page.getByRole("button", { name: "اطبع", exact: true }).isVisible()).toBe(false);
@@ -357,7 +370,7 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
           try {
             await provenance.evaluate(element => (element as HTMLElement).style.setProperty("visibility", "hidden", "important"));
             const negative = `${artifacts}/receipt-provenance-hidden-control.pdf`;
-            await registerPdfPrint();
+            await registerPdfPrint(spec.payment.id);
             await page.pdf({ path: negative, format: "A6", displayHeaderFooter: false, printBackground: true });
             const [negativePage] = await pdfPages(page, negative);
             const negativeText = plain(execFileSync("pdftotext", ["-layout", "-enc", "UTF-8", negative, "-"], { encoding: "utf8" }));
@@ -383,7 +396,18 @@ describe("receipt provenance on real built pages and native A6 paper", () => {
       if (generated.current) emitReceiptProvenanceFailedPdf(generated.current.scene, generated.current.bytes);
       throw error;
     });
-    expect(await snapshot()).toEqual(before);
+    const after = await snapshot();
+    const expected = [original.id, original.id, reversal.id, replacement.id, voidReversal.id];
+    expect(acceptedPrints).toEqual(expected);
+    // All pre-existing rows and all non-print business data must be identical.
+    const previous = before.prints ?? [];
+    expect(after.prints.slice(0, previous.length)).toEqual(previous);
+    const added = after.prints.slice(previous.length);
+    expect(added.map((row: { doc_id: string; printed_by: string }) => [row.doc_id, row.printed_by]))
+      .toEqual(expected.map(id => [String(id), "secadmin"]));
+    expect(after).toEqual({ ...before, prints: [...previous, ...added] });
+    const audits = await db.query("SELECT entity_id,action,actor FROM audit_log WHERE entity='receipt' AND entity_id=ANY($1::text[]) ORDER BY id", [expected.map(String)]);
+    expect(audits.rows).toEqual(expected.map((id, index) => ({ entity_id: String(id), action: index===1 ? "document.reprint" : "document.print", actor: "secadmin" })));
     emitReceiptProvenanceEvidence(evidence);
   }, 240_000);
 });

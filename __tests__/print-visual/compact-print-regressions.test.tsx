@@ -75,6 +75,15 @@ describe("native compact print regression witnesses", () => {
       await page.setContent(html);
       await page.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map(image => image.decode().catch(() => undefined))); });
       await page.emulateMedia({ media: "print" });
+      if (kind === "receipt") {
+        // Static markup has no session. Model the acknowledged state only after
+        // verifying that the native print view starts with the receipt hidden.
+        expect(await page.locator(".receipt-print-sheet").isVisible()).toBe(false);
+        expect(await page.locator(".receipt-print-instruction").isVisible()).toBe(true);
+        await page.evaluate(() => { document.documentElement.dataset.registeredReceipt = "true"; });
+        expect(await page.locator(".receipt-print-sheet").isVisible()).toBe(true);
+        expect(await page.locator(".receipt-print-instruction").isVisible()).toBe(false);
+      }
       await page.screenshot({ path: resolve(output, `${kind}-compact.png`), fullPage: true });
       const pdf = await page.pdf({ path: resolve(output, `${kind}-compact.pdf`), format: ["receipt", "patient-card"].includes(kind) ? "A6" : prescription ? "A5" : "A4", printBackground: true, displayHeaderFooter: false });
       const xml = execFileSync("pdftotext", ["-bbox-layout", "-enc", "UTF-8", "-", "-"], { input: pdf, encoding: "utf8" });
