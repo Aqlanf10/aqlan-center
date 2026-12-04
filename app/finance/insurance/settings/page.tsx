@@ -1,18 +1,42 @@
-"use client";
-
 import Link from "next/link";
 import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { InsuranceSettingsWorkspace } from "@/components/finance/InsuranceSettingsWorkspace";
-import { useSession } from "@/components/SessionProvider";
+import { requireSession } from "@/lib/session";
+import { hasLiveCapability } from "@/lib/staff-access-server";
+import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
-export default function InsuranceSettingsPage() {
-  const session = useSession();
-  const isCanonical = session?.canonical === true;
-  const canManageInsurance = isCanonical
-    ? session?.isOwner === true || Boolean(session?.capabilities?.includes("finance.parties.manage"))
-    : session?.role === "admin";
-  const canViewReceivables = isCanonical && (session?.isOwner === true || Boolean(session?.capabilities?.includes("reports.financial.view")));
-  const canViewShifts = isCanonical && (session?.isOwner === true || Boolean(session?.capabilities?.includes("finance.shifts.view")));
+export const dynamic = "force-dynamic";
+
+function InsuranceSettingsUnavailable() {
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-6 sm:px-6" dir="rtl">
+      <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+        هذه الشاشة تحتاج صلاحية إدارة إعدادات التأمين.
+      </p>
+    </section>
+  );
+}
+
+export default async function InsuranceSettingsPage() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return <InsuranceSettingsUnavailable />;
+
+  const isCanonical = selected.kind === "canonical";
+  let canViewReceivables = false;
+  let canViewShifts = false;
+  if (selected.kind === "canonical") {
+    const view = await admitCanonicalStaffSession(selected.handle).catch(() => null);
+    if (!view || (!view.isOwner && !view.capabilities.includes("finance.parties.manage"))) {
+      return <InsuranceSettingsUnavailable />;
+    }
+    canViewReceivables = view.isOwner || view.capabilities.includes("reports.financial.view");
+    canViewShifts = view.isOwner || view.capabilities.includes("finance.shifts.view");
+  } else {
+    const session = await requireSession();
+    if (!session || !(await hasLiveCapability(session, "settings.finance.edit").catch(() => false))) {
+      return <InsuranceSettingsUnavailable />;
+    }
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-4 py-6 sm:px-6" dir="rtl">
@@ -35,7 +59,7 @@ export default function InsuranceSettingsPage() {
       ) : (
         <FinanceNavigation currentHref="/finance/insurance/settings" />
       )}
-      <InsuranceSettingsWorkspace isAdmin={canManageInsurance} />
+      <InsuranceSettingsWorkspace isAdmin />
     </div>
   );
 }
