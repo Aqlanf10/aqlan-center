@@ -48,9 +48,19 @@ beforeAll(async()=>{
  await transaction(async c=>{await intent(c,retiredIntent);await member(c,retiredMember,retiredIntent,1,null,patient,planItem);await alias(c,retiredIntent,retiredMember);},"READ COMMITTED");
  await transaction(async c=>{await c.query("UPDATE lab_work_intents SET revision=2 WHERE id=$1",[retiredIntent]);await c.query("UPDATE lab_work_members SET retired_revision=2 WHERE id=$1",[retiredMember]);},"READ COMMITTED");
  for(const cancelled of [false,true])await transaction(async c=>{
-  const id=randomUUID();await intent(c,id);await member(c,randomUUID(),id);
-  const order=(await c.query(`INSERT INTO lab_orders(patient_id,lab_name,work_type,sent_date,due_date,status,source,lab_work_intent_id)
-   VALUES($1,'Synthetic pending','تاج',CURRENT_DATE,CURRENT_DATE,'needed','auto',$2) RETURNING id`,[patient,id])).rows[0].id;
+  const id=randomUUID(),mid=randomUUID();
+  await intent(c,id);
+  if (cancelled) await member(c,mid,id);
+  else {
+   const item=(await c.query("INSERT INTO plan_items(plan_id,service_id,service_name,category,tooth_code) SELECT plan_id,service_id,service_name,category,tooth_code FROM plan_items WHERE id=$1 RETURNING id",[planItem])).rows[0].id;
+   await member(c,mid,id,1,null,patient,item);
+   await alias(c,id,mid,item);
+   const invoice=(await c.query("INSERT INTO invoices(invoice_number,patient_id) VALUES('synthetic-restore-invoice',$1) RETURNING id",[patient])).rows[0].id;
+   const line=(await c.query("INSERT INTO invoice_items(invoice_id,service_id,description,quantity,plan_item_id) VALUES($1,$2,'Synthetic linked crown',1,$3) RETURNING id",[invoice,service,item])).rows[0].id;
+   await c.query("INSERT INTO lab_prescription_source_memberships(intent_id,member_id,patient_id,invoice_item_id,linked_by_user_id) VALUES($1,$2,$3,$4,$5)",[id,mid,patient,line,actor]);
+  }
+  const order=(await c.query(`INSERT INTO lab_orders(patient_id,lab_name,work_type,sent_date,due_date,status,source,lab_work_intent_id,visit_id)
+   VALUES($1,'Synthetic pending','تاج',CURRENT_DATE,CURRENT_DATE,'needed','auto',$2,$3) RETURNING id`,[patient,id,visit])).rows[0].id;
   await c.query("UPDATE lab_work_intents SET revision=2,state='materialized',initial_order_id=$2 WHERE id=$1",[id,order]);
   if(cancelled){await c.query("UPDATE lab_orders SET status='cancelled' WHERE id=$1",[order]);await c.query("UPDATE lab_work_intents SET revision=3,state='cancelled' WHERE id=$1",[id]);}
  },"READ COMMITTED");
@@ -77,7 +87,14 @@ describe("lab historical graph restore contract",()=>{
  });
  it("emits a stable graph order and retains target marker ownership",()=>{expect(sql).toContain("BEGIN;");expect(sql).not.toMatch(/INSERT INTO lab_work_intent_schema/);expect(sql.indexOf("INSERT INTO lab_work_members")).toBeLessThan(sql.indexOf("INSERT INTO lab_work_intents"));expect(sql.indexOf("INSERT INTO lab_prescription_source_memberships")).toBeLessThan(sql.indexOf("INSERT INTO lab_work_intents"));expect(sql.indexOf("INSERT INTO lab_work_intents")).toBeLessThan(sql.indexOf("INSERT INTO lab_orders"));});
  it("actual SQL backup restores materialized/cancelled/retired history without rewriting identity",async()=>{await fixture.sqlTarget.query(prepareBackupSql(sql).sql);expect(await state(fixture.sqlTarget)).toEqual(expected);});
- it("actual full archive stages on a fresh target with the same historical graph",async()=>{const result=await stagedRestore({archivePath,targetUrl:fixture.archiveTarget.options.connectionString!,stagingDir:join(directory,"documents")});expect(result.errors).toEqual([]);expect(result.ok).toBe(true);expect(await state(fixture.archiveTarget)).toEqual(expected);},180_000);
+ it("actual full archive stages on a fresh target with the same historical graph",async()=>{const result=await stagedRestore({archivePath,targetUrl:fixture.archiveTarget.options.connectionString!,stagingDir:join(directory,"documents")});expect(result.errors).toEqual([]);expect(result.ok).toBe(true);expect(await state(fixture.archiveTarget)).toEqual(expected);
+  const links=await fixture.archiveTarget.query(`SELECT v.id AS visit_id, i.invoice_number
+    FROM lab_orders o JOIN visits v ON v.id=o.visit_id
+    JOIN lab_prescription_source_memberships m ON m.intent_id=o.lab_work_intent_id
+    JOIN invoice_items line ON line.id=m.invoice_item_id
+    JOIN invoices i ON i.id=line.invoice_id`);
+  expect(links.rows).toEqual([{visit_id:visit,invoice_number:"synthetic-restore-invoice"}]);
+ },180_000);
  it("occupied target refuses without changing any historical row",async()=>{const before=await state(fixture.sqlTarget);await expect(fixture.sqlTarget.query(prepareBackupSql(sql).sql)).rejects.toThrow();await fixture.sqlTarget.query("ROLLBACK");expect(await state(fixture.sqlTarget)).toEqual(before);});
  it("late orphan failure rolls back every earlier restored application row",async()=>{const parent=randomUUID(),id=randomUUID();const broken=prepareBackupSql(sql).sql.replace(/COMMIT;\s*$/,
   `INSERT INTO lab_work_members(id,intent_id,patient_id,service_id,source_category,tooth_code,quantity,created_revision) VALUES('${id}','${parent}',${patient},${service},'crown',27,1,1); COMMIT;`);

@@ -62,9 +62,9 @@ function expand(node: ReactNode): ReactNode {
   if (typeof e.type === "function") return expand((e.type as (p: Record<string, unknown>) => ReactNode)(e.props));
   return { ...e, props: { ...e.props, children: expand(e.props.children as ReactNode) } };
 }
-function mount(timeZone = "Asia/Aden") {
+function mount(timeZone = "Asia/Aden", visits = summary().plannedVisits, action = "إعادة حجز") {
   const frame: Frame = { slots: [], cursor: 0, effects: [] };
-  const props = { summary: { ...summary(), timeZone }, patientId: 7, patientName: "اصطناعي", patientNumber: "SYNTH-7", patientPhone: null,
+  const props = { summary: { ...summary(), timeZone, plannedVisits: visits }, patientId: 7, patientName: "اصطناعي", patientNumber: "SYNTH-7", patientPhone: null,
     base: "YER" as const, onVisitStarted: vi.fn(), onChanged: vi.fn(), onGoToTab: vi.fn(), workflowIsCurrent: () => true };
   const render = () => { runtime.frame = frame; frame.cursor = 0; const tree = expand(SummaryTab(props));
     frame.effects.splice(0).forEach(fn => fn()); return tree; };
@@ -73,13 +73,38 @@ function mount(timeZone = "Asia/Aden") {
   const change = (name: string, value: string) => (field(name).props.onChange as (e: unknown) => void)({ target: { value } });
   const click = (text: string) => (find("button", text).props.onClick as () => void)();
   const submit = () => (find("form").props.onSubmit as (event: unknown) => void)({ preventDefault: vi.fn() });
-  render(); click("إعادة حجز");
+  render(); click(action);
   return { props, render, find, field, change, click, submit, unmount: () => frame.slots.forEach(s => s.cleanup?.()) };
 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T21:30:00Z")); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("explicit planned-session rebooking UI", () => {
+  it.each(["schedule", "rebook"] as const)("requires confirmation on %s without overriding the stored duration", async action => {
+    const warn = "راجع المدة الأصلية قبل الحجز";
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const fetch = vi.fn().mockResolvedValue(reply({ appointmentId: 102 }, 201));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("window", { confirm });
+    const [initial] = summary().plannedVisits;
+    const row = { ...initial, durationWarning: warn, remainingWork: "جلسة متبقية" };
+    const f = action === "schedule"
+      ? mount("Asia/Aden", [{ ...row, status: "planned", appointmentId: null, appointmentStatus: null, appointmentDate: null, appointmentTime: null }], "جدولها")
+      : mount("Asia/Aden", [row]);
+    expect(words(f.render())).toContain("جلسة متبقية");
+    expect(words(f.render())).toContain(warn);
+    if (action === "rebook") f.change("reason", "طلب المريض");
+    f.submit();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("30 دقيقة"));
+    expect(fetch).not.toHaveBeenCalled();
+    f.submit();
+    await turns();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`/api/planned-visits/71/${action}`);
+    expect(JSON.parse(request.body as string)).not.toHaveProperty("durationMinutes");
+  });
+
   it("respects a configured clinic timezone instead of the Aden fallback", () => {
     const f = mount("America/Los_Angeles");
     expect(f.field("date").props.value).toBe("2026-10-23");

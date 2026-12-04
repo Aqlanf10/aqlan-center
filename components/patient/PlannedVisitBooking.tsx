@@ -229,6 +229,8 @@ export function PlannedVisitBooking({ summary, patientId, onChanged, onVisitStar
                       {visit.doctorName ? ` · ${visit.doctorName}` : ""}
                       {visit.appointmentDate ? ` · ${terminalAppointment ? "الموعد السابق" : "محجوزة"} ${friendlyDate(visit.appointmentDate)} ${visit.appointmentTime}` : ""}
                     </p>
+                    {visit.remainingWork ? <p className="mt-1 text-xs text-slate-700">العمل المتبقي: {visit.remainingWork}</p> : null}
+                    {visit.durationWarning ? <p className="mt-1 text-xs text-amber-900">{visit.durationWarning}</p> : null}
                     {terminalAppointment ? <p id={historyId} className="mt-1 text-xs font-bold text-amber-900">
                       {visit.appointmentStatus === "no_show" ? "لم يحضر الموعد السابق." : "أُلغي الموعد السابق."} يبقى الموعد السابق وحالته محفوظين؛ إعادة الحجز تنشئ موعدًا جديدًا ولا تبدأ زيارة.
                     </p> : null}

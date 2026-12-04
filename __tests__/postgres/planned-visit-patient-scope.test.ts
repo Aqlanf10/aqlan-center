@@ -11,7 +11,7 @@ vi.mock("next/headers", () => ({
 assertRealPostgresUrl();
 stubPostgresEnv();
 
-const { ensureSchema, getClinicalVisit, getPool, listPatientPlannedVisits, patientWorkflow, resetPoolForTesting } =
+const { ensureSchema, getClinicalVisit, getPool, listPatientPlannedVisits, listPatientPlannedVisitsWith, patientWorkflow, resetPoolForTesting } =
   await import("../../lib/db");
 
 beforeAll(async () => { await ensureSchema(); });
@@ -45,6 +45,26 @@ async function fixture() {
 }
 
 describe("same-patient projection of legacy planned visits", () => {
+  it("includes read-only context in both planned-visit readers without changing the stored duration", async () => {
+    const owner = await patient();
+    const ownPlan = await plan(owner);
+    const grouped = await planned(owner, ownPlan, null);
+    const normal = await planned(owner, ownPlan, null);
+    const firstItem = await item(ownPlan);
+    const normalItem = await item(ownPlan);
+    await q("UPDATE planned_visits SET duration_minutes=45 WHERE id=$1", [grouped]);
+    await q("UPDATE plan_items SET session_count=2 WHERE id=$1", [firstItem]);
+    await q(`INSERT INTO treatment_sessions (plan_item_id, sequence, status, planned_visit_id)
+      VALUES ($1, 1, 'done', $2), ($1, 2, 'planned', $2), ($3, 1, 'planned', $4)`,
+      [firstItem, grouped, normalItem, normal]);
+    for (const rows of [await listPatientPlannedVisits(owner), await listPatientPlannedVisitsWith(getPool(), owner)]) {
+      expect(rows.find(row => row.id === grouped)).toMatchObject({
+        durationMinutes: 45, remainingWork: expect.stringContaining("Own service"), durationWarning: expect.stringContaining("المجموعة الأصلية"),
+      });
+      expect(rows.find(row => row.id === normal)?.durationWarning).toBeUndefined();
+    }
+  });
+
   it("keeps normal own context, terminal appointment rebooking hint and valid null-plan rows", async () => {
     const { a, ownPlan, ownAppointment, plannedId, visitId } = await fixture();
     const optionalId = await planned(a, null, null);

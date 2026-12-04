@@ -20382,12 +20382,14 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   // الترتيب من مفاتيح القاعدة نفسها لا من قائمة مكتوبة بيد: قائمةٌ يدوية تنسى جدولًا
   // يُضاف غدًا، فتفشل الاستعادة بخطأ مفتاح أجنبي في أسوأ لحظة.
   const { rows: fkRows } = (await pool.query(
-    `SELECT tc.table_name AS child, ccu.table_name AS parent
+    `SELECT tc.table_name AS child, ccu.table_name AS parent, tc.initially_deferred
        FROM information_schema.table_constraints tc
        JOIN information_schema.constraint_column_usage ccu
          ON ccu.constraint_name = tc.constraint_name
-      WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'`,
-  )) as { rows: { child: string; parent: string }[] };
+        AND ccu.constraint_catalog = tc.constraint_catalog
+        AND ccu.constraint_schema = tc.constraint_schema
+      WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public' AND ccu.table_schema = 'public'`,
+  )) as { rows: { child: string; parent: string; initially_deferred: string }[] };
   const dependsOn = new Map(tables.map((table) => [table, new Set<string>()]));
   for (const row of fkRows) {
     // A patient's optional photo points back to a document owned by that patient.
@@ -20398,6 +20400,14 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     // A family may name a patient as guarantor while the patient belongs to that family.
     // Insert the family without the guarantor, then restore that link after all patients.
     if (row.child === "patient_families" && row.parent === "patients") continue;
+    // Historical lab members and source aliases must enter before their
+    // materialized intent; the order's immediate FK needs that intent next.
+    // Ignore only these initially deferred edges in the export ordering;
+    // PostgreSQL still validates them on commit.
+    if (row.initially_deferred === "YES" && (
+      (row.child === "lab_work_members" && row.parent === "lab_work_intents") ||
+      (row.child === "lab_work_intents" && row.parent === "lab_orders")
+    )) continue;
     dependsOn.get(row.child)?.add(row.parent);
   }
   // Restore historical receipts before their allocation document. Otherwise
@@ -20417,6 +20427,8 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   // Reconciliation guards freeze these sources after the event header is restored.
   for (const dependency of ["plan_items", "plan_installments", "invoice_items"])
     dependsOn.get("agreement_reconciliations")?.add(dependency);
+  if (dependsOn.has("lab_prescription_source_memberships"))
+    dependsOn.get("lab_work_intents")?.add("lab_prescription_source_memberships");
   const ordered = insertionOrder(
     tables.map((table) => ({ table, dependsOn: [...(dependsOn.get(table) ?? [])] })),
   );
@@ -21473,7 +21485,7 @@ async function visitSuggestionsFor(
               WHERE t.patient_id = $2::int AND t.status = 'active'
                 AND i.status IN ('planned', 'in_progress')
             ) AS work_doctors
-       FROM visits v LEFT JOIN appointments a ON a.id = v.appointment_id
+       FROM visits v LEFT JOIN appointments a ON a.id = v.appointment_id AND a.patient_id = v.patient_id
       WHERE v.id = $1`,
     [visitId, patientId, actorPartyId],
   );
@@ -21482,8 +21494,10 @@ async function visitSuggestionsFor(
     `SELECT nv.id, nv.title, nv.after_days
        FROM planned_visits nv
        LEFT JOIN visits cur ON cur.id = $1
-       LEFT JOIN planned_visits pv ON pv.id = cur.planned_visit_id
+       LEFT JOIN planned_visits pv ON pv.id = cur.planned_visit_id AND pv.patient_id = cur.patient_id
+        AND ${plannedVisitReadScopeSql("pv")}
       WHERE nv.patient_id = $2 AND nv.status IN ('planned', 'scheduled')
+        AND ${plannedVisitReadScopeSql("nv")}
         AND nv.id IS DISTINCT FROM pv.id
         AND (pv.id IS NULL OR nv.plan_id IS DISTINCT FROM pv.plan_id OR nv.sequence > pv.sequence)
         AND (nv.plan_id IS NULL OR EXISTS (SELECT 1 FROM treatment_plans t WHERE t.id = nv.plan_id AND t.status = 'active'))
@@ -21851,10 +21865,10 @@ async function visitWorkflowContext(
   }>(
     `SELECT v.id, v.title, v.sequence, v.doctor_id, v.duration_minutes, t.title AS plan_title
        FROM visits cur
-       JOIN planned_visits v ON v.id = cur.planned_visit_id
+       JOIN planned_visits v ON v.id = cur.planned_visit_id AND v.patient_id = cur.patient_id
        LEFT JOIN treatment_plans t ON t.id = v.plan_id
-      WHERE cur.id = $1`,
-    [visitId],
+      WHERE cur.id = $1 AND v.patient_id = $2 AND ${plannedVisitReadScopeSql("v")}`,
+    [visitId, patientId],
   );
   const plannedContexts = await readPlannedVisitContexts(pool, plannedRows.map(row => row.id));
   const plannedVisit = plannedRows[0]
@@ -26576,7 +26590,7 @@ export async function createPlanV2(input: PlanV2Input): Promise<{ ok: true; plan
 }
 
 /** الزيارة المخطَّطة كما تُقرأ في واجهات الرحلة. */
-export interface PlannedVisitView {
+export interface PlannedVisitView extends PlannedVisitContext {
   id: number;
   planId: number | null;
   planTitle: string | null;
@@ -26675,7 +26689,8 @@ function toPlannedVisit(row: PlannedVisitRow): PlannedVisitView {
 
 export async function listPatientPlannedVisits(patientId: number, appointmentDoctorId?: number): Promise<PlannedVisitView[]> {
   await ensureSchema();
-  const { rows } = await getPool().query<PlannedVisitRow>(
+  const pool = getPool();
+  const { rows } = await pool.query<PlannedVisitRow>(
     `${PLANNED_VISIT_SELECT}
       WHERE v.patient_id = $1 AND v.status NOT IN ('completed', 'cancelled')
         AND ${plannedVisitReadScopeSql("v")}
@@ -26683,13 +26698,15 @@ export async function listPatientPlannedVisits(patientId: number, appointmentDoc
       ORDER BY v.status = 'in_progress' DESC, v.sequence, v.id`,
     appointmentDoctorId === undefined ? [patientId] : [patientId, appointmentDoctorId],
   );
-  return rows.map(toPlannedVisit);
+  const contexts = await readPlannedVisitContexts(pool, rows.map(row => row.id));
+  return rows.map(row => ({ ...toPlannedVisit(row), ...contexts.get(row.id) }));
 }
 /** A patient's open planned visits over a caller-owned query facade. */
 export async function listPatientPlannedVisitsWith(q: Pick<DbClient, "query">, patientId: number): Promise<PlannedVisitView[]> {
   const { rows } = await q.query<PlannedVisitRow>(
     `${PLANNED_VISIT_SELECT}
       WHERE v.patient_id = $1 AND v.status NOT IN ('completed', 'cancelled')
+        AND ${plannedVisitReadScopeSql("v")}
       ORDER BY v.status = 'in_progress' DESC, v.sequence, v.id`,
     [patientId],
   );
@@ -27533,6 +27550,7 @@ export async function patientWorkflowWith(
              يُفوتر مهما قدُمت، وإخفاؤها بعد يومين يعيد العطل نفسه. الجارية تتقدّم، ثم الأحدث. */
           `SELECT v.id, v.status, v.chair, v.arrived_at, pv.title AS planned_title
              FROM visits v LEFT JOIN planned_visits pv ON pv.id = v.planned_visit_id
+               AND pv.patient_id = v.patient_id AND ${plannedVisitReadScopeSql("pv")}
             WHERE v.patient_id = $1 AND v.signed_at IS NULL
             ORDER BY (v.status = 'done'), v.arrived_at DESC LIMIT 1`,
           [patientId],
