@@ -93,6 +93,23 @@ beforeAll(async () => {
     const paid = await db.recordPayment({ patientId, invoiceId: created.invoice.id, kind: "payment", amountMinor: spec.paidMinor, currency: spec.currency,
       baseCurrency: "YER", exchangeRate: spec.currency === "SAR" ? 140 : 1, method: "cash", note: null, createdBy: "two-plan-cashier",
       idempotencyKey: `two-plan-${spec.label}` });
+    if (!paid.payment) throw new Error("Missing synthetic receipt");
+    const receipt = await db.getPayment(paid.payment.id);
+    expect(receipt).toMatchObject({invoiceId:created.invoice.id,amountMinor:spec.paidMinor,currency:spec.currency});
+    const repeat = await db.recordPayment({patientId,invoiceId:created.invoice.id,kind:"payment",amountMinor:spec.paidMinor,
+      currency:spec.currency,baseCurrency:"YER",exchangeRate:spec.currency==="SAR"?140:1,method:"cash",note:null,
+      createdBy:"two-plan-cashier",idempotencyKey:`two-plan-${spec.label}`});
+    expect(repeat.payment?.id).toBe(paid.payment.id);
+    const {buildReport,parseFilters,dbTodayISO}=await import("../../lib/reports");
+    const today=await dbTodayISO();
+    const ledger=(await db.journalEntries(today,today)).filter(entry=>entry.source==="payment" && entry.reference===receipt!.receiptNumber);
+    expect(ledger).toHaveLength(1);
+    for (const side of ["debit","credit"]) expect(ledger[0].lines.filter(line=>line.side===side && line.currency===spec.currency)
+      .reduce((sum,line)=>sum+line.amountMinor,0)).toBe(spec.paidMinor);
+    const filters=parseFilters(new URLSearchParams({report:"collections",preset:"custom",from:today,to:today,currency:spec.currency}),today);
+    const report=await buildReport("collections",filters);
+    expect((report.rows ?? []).filter(row=>row.receiptId===receipt!.id)).toMatchObject([{nativeMinor:spec.paidMinor,currency:spec.currency,
+      targetLabel:`فاتورة #${created.invoice.id}`}]);
     expect(paid.reason).toBeNull();
     tracks.push({ ...spec, invoiceId: created.invoice.id, planId, planItemId: link.planItemId!, caseId: link.caseId!, visitId: visit.id });
   }

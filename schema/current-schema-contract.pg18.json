@@ -2,13 +2,13 @@
   "format": "aqlan-current-schema-contract",
   "formatVersion": 1,
   "generatedBy": "ensureSchema()",
-  "generatedOnServerVersion": "18.7",
+  "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 146,
-    "columns": 1873,
-    "constraints": 2147,
-    "indexes": 450,
-    "triggers": 100
+    "tables": 201,
+    "columns": 2316,
+    "constraints": 2977,
+    "indexes": 555,
+    "triggers": 200
   },
   "tables": {
     "agreement_delta_amendments": {
@@ -2885,6 +2885,720 @@
         }
       }
     },
+    "custody_annual_settlements": {
+      "columns": {
+        "applied_deductions_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "attributable_consumption_minor": {
+          "type": "int8",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "direction": {
+          "type": "text",
+          "nullable": false
+        },
+        "doctor_party_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "period_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "supplemental_minor": {
+          "type": "int8",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "custody_annual_settlements_applied_deductions_minor_check",
+        "custody_annual_settlements_currency_check",
+        "custody_annual_settlements_direction_check",
+        "custody_annual_settlements_document_check",
+        "custody_annual_settlements_period_id_check",
+        "custody_annual_settlements_reason_check",
+        "custody_annual_settlements_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "doctor_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_annual_settlements_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_annual_settlements_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "custody_package_closures": {
+      "columns": {
+        "consumed_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "evidence_action": {
+          "type": "text",
+          "nullable": false
+        },
+        "evidence_event_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "hazard": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "original_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "package_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "policy": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "remaining_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "returned_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "review_required": {
+          "type": "bool",
+          "nullable": false
+        },
+        "unexplained_atoms": {
+          "type": "int8",
+          "nullable": false
+        },
+        "waste_qty": {
+          "type": "numeric",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "evidence_event_id"
+        ],
+        [
+          "package_id"
+        ]
+      ],
+      "checks": [
+        "custody_package_closures_consumed_qty_check",
+        "custody_package_closures_document_check",
+        "custody_package_closures_evidence_action_check",
+        "custody_package_closures_evidence_event_id_check",
+        "custody_package_closures_hazard_check",
+        "custody_package_closures_original_qty_check",
+        "custody_package_closures_package_id_check",
+        "custody_package_closures_policy_check",
+        "custody_package_closures_reason_check",
+        "custody_package_closures_remaining_qty_check",
+        "custody_package_closures_returned_qty_check",
+        "custody_package_closures_waste_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_package_closures_evidence_event_id_key": {
+          "columns": [
+            "evidence_event_id"
+          ],
+          "unique": true
+        },
+        "custody_package_closures_package_id_key": {
+          "columns": [
+            "package_id"
+          ],
+          "unique": true
+        },
+        "custody_package_closures_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_package_closures_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "custody_settlement_objections": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "settlement_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "custody_settlement_objections_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "settlement_id"
+          ],
+          "refTable": "custody_annual_settlements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_settlement_objections_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_settlement_objections_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "custody_stocktakes": {
+      "columns": {
+        "counted_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "difference_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "expected_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "review_required": {
+          "type": "bool",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "custody_stocktakes_counted_qty_check",
+        "custody_stocktakes_document_check",
+        "custody_stocktakes_expected_qty_check",
+        "custody_stocktakes_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_stocktakes_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_stocktakes_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "custody_usage_events": {
+      "columns": {
+        "case_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "cost_snapshot": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "patient_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "procedure_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "quantity_state": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "store_location_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "usage_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "visit_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "waste_approval_id": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "usage_key"
+        ]
+      ],
+      "checks": [
+        "custody_usage_events_check",
+        "custody_usage_events_check1",
+        "custody_usage_events_cost_snapshot_check",
+        "custody_usage_events_document_check",
+        "custody_usage_events_kind_check",
+        "custody_usage_events_qty_check",
+        "custody_usage_events_quantity_state_check",
+        "custody_usage_events_reason_check",
+        "custody_usage_events_usage_key_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "store_location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_usage_events_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "custody_usage_events_usage_key_key": {
+          "columns": [
+            "usage_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_usage_events_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "custody_waste_approvals": {
+      "columns": {
+        "approved_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "doctor_party_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "max_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "custody_waste_approvals_document_check",
+        "custody_waste_approvals_max_qty_check",
+        "custody_waste_approvals_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "doctor_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "approved_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "custody_waste_approvals_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "custody_waste_approvals_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
     "debt_repayment_arrangements": {
       "columns": {
         "created_at": {
@@ -4290,6 +5004,161 @@
         "expenses_settlement_append_only": {
           "timing": "BEFORE",
           "events": [
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "goods_receipt_lines": {
+      "columns": {
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "disposition": {
+          "type": "text",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "receipt_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "goods_receipt_lines_base_qty_check",
+        "goods_receipt_lines_disposition_check",
+        "goods_receipt_lines_document_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "receipt_id"
+          ],
+          "refTable": "goods_receipts",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id",
+            "order_line_id"
+          ],
+          "refTable": "purchase_order_lines",
+          "refColumns": [
+            "order_id",
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "goods_receipt_lines_order_idx": {
+          "columns": [
+            "order_id",
+            "order_line_id"
+          ],
+          "unique": false
+        },
+        "goods_receipt_lines_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "goods_receipt_lines_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "goods_receipts": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "goods_receipts_document_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "purchase_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "goods_receipts_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "goods_receipts_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
             "UPDATE"
           ]
         }
@@ -6774,7 +7643,14 @@
           "unique": false
         }
       },
-      "triggers": {}
+      "triggers": {
+        "lab_dispatch_assignment_change": {
+          "timing": "AFTER",
+          "events": [
+            "UPDATE"
+          ]
+        }
+      }
     },
     "hr_temporal_write_receipts": {
       "columns": {
@@ -7521,6 +8397,351 @@
       },
       "triggers": {}
     },
+    "inventory_approval_policies": {
+      "columns": {
+        "allow_self_approval": {
+          "type": "bool",
+          "nullable": false
+        },
+        "branch_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "limit_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "branch_key",
+          "version"
+        ]
+      ],
+      "checks": [
+        "inventory_approval_policies_currency_check",
+        "inventory_approval_policies_limit_minor_check",
+        "inventory_approval_policies_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_approval_policies_branch_key_version_key": {
+          "columns": [
+            "branch_key",
+            "version"
+          ],
+          "unique": true
+        },
+        "inventory_approval_policies_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_approval_policies_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_command_bindings": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_xid": {
+          "type": "xid8",
+          "nullable": false
+        },
+        "management": {
+          "type": "bool",
+          "nullable": false
+        },
+        "operation_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "payload_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "username": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "scope",
+        "actor_id",
+        "operation_key"
+      ],
+      "unique": [
+        [
+          "scope",
+          "actor_id",
+          "operation_key",
+          "payload_hash"
+        ]
+      ],
+      "checks": [
+        "inventory_command_bindings_payload_hash_check",
+        "inventory_command_bindings_realm_id_check",
+        "inventory_command_bindings_subject_id_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_command_bindings_pkey": {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ],
+          "unique": true
+        },
+        "inventory_command_bindings_scope_actor_id_operation_key_pay_key": {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key",
+            "payload_hash"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_command_binding_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_command_bindings_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_command_retirements": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "operation_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "payload_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "scope",
+        "actor_id",
+        "operation_key"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_command_retirements_payload_hash_check",
+        "inventory_command_retirements_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key",
+            "payload_hash"
+          ],
+          "refTable": "inventory_command_bindings",
+          "refColumns": [
+            "scope",
+            "actor_id",
+            "operation_key",
+            "payload_hash"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_command_retirements_pkey": {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_command_retirement_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_command_retirements_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_item_unit_versions": {
+      "columns": {
+        "base_precision": {
+          "type": "int4",
+          "nullable": false
+        },
+        "base_unit": {
+          "type": "text",
+          "nullable": false
+        },
+        "entered_precision": {
+          "type": "int4",
+          "nullable": false
+        },
+        "entered_unit": {
+          "type": "text",
+          "nullable": false
+        },
+        "factor": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "item_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "item_id",
+        "version"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_item_unit_versions_base_precision_check",
+        "inventory_item_unit_versions_check",
+        "inventory_item_unit_versions_entered_precision_check",
+        "inventory_item_unit_versions_factor_check",
+        "inventory_item_unit_versions_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "item_id"
+          ],
+          "refTable": "inventory_items",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_item_unit_versions_pkey": {
+          "columns": [
+            "item_id",
+            "version"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_item_unit_versions_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
     "inventory_items": {
       "columns": {
         "category": {
@@ -7584,6 +8805,153 @@
         }
       },
       "triggers": {}
+    },
+    "inventory_locations": {
+      "columns": {
+        "branch_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "doctor_party_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "is_active": {
+          "type": "bool",
+          "nullable": false
+        },
+        "kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "label": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_locations_check",
+        "inventory_locations_kind_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "doctor_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_locations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "inventory_movement_allocations": {
+      "columns": {
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "qty": {
+          "type": "numeric",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "movement_id",
+          "lot_id",
+          "location_id"
+        ]
+      ],
+      "checks": [
+        "inventory_movement_allocations_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_movement_allocation_movement_id_lot_id_location_i_key": {
+          "columns": [
+            "movement_id",
+            "lot_id",
+            "location_id"
+          ],
+          "unique": true
+        },
+        "inventory_movement_allocations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_movement_allocations_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
     },
     "inventory_movements": {
       "columns": {
@@ -7753,6 +9121,80 @@
         }
       }
     },
+    "inventory_operations": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "operation_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "payload_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "result": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "scope": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "scope",
+        "actor_id",
+        "operation_key"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_operations_payload_hash_check",
+        "inventory_operations_result_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_operations_pkey": {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_command_result_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_operations_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
     "inventory_purchase_receipts": {
       "columns": {
         "actor_user_id": {
@@ -7850,6 +9292,780 @@
           ]
         },
         "inventory_purchase_receipts_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "inventory_supplier_intent_rejections": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "execution_epoch_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "intent": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "intent_nonce": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "realm_id",
+        "subject_id",
+        "intent_nonce"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_supplier_intent_rejections_intent_check",
+        "inventory_supplier_intent_rejections_reason_check",
+        "inventory_supplier_intent_rejections_request_digest_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_supplier_intent_rejections_pkey": {
+          "columns": [
+            "realm_id",
+            "subject_id",
+            "intent_nonce"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_supplier_nonce_exclusive": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_supplier_rejection_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_supplier_intents": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "envelope": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "envelope_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "execution_epoch_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "intent_nonce": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "operation_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "request_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "realm_id",
+        "subject_id",
+        "intent_nonce"
+      ],
+      "unique": [
+        [
+          "scope",
+          "actor_id",
+          "operation_key"
+        ]
+      ],
+      "checks": [
+        "inventory_supplier_intents_envelope_check",
+        "inventory_supplier_intents_envelope_digest_check",
+        "inventory_supplier_intents_request_digest_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ],
+          "refTable": "inventory_command_bindings",
+          "refColumns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_supplier_intents_invoice": {
+          "columns": [],
+          "unique": false
+        },
+        "inventory_supplier_intents_pkey": {
+          "columns": [
+            "realm_id",
+            "subject_id",
+            "intent_nonce"
+          ],
+          "unique": true
+        },
+        "inventory_supplier_intents_scope_actor_id_operation_key_key": {
+          "columns": [
+            "scope",
+            "actor_id",
+            "operation_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_supplier_intents_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "inventory_supplier_nonce_exclusive": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        }
+      }
+    },
+    "inventory_transfer_ack_lines": {
+      "columns": {
+        "accepted_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "acknowledgement_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "returned_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "transfer_line_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "acknowledgement_id",
+        "transfer_line_id"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_transfer_ack_lines_accepted_qty_check",
+        "inventory_transfer_ack_lines_check",
+        "inventory_transfer_ack_lines_returned_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "acknowledgement_id"
+          ],
+          "refTable": "inventory_transfer_acknowledgements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "transfer_line_id"
+          ],
+          "refTable": "inventory_transfer_lines",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_transfer_ack_lines_pkey": {
+          "columns": [
+            "acknowledgement_id",
+            "transfer_line_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_transfer_ack_lines_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_transfer_acknowledgements": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "transfer_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_transfer_acknowledgements_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "transfer_id"
+          ],
+          "refTable": "inventory_transfers",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_transfer_acknowledgements_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_transfer_acknowledgements_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_transfer_lines": {
+      "columns": {
+        "cost_snapshot": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "transfer_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "transfer_id",
+          "lot_id"
+        ]
+      ],
+      "checks": [
+        "inventory_transfer_lines_cost_snapshot_check",
+        "inventory_transfer_lines_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "transfer_id"
+          ],
+          "refTable": "inventory_transfers",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_transfer_lines_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "inventory_transfer_lines_transfer_id_lot_id_key": {
+          "columns": [
+            "transfer_id",
+            "lot_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_transfer_lines_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_transfers": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "from_location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "to_location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "transit_location_id": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "inventory_transfers_check",
+        "inventory_transfers_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "from_location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "to_location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "transit_location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_transfers_destination_idx": {
+          "columns": [
+            "to_location_id",
+            "created_at",
+            "id"
+          ],
+          "unique": false
+        },
+        "inventory_transfers_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_transfers_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "invoice_archive_events": {
+      "columns": {
+        "action": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "invoice_created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "invoice_number": {
+          "type": "text",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key"
+        ],
+        [
+          "invoice_id",
+          "version"
+        ]
+      ],
+      "checks": [
+        "invoice_archive_action",
+        "invoice_archive_actor",
+        "invoice_archive_currency",
+        "invoice_archive_hash",
+        "invoice_archive_key",
+        "invoice_archive_reason",
+        "invoice_archive_version_positive"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "invoice_archive_events_idempotency_key_key": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "invoice_archive_events_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "invoice_archive_invoice_version": {
+          "columns": [
+            "invoice_id",
+            "version"
+          ],
+          "unique": true
+        },
+        "invoice_archive_patient_idx": {
+          "columns": [
+            "patient_id",
+            "invoice_id",
+            "version"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "invoice_archive_events_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "invoice_archive_events_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "invoice_archive_rejections": {
+      "columns": {
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "code": {
+          "type": "text",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "message": {
+          "type": "text",
+          "nullable": false
+        },
+        "rejected_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "idempotency_key"
+      ],
+      "unique": [],
+      "checks": [
+        "invoice_archive_rejection_code",
+        "invoice_archive_rejection_hash",
+        "invoice_archive_rejection_key",
+        "invoice_archive_rejection_message"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "invoice_archive_rejections_pkey": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "invoice_archive_rejections_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "invoice_archive_rejections_no_truncate": {
           "timing": "BEFORE",
           "events": [
             "TRUNCATE"
@@ -8318,6 +10534,253 @@
             "INSERT",
             "DELETE",
             "UPDATE"
+          ]
+        }
+      }
+    },
+    "invoice_service_addition_rejections": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "expected_source_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "observed_source_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "original_invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "rejected_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "idempotency_key"
+      ],
+      "unique": [],
+      "checks": [
+        "invoice_service_addition_rejections_expected_source_hash_check",
+        "invoice_service_addition_rejections_idempotency_key_check",
+        "invoice_service_addition_rejections_observed_source_hash_check",
+        "invoice_service_addition_rejections_request_hash_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "original_invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "invoice_service_addition_rejections_pkey": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "invoice_service_addition_rejections_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "invoice_service_addition_rejections_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "invoice_service_additions": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "additional_invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "occurred_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "original_invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "receipt": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "source_hash": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "additional_invoice_id"
+        ],
+        [
+          "idempotency_key"
+        ]
+      ],
+      "checks": [
+        "invoice_service_additions_check",
+        "invoice_service_additions_currency_check",
+        "invoice_service_additions_idempotency_key_check",
+        "invoice_service_additions_reason_check",
+        "invoice_service_additions_receipt_check",
+        "invoice_service_additions_request_hash_check",
+        "invoice_service_additions_source_hash_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "additional_invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "original_invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "invoice_service_additions_additional_invoice_id_key": {
+          "columns": [
+            "additional_invoice_id"
+          ],
+          "unique": true
+        },
+        "invoice_service_additions_idempotency_key_key": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "invoice_service_additions_original_idx": {
+          "columns": [
+            "original_invoice_id",
+            "id"
+          ],
+          "unique": false
+        },
+        "invoice_service_additions_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "invoice_service_additions_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "invoice_service_additions_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        },
+        "invoice_service_additions_validate": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
           ]
         }
       }
@@ -8796,6 +11259,81 @@
         }
       }
     },
+    "lab_dispatch_task_grants": {
+      "columns": {
+        "generation_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "subject_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "task_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "task_id",
+        "order_id",
+        "user_id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "task_id"
+          ],
+          "refTable": "hr_tasks",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_dispatch_task_grants_pkey": {
+          "columns": [
+            "task_id",
+            "order_id",
+            "user_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "lab_order_tracking": {
       "columns": {
         "action": {
@@ -8961,6 +11499,10 @@
           "type": "int4",
           "nullable": true
         },
+        "lab_work_intent_id": {
+          "type": "uuid",
+          "nullable": true
+        },
         "note": {
           "type": "text",
           "nullable": true
@@ -9057,7 +11599,11 @@
       "primaryKey": [
         "id"
       ],
-      "unique": [],
+      "unique": [
+        [
+          "lab_work_intent_id"
+        ]
+      ],
       "checks": [
         "lab_orders_shade_specification_valid"
       ],
@@ -9085,6 +11631,15 @@
             "lab_service_id"
           ],
           "refTable": "lab_services",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lab_work_intent_id"
+          ],
+          "refTable": "lab_work_intents",
           "refColumns": [
             "id"
           ]
@@ -9142,6 +11697,12 @@
           ],
           "unique": false
         },
+        "lab_orders_lab_work_intent_id_key": {
+          "columns": [
+            "lab_work_intent_id"
+          ],
+          "unique": true
+        },
         "lab_orders_patient_idx": {
           "columns": [
             "patient_id"
@@ -9181,7 +11742,189 @@
           "unique": true
         }
       },
-      "triggers": {}
+      "triggers": {
+        "lab_order_graph": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        },
+        "lab_order_intent_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "lab_prescription_source_memberships": {
+      "columns": {
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "intent_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "invoice_item_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "linked_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "linked_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "member_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_item_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "visit_procedure_id": {
+          "type": "int8",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "invoice_item_id"
+        ],
+        [
+          "plan_item_id"
+        ],
+        [
+          "visit_procedure_id"
+        ]
+      ],
+      "checks": [
+        "lab_prescription_source_memberships_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_item_id"
+          ],
+          "refTable": "invoice_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "member_id",
+            "intent_id",
+            "patient_id"
+          ],
+          "refTable": "lab_work_members",
+          "refColumns": [
+            "id",
+            "intent_id",
+            "patient_id"
+          ]
+        },
+        {
+          "columns": [
+            "plan_item_id"
+          ],
+          "refTable": "plan_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "linked_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "visit_procedure_id"
+          ],
+          "refTable": "visit_procedures",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_prescription_source_memberships_invoice_item_id_key": {
+          "columns": [
+            "invoice_item_id"
+          ],
+          "unique": true
+        },
+        "lab_prescription_source_memberships_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "lab_prescription_source_memberships_plan_item_id_key": {
+          "columns": [
+            "plan_item_id"
+          ],
+          "unique": true
+        },
+        "lab_prescription_source_memberships_visit_procedure_id_key": {
+          "columns": [
+            "visit_procedure_id"
+          ],
+          "unique": true
+        },
+        "lab_prescription_sources_intent_idx": {
+          "columns": [
+            "intent_id",
+            "id"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "lab_source_live_scope": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "lab_source_patient": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "lab_sources_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "lab_sources_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
     },
     "lab_pricing_rules": {
       "columns": {
@@ -9348,6 +12091,480 @@
         }
       },
       "triggers": {}
+    },
+    "lab_work_commands": {
+      "columns": {
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "request_hash": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "result": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "source_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "source_kind": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "actor_user_id",
+        "request_key"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_work_commands_request_hash_check",
+        "lab_work_commands_request_key_check",
+        "lab_work_commands_result_check",
+        "lab_work_commands_source_id_check",
+        "lab_work_commands_source_kind_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_work_commands_pkey": {
+          "columns": [
+            "actor_user_id",
+            "request_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "lab_commands_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "lab_commands_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "lab_work_intent_schema": {
+      "columns": {
+        "singleton": {
+          "type": "bool",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "singleton"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_work_intent_schema_singleton_check",
+        "lab_work_intent_schema_version_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "lab_work_intent_schema_pkey": {
+          "columns": [
+            "singleton"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_work_intents": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "group_kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "initial_order_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "origin_invoice_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "origin_kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "origin_visit_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "prescription": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "revision": {
+          "type": "int4",
+          "nullable": false
+        },
+        "state": {
+          "type": "text",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "id",
+          "patient_id"
+        ],
+        [
+          "initial_order_id"
+        ]
+      ],
+      "checks": [
+        "lab_work_intents_check",
+        "lab_work_intents_check1",
+        "lab_work_intents_check2",
+        "lab_work_intents_group_kind_check",
+        "lab_work_intents_origin_kind_check",
+        "lab_work_intents_prescription_check",
+        "lab_work_intents_revision_check",
+        "lab_work_intents_state_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "origin_invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "initial_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "patient_id"
+          ],
+          "refTable": "patients",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "origin_visit_id"
+          ],
+          "refTable": "visits",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_work_intents_id_patient_id_key": {
+          "columns": [
+            "id",
+            "patient_id"
+          ],
+          "unique": true
+        },
+        "lab_work_intents_initial_order_id_key": {
+          "columns": [
+            "initial_order_id"
+          ],
+          "unique": true
+        },
+        "lab_work_intents_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "lab_intent_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "lab_intent_insert_lock": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "lab_intent_patient": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        },
+        "lab_intents_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "lab_work_members": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_revision": {
+          "type": "int4",
+          "nullable": false
+        },
+        "doctor_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "intent_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_item_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "quantity": {
+          "type": "int4",
+          "nullable": false
+        },
+        "retired_revision": {
+          "type": "int4",
+          "nullable": true
+        },
+        "service_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "source_category": {
+          "type": "text",
+          "nullable": false
+        },
+        "tooth_code": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "id",
+          "intent_id"
+        ],
+        [
+          "id",
+          "intent_id",
+          "patient_id"
+        ]
+      ],
+      "checks": [
+        "lab_work_members_check",
+        "lab_work_members_created_revision_check",
+        "lab_work_members_quantity_check",
+        "lab_work_members_source_category_check",
+        "lab_work_members_tooth_code_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "intent_id",
+            "patient_id"
+          ],
+          "refTable": "lab_work_intents",
+          "refColumns": [
+            "id",
+            "patient_id"
+          ]
+        },
+        {
+          "columns": [
+            "doctor_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "plan_item_id"
+          ],
+          "refTable": "plan_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "service_id"
+          ],
+          "refTable": "services",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_work_members_id_intent_id_key": {
+          "columns": [
+            "id",
+            "intent_id"
+          ],
+          "unique": true
+        },
+        "lab_work_members_id_intent_id_patient_id_key": {
+          "columns": [
+            "id",
+            "intent_id",
+            "patient_id"
+          ],
+          "unique": true
+        },
+        "lab_work_members_intent_idx": {
+          "columns": [
+            "intent_id",
+            "id"
+          ],
+          "unique": false
+        },
+        "lab_work_members_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "lab_member_graph": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        },
+        "lab_member_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "lab_member_scope": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "lab_members_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        },
+        "lab_multi_crown_member": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        }
+      }
     },
     "legacy_balance_arrangements": {
       "columns": {
@@ -11105,6 +14322,10 @@
           "type": "text",
           "nullable": false
         },
+        "followup_coverage_revision_id": {
+          "type": "int8",
+          "nullable": true
+        },
         "id": {
           "type": "int4",
           "nullable": false
@@ -11178,6 +14399,15 @@
         },
         {
           "columns": [
+            "followup_coverage_revision_id"
+          ],
+          "refTable": "ortho_followup_coverage_revisions",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
             "visit_id"
           ],
           "refTable": "visits",
@@ -11215,7 +14445,29 @@
           "unique": false
         }
       },
-      "triggers": {}
+      "triggers": {
+        "ortho_followup_adjustment_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        },
+        "ortho_followup_adjustment_proof": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "ortho_followup_proof_parent": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        }
+      }
     },
     "ortho_ai_usage_logs": {
       "columns": {
@@ -11825,6 +15077,335 @@
         }
       },
       "triggers": {}
+    },
+    "ortho_followup_coverage_rejections": {
+      "columns": {
+        "actor": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "code": {
+          "type": "text",
+          "nullable": false
+        },
+        "command": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "command_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "message": {
+          "type": "text",
+          "nullable": false
+        },
+        "ortho_case_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "rejected_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "request_fingerprint": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "command_id"
+      ],
+      "unique": [],
+      "checks": [
+        "ortho_followup_coverage_rejections_actor_check",
+        "ortho_followup_coverage_rejections_code_check",
+        "ortho_followup_coverage_rejections_command_check",
+        "ortho_followup_coverage_rejections_message_check",
+        "ortho_followup_coverage_rejections_patient_id_check",
+        "ortho_followup_coverage_rejections_request_fingerprint_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "ortho_case_id"
+          ],
+          "refTable": "ortho_cases",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "ortho_followup_coverage_rejections_pkey": {
+          "columns": [
+            "command_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "ortho_followup_rejection_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "ortho_followup_rejection_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
+    "ortho_followup_coverage_revisions": {
+      "columns": {
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "clinical_case_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "command_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "decision": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "ortho_case_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "patient_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "plan_item_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_fingerprint": {
+          "type": "text",
+          "nullable": false
+        },
+        "schema_version": {
+          "type": "int4",
+          "nullable": false
+        },
+        "scope": {
+          "type": "text",
+          "nullable": false
+        },
+        "source_fingerprint": {
+          "type": "text",
+          "nullable": false
+        },
+        "source_snapshot": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "supersedes_revision_id": {
+          "type": "int8",
+          "nullable": true
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "command_id"
+        ],
+        [
+          "ortho_case_id",
+          "version"
+        ]
+      ],
+      "checks": [
+        "ortho_followup_coverage_revisions_check",
+        "ortho_followup_coverage_revisions_created_by_check",
+        "ortho_followup_coverage_revisions_decision_check",
+        "ortho_followup_coverage_revisions_patient_id_check",
+        "ortho_followup_coverage_revisions_reason_check",
+        "ortho_followup_coverage_revisions_request_fingerprint_check",
+        "ortho_followup_coverage_revisions_schema_version_check",
+        "ortho_followup_coverage_revisions_scope_check",
+        "ortho_followup_coverage_revisions_source_fingerprint_check",
+        "ortho_followup_coverage_revisions_source_snapshot_check",
+        "ortho_followup_coverage_revisions_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "clinical_case_id"
+          ],
+          "refTable": "clinical_cases",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "ortho_case_id"
+          ],
+          "refTable": "ortho_cases",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "supersedes_revision_id"
+          ],
+          "refTable": "ortho_followup_coverage_revisions",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "plan_item_id"
+          ],
+          "refTable": "plan_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "plan_id"
+          ],
+          "refTable": "treatment_plans",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "ortho_followup_coverage_head": {
+          "columns": [
+            "ortho_case_id",
+            "version"
+          ],
+          "unique": false
+        },
+        "ortho_followup_coverage_revisions_command_id_key": {
+          "columns": [
+            "command_id"
+          ],
+          "unique": true
+        },
+        "ortho_followup_coverage_revisions_ortho_case_id_version_key": {
+          "columns": [
+            "ortho_case_id",
+            "version"
+          ],
+          "unique": true
+        },
+        "ortho_followup_coverage_revisions_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "ortho_followup_coverage_00_command": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "ortho_followup_coverage_chain": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "ortho_followup_coverage_no_rewrite": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "ortho_followup_coverage_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
     },
     "ortho_permission_audit_logs": {
       "columns": {
@@ -13054,6 +16635,138 @@
         }
       }
     },
+    "patient_number_series": {
+      "columns": {
+        "last_issued": {
+          "type": "int8",
+          "nullable": false
+        },
+        "prefix": {
+          "type": "text",
+          "nullable": false
+        },
+        "starting_number": {
+          "type": "int8",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "prefix"
+      ],
+      "unique": [],
+      "checks": [
+        "patient_number_series_last_issued_check",
+        "patient_number_series_prefix_check",
+        "patient_number_series_starting_number_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "patient_number_series_pkey": {
+          "columns": [
+            "prefix"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "patient_number_writer": {
+      "columns": {
+        "archive_writer": {
+          "type": "uuid",
+          "nullable": true
+        },
+        "instance_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "singleton": {
+          "type": "bool",
+          "nullable": false
+        },
+        "state": {
+          "type": "text",
+          "nullable": false
+        },
+        "successor": {
+          "type": "uuid",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "singleton"
+      ],
+      "unique": [],
+      "checks": [
+        "patient_number_writer_check",
+        "patient_number_writer_singleton_check",
+        "patient_number_writer_state_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "patient_number_writer_pkey": {
+          "columns": [
+            "singleton"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "patient_numbering_policy": {
+      "columns": {
+        "minimum_next": {
+          "type": "int8",
+          "nullable": false
+        },
+        "prefix": {
+          "type": "text",
+          "nullable": false
+        },
+        "singleton": {
+          "type": "bool",
+          "nullable": false
+        },
+        "version": {
+          "type": "int8",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "singleton"
+      ],
+      "unique": [],
+      "checks": [
+        "patient_numbering_policy_minimum_next_check",
+        "patient_numbering_policy_prefix_check",
+        "patient_numbering_policy_singleton_check",
+        "patient_numbering_policy_version_check"
+      ],
+      "foreignKeys": [],
+      "indexes": {
+        "patient_numbering_policy_pkey": {
+          "columns": [
+            "singleton"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "patient_number_policy_monotonic": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "patient_number_policy_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
     "patient_opening_balance_history": {
       "columns": {
         "action": {
@@ -13785,6 +17498,10 @@
           "type": "text",
           "nullable": false
         },
+        "patient_number_version": {
+          "type": "int8",
+          "nullable": false
+        },
         "phone": {
           "type": "text",
           "nullable": true
@@ -13824,6 +17541,7 @@
       ],
       "checks": [
         "patients_family_role_check",
+        "patients_patient_number_version_check",
         "patients_preferred_channel_check"
       ],
       "foreignKeys": [
@@ -13856,6 +17574,14 @@
         }
       ],
       "indexes": {
+        "patient_number_alias_key_idx": {
+          "columns": [],
+          "unique": true
+        },
+        "patient_number_numeric_idx": {
+          "columns": [],
+          "unique": false
+        },
         "patients_family_idx": {
           "columns": [
             "family_id"
@@ -13899,7 +17625,30 @@
           "unique": false
         }
       },
-      "triggers": {}
+      "triggers": {
+        "patient_number_identity_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "patient_number_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        },
+        "patient_number_writer_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
     },
     "payable_adjustments": {
       "columns": {
@@ -13962,6 +17711,12 @@
         }
       },
       "triggers": {
+        "inventory_invoice_adjustment_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
         "payable_adjustments_append_only": {
           "timing": "BEFORE",
           "events": [
@@ -14123,6 +17878,13 @@
         }
       },
       "triggers": {
+        "inventory_linked_payable_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
         "payables_opening_guard": {
           "timing": "BEFORE",
           "events": [
@@ -15058,6 +18820,732 @@
       },
       "triggers": {}
     },
+    "purchase_approval_events": {
+      "columns": {
+        "actor_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "decision": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "request_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "request_version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "request_id",
+          "request_version"
+        ]
+      ],
+      "checks": [
+        "purchase_approval_events_decision_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "request_id",
+            "request_version"
+          ],
+          "refTable": "purchase_request_revisions",
+          "refColumns": [
+            "request_id",
+            "version"
+          ]
+        },
+        {
+          "columns": [
+            "actor_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_approval_events_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "purchase_approval_events_request_id_request_version_key": {
+          "columns": [
+            "request_id",
+            "request_version"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_approval_events_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_order_lines": {
+      "columns": {
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "item_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "ordered_base_qty": {
+          "type": "numeric",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "order_id",
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_order_lines_ordered_base_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "item_id"
+          ],
+          "refTable": "inventory_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "purchase_orders",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_order_lines_pkey": {
+          "columns": [
+            "order_id",
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_order_lines_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_order_source_allocations": {
+      "columns": {
+        "amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "base_amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "request_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "request_version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_order_source_allocations_amount_minor_check",
+        "purchase_order_source_allocations_base_amount_minor_check",
+        "purchase_order_source_allocations_base_qty_check",
+        "purchase_order_source_allocations_currency_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "order_id",
+            "order_line_id"
+          ],
+          "refTable": "purchase_order_lines",
+          "refColumns": [
+            "order_id",
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "request_id",
+            "request_version",
+            "request_line_id"
+          ],
+          "refTable": "purchase_request_lines",
+          "refColumns": [
+            "request_id",
+            "request_version",
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_order_source_allocations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_order_source_allocations_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_orders": {
+      "columns": {
+        "branch_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "supplier_party_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_orders_document_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "supplier_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_orders_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_orders_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_request_lines": {
+      "columns": {
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "conversion": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "entered_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "item_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "request_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "request_version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "request_id",
+        "request_version",
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_request_lines_base_qty_check",
+        "purchase_request_lines_conversion_check",
+        "purchase_request_lines_entered_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "item_id"
+          ],
+          "refTable": "inventory_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "request_id",
+            "request_version"
+          ],
+          "refTable": "purchase_request_revisions",
+          "refColumns": [
+            "request_id",
+            "version"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_request_lines_pkey": {
+          "columns": [
+            "request_id",
+            "request_version",
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_request_lines_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_request_revisions": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "request_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "request_id",
+        "version"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_request_revisions_document_check",
+        "purchase_request_revisions_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "request_id"
+          ],
+          "refTable": "purchase_requests",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_request_revisions_pkey": {
+          "columns": [
+            "request_id",
+            "version"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "purchase_request_revisions_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "purchase_requests": {
+      "columns": {
+        "branch_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "current_version": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "requested_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "purchase_requests_current_version_check",
+        "purchase_requests_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "requested_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "purchase_requests_actor_idx": {
+          "columns": [
+            "requested_by",
+            "created_at",
+            "id"
+          ],
+          "unique": false
+        },
+        "purchase_requests_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "quarantine_dispositions": {
+      "columns": {
+        "action": {
+          "type": "text",
+          "nullable": false
+        },
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "receipt_line_id": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "movement_id"
+        ]
+      ],
+      "checks": [
+        "quarantine_dispositions_action_check",
+        "quarantine_dispositions_base_qty_check",
+        "quarantine_dispositions_document_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "receipt_line_id"
+          ],
+          "refTable": "goods_receipt_lines",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id",
+            "order_line_id"
+          ],
+          "refTable": "purchase_order_lines",
+          "refColumns": [
+            "order_id",
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "purchase_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "quarantine_dispositions_movement_id_key": {
+          "columns": [
+            "movement_id"
+          ],
+          "unique": true
+        },
+        "quarantine_dispositions_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "quarantine_dispositions_receipt_idx": {
+          "columns": [
+            "receipt_line_id",
+            "action"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "quarantine_dispositions_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "retired_patient_numbers": {
+      "columns": {
+        "patient_id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "patient_number": {
+          "type": "text",
+          "nullable": false
+        },
+        "retired_at": {
+          "type": "timestamptz",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "patient_number"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [],
+      "indexes": {
+        "retired_patient_number_alias_key_idx": {
+          "columns": [],
+          "unique": true
+        },
+        "retired_patient_number_numeric_idx": {
+          "columns": [],
+          "unique": false
+        },
+        "retired_patient_numbers_pkey": {
+          "columns": [
+            "patient_number"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "retired_patient_number_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "retired_patient_number_insert_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "retired_patient_number_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
+    },
     "saved_reports": {
       "columns": {
         "created_at": {
@@ -15642,6 +20130,1033 @@
       },
       "triggers": {}
     },
+    "stock_lots": {
+      "columns": {
+        "cost_snapshot": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "cost_status": {
+          "type": "text",
+          "nullable": false
+        },
+        "expiry_date": {
+          "type": "date",
+          "nullable": true
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "item_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_code": {
+          "type": "text",
+          "nullable": true
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "receipt_line_id": {
+          "type": "text",
+          "nullable": true
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "movement_id"
+        ],
+        [
+          "receipt_line_id"
+        ]
+      ],
+      "checks": [
+        "stock_lots_check",
+        "stock_lots_cost_snapshot_check",
+        "stock_lots_cost_status_check",
+        "stock_lots_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "receipt_line_id"
+          ],
+          "refTable": "goods_receipt_lines",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "item_id"
+          ],
+          "refTable": "inventory_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "stock_lots_location_idx": {
+          "columns": [
+            "item_id",
+            "location_id",
+            "status",
+            "expiry_date"
+          ],
+          "unique": false
+        },
+        "stock_lots_movement_id_key": {
+          "columns": [
+            "movement_id"
+          ],
+          "unique": true
+        },
+        "stock_lots_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "stock_lots_receipt_line_id_key": {
+          "columns": [
+            "receipt_line_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "stock_lots_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_cancellations": {
+      "columns": {
+        "adjustment_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "base_amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "exchange_rate": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "payable_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "invoice_id"
+      ],
+      "unique": [
+        [
+          "adjustment_id"
+        ],
+        [
+          "payable_id"
+        ]
+      ],
+      "checks": [
+        "supplier_invoice_cancellations_amount_minor_check",
+        "supplier_invoice_cancellations_base_amount_minor_check",
+        "supplier_invoice_cancellations_currency_check",
+        "supplier_invoice_cancellations_exchange_rate_check",
+        "supplier_invoice_cancellations_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "adjustment_id"
+          ],
+          "refTable": "payable_adjustments",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "payable_id"
+          ],
+          "refTable": "payables",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoice_postings",
+          "refColumns": [
+            "invoice_id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_cancellations_adjustment_id_key": {
+          "columns": [
+            "adjustment_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_cancellations_payable_id_key": {
+          "columns": [
+            "payable_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_cancellations_pkey": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_invoice_cancellation_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoice_cancellations_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_finance_roots": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "invoice_id"
+      ],
+      "unique": [],
+      "checks": [
+        "supplier_invoice_finance_roots_realm_id_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoices",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_finance_roots_pkey": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "supplier_invoice_finance_roots_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_number_claims": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "duplicate_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "first_version": {
+          "type": "int4",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "duplicate_key"
+      ],
+      "unique": [
+        [
+          "invoice_id"
+        ]
+      ],
+      "checks": [
+        "supplier_invoice_number_claims_document_check",
+        "supplier_invoice_number_claims_duplicate_key_check",
+        "supplier_invoice_number_claims_first_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_number_claims_invoice_id_key": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_number_claims_pkey": {
+          "columns": [
+            "duplicate_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_supplier_number_claim_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoice_number_claims_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_payable_links": {
+      "columns": {
+        "approved_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "payable_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "invoice_id"
+      ],
+      "unique": [
+        [
+          "payable_id"
+        ]
+      ],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "payable_id"
+          ],
+          "refTable": "payables",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoices",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "approved_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_payable_links_payable_id_key": {
+          "columns": [
+            "payable_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_payable_links_pkey": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_invoice_link_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoice_payable_links_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_postings": {
+      "columns": {
+        "digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "realm_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "subject_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "invoice_id"
+      ],
+      "unique": [],
+      "checks": [
+        "supplier_invoice_postings_digest_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoice_payable_links",
+          "refColumns": [
+            "invoice_id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id",
+            "version"
+          ],
+          "refTable": "supplier_invoice_revisions",
+          "refColumns": [
+            "invoice_id",
+            "version"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_postings_pkey": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_invoice_posting_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoice_postings_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_receipt_allocations": {
+      "columns": {
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "id": {
+          "type": "text",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "invoice_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "receipt_line_id": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "supplier_invoice_receipt_allocations_base_qty_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "receipt_line_id"
+          ],
+          "refTable": "goods_receipt_lines",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoices",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_receipt_allocations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "supplier_invoice_receipt_allocations_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_returns": {
+      "columns": {
+        "adjustment_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "base_qty": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "credit_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "credit_note": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "invoice_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "receipt_line_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "supplier_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "adjustment_id"
+        ],
+        [
+          "movement_id"
+        ]
+      ],
+      "checks": [
+        "supplier_invoice_returns_base_qty_check",
+        "supplier_invoice_returns_credit_minor_check",
+        "supplier_invoice_returns_credit_note_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "receipt_line_id"
+          ],
+          "refTable": "goods_receipt_lines",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "supplier_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "adjustment_id"
+          ],
+          "refTable": "payable_adjustments",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoice_postings",
+          "refColumns": [
+            "invoice_id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_returns_adjustment_id_key": {
+          "columns": [
+            "adjustment_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_returns_movement_id_key": {
+          "columns": [
+            "movement_id"
+          ],
+          "unique": true
+        },
+        "supplier_invoice_returns_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "supplier_return_note_unique": {
+          "columns": [
+            "supplier_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "supplier_return_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "supplier_return_source_guard": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        }
+      }
+    },
+    "supplier_invoice_revisions": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "match_plan": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "invoice_id",
+        "version"
+      ],
+      "unique": [],
+      "checks": [
+        "supplier_invoice_revisions_document_check",
+        "supplier_invoice_revisions_match_plan_check",
+        "supplier_invoice_revisions_reason_check",
+        "supplier_invoice_revisions_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoice_finance_roots",
+          "refColumns": [
+            "invoice_id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoice_revisions_pkey": {
+          "columns": [
+            "invoice_id",
+            "version"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_invoice_revision_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_supplier_number_claim": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "inventory_supplier_number_revision_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoice_revisions_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_invoices": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "document": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "duplicate_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "match_plan": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "supplier_party_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "duplicate_key"
+        ]
+      ],
+      "checks": [
+        "supplier_invoices_document_check",
+        "supplier_invoices_match_plan_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "supplier_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "purchase_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_invoices_duplicate_key_key": {
+          "columns": [
+            "duplicate_key"
+          ],
+          "unique": true
+        },
+        "supplier_invoices_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_supplier_number_claim": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "supplier_invoices_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
     "tooth_conditions": {
       "columns": {
         "condition": {
@@ -16010,10 +21525,6 @@
           "type": "bool",
           "nullable": false
         },
-        "is_owner": {
-          "type": "bool",
-          "nullable": false
-        },
         "party_id": {
           "type": "int4",
           "nullable": true
@@ -16095,6 +21606,14 @@
           "type": "int8",
           "nullable": false
         },
+        "lab_work_intent_id": {
+          "type": "uuid",
+          "nullable": true
+        },
+        "lab_work_member_id": {
+          "type": "uuid",
+          "nullable": true
+        },
         "note": {
           "type": "text",
           "nullable": true
@@ -16132,8 +21651,21 @@
         "id"
       ],
       "unique": [],
-      "checks": [],
+      "checks": [
+        "visit_procedure_lab_identity_pair"
+      ],
       "foreignKeys": [
+        {
+          "columns": [
+            "lab_work_member_id",
+            "lab_work_intent_id"
+          ],
+          "refTable": "lab_work_members",
+          "refColumns": [
+            "id",
+            "intent_id"
+          ]
+        },
         {
           "columns": [
             "doctor_id"
@@ -16172,6 +21704,13 @@
         }
       ],
       "indexes": {
+        "visit_procedure_lab_member_per_visit": {
+          "columns": [
+            "visit_id",
+            "lab_work_member_id"
+          ],
+          "unique": true
+        },
         "visit_procedures_pkey": {
           "columns": [
             "id"
@@ -16269,6 +21808,10 @@
         },
         "note": {
           "type": "text",
+          "nullable": true
+        },
+        "ortho_followup_coverage_proof": {
+          "type": "jsonb",
           "nullable": true
         },
         "patient_id": {
@@ -16397,7 +21940,29 @@
           "unique": true
         }
       },
-      "triggers": {}
+      "triggers": {
+        "ortho_followup_manifest_children": {
+          "timing": "AFTER",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        },
+        "ortho_followup_visit_manifest": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "ortho_followup_visit_no_truncate": {
+          "timing": "BEFORE",
+          "events": [
+            "TRUNCATE"
+          ]
+        }
+      }
     },
     "waiting_list": {
       "columns": {

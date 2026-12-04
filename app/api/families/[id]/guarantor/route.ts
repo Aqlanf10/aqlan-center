@@ -2,6 +2,8 @@ import { setFamilyGuarantor } from "@/lib/db";
 import { idOf, json, readBody } from "@/lib/case-route";
 import { familyFailure, familyResponse, familyWriter } from "@/lib/family-route";
 import { parseGuarantor } from "@/lib/patient-families";
+import { canonicalFamilyRoute, commandCanonicalFamilyGuarantor } from "@/lib/canonical-families";
+
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +12,10 @@ export const dynamic = "force-dynamic";
  * دفتر أي فرد (قرار المالك).
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const canonical = await canonicalFamilyRoute(request, (handle, body) => commandCanonicalFamilyGuarantor(handle, id, body), "تعذّر حفظ الضامن. أعد المحاولة.");
+  if (canonical) return canonical;
+
   const guard = await familyWriter();
   if (!guard.ok) return guard.response;
   const familyId = idOf((await params).id);

@@ -2,7 +2,7 @@
  * Never create, repair or replace a binding from a session, role or account ordering. */
 
 interface OwnerReader {
-  query<T>(sql: string): Promise<{ rows: T[] }>;
+  query<T extends Record<string, unknown>>(sql: string): Promise<{ rows: T[] }>;
 }
 
 export async function readExplicitOwner(client: OwnerReader): Promise<{ ownerUserId: number; bindingVersion: string } | null> {

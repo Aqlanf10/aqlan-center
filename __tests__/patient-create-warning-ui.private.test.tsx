@@ -8,6 +8,8 @@ import {PreviousBalanceFields} from "../components/PreviousBalanceFields";
 import {PATIENT_CREATE_RECHECK, PATIENT_CREATE_UNCERTAIN} from "../lib/patient-create-warning";
 
 const hooks = vi.hoisted(()=>({slots:[] as unknown[],cursor:0}));
+// These controls run in the unsealed Studio interface; canonical entry is covered in the browser suite.
+vi.mock("@/components/SessionProvider", () => ({ useSession: () => null }));
 vi.mock("react",async original=>{
   const react=await original<typeof import("react")>();
   const slot=(x:unknown)=>{const i=hooks.cursor++;if(!(i in hooks.slots))hooks.slots[i]=x;return i;};

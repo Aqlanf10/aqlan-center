@@ -10,6 +10,12 @@ import { rateFromSettings } from "@/lib/settings";
 import { clinicDateString } from "@/lib/schedule";
 import { canViewFinancialReports } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import {
+  commandCanonicalPartyOpeningCreate,
+  commandCanonicalPartyOpeningPatch,
+  readCanonicalPartyOpenings,
+} from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +38,12 @@ const text = (value: unknown, max: number): string | null =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
 
 export async function GET() {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalPartyOpenings(handle),
+    "تعذّر تحميل الأرصدة السابقة للجهات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canViewFinancialReports(session.role)) {
@@ -58,6 +70,13 @@ async function readBody(request: Request): Promise<Record<string, unknown> | Nex
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalPartyOpeningCreate(handle, body),
+    "تعذّر حفظ الرصيد السابق.",
+    201,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (session.role !== "admin") return adminOnly();
@@ -110,6 +129,12 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalPartyOpeningPatch(handle, body),
+    "تعذّر حفظ التصحيح.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (session.role !== "admin") return adminOnly();

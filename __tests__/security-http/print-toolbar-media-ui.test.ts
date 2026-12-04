@@ -9,7 +9,7 @@ import { authedGet, baseUrl, harness } from "./_server";
 import { emitPrintToolbarEvidence, emitPrintToolbarFailedPdf, type PrintToolbarEvidenceMember } from "./_print-toolbar-evidence";
 
 // Real built routes/CSS and Chromium PDFs, using only new isolated-harness
-// fixtures. Never open the WhatsApp link, call window.print, or post print-log.
+// fixtures. The receipt button records one request before Chromium produces the PDF.
 // displayHeaderFooter:false isolates app content; CSS cannot change the user's
 // browser-owned Headers and Footers preference.
 let h: Awaited<ReturnType<typeof harness>>;
@@ -167,8 +167,17 @@ describe("print toolbar containment on real built financial documents", () => {
     await context.addCookies([{ name, value: value.join("="), url: baseUrl }]);
     const unexpected: string[] = [];
     const errors: string[] = [];
+    let expectingReceiptPrint = false;
     const guard = await guardBrowserRoutes(context, baseUrl, unexpected, async route => {
       const request = route.request(), url = new URL(request.url());
+      if (expectingReceiptPrint && request.method() === "POST" && url.href === baseUrl + "/api/print-log") {
+        const body = request.postDataJSON();
+        if (body?.docType === "receipt" && body.docId === receiptId && Object.keys(body).length === 2) {
+          expectingReceiptPrint = false;
+          await route.continue();
+          return;
+        }
+      }
       if (url.origin !== baseUrl || !["GET", "HEAD"].includes(request.method())) {
         unexpected.push(`${request.method()} ${url.origin}${url.pathname}`);
         await route.abort();
@@ -229,6 +238,17 @@ describe("print toolbar containment on real built financial documents", () => {
           evidence.push({ filename: screenFilename, mime: "image/png",
             bytes: await page.screenshot({ path: `${artifacts}/${screenFilename}`, fullPage: true }) });
 
+          if (spec.kind === "receipt") {
+            await page.emulateMedia({ media: "print" });
+            expect(await sheet.isVisible()).toBe(false);
+            expect(await page.locator(".receipt-print-instruction").isVisible()).toBe(true);
+            await page.emulateMedia({ media: "screen" });
+            await page.evaluate(() => { window.print = () => {}; });
+            expectingReceiptPrint = true;
+            await page.getByRole("button", { name: "اطبع", exact: true }).click();
+            await page.waitForFunction(() => document.documentElement.dataset.registeredReceipt === "true");
+            expect(expectingReceiptPrint).toBe(false);
+          }
           await page.emulateMedia({ media: "print" });
           await settlePaint(page);
           expect(await page.evaluate(() => matchMedia("print").matches)).toBe(true);
@@ -339,12 +359,17 @@ describe("print toolbar containment on real built financial documents", () => {
           if (spec.kind === "invoice") expect(await whatsApp.isVisible()).toBe(true);
         }
       }, () => {
-        expect(unexpected, "no external requests or app mutations, including print-log").toEqual([]);
+        expect(unexpected, "only page reads and the requested receipt registration").toEqual([]);
         expect(errors).toEqual([]);
       });
-      expect(await financialSnapshot()).toEqual(before);
+      const after = await financialSnapshot();
+      const newPrint = after.prints.at(-1);
+      expect(newPrint).toMatchObject({ doc_type: "receipt", doc_id: String(receiptId), printed_by: "secadmin" });
+      expect(after).toEqual({ ...before, prints: [...before.prints, newPrint] });
+      const audit = await db.query("SELECT action,actor,details FROM audit_log WHERE entity='receipt' AND entity_id=$1", [String(receiptId)]);
+      expect(audit.rows).toEqual([{ action: "document.print", actor: "secadmin", details: { الطبعة_رقم: 1 } }]);
       // Publish only the six positive in-memory outputs after every content,
-      // media, negative-control, no-write, teardown and exact-row assertion.
+      // media, negative-control, audit, teardown and exact-row assertion.
       emitPrintToolbarEvidence(evidence);
     } catch (error) {
       // The exact generated synthetic PDF is needed to distinguish missing

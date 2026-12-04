@@ -60,6 +60,8 @@ import { useDismissibleDetails } from "@/components/useDismissibleDetails";
 import { CLINIC_BASE_CURRENCY, CURRENCY_LABEL, formatMoney, type Currency } from "@/lib/money";
 import { nextStep } from "@/lib/workflow";
 import { useSession } from "@/components/SessionProvider";
+import { PatientNumberEditor } from "@/components/patient/PatientNumberEditor";
+import { CanonicalPatientProfile } from "@/components/patient/CanonicalPatientProfile";
 import { useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { isAdmin, canViewMoney, canHandleMoney } from "@/lib/roles";
 import { readPatientAccountHeader } from "@/lib/patient-account-header";
@@ -155,6 +157,7 @@ function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
   checkoutVisitRequest: CheckoutVisitRequest;
 }) {
   const session = useSession();
+  if (session?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} />;
   const effectiveSearch = initialSearch || (typeof window !== "undefined" ? window.location.search : "");
   if (session?.role === "reception") {
     const loc = readPatientLocation(effectiveSearch);
@@ -1113,6 +1116,7 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
         </p>
       ) : null}
 
+      {admin ? <div className="mb-4"><PatientNumberEditor key={alertScope} patientId={patient.id} onChanged={() => void load()} /></div> : null}
       {editing ? (
         <PatientEditor
           patient={patient}

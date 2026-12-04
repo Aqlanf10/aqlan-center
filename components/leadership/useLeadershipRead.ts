@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 export const LeadershipReadAccessContext = createContext<(() => void) | null>(null);
 
@@ -9,8 +9,8 @@ export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T 
   const [revision, setRevision] = useState(0);
   const [read, setRead] = useState<{ key: string; value: T | null; error: string | null; receivedAt: string | null }>({ key: "", value: null, error: null, receivedAt: null });
   const [stale, setStale] = useState(false);
-  const sequence = useRef(0), decodeRef = useRef(decode);
-  decodeRef.current = decode;
+  const sequence = useRef(0);
+  const decodeResponse = useEffectEvent(decode);
   const key = JSON.stringify([url, revision]);
   const current = read.key === key;
   useEffect(() => {
@@ -24,7 +24,7 @@ export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T 
         if (!response.ok) throw new Error(response.status === 401 || response.status === 403
           ? "انتهت الجلسة أو تغيّرت الصلاحية. سجّل الدخول من جديد."
           : "تعذّر التحقق من المصدر. العدد غير معروف؛ أعد المحاولة.");
-        const value = decodeRef.current(await response.json());
+        const value = decodeResponse(await response.json());
         if (!value) throw new Error("تعذّر التحقق من بيانات المصدر. العدد غير معروف.");
         if (request === sequence.current && !controller.signal.aborted) {
           setStale(false); setRead({ key, value, error: null, receivedAt: new Date().toISOString() });

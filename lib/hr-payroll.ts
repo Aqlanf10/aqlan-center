@@ -1,3 +1,4 @@
+import { CommissionLabLineageError } from "./commission-lab-lineage";
 import { readOperationalEmployment } from "./hr-operational-employment";
 import { employmentPeriodReview } from "./hr-operational-employment-shared";
 import { explicitStaffFinancialParty } from "./hr-person-financial-identity";
@@ -11,8 +12,8 @@ import { commissionTimeKey } from "./commission-time";
 import { createHash } from "node:crypto";
 import {
   getPool, insertAuditRow, commissionReport, loadCommissionPolicyTimelines, commissionPolicyResolver, recordExpenseInTx, voidExpenseInTx,
-  payableAmountSql, payableSettledTotalSql, ratesFromSettings, getSettings, CLINIC_TIME_ZONE,
-  type DbClient, type DbPool,
+  payableAmountSql, payableSettledTotalSql, ratesFromSettings, getSettings, getSettingsWith, CLINIC_TIME_ZONE,
+  type DbClient,
 } from "./db";
 import { withTransaction } from "./transactions";
 import type { SessionPayload } from "./auth";
@@ -30,7 +31,7 @@ import {
 export * from "./hr-payroll-shared";
 
 type Row = Record<string, any>;
-type QueryRunner = DbClient | DbPool;
+type QueryRunner = Pick<DbClient, "query">;
 export class HrPayrollError extends Error {
   constructor(public code: string, public status: number, message: string) { super(message); this.name = "HrPayrollError"; }
 }
@@ -56,6 +57,9 @@ async function withPayrollTransaction<T>(session: SessionPayload, authorize: HrP
   }); } catch (error) {
     // Preserve the existing payroll API error contract after the transaction
     // rolls back; identity conflicts are actionable refusals, not server faults.
+    if (error instanceof CommissionLabLineageError) {
+      throw new HrPayrollError(error.code, error.status, error.message);
+    }
     if (error instanceof IdentityPreviewError) {
       throw new HrPayrollError(error.status === 503 ? "identity_schema_unavailable" : "identity_conflict", error.status, error.message);
     }
@@ -243,6 +247,76 @@ async function staffResolution(client: DbClient, row: Row, period: Row, currency
   }
   return resolved;
 }
+/** The start of the commission balance: the same epoch the doctor statement uses. */
+const COMMISSION_BALANCE_EPOCH = "1970-01-01";
+
+/**
+ * Owner decision 2026-11-11 (finance point 2): commission on money collected later belongs to the
+ * payroll month in which it was collected, whatever the invoice's month.
+ *
+ * The run therefore pays the doctor's cumulative commission due at the period end, in the run's
+ * currency: everything earned on collections up to that day, on any invoice, minus every
+ * commission voucher already paid, minus what other payroll runs have already committed and not
+ * paid. A collection that lands after its invoice's month is not due before it is collected, so it
+ * enters the run of the month of collection. Nothing is paid twice: an amount that was paid or
+ * committed elsewhere is subtracted here. A closed or approved run is never rewritten: a refund or
+ * a correction after it lowers the cumulative due and is absorbed by the next run. Recalculating a
+ * draft run, or retrying, derives the same figure from the ledger again.
+ */
+async function commissionDueForPayroll(client: DbClient, period: { start_date: string; end_date: string }, currency: Currency) {
+  const dayOf = (value: unknown) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
+  const periodEnd = dayOf((await client.query<{ day: string }>("SELECT $1::date::text AS day", [period.end_date])).rows[0].day);
+  const cumulativeAt = new Map<string, Awaited<ReturnType<typeof commissionReport>>>();
+  const cumulative = async (end: string) => {
+    const cached = cumulativeAt.get(end);
+    if (cached) return cached;
+    const rows = await commissionReport(COMMISSION_BALANCE_EPOCH, end, undefined, client);
+    cumulativeAt.set(end, rows);
+    return rows;
+  };
+  const ofPeriodInvoices = await commissionReport(period.start_date, period.end_date, undefined, client);
+  const pick = (rows: Awaited<ReturnType<typeof commissionReport>>, doctorId: number) => rows.find((c) => c.doctorId === doctorId && c.currency === currency);
+  return {
+    /** Due for one doctor in this run; `exceptItemId` is the run's own item (its commitment is this figure). */
+    async forDoctor(doctorId: number, exceptItemId: number | null, standing: "draft" | "committed" = "draft") {
+      /* Other runs' commission payables for this doctor and currency: only their UNPAID remainder
+         is committed (what they paid is already inside the cumulative paid). The balance is taken
+         at one horizon for all of them: the latest period end among this run and those runs. A
+         later run's commitment rests on earnings up to its own end, so the earnings must be read
+         up to that day too; otherwise paying an earlier month after a later one was approved
+         would be refused, or the later commitment would be subtracted from earnings it never
+         covered. With no later commitment the horizon is this period's end. */
+      const { rows: [other] } = await client.query<{ committed: string; horizon: string | null }>(`SELECT
+          COALESCE(SUM(GREATEST(0, ${payableAmountSql("c")} - ${payableSettledTotalSql("c")})),0)::text AS committed,
+          MAX(p.end_date)::text AS horizon
+        FROM hr_payroll_items i JOIN hr_payroll_runs r ON r.id=i.run_id JOIN hr_payroll_periods p ON p.id=r.period_id
+        JOIN payables c ON c.id=i.commission_payable_id
+        WHERE i.currency=$2 AND (i.pay_terms_snapshot->>'doctorPartyId')::bigint=$1 AND ($3::bigint IS NULL OR i.id<>$3)`,
+        [doctorId, currency, exceptItemId]);
+      const horizon = other.horizon && other.horizon > periodEnd ? other.horizon : periodEnd;
+      const row = pick(await cumulative(horizon), doctorId);
+      const committedElsewhereMinor = Number(other.committed);
+      /* A run that is still a draft comes after every committed run: it may only take what was
+         earned on collections up to ITS OWN period end and is not already paid or committed. A
+         collection of a later month is never pulled back into an earlier draft; when that later
+         month's run is already approved, the collection waits for the next run. A run that is
+         already approved keeps its place: its check is only that the whole ledger still covers it
+         (the single horizon above), so paying an earlier month after a later one stays possible. */
+      const earnedAtHorizon = row?.earnedMinor ?? 0;
+      const earnedAtOwnEnd = horizon === periodEnd ? earnedAtHorizon : pick(await cumulative(periodEnd), doctorId)?.earnedMinor ?? 0;
+      const earnedCapMinor = standing === "draft" ? Math.min(earnedAtOwnEnd, earnedAtHorizon) : earnedAtHorizon;
+      const cumulativeDueMinor = earnedCapMinor - (row?.paidMinor ?? 0);
+      const dueMinor = Math.max(0, cumulativeDueMinor - committedElsewhereMinor);
+      return {
+        dueMinor, committedElsewhereMinor, asOf: horizon, earnedAtOwnEndMinor: earnedAtOwnEnd,
+        cumulativeEarnedMinor: row?.earnedMinor ?? 0, cumulativePaidMinor: row?.paidMinor ?? 0,
+        /** What the period's own invoices contribute; the rest is later collections and adjustments of earlier months. */
+        periodInvoicesDueMinor: Math.max(0, pick(ofPeriodInvoices, doctorId)?.dueMinor ?? 0),
+      };
+    },
+  };
+}
+
 export async function calculatePayrollRun(periodId: number | string, currency: Currency, session: SessionPayload, authorize?: HrPayrollWriteAuthorizer): Promise<HrPayrollRunView> {
   manager(session);
   if (!isAllowedHrCurrency(currency)) fail("invalid_currency", "العملة غير معتمدة.", 400);
@@ -259,7 +333,7 @@ export async function calculatePayrollRun(periodId: number | string, currency: C
     const staff = await client.query(`SELECT s.*, s.hire_date::text, s.end_date::text, s.salary_effective_on::text,
       u.party_id AS user_party_id FROM hr_staff s LEFT JOIN users u ON u.id = s.user_id
       ORDER BY s.id FOR SHARE OF s`);
-    const commissions = await commissionReport(period.start_date, period.end_date, undefined, client);
+    const commissions = await commissionDueForPayroll(client, period, currency);
     let baseTotal = 0, commissionTotal = 0;
     const included: number[] = [], doctors = new Set<number>();
     for (const st of staff.rows) {
@@ -270,10 +344,13 @@ export async function calculatePayrollRun(periodId: number | string, currency: C
       const blockers = [...resolved.blockers];
       const doctorId = resolved.contract?.doctorPartyId ?? st.user_party_id ?? null;
       let commissionMinor = 0;
+      let commissionBasis: Awaited<ReturnType<Awaited<ReturnType<typeof commissionDueForPayroll>>["forDoctor"]>> | null = null;
       if (hasCommission(terms.kind) && doctorId) {
         if (doctors.has(Number(doctorId))) fail("duplicate_doctor", "الطبيب مرتبط بأكثر من ملف موظف في المسير نفسه؛ صحّح الربط أولًا.");
         doctors.add(Number(doctorId));
-        commissionMinor = Math.max(0, commissions.find((c) => c.doctorId === Number(doctorId) && c.currency === currency)?.dueMinor ?? 0);
+        const own = await client.query<{ id: number }>("SELECT id FROM hr_payroll_items WHERE run_id=$1 AND staff_id=$2", [run.id, st.id]);
+        commissionBasis = await commissions.forDoctor(Number(doctorId), own.rows[0]?.id ?? null);
+        commissionMinor = commissionBasis.dueMinor;
       } else if (hasCommission(terms.kind)) blockers.push("no_pay_terms");
       const baseMinor = blockers.length === 0 && hasSalary(terms.kind) && terms.currency === currency ? terms.salaryMinor ?? 0 : 0;
       if (blockers.length) commissionMinor = 0;
@@ -284,7 +361,13 @@ export async function calculatePayrollRun(periodId: number | string, currency: C
         base_salary_minor=$4,commissions_minor=$5,commission_details=$6,net_due_minor=$7,remaining_minor=$7,
         pay_terms_snapshot=$8,blocker_codes=$9,commission_basis_at=NOW(),updated_at=NOW()`,
         [run.id, st.id, currency, baseMinor, commissionMinor,
-          JSON.stringify(commissionMinor ? [{ source: "commissionReport", periodKey: period.period_key, amountMinor: commissionMinor }] : []),
+          JSON.stringify(commissionMinor && commissionBasis ? [{
+            source: "commissionCumulativeDue", periodKey: period.period_key, asOf: commissionBasis.asOf, amountMinor: commissionMinor,
+            cumulativeEarnedMinor: commissionBasis.cumulativeEarnedMinor, cumulativePaidMinor: commissionBasis.cumulativePaidMinor,
+            committedElsewhereMinor: commissionBasis.committedElsewhereMinor,
+            periodInvoicesMinor: Math.min(commissionMinor, commissionBasis.periodInvoicesDueMinor),
+            laterCollectionsAndAdjustmentsMinor: commissionMinor - Math.min(commissionMinor, commissionBasis.periodInvoicesDueMinor),
+          }] : []),
           baseMinor + commissionMinor, JSON.stringify(snapshot), [...new Set(blockers)]]);
       included.push(Number(st.id)); baseTotal += baseMinor; commissionTotal += commissionMinor;
     }
@@ -328,9 +411,8 @@ export async function approvePayrollRun(runId: number | string, session: Session
       // protected by the staff lock held above throughout both reads.
       if (doctorId) assertPayTermsUnblocked((await staffResolution(client, staff, run, item.currency)).blockers);
       if (Number(item.commissions_minor) > 0) {
-        const current = (await commissionReport(run.start_date, run.end_date, undefined, client))
-          .find((c) => c.doctorId === partyId && c.currency === item.currency);
-        if ((current?.dueMinor ?? 0) < Number(item.commissions_minor)) fail("stale_commission", "تغيّر مستحق كشف الطبيب بعد الاحتساب؛ أعد الاحتساب قبل الاعتماد.");
+        const current = await (await commissionDueForPayroll(client, run as { start_date: string; end_date: string }, item.currency as Currency)).forDoctor(partyId, Number(item.id));
+        if (current.dueMinor < Number(item.commissions_minor)) fail("stale_commission", "تغيّر مستحق كشف الطبيب بعد الاحتساب؛ أعد الاحتساب قبل الاعتماد.");
       }
       for (const [category, amount, column] of [["salary", Number(item.base_salary_minor), "payable_id"], ["commission", Number(item.commissions_minor), "commission_payable_id"]] as const) {
         if (amount <= 0) continue;
@@ -427,8 +509,8 @@ async function disburseInTx(client: DbClient, input: ReturnType<typeof normalize
   if (components.commissionMinor > 0) {
     const snapshot = jsonObject(item.pay_terms_snapshot), doctorId = Number(snapshot.doctorPartyId);
     if (!doctorId || !item.commission_payable_id) fail("commission_missing", "التزام العمولة غير مرتبط بمصدره؛ يلزم مراجعة المسير.");
-    const earned = (await commissionReport(run.start_date,run.end_date,undefined,client)).find((c) => c.doctorId===doctorId && c.currency===item.currency);
-    if (components.commissionMinor > Math.max(0,earned?.dueMinor ?? 0)) fail("doctor_already_paid", "صُرفت العمولة من كشف الطبيب أو تغيّر استحقاقها؛ لا تُصرف ثانيةً من المسير.");
+    const earned = await (await commissionDueForPayroll(client, run as { start_date: string; end_date: string }, item.currency as Currency)).forDoctor(doctorId, Number(item.id), "committed");
+    if (components.commissionMinor > earned.dueMinor) fail("doctor_already_paid", "صُرفت العمولة من كشف الطبيب أو تغيّر استحقاقها؛ لا تُصرف ثانيةً من المسير.");
   }
   const rates = ratesFromSettings(await getSettings()), rate = rates[item.currency as Currency] ?? 1;
   const parts: HrPayrollDisbursementView["parts"] = [];
@@ -798,6 +880,606 @@ export async function getHrReportSummary(): Promise<{
       departmentActiveBreakdown: deptActiveMap,
     },
     contractsSummary,
+    expiringContracts,
+    attendanceExceptions,
+    leaveSummary,
+    payrollSummaryByCurrency,
+  };
+}
+
+/* ── Canonical M2 Snapshot Readers & Admitted Transaction Writers ─────────── */
+
+export interface CanonicalPayrollActor {
+  userId: number;
+  username: string;
+  role: string;
+}
+
+function payrollActorSession(actor: CanonicalPayrollActor): SessionPayload {
+  return {
+    userId: actor.userId,
+    username: actor.username,
+    role: actor.role as SessionPayload["role"],
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  };
+}
+
+function normalizeDisbursementForActor(itemId: number, input: DisburseInput, actor: CanonicalPayrollActor) {
+  const key = input.clientRequestId?.trim() || null;
+  if (key && (key.length < 8 || key.length > 100)) fail("invalid_key", "مفتاح الطلب يجب أن يكون بين 8 و100 حرف.", 400);
+  const method = input.paymentMethod ?? "cash";
+  if (method !== "cash" || input.safeOrBankId) fail("unsupported_payment", "هذا المسار يسجّل صرفًا في وردية الصندوق فقط؛ تحويل البنك يحتاج مساره المحاسبي المعتمد.", 400);
+  const amount = input.amountMinor ?? input.amount;
+  const components = input.components === undefined ? null : { salaryMinor: input.components.salaryMinor ?? 0, commissionMinor: input.components.commissionMinor ?? 0 };
+  for (const n of [amount, components?.salaryMinor, components?.commissionMinor]) {
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) fail("invalid_amount", "المبلغ يجب أن يكون عددًا صحيحًا من الوحدات الصغرى.", 400);
+  }
+  if (components && amount !== undefined && amount !== components.salaryMinor + components.commissionMinor) fail("components_mismatch", "مجموع توزيع الراتب والعمولة لا يطابق المبلغ.", 400);
+  const total = components ? components.salaryMinor + components.commissionMinor : amount ?? 0;
+  if (!Number.isSafeInteger(total) || total <= 0) fail("invalid_amount", "مبلغ الصرف يجب أن يكون أكبر من الصفر.", 400);
+  const reference = input.referenceNumber?.trim() || null, notes = input.notes?.trim() || null;
+  if ((reference?.length ?? 0) > 100 || (notes?.length ?? 0) > 1000) fail("invalid_text", "المرجع أو الملاحظة أطول من المسموح.", 400);
+  const fingerprint = createHash("sha256").update(JSON.stringify({ itemId, total, components, method, reference, notes, actorId: actor.userId })).digest("hex");
+  return { itemId, key, total, components, method, reference, notes, fingerprint };
+}
+
+async function runCanonicalPayrollOn<T>(client: DbClient, work: () => Promise<T>): Promise<T> {
+  try {
+    await lockPersonIdentityForOperation(client);
+    return await work();
+  } catch (error) {
+    if (error instanceof CommissionLabLineageError) {
+      throw new HrPayrollError(error.code, error.status, error.message);
+    }
+    if (error instanceof IdentityPreviewError) {
+      throw new HrPayrollError(error.status === 503 ? "identity_schema_unavailable" : "identity_conflict", error.status, error.message);
+    }
+    throw error;
+  }
+}
+
+export async function listPayrollPeriodsWith(q: QueryRunner): Promise<HrPayrollPeriodView[]> {
+  const { rows } = await q.query(`SELECT ${periodColumns} FROM hr_payroll_periods p ORDER BY p.period_key DESC`);
+  return rows.map(mapPeriodRow);
+}
+
+export async function listPayrollRunsWith(q: QueryRunner, periodId?: number | string): Promise<HrPayrollRunView[]> {
+  const { rows } = await q.query(
+    `SELECT r.*, p.period_key, p.name AS period_name,
+       (SELECT COUNT(*)::int FROM hr_payroll_items WHERE run_id = r.id) AS items_count
+     FROM hr_payroll_runs r JOIN hr_payroll_periods p ON p.id = r.period_id
+     ${periodId ? "WHERE r.period_id = $1" : ""} ORDER BY p.period_key DESC, r.currency`,
+    periodId ? [idOf(periodId)] : [],
+  );
+  return rows.map(mapRunRow);
+}
+
+export async function getPayrollRunByIdWith(q: QueryRunner, id: number | string): Promise<HrPayrollRunView | null> {
+  const { rows } = await q.query(
+    `SELECT r.*, p.period_key, p.name AS period_name FROM hr_payroll_runs r
+     JOIN hr_payroll_periods p ON p.id = r.period_id WHERE r.id = $1`,
+    [idOf(id)],
+  );
+  return rows[0] ? mapRunRow(rows[0]) : null;
+}
+
+export async function listPayrollItemsWith(q: QueryRunner, runId: number | string): Promise<HrPayrollItemView[]> {
+  const { rows } = await q.query(
+    `SELECT ${itemBalanceSelect} FROM hr_payroll_items i JOIN hr_staff s ON s.id=i.staff_id
+     LEFT JOIN payables b ON b.id=i.payable_id LEFT JOIN payables c ON c.id=i.commission_payable_id WHERE i.run_id=$1 ORDER BY s.full_name`,
+    [idOf(runId)],
+  );
+  const views = rows.map(mapItemRow);
+  for (const view of views) {
+    const disb = await q.query("SELECT * FROM hr_payroll_disbursements WHERE item_id=$1 ORDER BY id", [view.id]);
+    view.disbursements = await Promise.all(disb.rows.map((r) => disbursementView(r, q)));
+  }
+  return views;
+}
+
+export async function getOrCreatePayrollPeriodOn(
+  client: DbClient,
+  periodMonth: string,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollPeriodView> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) fail("invalid_period", "الشهر غير صالح.", 400);
+  const [y, m] = periodMonth.split("-").map(Number);
+  const startDate = `${periodMonth}-01`;
+  const endDate = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const name = `مسير شهر ${periodMonth}`;
+  return runCanonicalPayrollOn(client, async () => {
+    const created = await client.query(
+      `INSERT INTO hr_payroll_periods (period_key, name, start_date, end_date, created_by)
+       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (period_key) DO NOTHING RETURNING id`,
+      [periodMonth, name, startDate, endDate, actor.username],
+    );
+    const { rows } = await client.query(`SELECT ${periodColumns} FROM hr_payroll_periods p WHERE period_key = $1 FOR UPDATE`, [periodMonth]);
+    if (afterLock) await afterLock();
+    if (rows[0].start_date !== startDate || rows[0].end_date !== endDate) {
+      fail("period_changed", "الفترة القائمة لها تواريخ مختلفة؛ لا يمكن إعادة كتابتها.");
+    }
+    const result = mapPeriodRow(rows[0]);
+    if (created.rows[0]) await auditWithClient(client, "hr.payroll.period.create", payrollActorSession(actor), "hr_payroll_period", result.id, result.periodKey);
+    return result;
+  });
+}
+
+export async function closePayrollPeriodOn(
+  client: DbClient,
+  idOrKey: number | string,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollPeriodView> {
+  return runCanonicalPayrollOn(client, async () => {
+    const numeric = typeof idOrKey === "number" || /^\d+$/.test(idOrKey);
+    const { rows } = await client.query(`SELECT ${periodColumns} FROM hr_payroll_periods p WHERE ${numeric ? "id" : "period_key"} = $1 FOR UPDATE`, [numeric ? idOf(idOrKey) : idOrKey]);
+    if (afterLock) await afterLock();
+    if (!rows[0]) fail("period_missing", "فترة المسير غير موجودة.", 404);
+    if (rows[0].status === "closed") return mapPeriodRow(rows[0]);
+    const runs = await client.query("SELECT * FROM hr_payroll_runs WHERE period_id = $1 ORDER BY id FOR UPDATE", [rows[0].id]);
+    if (runs.rows.some((r) => Number(r.total_remaining_minor) > 0)) fail("remaining_balance", "لا يمكن الإقفال: يوجد متبقٍ غير مسدّد.");
+    if (!runs.rows.length || runs.rows.some((r) => r.status !== "approved")) fail("not_approved", "اعتمد المسيرات أولًا قبل إقفال الفترة.");
+    const updated = await client.query(`UPDATE hr_payroll_periods p SET status = 'closed', closed_at = NOW(), closed_by = $2 WHERE id = $1 RETURNING ${periodColumns}`, [rows[0].id, actor.username]);
+    await client.query("UPDATE hr_payroll_runs SET status = 'closed' WHERE period_id = $1", [rows[0].id]);
+    await auditWithClient(client, "hr.payroll.close", payrollActorSession(actor), "hr_payroll_period", rows[0].id, rows[0].period_key);
+    return mapPeriodRow(updated.rows[0]);
+  });
+}
+
+export async function calculatePayrollRunOn(
+  client: DbClient,
+  periodId: number | string,
+  currency: Currency,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollRunView> {
+  if (!isAllowedHrCurrency(currency)) fail("invalid_currency", "العملة غير معتمدة.", 400);
+  return runCanonicalPayrollOn(client, async () => {
+    const { rows: periods } = await client.query(`SELECT ${periodColumns} FROM hr_payroll_periods p WHERE id = $1 FOR UPDATE`, [idOf(periodId)]);
+    if (afterLock) await afterLock();
+    const period = periods[0];
+    if (!period) fail("period_missing", "فترة المسير غير موجودة.", 404);
+    if (period.status === "closed") fail("closed", "لا يمكن احتساب فترة مقفلة.");
+    const existing = await client.query("SELECT * FROM hr_payroll_runs WHERE period_id = $1 AND currency = $2 FOR UPDATE", [period.id, currency]);
+    if (existing.rows[0] && existing.rows[0].status !== "draft") fail("approved", "لا يمكن إعادة احتساب مسير معتمد.");
+    const runRows = await client.query(
+      `INSERT INTO hr_payroll_runs (period_id, currency, created_by) VALUES ($1,$2,$3)
+       ON CONFLICT (period_id,currency) DO UPDATE SET status = 'draft', created_by = EXCLUDED.created_by RETURNING *`,
+      [period.id, currency, actor.username],
+    );
+    const run = runRows.rows[0];
+    const staff = await client.query(
+      `SELECT s.*, s.hire_date::text, s.end_date::text, s.salary_effective_on::text,
+       u.party_id AS user_party_id FROM hr_staff s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.id FOR SHARE OF s`,
+    );
+    const commissions = await commissionDueForPayroll(client, period, currency);
+    let baseTotal = 0, commissionTotal = 0;
+    const included: number[] = [], doctors = new Set<number>();
+    for (const st of staff.rows) {
+      const resolved = await staffResolution(client, st, period, currency);
+      if (!resolved.inScope || !resolved.terms) continue;
+      const terms = resolved.terms;
+      if (!hasCommission(terms.kind) && terms.currency !== currency) continue;
+      const blockers = [...resolved.blockers];
+      const doctorId = resolved.contract?.doctorPartyId ?? st.user_party_id ?? null;
+      let commissionMinor = 0;
+      let commissionBasis: Awaited<ReturnType<Awaited<ReturnType<typeof commissionDueForPayroll>>["forDoctor"]>> | null = null;
+      if (hasCommission(terms.kind) && doctorId) {
+        if (doctors.has(Number(doctorId))) fail("duplicate_doctor", "الطبيب مرتبط بأكثر من ملف موظف في المسير نفسه؛ صحّح الربط أولًا.");
+        doctors.add(Number(doctorId));
+        const own = await client.query<{ id: number }>("SELECT id FROM hr_payroll_items WHERE run_id=$1 AND staff_id=$2", [run.id, st.id]);
+        commissionBasis = await commissions.forDoctor(Number(doctorId), own.rows[0]?.id ?? null);
+        commissionMinor = commissionBasis.dueMinor;
+      } else if (hasCommission(terms.kind)) blockers.push("no_pay_terms");
+      const baseMinor = blockers.length === 0 && hasSalary(terms.kind) && terms.currency === currency ? terms.salaryMinor ?? 0 : 0;
+      if (blockers.length) commissionMinor = 0;
+      const snapshot = { ...resolved.snapshot, doctorPartyId: doctorId };
+      await client.query(
+        `INSERT INTO hr_payroll_items (run_id,staff_id,currency,base_salary_minor,commissions_minor,
+          commission_details,net_due_minor,remaining_minor,pay_terms_snapshot,blocker_codes,commission_basis_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,NOW()) ON CONFLICT (run_id,staff_id) DO UPDATE SET
+          base_salary_minor=$4,commissions_minor=$5,commission_details=$6,net_due_minor=$7,remaining_minor=$7,
+          pay_terms_snapshot=$8,blocker_codes=$9,commission_basis_at=NOW(),updated_at=NOW()`,
+        [
+          run.id, st.id, currency, baseMinor, commissionMinor,
+          JSON.stringify(commissionMinor && commissionBasis ? [{
+            source: "commissionCumulativeDue", periodKey: period.period_key, asOf: commissionBasis.asOf, amountMinor: commissionMinor,
+            cumulativeEarnedMinor: commissionBasis.cumulativeEarnedMinor, cumulativePaidMinor: commissionBasis.cumulativePaidMinor,
+            committedElsewhereMinor: commissionBasis.committedElsewhereMinor,
+            periodInvoicesMinor: Math.min(commissionMinor, commissionBasis.periodInvoicesDueMinor),
+            laterCollectionsAndAdjustmentsMinor: commissionMinor - Math.min(commissionMinor, commissionBasis.periodInvoicesDueMinor),
+          }] : []),
+          baseMinor + commissionMinor, JSON.stringify(snapshot), [...new Set(blockers)],
+        ],
+      );
+      included.push(Number(st.id)); baseTotal += baseMinor; commissionTotal += commissionMinor;
+    }
+    await client.query("DELETE FROM hr_payroll_items WHERE run_id=$1 AND NOT (staff_id = ANY($2::int[]))", [run.id, included]);
+    const updated = await client.query(
+      `UPDATE hr_payroll_runs SET total_base_salary_minor=$2,total_commissions_minor=$3,
+       total_net_due_minor=$2::bigint+$3::bigint,total_remaining_minor=$2::bigint+$3::bigint WHERE id=$1 RETURNING *`,
+      [run.id, baseTotal, commissionTotal],
+    );
+    await client.query("UPDATE hr_payroll_periods SET status='calculated' WHERE id=$1 AND status='draft'", [period.id]);
+    await auditWithClient(client, "hr.payroll.calculate", payrollActorSession(actor), "hr_payroll_run", run.id, `${period.period_key} (${currency})`);
+    return mapRunRow({ ...updated.rows[0], period_key: period.period_key, period_name: period.name });
+  });
+}
+
+export async function approvePayrollRunOn(
+  client: DbClient,
+  runId: number | string,
+  actor: CanonicalPayrollActor,
+  options: { forbidSelfApproval: boolean },
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollRunView> {
+  return runCanonicalPayrollOn(client, async () => {
+    const run = await lockRun(client, idOf(runId));
+    if (afterLock) await afterLock();
+    if (run.period_status === "closed") fail("closed", "الفترة مقفلة.");
+    if (run.status === "approved") return mapRunRow(run);
+    if (options.forbidSelfApproval && run.created_by === actor.username) {
+      fail("self_approval_forbidden", "لا يجوز للمفوَّض اعتماد مسير رواتب احتسبه بنفسه.", 403);
+    }
+    const { rows: items } = await client.query(
+      `SELECT i.*,s.full_name AS staff_name FROM hr_payroll_items i JOIN hr_staff s ON s.id=i.staff_id WHERE i.run_id=$1 ORDER BY i.id FOR UPDATE OF i`,
+      [run.id],
+    );
+    if (!items.length) fail("empty_run", "لا توجد بنود لاعتمادها.");
+    const rates = ratesFromSettings(await getSettingsWith(client));
+    for (const item of items) {
+      const staffRows = await client.query(
+        `SELECT s.*,hire_date::text,end_date::text,salary_effective_on::text,u.party_id AS user_party_id
+         FROM hr_staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=$1 FOR UPDATE OF s`,
+        [item.staff_id],
+      );
+      const staff = staffRows.rows[0];
+      const resolved = await staffResolution(client, staff, run, item.currency);
+      const blockers = [...new Set([...(item.blocker_codes ?? []), ...resolved.blockers])];
+      assertPayTermsUnblocked(blockers);
+      const snapshot = jsonObject(item.pay_terms_snapshot);
+      const doctorId = resolved.contract?.doctorPartyId ?? staff.user_party_id ?? null;
+      if (!resolved.inScope || JSON.stringify({ ...resolved.snapshot, doctorPartyId: doctorId }) !== JSON.stringify(snapshot)) {
+        const fields = ["source", "contractId", "versionNumber", "kind", "baseSalaryMinor", "currency", "salaryPeriod", "doctorPartyId"];
+        const now = { ...resolved.snapshot, doctorPartyId: doctorId } as Row;
+        if (!resolved.inScope || fields.some((f) => now[f] !== snapshot[f])) {
+          fail("stale_terms", "تغيّرت شروط الأجر بعد الاحتساب؛ أعد الاحتساب قبل الاعتماد.");
+        }
+      }
+      const partyId = await ensureStaffParty(client, Number(item.staff_id), item.staff_name, doctorId);
+      if (doctorId) assertPayTermsUnblocked((await staffResolution(client, staff, run, item.currency)).blockers);
+      if (Number(item.commissions_minor) > 0) {
+        const current = await (await commissionDueForPayroll(client, run as { start_date: string; end_date: string }, item.currency as Currency)).forDoctor(partyId, Number(item.id));
+        if (current.dueMinor < Number(item.commissions_minor)) {
+          fail("stale_commission", "تغيّر مستحق كشف الطبيب بعد الاحتساب؛ أعد الاحتساب قبل الاعتماد.");
+        }
+      }
+      for (const [category, amount, column] of [["salary", Number(item.base_salary_minor), "payable_id"], ["commission", Number(item.commissions_minor), "commission_payable_id"]] as const) {
+        if (amount <= 0) continue;
+        const rate = rates[item.currency as Currency] ?? 1;
+        const payable = await client.query(
+          `INSERT INTO payables (party_id,category,description,amount_minor,currency,exchange_rate,base_amount_minor,base_currency,created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+          [partyId, category, `مسير ${run.period_key} — ${item.staff_name}`, amount, item.currency, rate, toBaseAmount(amount, item.currency, CLINIC_BASE_CURRENCY, rate), CLINIC_BASE_CURRENCY, actor.username],
+        );
+        await client.query(`UPDATE hr_payroll_items SET ${column}=$2 WHERE id=$1`, [item.id, payable.rows[0].id]);
+      }
+      await client.query("UPDATE hr_payroll_items SET commission_basis_at=clock_timestamp() WHERE id=$1", [item.id]);
+    }
+    const updated = await client.query("UPDATE hr_payroll_runs SET status='approved',approved_by=$2,approved_at=NOW() WHERE id=$1 RETURNING *", [run.id, actor.username]);
+    await client.query("UPDATE hr_payroll_periods SET status='approved' WHERE id=$1", [run.period_id]);
+    await auditWithClient(client, "hr.payroll.approve", payrollActorSession(actor), "hr_payroll_run", run.id, `${run.period_key} (${run.currency})`);
+    return mapRunRow({ ...run, ...updated.rows[0] });
+  });
+}
+
+async function disburseInTxOnClient(
+  client: DbClient,
+  input: ReturnType<typeof normalizeDisbursementForActor>,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollDisbursementView> {
+  if (input.key) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`hr:payroll:request:${input.key}`]);
+    const existing = await replay(client, input.key, input.fingerprint);
+    if (existing) return existing;
+  }
+  const head = await client.query("SELECT run_id FROM hr_payroll_items WHERE id=$1", [input.itemId]);
+  if (!head.rows[0]) fail("item_missing", "بند المسير غير موجود.", 404);
+  const run = await lockRun(client, Number(head.rows[0].run_id));
+  if (afterLock) await afterLock();
+  if (run.period_status === "closed" || run.status === "closed") fail("closed", "فترة المسير مقفلة ولا تقبل صرفًا.");
+  if (run.status !== "approved") fail("not_approved", "لا يمكن صرف مستحقات لمسير غير معتمد ماليًا.");
+  const { rows } = await client.query(
+    `SELECT ${itemBalanceSelect} FROM hr_payroll_items i JOIN hr_staff s ON s.id=i.staff_id
+     LEFT JOIN payables b ON b.id=i.payable_id LEFT JOIN payables c ON c.id=i.commission_payable_id WHERE i.id=$1 FOR UPDATE OF i`,
+    [input.itemId],
+  );
+  const item = rows[0];
+  if (!jsonObject(item.pay_terms_snapshot).source) fail("legacy_payroll", "مسير سابق لا يحتوي لقطة موثّقة لشروط الأجر؛ يلزم مصالحة معتمدة قبل الصرف.");
+  if (input.total > Number(item.remaining_minor)) fail("excess", "مبلغ الصرف يتجاوز المتبقي المستحق.");
+  const salaryRemaining = Math.max(0, Number(item.salary_remaining)), commissionRemaining = Math.max(0, Number(item.commission_remaining));
+  let components = input.components;
+  if (!components) {
+    if (salaryRemaining > 0 && commissionRemaining > 0 && input.total !== salaryRemaining + commissionRemaining) {
+      fail("allocation_required", "حدّد توزيع الدفعة الجزئية بين الراتب والعمولة صراحةً.", 400);
+    }
+    components = {
+      salaryMinor: salaryRemaining > 0 ? (commissionRemaining > 0 ? salaryRemaining : input.total) : 0,
+      commissionMinor: salaryRemaining === 0 ? input.total : (commissionRemaining > 0 ? commissionRemaining : 0),
+    };
+  }
+  if (components.salaryMinor > salaryRemaining || components.commissionMinor > commissionRemaining) {
+    fail("excess_component", "مبلغ الجزء يتجاوز المتبقي المستحق.");
+  }
+  const payableIds = [item.payable_id, item.commission_payable_id].filter(Boolean);
+  const parties = await client.query("SELECT DISTINCT party_id FROM payables WHERE id=ANY($1::int[]) ORDER BY party_id", [payableIds]);
+  for (const party of parties.rows) await client.query("SELECT id FROM parties WHERE id=$1 FOR UPDATE", [party.party_id]);
+  if (components.commissionMinor > 0) {
+    const snapshot = jsonObject(item.pay_terms_snapshot), doctorId = Number(snapshot.doctorPartyId);
+    if (!doctorId || !item.commission_payable_id) fail("commission_missing", "التزام العمولة غير مرتبط بمصدره؛ يلزم مراجعة المسير.");
+    const earned = await (await commissionDueForPayroll(client, run as { start_date: string; end_date: string }, item.currency as Currency)).forDoctor(doctorId, Number(item.id), "committed");
+    if (components.commissionMinor > earned.dueMinor) {
+      fail("doctor_already_paid", "صُرفت العمولة من كشف الطبيب أو تغيّر استحقاقها؛ لا تُصرف ثانيةً من المسير.");
+    }
+  }
+  const rates = ratesFromSettings(await getSettingsWith(client)), rate = rates[item.currency as Currency] ?? 1;
+  const parts: HrPayrollDisbursementView["parts"] = [];
+  for (const [component, amount, payableId] of [["salary", components.salaryMinor, item.payable_id], ["commission", components.commissionMinor, item.commission_payable_id]] as const) {
+    if (!amount) continue;
+    if (!payableId) fail("payable_missing", "التزام الجزء غير موجود؛ لا يُصرف بلا ربط مالي.");
+    const expense = await recordExpenseInTx(client, {
+      hrPayrollItemId: Number(item.id), category: component, partyId: null, payeeText: item.staff_name,
+      amountMinor: amount, currency: item.currency, baseCurrency: CLINIC_BASE_CURRENCY, exchangeRate: rate,
+      payableId: Number(payableId),
+      note: `صرف مسير ${run.period_key} — ${item.staff_name}${input.notes ? ` — ${input.notes}` : ""}`,
+      createdBy: actor.username, rates,
+    }, rates);
+    if (!expense.id) {
+      fail(expense.reason ?? "expense_refused", expense.reason === "no_shift" ? "لا توجد وردية صندوق مفتوحة. افتح الوردية من شاشة الصندوق أولًا." : refusalMessage(expense.reason ?? "no_shift", expense.quote));
+    }
+    parts.push({ component, amountMinor: amount, expenseId: expense.id!, payableId: Number(payableId) });
+  }
+  const created = await client.query(
+    `INSERT INTO hr_payroll_disbursements (item_id,staff_id,currency,amount_minor,payment_method,
+      reference_number,expense_id,disbursed_by,notes,client_request_id,request_fingerprint)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [item.id, item.staff_id, item.currency, input.total, input.method, input.reference, parts[0].expenseId, actor.username, input.notes, input.key, input.fingerprint],
+  );
+  for (const part of parts) {
+    await client.query(
+      `INSERT INTO hr_payroll_disbursement_parts (disbursement_id,component,amount_minor,expense_id,payable_id) VALUES ($1,$2,$3,$4,$5)`,
+      [created.rows[0].id, part.component, part.amountMinor, part.expenseId, part.payableId],
+    );
+  }
+  await client.query(
+    `UPDATE hr_payroll_items SET paid_minor=paid_minor+$2,remaining_minor=remaining_minor-$2,
+     status=CASE WHEN remaining_minor=$2 THEN 'fully_paid' ELSE 'partially_paid' END,updated_at=NOW() WHERE id=$1`,
+    [item.id, input.total],
+  );
+  await refreshRunTotals(client, Number(item.run_id));
+  await auditWithClient(client, "hr.payroll.disburse", payrollActorSession(actor), "hr_payroll_disbursement", created.rows[0].id, item.staff_name, { amountMinor: input.total, parts, clientRequestId: input.key });
+  const view = mapDisbursementRow({ ...created.rows[0], staff_name: item.staff_name });
+  view.parts = parts;
+  return view;
+}
+
+export async function disbursePayrollItemOn(
+  client: DbClient,
+  itemId: number | string,
+  input: DisburseInput,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollDisbursementView> {
+  const normalized = normalizeDisbursementForActor(idOf(itemId), input, actor);
+  return runCanonicalPayrollOn(client, () => disburseInTxOnClient(client, normalized, actor, afterLock));
+}
+
+export async function replayDisbursementWith(
+  q: QueryRunner,
+  itemId: number | string,
+  input: DisburseInput,
+  actor: CanonicalPayrollActor,
+): Promise<HrPayrollDisbursementView | null> {
+  const normalized = normalizeDisbursementForActor(idOf(itemId), input, actor);
+  if (!normalized.key) return null;
+  return replay(q, normalized.key, normalized.fingerprint);
+}
+
+export async function disburseEntireRunOn(
+  client: DbClient,
+  runId: number | string,
+  input: DisburseInput,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollDisbursementView[]> {
+  const id = idOf(runId), key = input.clientRequestId?.trim();
+  if (!key || key.length < 8 || key.length > 60) fail("batch_key", "الصرف الجماعي يتطلب مفتاح طلب ثابتًا بين 8 و60 حرف.", 400);
+  return runCanonicalPayrollOn(client, async () => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`hr:payroll:batch:${key}`]);
+    const replayRows = await client.query("SELECT * FROM hr_payroll_disbursements WHERE left(client_request_id,length($1))=$1 ORDER BY id", [`${key}:item:`]);
+    if (replayRows.rows.length) {
+      if (afterLock) await afterLock();
+      const result: HrPayrollDisbursementView[] = [];
+      for (const row of replayRows.rows) {
+        const normalized = normalizeDisbursementForActor(Number(row.item_id), { ...input, amountMinor: Number(row.amount_minor), clientRequestId: row.client_request_id }, actor);
+        const view = await replay(client, row.client_request_id, normalized.fingerprint);
+        if (view) result.push(view);
+        const item = await client.query("SELECT run_id FROM hr_payroll_items WHERE id=$1", [row.item_id]);
+        if (Number(item.rows[0].run_id) !== id) fail("key_conflict", "مفتاح الطلب الجماعي مرتبط بمسير مختلف.");
+      }
+      return result;
+    }
+    const items = await client.query("SELECT id,remaining_minor FROM hr_payroll_items WHERE run_id=$1 AND remaining_minor>0 ORDER BY id", [id]);
+    for (const item of items.rows) await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`hr:payroll:request:${key}:item:${item.id}`]);
+    const run = await lockRun(client, id);
+    if (afterLock) await afterLock();
+    if (run.status !== "approved" || run.period_status === "closed") fail("closed", "الصرف الجماعي يتطلب مسيرًا معتمدًا وفترة غير مقفلة.");
+    const results: HrPayrollDisbursementView[] = [];
+    for (const item of items.rows) {
+      results.push(await disburseInTxOnClient(client, normalizeDisbursementForActor(Number(item.id), { ...input, amountMinor: Number(item.remaining_minor), clientRequestId: `${key}:item:${item.id}` }, actor), actor));
+    }
+    return results;
+  });
+}
+
+export async function reversePayrollDisbursementOn(
+  client: DbClient,
+  disbursementId: number | string,
+  input: { reason: string },
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrPayrollDisbursementView> {
+  const id = idOf(disbursementId), reason = input.reason?.trim();
+  if (!reason || reason.length < 2 || reason.length > 500) fail("reversal_reason", "اكتب سببًا واضحًا لعكس الصرف.", 400);
+  return runCanonicalPayrollOn(client, async () => {
+    const head = await client.query("SELECT i.run_id FROM hr_payroll_disbursements d JOIN hr_payroll_items i ON i.id=d.item_id WHERE d.id=$1", [id]);
+    if (!head.rows[0]) fail("disbursement_missing", "حركة الصرف غير موجودة.", 404);
+    const run = await lockRun(client, Number(head.rows[0].run_id));
+    const itemHead = await client.query("SELECT item_id FROM hr_payroll_disbursements WHERE id=$1", [id]);
+    await client.query("SELECT id FROM hr_payroll_items WHERE id=$1 FOR UPDATE", [itemHead.rows[0].item_id]);
+    const rows = await client.query("SELECT * FROM hr_payroll_disbursements WHERE id=$1 FOR UPDATE", [id]);
+    if (afterLock) await afterLock();
+    const disb = rows.rows[0];
+    if (disb.reversed_at) return disbursementView(disb, client);
+    if (run.period_status === "closed") fail("closed", "الفترة مقفلة؛ تصحيحها يحتاج المسار المعتمد للفترة المفتوحة.");
+    const view = await disbursementView(disb, client);
+    if (!view.parts.length) fail("legacy_disbursement", "هذا الصرف قديم وغير موزّع؛ يحتاج مصالحة موثّقة قبل عكسه.");
+    const parties = await client.query("SELECT DISTINCT party_id FROM payables WHERE id=ANY($1::int[]) ORDER BY party_id", [view.parts.map((p) => p.payableId)]);
+    for (const party of parties.rows) await client.query("SELECT id FROM parties WHERE id=$1 FOR UPDATE", [party.party_id]);
+    for (const part of view.parts) {
+      const reversal = await voidExpenseInTx(client, part.expenseId, { actor: actor.username, actorRole: actor.role, reason });
+      if (!reversal.ok) fail("reversal_refused", reversal.reason === "no_shift" || reversal.reason === "closed_shift" ? "افتح وردية الصندوق قبل عكس الصرف." : "تعذّر عكس السند؛ راجع حركة الصرف الأصلية.");
+    }
+    const updated = await client.query("UPDATE hr_payroll_disbursements SET reversed_at=NOW(),reversed_by=$2,reversal_reason=$3 WHERE id=$1 RETURNING *", [id, actor.username, reason]);
+    await client.query(
+      `UPDATE hr_payroll_items SET paid_minor=paid_minor-$2,remaining_minor=remaining_minor+$2,
+       status=CASE WHEN paid_minor=$2 THEN 'accrued' ELSE 'partially_paid' END,updated_at=NOW() WHERE id=$1`,
+      [disb.item_id, Number(disb.amount_minor)],
+    );
+    await refreshRunTotals(client, Number(run.id));
+    await auditWithClient(client, "hr.payroll.disburse", payrollActorSession(actor), "hr_payroll_disbursement", id, "عكس الصرف", { reason, amountMinor: -Number(disb.amount_minor) });
+    return disbursementView(updated.rows[0], client);
+  });
+}
+
+export async function updateHrSettingsOn(
+  client: DbClient,
+  patch: Partial<HrSettingsPayload>,
+  actor: CanonicalPayrollActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrSettingsPayload> {
+  return runCanonicalPayrollOn(client, async () => {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).some((key) => !["payrollCycle", "attendancePolicy", "leavePolicy"].includes(key))) {
+      fail("invalid_setting", "حقل إعدادات غير معروف.", 400);
+    }
+    const sess = payrollActorSession(actor);
+    const changes = [["payroll_cycle", patch.payrollCycle], ["attendance_policy", patch.attendancePolicy], ["leave_policy", patch.leavePolicy]] as const;
+    for (const [key, value] of changes) {
+      if (value !== undefined) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_setting", "صيغة سياسة الموارد البشرية غير صالحة.", 400);
+        await updateSettingInTx(client, key, value, sess);
+        if (afterLock) await afterLock();
+      }
+    }
+    return getHrSettings(client);
+  });
+}
+
+export async function getHrReportSummaryWith(
+  q: QueryRunner,
+  options: { includePayrollMoney: boolean },
+) {
+  const day = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  const staff = await q.query("SELECT id,department,work_status FROM hr_staff");
+  const effective = await readOperationalEmployment(q, staff.rows.map((row) => Number(row.id)));
+  const groups = new Map<string, { total: number; active: number; department: string; dept_count: number }>();
+  for (const row of staff.rows) {
+    const group = groups.get(row.department) ?? { total: 0, active: 0, department: row.department, dept_count: 0 };
+    group.total++; group.dept_count++;
+    if (effective.forStaff({ id: Number(row.id), work_status: row.work_status }).status === "active") group.active++;
+    groups.set(row.department, group);
+  }
+  const expiringRes = await q.query(
+    `SELECT c.id, c.staff_id, s.full_name as staff_name, c.contract_number, c.end_date::text AS end_date,
+            (c.end_date - $1::date)::int as days_remaining
+     FROM hr_contracts c JOIN hr_staff s ON s.id = c.staff_id
+     WHERE c.status IN ('active', 'approved') AND c.end_date IS NOT NULL
+       AND c.end_date BETWEEN $1::date AND ($1::date + INTERVAL '30 days')
+     ORDER BY c.end_date ASC`,
+    [day],
+  );
+  const attRes = await q.query(
+    `SELECT COUNT(*) FILTER (WHERE status = 'late')::int as late_count,
+            COUNT(*) FILTER (WHERE is_incomplete = true)::int as incomplete_count,
+            COALESCE(SUM(overtime_minutes), 0)::bigint as total_overtime_mins
+     FROM hr_attendance_records WHERE attendance_date = $1::date`,
+    [day],
+  );
+  const leaveRes = await q.query(
+    `SELECT COUNT(*) FILTER (WHERE status = 'approved')::int as approved_count,
+            COUNT(*) FILTER (WHERE status = 'pending')::int as pending_count,
+            COALESCE(SUM(days_count) FILTER (WHERE status = 'approved' AND EXTRACT(YEAR FROM start_date) = EXTRACT(YEAR FROM $1::date)), 0)::numeric as consumed_days
+     FROM hr_leave_requests`,
+    [day],
+  );
+
+  let totalStaff = 0, activeStaff = 0;
+  const deptMap: Record<string, number> = {};
+  for (const r of groups.values()) {
+    totalStaff += Number(r.dept_count);
+    if (r.active) activeStaff += Number(r.active);
+    deptMap[r.department] = Number(r.dept_count);
+  }
+  const expiringContracts = expiringRes.rows.map((r) => ({
+    id: String(r.id),
+    staffId: String(r.staff_id),
+    staffName: String(r.staff_name),
+    contractNumber: String(r.contract_number),
+    endDate: String(r.end_date),
+    daysRemaining: Number(r.days_remaining),
+  }));
+  const attRow = attRes.rows[0] ?? {};
+  const attendanceExceptions = {
+    date: day,
+    latePunchesCount: Number(attRow.late_count ?? 0),
+    incompletePunchesCount: Number(attRow.incomplete_count ?? 0),
+    totalOvertimeHours: Math.round(Number(attRow.total_overtime_mins ?? 0) / 60),
+  };
+  const lRow = leaveRes.rows[0] ?? {};
+  const leaveSummary = {
+    totalApprovedLeaves: Number(lRow.approved_count ?? 0),
+    pendingRequestsCount: Number(lRow.pending_count ?? 0),
+    consumedDaysThisYear: Number(lRow.consumed_days ?? 0),
+  };
+
+  if (!options.includePayrollMoney) {
+    return {
+      staffSummary: { totalStaff, activeStaff, departmentBreakdown: deptMap },
+      expiringContracts,
+      attendanceExceptions,
+      leaveSummary,
+    };
+  }
+
+  const payrollRes = await q.query(`
+    SELECT currency,
+           COALESCE(SUM(total_net_due_minor), 0)::bigint as total_net,
+           COALESCE(SUM(total_paid_minor), 0)::bigint as total_paid,
+           COALESCE(SUM(total_remaining_minor), 0)::bigint as total_remaining
+    FROM hr_payroll_runs
+    WHERE status IN ('approved', 'closed')
+    GROUP BY currency
+  `);
+  const payrollSummaryByCurrency = payrollRes.rows.map((r) => ({
+    currency: String(r.currency),
+    totalNetDue: Number(r.total_net),
+    totalDisbursed: Number(r.total_paid),
+    totalRemainingPayable: Number(r.total_remaining),
+  }));
+  return {
+    staffSummary: { totalStaff, activeStaff, departmentBreakdown: deptMap },
     expiringContracts,
     attendanceExceptions,
     leaveSummary,

@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ROLES, ROLE_HINT, ROLE_LABEL, type Role } from "@/lib/roles";
-import { friendlyDateLong } from "@/lib/reminders";
+import { useSession } from "@/components/SessionProvider";
+import { StaffGovernanceWorkspace } from "@/components/staff/StaffGovernanceWorkspace";
+import { ROLES, ROLE_LABEL, type Role } from "@/lib/roles";
 import {
   type DoctorPermissions,
   type DoctorCommissionConfig,
@@ -64,6 +65,8 @@ const EMPTY_SPECIAL_RATE = {
 };
 
 export default function UsersAndDoctorsPage() {
+  const session = useSession();
+  const governed = session?.canonical === true;
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
   const [doctorParties, setDoctorParties] = useState<DoctorParty[]>([]);
@@ -129,8 +132,8 @@ export default function UsersAndDoctorsPage() {
     try {
       const [usersRes, servicesRes, partiesRes] = await Promise.all([
         fetch("/api/users", { cache: "no-store" }),
-        fetch("/api/services?all=1", { cache: "no-store" }).catch(() => null),
-        fetch("/api/parties?kind=doctor", { cache: "no-store" }).catch(() => null),
+        governed ? null : fetch("/api/services?all=1", { cache: "no-store" }).catch(() => null),
+        governed ? null : fetch("/api/parties?kind=doctor", { cache: "no-store" }).catch(() => null),
       ]);
       const payload = await usersRes.json();
       if (!usersRes.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
@@ -157,7 +160,7 @@ export default function UsersAndDoctorsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [governed]);
 
   const handleAddSpecialRate = (override?: {
     name: string;
@@ -175,7 +178,7 @@ export default function UsersAndDoctorsPage() {
 
     const validPercent = Math.max(0, Math.min(100, targetPercent));
     const newEntry: CustomDoctorServiceRate = {
-      id: `csr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `csr_${crypto.randomUUID()}`,
       serviceName: targetName,
       percent: validPercent,
       serviceId: targetServiceId ?? undefined,
@@ -291,6 +294,13 @@ export default function UsersAndDoctorsPage() {
   };
 
   const openEditor = (user: StaffAccount, initialTab: "basic" | "permissions" | "commission" = "basic") => {
+    if (governed) {
+      setPermissionsPanelUserId(user.id);
+      closeEditor();
+      setAdding(false);
+      return;
+    }
+
     // The GET projection may contain a legacy map plus a synthesized empty rule
     // array. Re-parsing loses that map, so detect it before producing the draft.
     const legacyServiceRatesReadOnly = Object.keys(user.commissionConfig?.serviceRates ?? {}).length > 0
@@ -475,7 +485,9 @@ export default function UsersAndDoctorsPage() {
               </span>
             </button>
           ) : null}
-          <button
+          {governed ? (
+            <p className="max-w-xs text-xs text-slate-600">إنشاء حساب جديد بعد تثبيت الهوية يتطلب مسار تسجيل مستقلًا. يمكن إدارة الحسابات المرتبطة أدناه.</p>
+          ) : (<button
             onClick={() => {
               setAdding(true);
               setPermissionsPanelUserId(null);
@@ -484,7 +496,7 @@ export default function UsersAndDoctorsPage() {
             className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
           >
             + إضافة طبيب / مستخدم جديد
-          </button>
+          </button>)}
         </div>
       </header>
 
@@ -503,6 +515,9 @@ export default function UsersAndDoctorsPage() {
       {/* 10-Module Live Staff Permissions Workspace */}
       {permissionsPanelUserId !== null && (
         <div className="mb-6">
+          {governed ? (
+            <StaffGovernanceWorkspace key={permissionsPanelUserId} initialUserId={permissionsPanelUserId} />
+          ) : (
           <StaffAccessPanel
             staffList={users.map((u) => ({
               id: u.id,
@@ -518,6 +533,7 @@ export default function UsersAndDoctorsPage() {
             onClose={() => setPermissionsPanelUserId(null)}
             onSaved={load}
           />
+          )}
         </div>
       )}
 
@@ -840,7 +856,7 @@ export default function UsersAndDoctorsPage() {
                   </div>
 
                   {/* Doctor Commission & Permissions Badges */}
-                  {isDoctor && (
+                  {isDoctor && !governed && (
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-1.5 text-right">
                         <div className="text-[10px] font-bold text-emerald-800">طريقة الاحتساب</div>

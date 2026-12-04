@@ -1,3 +1,4 @@
+import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { readExplicitOwner } from "./verified-owner-binding";
 import { createHash } from "node:crypto";
 import type { SessionPayload } from "./auth";
@@ -28,7 +29,7 @@ import {
   type MissingPrerequisiteIssue,
   type StaffAccessScope,
   type StaffModuleCapability,
-} from "./staff-modules";
+} from "./studio-staff-modules";
 
 export type LiveClinicianLinkState =
   | "unlinked"
@@ -482,6 +483,8 @@ export async function resolveLiveStaffAccess(
     const hasExplicitMockedFindUser =
       typeof mockedFindUser === "function" && "mock" in (mockedFindUser as object);
 
+    const executor = client ?? poolFn();
+    if (await readStaffEntryMode(executor) !== "legacy") return null;
     const snapshot = await loadUserStaffAccessById(Number(session.userId), client);
     if (!snapshot) {
       if (hasExplicitMockedFindUser) {
@@ -764,8 +767,8 @@ export async function authorizeUserAccountMutation(input: {
   isResettingPassword?: boolean;
   isChangingClinicianLink?: boolean;
   isCreatingAccount?: boolean;
-}): Promise<{ ok: true; actor: LiveStaffAccessSnapshot } | { ok: false; status: 403; message: string }> {
-  const actor = await resolveLiveStaffAccess(input.actorSession);
+}, client?: DbClient): Promise<{ ok: true; actor: LiveStaffAccessSnapshot } | { ok: false; status: 403; message: string }> {
+  const actor = await resolveLiveStaffAccess(input.actorSession, client);
   if (!actor) {
     return { ok: false, status: 403, message: "الحساب غير نشط أو غير مخوّل." };
   }
@@ -781,7 +784,7 @@ export async function authorizeUserAccountMutation(input: {
   }
 
   if (input.targetUserId) {
-    const target = await loadUserStaffAccessById(input.targetUserId);
+    const target = await loadUserStaffAccessById(input.targetUserId, client);
     if (target) {
       // حماية المالك الموثّق: لا يمكن لأي مدير غير المالك تعطيل المالك أو تعديل هويته أو دوره أو كلمة مروره.
       if (target.isOwner && !actor.isOwner) {
@@ -953,6 +956,11 @@ export async function saveStaffAccessChanges(input: {
 
   try {
     await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", [staffLifecycleLockKey()]);
+    if (await readStaffEntryMode(client) !== "legacy") {
+      await client.query("ROLLBACK");
+      return { ok: false, status: 403, code: "forbidden", message: "تتطلب هذه القاعدة إدارة الطاقم عبر الهوية الموحّدة." };
+    }
 
     // Lock actor and target rows in deterministic ID order to avoid deadlocks.
     const lockIds = Array.from(new Set([input.actorSession.userId, input.targetUserId])).sort((a, b) => a - b);

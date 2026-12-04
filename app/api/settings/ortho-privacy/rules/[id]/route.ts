@@ -1,26 +1,37 @@
 import { NextResponse } from "next/server";
-import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { bodyErrorResponse, readBoundedBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalOrthoPrivacyRuleDelete } from "@/lib/canonical-orthocore";
 import { recordAudit } from "@/lib/db";
+import { bodyErrorResponse, readBoundedBody } from "@/lib/http-body";
 import {
   logOrthoPrivacyAudit,
   resolveSessionOrthoPermissions,
   revokeOrthoPermissionRuleDb,
 } from "@/lib/ortho-privacy-db";
+import { isAdmin } from "@/lib/roles";
+import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const canonical = await canonicalOrthoPrivacyRuleDelete(request, id);
+  if (canonical) return canonical;
+
   const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!isAdmin(session.role)) {
+    return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403, headers: NO_STORE });
+  }
 
   const resolved = await resolveSessionOrthoPermissions(session);
   if (!resolved.canManagePrivacy) {
-    return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح بإلغاء قواعد الخصوصية." }, { status: 403, headers: NO_STORE });
   }
 
-  const { id } = await context.params;
   let reason = "";
   try {
     const raw = await readBoundedBody(request, SETTINGS_BODY_LIMIT_BYTES);
@@ -37,7 +48,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
 
   const result = await revokeOrthoPermissionRuleDb(id, session);
   if (!result.ok) {
-    return NextResponse.json({ message: result.message }, { status: result.status });
+    return NextResponse.json({ message: result.message }, { status: result.status, headers: NO_STORE });
   }
 
   await logOrthoPrivacyAudit({
@@ -58,5 +69,5 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

@@ -1,3 +1,4 @@
+import { canonicalInsuranceApprovalsGet, canonicalInsuranceApprovalsPost } from "@/lib/canonical-insurance";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -15,6 +16,9 @@ const READ_ROLES = new Set(["admin", "reception", "cashier", "accountant"]);
 const WRITE_ROLES = new Set(["admin", "reception"]);
 
 export async function GET(request: Request) {
+  const canonical = await canonicalInsuranceApprovalsGet(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -62,6 +66,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalInsuranceApprovalsPost(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

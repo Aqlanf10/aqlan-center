@@ -1,5 +1,9 @@
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { runCanonicalReadSnapshot } from "@/lib/canonical-read-snapshot";
+import { canonicalErrorResponse } from "@/lib/canonical-route";
+import { hasLiveCapability } from "@/lib/staff-access-server";
 import { NextResponse } from "next/server";
-import { canViewFinancialReports, isAdmin } from "@/lib/roles";
+import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import {
   readTrialBalanceMonitorStatus,
@@ -17,42 +21,35 @@ const denied = () =>
 const forbidden = () =>
   noStore({ message: "فحص توازن الميزانية متاح للإدارة والمحاسبة فقط." }, 403);
 
-/**
- * قراءة حالة توازن الميزانية اليومية (وللمدير مع `?ensureDaily=1`: تثبيت الفحص اليومي
- * التلقائي وإطلاق التنبيه الفوري فور رصد أي عدم توازن في القيود).
- */
-export async function GET(request: Request) {
+/** The dashboard reads one snapshot. Only an explicit command can record a check or send alerts. */
+export async function GET(_request?: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") {
+    try {
+      const result = await runCanonicalReadSnapshot(selected.handle, "read:reports.unified", async (query, scope) => {
+        if (!(scope.isProtectedOwner() || scope.granted("reports.financial.view"))) {
+          throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
+        }
+        return readTrialBalanceMonitorStatus(query);
+      }, { errorPrefix: "STAFF_READ", maxBytes: 4 * 1024 * 1024 });
+      return noStore(result);
+    } catch (error) { return canonicalErrorResponse(error); }
+  }
   const session = await requireSession();
   if (!session) return denied();
-  if (!canViewFinancialReports(session.role)) return forbidden();
-
-  const ensureDaily = new URL(request.url).searchParams.get("ensureDaily") === "1";
-
-  try {
-    if (ensureDaily && isAdmin(session.role)) {
-      const outcome = await runTrialBalanceVerification({
-        trigger: "auto",
-        actor: session.username,
-        actorRole: session.role,
-      });
-      if (outcome.busy) {
-        const status = await readTrialBalanceMonitorStatus();
-        return noStore(status, 200);
-      }
-      return noStore(outcome.result, 200);
-    }
-
-    const status = await readTrialBalanceMonitorStatus();
-    return noStore(status, 200);
-  } catch {
-    return noStore({ message: "تعذّر إجراء فحص توازن الميزانية." }, 500);
-  }
+  if (!await hasLiveCapability(session, "reports.financial.view")) return forbidden();
+  try { return noStore(await readTrialBalanceMonitorStatus()); }
+  catch { return noStore({ message: "تعذّرت قراءة ميزان المراجعة." }, 500); }
 }
 
 /**
  * تشغيل فحص فوري يدوي لتوازن الميزانية والقيود المحاسبية بطلب المدير وتسجيله في التدقيق.
  */
 export async function POST() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") return forbidden();
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {

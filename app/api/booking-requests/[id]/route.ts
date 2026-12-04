@@ -12,12 +12,44 @@ import { loadCapacityContext, resolveService } from "@/lib/capacity-context";
 import type { CapacityVerdict } from "@/lib/capacity";
 import { actorCanOverride, judgeBookingInDay, recordCapacityOverride } from "@/lib/book-appointment";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalWaitingFailure } from "@/lib/canonical-patient-http";
+import { commandCanonicalBookingRequestReject, commandCanonicalBookingRequestConfirm, CanonicalBookingRequestRefusal } from "@/lib/canonical-booking-requests";
+import { confirmBookingRequestThroughEngine as confirmThroughEngine, confirmBookingRequestResponse as confirmResponse } from "@/lib/booking-request-confirm";
+
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  /* M2 slice 21: a canonical envelope confirms under appointments.create (through the
+     same door below, on the admitted transaction) or rejects under appointments.cancel;
+     it never falls back to the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    const canonicalId = Number((await context.params).id);
+    let canonicalBody: unknown;
+    try { canonicalBody = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ code: "invalid_booking_request", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    const canonicalSource = (canonicalBody ?? {}) as Record<string, unknown>;
+    try {
+      if (canonicalSource.action === "reject") return NextResponse.json(await commandCanonicalBookingRequestReject(selected.handle, canonicalId), { headers: NO_STORE });
+      if (canonicalSource.action === "confirm") {
+        const result = await commandCanonicalBookingRequestConfirm(selected.handle, canonicalId, ({ client, actor, audit, allowNewPatient }) =>
+          confirmThroughEngine(canonicalId, canonicalSource, actor, { client, audit, allowNewPatient }));
+        return confirmResponse(result, NO_STORE);
+      }
+      return NextResponse.json({ code: "invalid_booking_request", message: "إجراء غير معروف." }, { status: 400, headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalBookingRequestRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+      if ((error as { code?: string }).code === "55P03") return NextResponse.json({ code: "return_booking_source_changed", message: "يجري تحديث سياق الحجز. حدّث الاقتراح وأعد المحاولة." }, { status: 409, headers: NO_STORE });
+      return canonicalWaitingFailure(error, "تعذّر تنفيذ الإجراء. أعد المحاولة.");
+    }
+  }
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

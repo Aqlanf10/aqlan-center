@@ -1,3 +1,4 @@
+import { legacySessionEvidence } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -12,6 +13,9 @@ import {
 } from "@/lib/staff-access-server";
 import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
 import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalUsersGet, canonicalUsersPost } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +25,13 @@ const forbidden = () =>
   NextResponse.json({ message: "إدارة المستخدمين للمدير وحده." }, { status: 403 });
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalUsersGet(selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
   const actor = await resolveLiveStaffAccess(session);
@@ -51,6 +62,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalUsersPost(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
 
@@ -111,11 +129,13 @@ export async function POST(request: Request) {
     if (await findUserByUsername(username)) {
       return NextResponse.json({ message: "اسم الدخول مستخدم بالفعل." }, { status: 409 });
     }
+    const evidence = legacySessionEvidence(session);
+    if (!evidence) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
     const created = await createStaffUser({
       username, displayName, role: source.role,
       passwordHash: await hashPassword(password),
       specialty, branch, permissions, commissionConfig,
-    }, { actor: session.username, actorRole: session.role, reason: "إنشاء مستخدم" });
+    }, { actor: session.username, actorRole: session.role, reason: "إنشاء مستخدم" }, { evidence, studio: true });
     await recordAudit({
       action: "user.create", entity: "user", entityId: created.id,
       entityLabel: created.username,

@@ -1,9 +1,13 @@
+import { canAccessPatient } from "@/lib/patient-access";
 import { notFound } from "next/navigation";
 import { CLINIC_TIME_ZONE, getPayment, getSettingsSafe, printCount } from "@/lib/db";
 import { CURRENCY_LABEL, formatMoney, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { formatClinicTimestamp } from "@/lib/clinic-clock";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton, ReprintMark } from "@/components/PrintButton";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { mayPrintReceipt } from "@/lib/receipt-print-authority";
+import { readCanonicalReceiptPrint } from "@/lib/canonical-payment-reads";
 import { requireSession } from "@/lib/session";
 import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
@@ -22,48 +26,19 @@ export const dynamic = "force-dynamic";
  * والسند يحمل **العملة المدفوعة وسعر الصرف ومكافئها**: مريضٌ دفع مئة دولار يجب أن
  * يرى في ورقته أنه دفع مئة دولار، لا رقمًا بالريال لا يعرف من أين جاء.
  */
-export default async function ReceiptPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams?: Promise<{ patientId?: string | string[] }>;
-}) {
-  // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
-  // مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session) notFound();
-  const liveAccess = await resolveLiveStaffAccess(session);
-  if (
-    !liveAccess ||
-    (!liveAccess.effective["finance.receipts.print_own"] && !liveAccess.effective["finance.receipts.print_all"])
-  ) {
-    notFound();
-  }
-
+export default async function ReceiptPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ patientId?: string | string[] }> }) {
   const { id: rawId } = await params;
   const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0) notFound();
-
-  const query = searchParams ? await searchParams : undefined;
-  const expected = typeof query?.patientId === "string" ? query.patientId : undefined;
-  if (
-    session.role === "reception" &&
-    !liveAccess.effective["finance.clinic_totals.view"] &&
-    (!expected || !/^[1-9]\d*$/.test(expected))
-  ) {
-    notFound();
-  }
-
-  const [payment, settings] = await Promise.all([getPayment(id), getSettingsSafe()]);
-  const printed = await printCount("receipt", id);
-  if (!payment || (expected !== undefined && expected !== String(payment.patientId))) notFound();
-
-  // فصل طباعة سند الموظف عن طباعة سندات غيره على مستوى الخادم
-  if (!liveAccess.effective["finance.receipts.print_all"] && payment.createdBy !== session.username) {
-    notFound();
-  }
-  const provenance = (await readReceiptProvenance([payment.id]))[payment.id];
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
+  const expected = (await searchParams)?.patientId;
+  if (expected !== undefined && (typeof expected !== "string" || !/^[1-9]\d*$/.test(expected))) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+  const receipt = selected.kind === "canonical"
+    ? await readCanonicalReceiptPrint(selected.handle, id).catch(() => null)
+    : await readLegacyReceipt(id, expected);
+  if (!receipt || (expected !== undefined && expected !== String(receipt.payment.patientId))) notFound();
+  const { payment, provenance, printed, settings } = receipt;
 
   // (TD-05) الأساس دستوري من الكود.
   const base = CLINIC_BASE_CURRENCY;
@@ -75,7 +50,8 @@ export default async function ReceiptPage({
     <>
       <PrintButton docType="receipt" docId={id} />
       <ReprintMark printed={printed > 0} />
-      <div className="sheet sheet-a6">
+      <p className="receipt-print-instruction">استخدم زر «اطبع» في صفحة السند لتسجيل الطباعة.</p>
+      <div className="sheet sheet-a6 receipt-print-sheet">
         <PrintHeader settings={settings} title={receiptDocumentTitle(payment.kind, provenance)} compact />
 
         {/* Native A6 keeps its compact identity flow; the shared boxed grid
@@ -144,4 +120,21 @@ export default async function ReceiptPage({
       </div>
     </>
   );
+}
+
+async function readLegacyReceipt(id: number, expected?: string) {
+  const session = await requireSession();
+  if (!session) return null;
+  const access = await resolveLiveStaffAccess(session);
+  if (!access || !(access.effective["finance.receipts.print_own"] || access.effective["finance.receipts.print_all"])) return null;
+  if (session.role === "reception" && !access.effective["finance.clinic_totals.view"] && !expected) return null;
+  const payment = await getPayment(id);
+  if (!payment || (expected !== undefined && expected !== String(payment.patientId)) || !await canAccessPatient(session, payment.patientId)) return null;
+  if (!mayPrintReceipt(session, payment.createdBy, { protectedOwner: access.isOwner,
+    own: access.effective["finance.receipts.print_own"], all: access.effective["finance.receipts.print_all"],
+  })) return null;
+  const [settings, printed, provenance] = await Promise.all([
+    getSettingsSafe(), printCount("receipt", id), readReceiptProvenance([id]),
+  ]);
+  return { payment, settings, printed, provenance: provenance[id] };
 }

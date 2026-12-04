@@ -118,9 +118,14 @@ describe("ortho list patient and image isolation over real HTTP", () => {
     expect(body.cases.map((row) => row.id)).toEqual(expect.arrayContaining([caseA, caseB]));
     const response = await authedGet(`/api/ortho/${caseB}`, h.sessions.admin);
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ photosVisible: true,
-      adjustments: [expect.objectContaining({ photos: [expect.objectContaining({ id: photoB })] })],
-    });
+    const detail = await response.json() as VisibleCase;
+    expect(detail).toMatchObject({ photosVisible: true,
+      adjustments: [expect.objectContaining({ photos: [expect.objectContaining({ id: photoB })] })] });
+  });
+
+  it("denies the reception session access to the private photo itself", async () => {
+    const photo = await authedGet(`/api/documents/${photoB}`, h.sessions.reception);
+    expect(photo.status).toBe(403);
   });
 
   it("preserves the explicit all-patient grant even without a linked doctor party", async () => {

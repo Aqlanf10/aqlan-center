@@ -22,7 +22,11 @@ export function InventoryValuationReview() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [state, setState] = useState<{ key: string; report: Report | null } | null>(null);
-  const owner = session?.role === "admin" ? session.username : null;
+  const canViewCosts =
+    session?.canonical === true
+      ? session.isOwner === true || Boolean(session.capabilities?.includes("inventory.costs.view"))
+      : session?.role === "admin";
+  const owner = canViewCosts && session ? session.username : null;
   const requestKey = `${owner ?? "none"}:${revision}`;
   const loading = state?.key !== requestKey;
   const failed = !loading && state?.report === null;

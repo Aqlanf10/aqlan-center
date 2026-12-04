@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sessionCredentialVersion } from "../lib/auth";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +21,8 @@ let mockSession: {
   role: "admin" | "reception" | "doctor" | "accountant";
 } | null = null;
 
-vi.mock("@/lib/session", () => ({
+vi.mock("@/lib/session", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../lib/session")>(),
   requireSession: async () => mockSession,
   readSession: async () => mockSession,
 }));
@@ -57,10 +59,24 @@ let invoiceId = 0;
 let clinicalDocId = 0;
 let collectedPaymentId = 0;
 const today = "2026-11-29";
+const receptionSession = {
+    expiresAt: Date.now() + 3_600_000,
+    credentialVersion: "",
+    userId: 0,
+    username: "reception_agent_test",
+    displayName: "موظف الاستقبال",
+    role: "reception" as const,
+  };
 
 beforeAll(async () => {
   await db.ensureSchema();
   const pool = db.getPool();
+  const passwordHash = randomUUID();
+  receptionSession.credentialVersion = sessionCredentialVersion(passwordHash);
+  receptionSession.userId = (await pool.query<{ id: number }>(
+    "INSERT INTO users(username,display_name,password_hash,role,is_active) VALUES($1,$2,$3,'reception',TRUE) RETURNING id",
+    [receptionSession.username, receptionSession.displayName, passwordHash],
+  )).rows[0].id;
 
   const pRes = await pool.query<{ id: number }>(
     `INSERT INTO patients (patient_number, full_name, phone)
@@ -117,12 +133,7 @@ afterAll(async () => {
 });
 
 describe("Point 4: Reception Workspace Journeys & Server-Side Privacy Boundaries (#606, #610, #611, #612)", () => {
-  const receptionSession = {
-    userId: 701,
-    username: "reception_agent_test",
-    displayName: "موظف الاستقبال",
-    role: "reception" as const,
-  };
+
 
   it("allows reception to book an appointment, open patient account, and view remaining balance & due installment without leaking clinical notes", async () => {
     mockSession = receptionSession;

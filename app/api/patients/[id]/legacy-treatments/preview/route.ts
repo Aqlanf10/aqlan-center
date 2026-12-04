@@ -7,6 +7,8 @@ import { LEGACY_TREATMENT_MESSAGE, parseLegacyTreatmentRequest } from "@/lib/leg
 import { openingBalanceAccess } from "@/lib/opening-access";
 import { clinicDateString } from "@/lib/schedule";
 import { requireSession } from "@/lib/session";
+import { canonicalHistoricalJsonRoute, readCanonicalLegacyTreatmentPreview } from "@/lib/canonical-historical-onboarding";
+
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,15 @@ export const dynamic = "force-dynamic";
  * الرفض المتوقَّع يعود 200 بسببٍ ورسالة عربية (المعاينة تحذّر؛ الحفظ يرفض فعلًا تحت الأقفال).
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalHistoricalJsonRoute(
+    request,
+    async (handle, body) => ({
+      body: await readCanonicalLegacyTreatmentPreview(handle, (await context.params).id, body),
+    }),
+    "تعذّرت معاينة تسجيل العلاج السابق. أعد المحاولة.",
+  );
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   const settings = await getSettings().catch(() => null);

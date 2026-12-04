@@ -43,6 +43,14 @@ export default function ExecutivePage() {
       </main>
     );
   }
+  if (session.canonical) {
+    const access = new Set(session.capabilities ?? []);
+    const financial = session.isOwner === true || access.has("reports.financial.view");
+    const operational = session.isOwner === true || access.has("reports.operational.view");
+    if (financial || operational) return <ExecutiveWorkspace key={session.username}
+      financial={financial} operational={operational} allowManual={false} />;
+    return <main className={styles.workspace}><p className={styles.error} role="alert">غرفة القيادة خارج صلاحيات هذا الحساب.</p></main>;
+  }
   if (!isAdmin(session.role)) {
     return session.role === "doctor" && canDoctorViewClinicProfits(session.permissions, session.role) ? (
       <main className={styles.workspace}>
@@ -62,13 +70,15 @@ export default function ExecutivePage() {
   return <ExecutiveWorkspace key={`${session.username}:${session.role}`} />;
 }
 
-export function ExecutiveWorkspace() {
+export function ExecutiveWorkspace({ financial = true, operational = true, allowManual = true }: {
+  financial?: boolean; operational?: boolean; allowManual?: boolean;
+} = {}) {
   const clinicName = useClinicName();
   const [accessDenied, setAccessDenied] = useState(false);
   const onForbidden = useCallback(() => setAccessDenied(true), []);
-  const [section, setSection] = useState<LeadershipSection>("overview");
+  const [section, setSection] = useState<LeadershipSection>(operational ? "overview" : "finance");
   const choose = (next: LeadershipSection) => {
-    setSection(next);
+    if (next === "finance" ? financial : operational) setSection(next);
   };
 
   if (accessDenied) {
@@ -120,7 +130,7 @@ export function ExecutiveWorkspace() {
         </header>
 
         <nav className={styles.sectionNav} aria-label="أقسام وحدة القيادة">
-          {sections.map((item) => (
+          {sections.filter(item => item.id === "finance" ? financial : operational).map((item) => (
             <button
               key={item.id}
               type="button"
@@ -140,7 +150,7 @@ export function ExecutiveWorkspace() {
         {section === "finance" && (
           <div className={styles.stack}>
             <FinancialOverview />
-            <TrialBalanceCard />
+            <TrialBalanceCard allowManual={allowManual} />
           </div>
         )}
       </main>

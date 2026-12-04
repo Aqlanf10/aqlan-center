@@ -90,6 +90,7 @@ async function main(): Promise<number> {
   console.log(`✔ مستندات: ${result.documentsRestored} مستعادًا و${result.documentsVerified} متحققًا منه بعد الكتابة`);
   console.log(`✔ تحقق الهدف: فحص حرج=${result.verification.criticalProbeOk ? "سليم" : "فشل"}، جداول=${result.verification.tablesCount}`);
 
+  if (!result.readyForCutover) console.log("ترقيم الملفات محجوز. يلزم شاهد الإصدار من المصدر الأصلي قبل التحويل.");
   if (result.readyForCutover) {
     console.log("\n═".repeat(60));
     console.log("READY FOR CUTOVER — التبديل إلى الإنتاج قرار بشري، خطواته:");

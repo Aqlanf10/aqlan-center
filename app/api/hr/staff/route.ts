@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrStaffGet, canonicalHrStaffPost } from "@/lib/canonical-hr-workforce";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createStaff, isHrContractKind, isHrDepartment, isHrWorkStatus, listStaff, validatePayTermsInput, type CreateStaffInput } from "@/lib/hr";
@@ -15,6 +16,8 @@ const forbidden = () =>
 
 /** قائمة الطاقم — للمدير وحده: بها شروط الأجر فلا تخرج عنه. */
 export async function GET(request: Request) {
+  const canonical = await canonicalHrStaffGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();
@@ -37,6 +40,8 @@ export async function GET(request: Request) {
 
 /** إنشاء ملف موظف — بلا حساب دخولٍ تلقائي ولا جهة طبيب: الربط اختياري لاحقًا. */
 export async function POST(request: Request) {
+  const canonical = await canonicalHrStaffPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();

@@ -1978,3 +1978,896 @@ export async function leaveStaffOptions(session: SessionPayload) {
  const {rows}=await getPool().query('SELECT id,full_name AS "fullName",job_title AS "jobTitle" FROM hr_staff WHERE ($1 OR user_id=$2) ORDER BY full_name',[session.role==="admin",session.userId]);
  return rows as Array<{id:number;fullName:string;jobTitle:string}>;
 }
+
+/* ── Canonical M2 Snapshot Readers & Admitted Transaction Writers ─────────── */
+
+type CanonicalHrQuery = Pick<DbClient, "query">;
+export interface CanonicalWorkforceActor {
+  userId: number;
+  username: string;
+  role: string;
+}
+
+function actorAsSession(actor: CanonicalWorkforceActor): SessionPayload {
+  return {
+    userId: actor.userId,
+    username: actor.username,
+    role: actor.role as SessionPayload["role"],
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  };
+}
+
+export function projectContractViewForMoney(
+  view: HrContractView,
+  canSeePayroll: boolean,
+): HrContractView | Omit<HrContractView, "baseSalaryMinor" | "salaryCurrency" | "salaryPeriod" | "commissionRatePercent" | "compensationKind"> {
+  if (canSeePayroll) return view;
+  const {
+    baseSalaryMinor: _base,
+    salaryCurrency: _curr,
+    salaryPeriod: _period,
+    commissionRatePercent: _comm,
+    compensationKind: _kind,
+    termsPayload,
+    ...rest
+  } = view;
+  let cleanedTerms: Record<string, unknown> = {};
+  if (termsPayload && typeof termsPayload === "object" && !Array.isArray(termsPayload)) {
+    cleanedTerms = { ...(termsPayload as Record<string, unknown>) };
+    delete cleanedTerms.allowances;
+    delete cleanedTerms.commissionNotes;
+  }
+  return { ...rest, termsPayload: cleanedTerms as HrContractView["termsPayload"] };
+}
+
+export async function listContractsWith(
+  q: CanonicalHrQuery,
+  options: {
+    staffId?: number | string;
+    status?: HrContractStatus;
+    templateKind?: HrContractTemplateKind;
+  } | undefined,
+  canSeePayroll = true,
+) {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options?.staffId) {
+    params.push(Number(options.staffId));
+    conditions.push(`c.staff_id = $${params.length}`);
+  }
+  if (options?.status) {
+    params.push(options.status);
+    conditions.push(`c.status = $${params.length}`);
+  }
+  if (options?.templateKind) {
+    params.push(options.templateKind);
+    conditions.push(`c.template_kind = $${params.length}`);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await q.query(
+    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+     FROM hr_contracts c
+     JOIN hr_staff s ON s.id = c.staff_id
+     ${whereClause}
+     ORDER BY c.created_at DESC`,
+    params,
+  );
+  return rows.map((r) => projectContractViewForMoney(mapContractRow(r), canSeePayroll));
+}
+
+export async function getContractByIdWith(
+  q: CanonicalHrQuery,
+  id: number | string,
+  canSeePayroll = true,
+) {
+  const contractId = Number(id);
+  const { rows } = await q.query(
+    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+     FROM hr_contracts c
+     JOIN hr_staff s ON s.id = c.staff_id
+     WHERE c.id = $1`,
+    [contractId],
+  );
+  if (!rows[0]) return null;
+  return projectContractViewForMoney(mapContractRow(rows[0]), canSeePayroll);
+}
+
+export async function listContractAddendaWith(
+  q: CanonicalHrQuery,
+  parentContractId: number | string,
+  canSeePayroll = true,
+) {
+  const pId = Number(parentContractId);
+  const { rows } = await q.query(
+    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+     FROM hr_contracts c
+     JOIN hr_staff s ON s.id = c.staff_id
+     WHERE c.parent_contract_id = $1
+     ORDER BY c.version_number ASC`,
+    [pId],
+  );
+  return rows.map((r) => projectContractViewForMoney(mapContractRow(r), canSeePayroll));
+}
+
+export async function createContractOn(
+  client: DbClient,
+  input: CreateContractInput,
+  actor: CanonicalWorkforceActor,
+  canSeePayroll = true,
+  afterLock?: () => Promise<void>,
+) {
+  const staffId = contractIdOf(input.staffId);
+  if (!HR_CANONICAL_CONTRACT_KINDS.some((kind) => kind === input.templateKind)) {
+    throw new HrContractMutationError("نوع قالب العقد غير صالح.", 400);
+  }
+  const staff = await client.query("SELECT id FROM hr_staff WHERE id=$1 FOR UPDATE", [staffId]);
+  if (afterLock) await afterLock();
+  if (!staff.rows[0]) throw new HrContractMutationError("الموظف غير موجود.", 404);
+  const allocated = (await client.query<{ id: number }>("SELECT nextval(pg_get_serial_sequence('hr_contracts','id'))::int AS id")).rows[0].id;
+  const nextSeq = allocated.toString().padStart(4, "0");
+  const datePrefix = new Date().toISOString().slice(0, 7).replace("-", "");
+  const contractNumber = `CTR-${datePrefix}-${nextSeq}`;
+  const { rows } = await client.query(
+    `INSERT INTO hr_contracts (
+      id, staff_id, contract_number, template_kind, title, status, start_date, end_date,
+      probation_end_date, notice_period_days, terms_payload, compensation_kind,
+      base_salary_minor, salary_currency, salary_period, commission_rate_percent,
+      doctor_party_id, notes, created_by
+    ) VALUES ($18, $1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    RETURNING *`,
+    [
+      staffId, contractNumber, input.templateKind, input.title.trim(), input.startDate,
+      input.endDate ?? null, input.probationEndDate ?? null, input.noticePeriodDays ?? 30,
+      JSON.stringify(input.termsPayload ?? {}), input.compensationKind,
+      input.baseSalaryMinor ?? null, input.salaryCurrency ?? null, input.salaryPeriod ?? null,
+      input.commissionRatePercent ?? null, input.doctorPartyId ?? null, input.notes ?? null,
+      actor.username, allocated,
+    ],
+  );
+  const contract = mapContractRow(rows[0]);
+  await auditWithClient(client, "hr.contract.create", actorAsSession(actor), "hr_contract", contract.id, `${contract.contractNumber} (${contract.title})`, { staffId, templateKind: input.templateKind });
+  return projectContractViewForMoney(contract, canSeePayroll);
+}
+
+export async function updateContractOn(
+  client: DbClient,
+  id: number | string,
+  input: UpdateContractInput,
+  actor: CanonicalWorkforceActor,
+  canSeePayroll = true,
+  afterLock?: () => Promise<void>,
+) {
+  const contractId = contractIdOf(id);
+  const staffId = await lockContractStaff(client, contractId);
+  const { rows: currentRows } = await client.query(`SELECT * FROM hr_contracts WHERE id = $1 FOR UPDATE`, [contractId]);
+  if (afterLock) await afterLock();
+  if (!currentRows[0]) throw new Error("العقد غير موجود.");
+  const current = currentRows[0];
+  verifyContractStaff(current, staffId);
+  if (!hrContractEditable(lifecycleOf(current))) {
+    throw new Error("لا يمكن تعديل بنود عقد معتمد أو نشط مباشرة؛ استخدم إنشاء ملحق عقد.");
+  }
+  if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== new Date(current.updated_at).toISOString()) {
+    throw new HrContractMutationError("تغيّرت المسودة منذ فتحها. أعد فتحها لمراجعة القيم الحالية قبل الحفظ.", 409);
+  }
+  const { rows } = await client.query(
+    `UPDATE hr_contracts
+     SET title = COALESCE($1, title),
+         start_date = COALESCE($2, start_date),
+         end_date = CASE WHEN $16::boolean THEN $3 ELSE end_date END,
+         probation_end_date = CASE WHEN $17::boolean THEN $4 ELSE probation_end_date END,
+         notice_period_days = COALESCE($5, notice_period_days),
+         terms_payload = CASE WHEN $6::jsonb IS NOT NULL THEN $6::jsonb ELSE terms_payload END,
+         base_salary_minor = CASE WHEN $18::boolean THEN $7 ELSE base_salary_minor END,
+         salary_currency = CASE WHEN $19::boolean THEN $8 ELSE salary_currency END,
+         salary_period = CASE WHEN $20::boolean THEN $9 ELSE salary_period END,
+         commission_rate_percent = CASE WHEN $21::boolean THEN $10 ELSE commission_rate_percent END,
+         doctor_party_id = CASE WHEN $22::boolean THEN $11 ELSE doctor_party_id END,
+         notes = CASE WHEN $23::boolean THEN $12 ELSE notes END,
+         signed_by_staff = COALESCE($13, signed_by_staff),
+         signed_by_center = COALESCE($14, signed_by_center),
+         updated_at = NOW()
+     WHERE id = $15
+     RETURNING *`,
+    [
+      input.title?.trim() ?? null, input.startDate ?? null, input.endDate ?? null, input.probationEndDate ?? null,
+      input.noticePeriodDays ?? null, input.termsPayload ? JSON.stringify(input.termsPayload) : null,
+      input.baseSalaryMinor ?? null, input.salaryCurrency ?? null, input.salaryPeriod ?? null,
+      input.commissionRatePercent ?? null, input.doctorPartyId ?? null, input.notes ?? null,
+      input.signedByStaff ?? null, input.signedByCenter ?? null, contractId,
+      Object.prototype.hasOwnProperty.call(input, "endDate"),
+      Object.prototype.hasOwnProperty.call(input, "probationEndDate"),
+      Object.prototype.hasOwnProperty.call(input, "baseSalaryMinor"),
+      Object.prototype.hasOwnProperty.call(input, "salaryCurrency"),
+      Object.prototype.hasOwnProperty.call(input, "salaryPeriod"),
+      Object.prototype.hasOwnProperty.call(input, "commissionRatePercent"),
+      Object.prototype.hasOwnProperty.call(input, "doctorPartyId"),
+      Object.prototype.hasOwnProperty.call(input, "notes"),
+    ],
+  );
+  const contract = mapContractRow(rows[0]);
+  await auditWithClient(client, "hr.contract.update", actorAsSession(actor), "hr_contract", contract.id, `${contract.contractNumber} (${contract.title})`, { contractId });
+  return projectContractViewForMoney(contract, canSeePayroll);
+}
+
+export async function approveContractOn(
+  client: DbClient,
+  contractId: number | string,
+  actor: CanonicalWorkforceActor,
+  canSeePayroll = true,
+  afterLock?: () => Promise<void>,
+) {
+  const cId = contractIdOf(contractId);
+  const staffId = await lockContractStaff(client, cId);
+  const { rows: currentRows } = await client.query(`SELECT * FROM hr_contracts WHERE id = $1 FOR UPDATE`, [cId]);
+  if (afterLock) await afterLock();
+  if (!currentRows[0]) throw new Error("العقد غير موجود.");
+  const current = currentRows[0];
+  verifyContractStaff(current, staffId);
+  if (current.status === "approved") return projectContractViewForMoney(mapContractRow(current), canSeePayroll);
+  if (!hrContractNextStatuses(lifecycleOf(current)).includes("approved")) {
+    throw new HrContractMutationError("لا يمكن اعتماد العقد من حالته الحالية؛ العقد المعتمد يُعدّل بملحق.", 409);
+  }
+  assertContractPayComplete(current);
+  const { rows } = await client.query(
+    `UPDATE hr_contracts SET status = 'approved', approved_by = $1, approved_at = NOW(), updated_at = NOW() WHERE id = $2 RETURNING *`,
+    [actor.username, cId],
+  );
+  const sess = actorAsSession(actor);
+  await synchronizeContractPayTerms(client, Number(rows[0].staff_id), sess);
+  const contract = mapContractRow(rows[0]);
+  await auditWithClient(client, "hr.contract.approve", sess, "hr_contract", contract.id, contract.contractNumber);
+  return projectContractViewForMoney(contract, canSeePayroll);
+}
+
+export async function transitionContractStatusOn(
+  client: DbClient,
+  id: number | string,
+  newStatus: HrContractStatus,
+  reason: string,
+  actor: CanonicalWorkforceActor,
+  canSeePayroll = true,
+  afterLock?: () => Promise<void>,
+) {
+  const cId = contractIdOf(id);
+  if (newStatus === "approved") return approveContractOn(client, cId, actor, canSeePayroll, afterLock);
+  const staffId = await lockContractStaff(client, cId);
+  const { rows: currentRows } = await client.query(`SELECT * FROM hr_contracts WHERE id = $1 FOR UPDATE`, [cId]);
+  if (afterLock) await afterLock();
+  if (!currentRows[0]) throw new Error("العقد غير موجود.");
+  verifyContractStaff(currentRows[0], staffId);
+  if (currentRows[0].status === newStatus) return projectContractViewForMoney(mapContractRow(currentRows[0]), canSeePayroll);
+  if (!hrContractNextStatuses(lifecycleOf(currentRows[0])).includes(newStatus)) {
+    throw new HrContractMutationError("انتقال الحالة غير مسموح. لا يُعاد العقد المعتمد إلى مسودة؛ استخدم ملحقًا لتعديل بنوده.", 409);
+  }
+  if (newStatus === "active") assertContractPayComplete(currentRows[0]);
+  const { rows } = await client.query(`UPDATE hr_contracts SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`, [newStatus, cId]);
+  const sess = actorAsSession(actor);
+  if (newStatus === "active") await synchronizeContractPayTerms(client, Number(rows[0].staff_id), sess);
+  const contract = mapContractRow(rows[0]);
+  const action = newStatus === "active" ? "hr.contract.approve" : newStatus === "terminated" ? "hr.contract.terminate" : "hr.contract.update";
+  await auditWithClient(client, action, sess, "hr_contract", contract.id, `${contract.contractNumber} -> ${newStatus}`, { oldStatus: currentRows[0].status, newStatus, reason: reason.trim() });
+  return projectContractViewForMoney(contract, canSeePayroll);
+}
+
+export async function createContractAddendumOn(
+  client: DbClient,
+  parentContractId: number | string,
+  input: CreateAddendumInput,
+  actor: CanonicalWorkforceActor,
+  canSeePayroll = true,
+  afterLock?: () => Promise<void>,
+) {
+  const pId = contractIdOf(parentContractId);
+  const staffId = await lockContractStaff(client, pId);
+  const { rows: parentRows } = await client.query(`SELECT * FROM hr_contracts WHERE id = $1 FOR UPDATE`, [pId]);
+  if (afterLock) await afterLock();
+  if (!parentRows[0]) throw new Error("العقد الأصلي غير موجود.");
+  const parent = parentRows[0];
+  verifyContractStaff(parent, staffId);
+  if (!hrContractHasApproval(lifecycleOf(parent))) throw new HrContractMutationError("الملحق يرتبط بعقد معتمد؛ يمكن تعديل المسودة مباشرة.", 409);
+  if (typeof input.addendumReason !== "string" || !input.addendumReason.trim()) throw new HrContractMutationError("اكتب سبب الملحق.", 400);
+  const latest = (await client.query<{ version: number }>("SELECT MAX(version_number)::int AS version FROM hr_contracts WHERE id=$1 OR parent_contract_id=$1", [pId])).rows[0].version;
+  const newVersion = latest + 1;
+  if (!Number.isSafeInteger(newVersion) || newVersion < 2 || newVersion > 2147483647) throw new HrContractMutationError("تجاوز تسلسل الملحقات الحد المسموح.", 409);
+  const addendumNumber = `${parent.contract_number}-A${newVersion}`;
+  const { rows } = await client.query(
+    `INSERT INTO hr_contracts (
+      staff_id, contract_number, template_kind, title, status, start_date, end_date,
+      probation_end_date, notice_period_days, terms_payload, compensation_kind,
+      base_salary_minor, salary_currency, salary_period, commission_rate_percent,
+      doctor_party_id, parent_contract_id, version_number, addendum_reason, notes, created_by
+    ) VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    RETURNING *`,
+    [
+      parent.staff_id, addendumNumber, parent.template_kind, input.title.trim(), input.startDate,
+      input.endDate ?? parent.end_date, parent.probation_end_date, parent.notice_period_days,
+      JSON.stringify(input.termsPayload ?? parent.terms_payload), parent.compensation_kind,
+      input.baseSalaryMinor !== undefined ? input.baseSalaryMinor : parent.base_salary_minor,
+      input.salaryCurrency ?? parent.salary_currency, input.salaryPeriod ?? parent.salary_period,
+      input.commissionRatePercent !== undefined ? input.commissionRatePercent : parent.commission_rate_percent,
+      parent.doctor_party_id, pId, newVersion, input.addendumReason.trim(), input.notes ?? null, actor.username,
+    ],
+  );
+  const contract = mapContractRow(rows[0]);
+  await auditWithClient(client, "hr.contract.addendum", actorAsSession(actor), "hr_contract", contract.id, `${contract.contractNumber} (ملحق للإصدار ${parent.version_number})`, { parentContractId: pId, reason: input.addendumReason });
+  return projectContractViewForMoney(contract, canSeePayroll);
+}
+
+export async function listWorkSchedulesWith(
+  q: CanonicalHrQuery,
+  options?: {
+    staffId?: number | string;
+    department?: string;
+    isActive?: boolean;
+    isDefault?: boolean;
+  },
+): Promise<HrWorkScheduleView[]> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options?.staffId) { params.push(Number(options.staffId)); conditions.push(`ws.staff_id = $${params.length}`); }
+  if (options?.department) { params.push(options.department); conditions.push(`ws.department = $${params.length}`); }
+  if (options?.isActive !== undefined) { params.push(options.isActive); conditions.push(`ws.is_active = $${params.length}`); }
+  if (options?.isDefault === true) conditions.push(`ws.staff_id IS NULL`);
+  else if (options?.isDefault === false) conditions.push(`ws.staff_id IS NOT NULL`);
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await q.query(
+    `SELECT ws.*, s.full_name as staff_name FROM hr_work_schedules ws LEFT JOIN hr_staff s ON s.id = ws.staff_id
+     ${whereClause} ORDER BY ws.is_active DESC, ws.effective_from DESC`,
+    params,
+  );
+  return rows.map(mapScheduleRow);
+}
+
+export async function getWorkScheduleByIdWith(q: CanonicalHrQuery, id: number | string): Promise<HrWorkScheduleView | null> {
+  const schedId = Number(id);
+  const { rows } = await q.query(
+    `SELECT ws.*, s.full_name as staff_name FROM hr_work_schedules ws LEFT JOIN hr_staff s ON s.id = ws.staff_id WHERE ws.id = $1`,
+    [schedId],
+  );
+  return rows[0] ? mapScheduleRow(rows[0]) : null;
+}
+
+export async function createWorkScheduleOn(
+  client: DbClient,
+  input: CreateScheduleInput,
+  actor: CanonicalWorkforceActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrWorkScheduleView> {
+  const staffId = input.staffId !== undefined && input.staffId !== null ? Number(input.staffId) : null;
+  await lockPersonIdentityForOperation(client);
+  if (staffId !== null) await assertDocumentedStaffForOperation(client, staffId);
+  const policy = await client.query("SELECT value FROM hr_settings WHERE key='attendance_policy' FOR SHARE");
+  if (afterLock) await afterLock();
+  const grace = input.gracePeriodMins ?? (policy.rows[0] ? normalizeHrPolicy("attendance_policy", policy.rows[0].value).lateGraceMins as number : 0);
+  validateSchedule({ ...input, gracePeriodMins: grace });
+  const { rows } = await client.query(
+    `INSERT INTO hr_work_schedules (
+      staff_id, department, name, schedule_type, effective_from, effective_to,
+      working_days, shift_start_time, shift_end_time, second_shift_start, second_shift_end,
+      grace_period_mins, expected_daily_hours, crosses_midnight, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+    [
+      staffId, input.department ?? null, input.name.trim(), input.scheduleType, input.effectiveFrom,
+      input.effectiveTo ?? null, JSON.stringify(input.workingDays), input.shiftStartTime, input.shiftEndTime,
+      input.secondShiftStart ?? null, input.secondShiftEnd ?? null, grace, input.expectedDailyHours ?? 8.0,
+      input.crossesMidnight ?? false, actor.username,
+    ],
+  );
+  const schedule = mapScheduleRow(rows[0]);
+  await auditWithClient(client, "hr.schedule.create", actorAsSession(actor), "hr_work_schedule", schedule.id, schedule.name, { scheduleType: input.scheduleType, staffId });
+  return schedule;
+}
+
+export async function updateWorkScheduleOn(
+  client: DbClient,
+  id: number | string,
+  input: UpdateScheduleInput,
+  actor: CanonicalWorkforceActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrWorkScheduleView> {
+  const schedId = Number(id);
+  await lockPersonIdentityForOperation(client);
+  const { rows: currentRows } = await client.query(`SELECT * FROM hr_work_schedules WHERE id = $1 FOR UPDATE`, [schedId]);
+  if (afterLock) await afterLock();
+  if (!currentRows[0]) throw new Error("جدول الدوام غير موجود.");
+  if ((await client.query("SELECT id FROM hr_attendance_records WHERE schedule_id=$1 LIMIT 1", [schedId])).rows.length) {
+    throw new Error("الجدول مستخدم في سجل حضور؛ أنشئ جدولًا جديدًا بتاريخ سريان بدل تعديل التاريخ.");
+  }
+  const current = mapScheduleRow(currentRows[0]);
+  const secondShiftStart = input.secondShiftStart === undefined ? current.secondShiftStart : input.secondShiftStart;
+  const secondShiftEnd = input.secondShiftEnd === undefined ? current.secondShiftEnd : input.secondShiftEnd;
+  validateSchedule({ ...current, ...input, secondShiftStart, secondShiftEnd });
+  const staffId = input.staffId !== undefined ? (input.staffId ? Number(input.staffId) : null) : undefined;
+  const { rows } = await client.query(
+    `UPDATE hr_work_schedules
+     SET staff_id = COALESCE($1, staff_id),
+         department = COALESCE($2, department),
+         name = COALESCE($3, name),
+         schedule_type = COALESCE($4, schedule_type),
+         effective_from = COALESCE($5, effective_from),
+         effective_to = COALESCE($6, effective_to),
+         working_days = CASE WHEN $7::jsonb IS NOT NULL THEN $7::jsonb ELSE working_days END,
+         shift_start_time = COALESCE($8, shift_start_time),
+         shift_end_time = COALESCE($9, shift_end_time),
+         second_shift_start = $10,
+         second_shift_end = $11,
+         grace_period_mins = COALESCE($12, grace_period_mins),
+         expected_daily_hours = COALESCE($13, expected_daily_hours),
+         crosses_midnight = COALESCE($14, crosses_midnight),
+         is_active = COALESCE($15, is_active),
+         updated_at = NOW()
+     WHERE id = $16 RETURNING *`,
+    [
+      staffId ?? null, input.department ?? null, input.name?.trim() ?? null, input.scheduleType ?? null,
+      input.effectiveFrom ?? null, input.effectiveTo ?? null, input.workingDays ? JSON.stringify(input.workingDays) : null,
+      input.shiftStartTime ?? null, input.shiftEndTime ?? null, secondShiftStart, secondShiftEnd,
+      input.gracePeriodMins ?? null, input.expectedDailyHours ?? null, input.crossesMidnight ?? null,
+      input.isActive ?? null, schedId,
+    ],
+  );
+  const schedule = mapScheduleRow(rows[0]);
+  await auditWithClient(client, "hr.schedule.update", actorAsSession(actor), "hr_work_schedule", schedule.id, schedule.name, { scheduleId: schedId });
+  return schedule;
+}
+
+export async function listAttendanceRecordsWith(
+  q: CanonicalHrQuery,
+  options: {
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    staffId?: number | string;
+    department?: string;
+    status?: HrAttendanceStatus;
+  },
+): Promise<HrAttendanceRecordView[]> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options.date) { params.push(options.date); conditions.push(`ar.attendance_date = $${params.length}`); }
+  if (options.startDate) { params.push(options.startDate); conditions.push(`ar.attendance_date >= $${params.length}`); }
+  if (options.endDate) { params.push(options.endDate); conditions.push(`ar.attendance_date <= $${params.length}`); }
+  if (options.staffId) { params.push(Number(options.staffId)); conditions.push(`ar.staff_id = $${params.length}`); }
+  if (options.department) { params.push(options.department); conditions.push(`s.department = $${params.length}`); }
+  if (options.status) { params.push(options.status); conditions.push(`ar.status = $${params.length}`); }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await q.query(
+    `SELECT ar.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department
+     FROM hr_attendance_records ar JOIN hr_staff s ON s.id = ar.staff_id
+     ${whereClause} ORDER BY ar.attendance_date DESC, s.full_name ASC`,
+    params,
+  );
+  return rows.map(mapAttendanceRow);
+}
+
+export async function recordAttendancePunchOn(
+  client: DbClient,
+  input: AttendancePunchInput,
+  actor: CanonicalWorkforceActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrAttendanceRecordView> {
+  if (input.punchType !== "check_in" && input.punchType !== "check_out") throw new Error("نوع البصمة غير صالح.");
+  const staffId = Number(input.staffId);
+  const instant = new Date(input.punchTime || new Date().toISOString());
+  if (!Number.isFinite(instant.getTime()) || !Number.isSafeInteger(staffId) || staffId < 1) throw new Error("بصمة غير صالحة.");
+  const punchIso = instant.toISOString();
+  let dateStr = clinicDateString(instant, CLINIC_TIME_ZONE);
+  const sess = actorAsSession(actor);
+  await lockPersonIdentityForOperation(client);
+  const staff = await client.query("SELECT id FROM hr_staff WHERE id=$1 FOR UPDATE", [staffId]);
+  if (afterLock) await afterLock();
+  if (!staff.rows[0]) throw new Error("الموظف غير موجود.");
+  const previousDate = new Date(Date.parse(`${dateStr}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const previousSchedule = await attendanceSchedule(client, staffId, previousDate);
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone: CLINIC_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant);
+  if (
+    previousSchedule?.crosses_midnight && clock <= String(previousSchedule.shift_end_time).slice(0, 5)
+    && previousSchedule.working_days.includes(new Date(`${previousDate}T00:00:00Z`).getUTCDay())
+  ) dateStr = previousDate;
+  const prior = await client.query(
+    `SELECT ar.* FROM hr_attendance_records ar LEFT JOIN hr_work_schedules ws ON ws.id=ar.schedule_id
+     WHERE ar.staff_id=$1 AND (ar.attendance_date=$2::date OR
+       EXISTS (SELECT 1 FROM hr_attendance_punch_events e WHERE e.attendance_id=ar.id AND e.punch_type=$3 AND e.punched_at=$4::timestamptz) OR
+       ($3='check_out' AND ws.crosses_midnight AND ar.attendance_date=$2::date-1 AND ar.check_in_actual IS NOT NULL AND (ar.check_out_actual IS NULL OR ar.check_out_raw IS NULL OR ar.check_out_raw=$4::timestamptz)))
+     ORDER BY (EXISTS (SELECT 1 FROM hr_attendance_punch_events e WHERE e.attendance_id=ar.id AND e.punch_type=$3 AND e.punched_at=$4::timestamptz)
+         OR ($3='check_out' AND COALESCE(ar.check_out_raw=$4::timestamptz,false))) DESC,
+       (ar.attendance_date=$2::date AND ar.check_in_actual IS NOT NULL AND ar.check_in_actual<=$4::timestamptz) DESC,
+       ar.attendance_date ASC LIMIT 1 FOR UPDATE OF ar`,
+    [staffId, dateStr, input.punchType, punchIso],
+  );
+  const row = prior.rows[0];
+  if (row?.status === "on_leave") throw new Error("يوجد طلب إجازة معتمد؛ راجعه قبل تسجيل حضور.");
+  const attendanceDate = row?.attendance_date == null ? dateStr : postgresDateOnly(row.attendance_date);
+  const checkIn = row?.check_in_actual ? new Date(row.check_in_actual).toISOString() : input.punchType === "check_in" ? punchIso : null;
+  const checkOut = row?.check_out_actual ? new Date(row.check_out_actual).toISOString() : input.punchType === "check_out" ? punchIso : null;
+  if (checkIn && checkOut && Date.parse(checkOut) < Date.parse(checkIn)) throw new Error("وقت الخروج يسبق الدخول.");
+  const duplicate = row && (await client.query("SELECT id FROM hr_attendance_punch_events WHERE attendance_id=$1 AND punch_type=$2 AND punched_at=$3::timestamptz LIMIT 1", [row.id, input.punchType, punchIso])).rows.length;
+  const schedule = await attendanceSchedule(client, staffId, attendanceDate);
+  const correctedSplit = row && schedule?.second_shift_start && (await client.query("SELECT id FROM hr_attendance_corrections WHERE attendance_id=$1 AND status='approved' LIMIT 1", [row.id])).rows.length;
+  if (correctedSplit) {
+    await client.query(`UPDATE hr_attendance_records SET check_in_raw=COALESCE(check_in_raw,$2),check_out_raw=COALESCE(check_out_raw,$3) WHERE id=$1`, [row.id, input.punchType === "check_in" ? punchIso : null, input.punchType === "check_out" ? punchIso : null]);
+  }
+  const record = duplicate || correctedSplit ? await attendanceView(client, row.id) : await recordAttendanceInTx(client, { staffId, attendanceDate, checkIn, checkOut, notes: input.note }, sess, { type: input.punchType, time: punchIso });
+  await client.query(`INSERT INTO hr_attendance_punch_events(attendance_id,staff_id,punch_type,punched_at,source,note,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7)`, [record.id, staffId, input.punchType, punchIso, input.source || "manual", input.note ?? null, actor.username]);
+  if (duplicate) return record;
+  return schedule?.second_shift_start && schedule?.second_shift_end ? calculateSplitPunches(client, record, schedule, sess) : record;
+}
+
+export async function listAttendanceCorrectionsWith(
+  q: CanonicalHrQuery,
+  options?: { staffId?: number | string; status?: string },
+): Promise<HrAttendanceCorrectionView[]> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options?.staffId) { params.push(Number(options.staffId)); conditions.push(`c.staff_id = $${params.length}`); }
+  if (options?.status) { params.push(options.status); conditions.push(`c.status = $${params.length}`); }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await q.query(
+    `SELECT c.*, s.full_name as staff_name FROM hr_attendance_corrections c JOIN hr_staff s ON s.id = c.staff_id ${whereClause} ORDER BY c.created_at DESC`,
+    params,
+  );
+  return rows.map(mapCorrectionRow);
+}
+
+export async function requestAttendanceCorrectionOn(
+  client: DbClient,
+  input: RequestCorrectionInput,
+  actor: CanonicalWorkforceActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrAttendanceCorrectionView> {
+  if (!input.reason?.trim() || input.reason.length > 500 || !["check_in", "check_out", "all", "status", "overtime"].includes(input.fieldCorrected)) {
+    throw new Error("طلب تصحيح غير صالح.");
+  }
+  const attId = Number(input.attendanceRecordId);
+  await lockPersonIdentityForOperation(client);
+  const { rows: currRows } = await client.query(
+    `SELECT ar.*, s.full_name as staff_name, s.user_id as staff_user_id FROM hr_attendance_records ar JOIN hr_staff s ON s.id = ar.staff_id WHERE ar.id = $1 FOR UPDATE`,
+    [attId],
+  );
+  if (afterLock) await afterLock();
+  if (!currRows[0]) throw new Error("سجل الحضور غير موجود.");
+  const curr = currRows[0];
+  await assertSinglePairCorrection(client, curr.schedule_id);
+  const newIn = input.newCheckIn ? new Date(input.newCheckIn) : null;
+  const newOut = input.newCheckOut ? new Date(input.newCheckOut) : null;
+  const identityEvidence = await captureRequestIdentity(client, curr.staff_id, actor.userId);
+  const { rows } = await client.query(
+    `INSERT INTO hr_attendance_corrections (
+      attendance_id, staff_id, field_corrected, old_check_in, new_check_in,
+      old_check_out, new_check_out, old_status, new_status, reason,
+      requested_by, approved_by, approved_at, status${identityEvidence ? ",requester_user_id,identity_evidence" : ""}
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, NULL, 'pending'${identityEvidence ? " ,$12,$13::jsonb" : ""})
+    RETURNING *`,
+    [
+      attId, curr.staff_id, input.fieldCorrected, curr.check_in_actual, newIn, curr.check_out_actual, newOut,
+      curr.status, input.newStatus ?? curr.status, input.reason.trim(), actor.username,
+      ...(identityEvidence ? [actor.userId, JSON.stringify(identityEvidence)] : []),
+    ],
+  );
+  const corr = mapCorrectionRow({ ...rows[0], staff_name: curr.staff_name });
+  await auditWithClient(client, "hr.attendance.correct", actorAsSession(actor), "hr_attendance_correction", corr.id, `${curr.staff_name} (${input.fieldCorrected})`, { attendanceId: attId, reason: input.reason });
+  return corr;
+}
+
+export async function decideAttendanceCorrectionOn(
+  client: DbClient,
+  id: number | string,
+  decision: "approved" | "rejected",
+  reason: string | null,
+  actor: CanonicalWorkforceActor,
+  afterLock?: () => Promise<void>,
+): Promise<HrAttendanceCorrectionView> {
+  if (decision !== "approved" && decision !== "rejected") throw new Error("قرار غير صالح.");
+  const corrId = Number(id);
+  await lockPersonIdentityForOperation(client);
+  const { rows: corrRows } = await client.query(
+    `SELECT c.*, s.full_name as staff_name, s.user_id as staff_user_id FROM hr_attendance_corrections c JOIN hr_staff s ON s.id = c.staff_id WHERE c.id = $1 FOR UPDATE`,
+    [corrId],
+  );
+  if (afterLock) await afterLock();
+  if (!corrRows[0]) throw new Error("طلب تصحيح الحضور غير موجود.");
+  const corr = corrRows[0];
+  if (decision === "approved") {
+    await assertPersonMayApprove(client, { actorUserId: actor.userId, subjectStaffId: corr.staff_id, requesterUserId: corr.requester_user_id, evidence: corr.identity_evidence, hasRequest: true });
+  }
+  if (decision === "approved" && (corr.requested_by === actor.username || corr.staff_user_id === actor.userId)) {
+    throw new Error("لا يجوز اعتماد تصحيح الحضور ذاتيًا.");
+  }
+  if (corr.status !== "pending") {
+    if (corr.status === decision) return mapCorrectionRow(corr);
+    throw new Error("حُسم طلب التصحيح سابقًا.");
+  }
+  if (decision === "approved") {
+    const { rows: [attendance] } = await client.query("SELECT * FROM hr_attendance_records WHERE id=$1 FOR UPDATE", [corr.attendance_id]);
+    await assertSinglePairCorrection(client, attendance.schedule_id);
+    const iso = (value: unknown) => value ? new Date(value as string).toISOString() : null;
+    if (iso(attendance.check_in_actual) !== iso(corr.old_check_in) || iso(attendance.check_out_actual) !== iso(corr.old_check_out) || attendance.status !== corr.old_status) {
+      throw new Error("تغيّر سجل الحضور؛ اطلب تصحيحًا جديدًا.");
+    }
+    const checkIn = corr.new_check_in ?? attendance.check_in_actual;
+    const checkOut = corr.new_check_out ?? attendance.check_out_actual;
+    if (checkIn && checkOut && new Date(checkOut).getTime() < new Date(checkIn).getTime()) throw new Error("وقت الخروج يسبق الدخول.");
+    const { rows: [schedule] } = await client.query("SELECT * FROM hr_work_schedules WHERE id=$1", [attendance.schedule_id]);
+    const calculated = calculateShiftAttendance({
+      checkIn: checkIn ? new Date(checkIn) : null,
+      checkOut: checkOut ? new Date(checkOut) : null,
+      scheduledStart: schedule?.shift_start_time ?? "00:00",
+      scheduledEnd: schedule?.shift_end_time ?? "23:59",
+      graceMins: schedule?.grace_period_mins ?? 0,
+      crossesMidnight: schedule?.crosses_midnight ?? false,
+      timeZone: CLINIC_TIME_ZONE,
+    });
+    await client.query(
+      `UPDATE hr_attendance_records SET check_in_actual=$1,check_out_actual=$2,status=$3,
+       work_minutes=$4,late_minutes=$5,early_exit_minutes=$6,overtime_minutes=$7,is_incomplete=$8,updated_at=NOW() WHERE id=$9`,
+      [checkIn, checkOut, corr.new_status !== corr.old_status ? corr.new_status : calculated.status, calculated.workMinutes, schedule ? calculated.lateMinutes : 0, schedule ? calculated.earlyExitMinutes : 0, schedule ? calculated.overtimeMinutes : 0, calculated.isIncomplete, corr.attendance_id],
+    );
+  }
+  const { rows } = await client.query(
+    `UPDATE hr_attendance_corrections SET approved_by = $1, approved_at = NOW(), status=$3, decision_reason=$4 WHERE id = $2 RETURNING *`,
+    [actor.username, corrId, decision, reason],
+  );
+  const result = mapCorrectionRow({ ...rows[0], staff_name: corr.staff_name });
+  await auditWithClient(client, "hr.attendance.correct", actorAsSession(actor), "hr_attendance_correction", corrId, `${corr.staff_name} (${decision})`, { decision, reason });
+  return result;
+}
+
+export async function listLeaveTypesWith(q: CanonicalHrQuery) {
+  const { rows } = await q.query(`SELECT * FROM hr_leave_types ORDER BY id ASC`);
+  return rows.map((r) => ({
+    id: Number(r.id),
+    code: r.code as HrLeaveTypeCode,
+    nameAr: String(r.name_ar),
+    isPaid: Boolean(r.is_paid),
+    defaultDaysPerYear: r.default_days_per_year !== null ? Number(r.default_days_per_year) : null,
+    allowNegative: Boolean(r.allow_negative),
+    requiresAttachment: Boolean(r.requires_attachment),
+  }));
+}
+
+export async function listLeaveBalancesWith(
+  q: CanonicalHrQuery,
+  staffId: number | string,
+  year: number,
+  viewerScope: { allStaff: boolean; userId: number },
+): Promise<HrLeaveBalanceView[]> {
+  const params: unknown[] = [Number(staffId), Number(year)];
+  const conditions = [`lb.staff_id = $1`, `lb.year = $2`];
+  if (!viewerScope.allStaff) {
+    params.push(viewerScope.userId);
+    conditions.push(`s.user_id = $${params.length}`);
+  }
+  const { rows } = await q.query(
+    `SELECT lb.*, s.full_name as staff_name, lt.name_ar as leave_type_name
+     FROM hr_leave_balances lb JOIN hr_staff s ON s.id = lb.staff_id JOIN hr_leave_types lt ON lt.code = lb.leave_type_code
+     WHERE ${conditions.join(" AND ")} ORDER BY lb.year DESC, s.full_name ASC`,
+    params,
+  );
+  return rows.map(mapLeaveBalanceRow);
+}
+
+export async function listLeaveRequestsWith(
+  q: CanonicalHrQuery,
+  options: { staffId?: number | string; status?: HrLeaveRequestStatus; startDate?: string; endDate?: string },
+  viewerScope: { allStaff: boolean; userId: number },
+): Promise<HrLeaveRequestView[]> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (options.staffId) { params.push(Number(options.staffId)); conditions.push(`lr.staff_id = $${params.length}`); }
+  if (options.status) { params.push(options.status); conditions.push(`lr.status = $${params.length}`); }
+  if (options.startDate) { params.push(options.startDate); conditions.push(`lr.end_date >= $${params.length}`); }
+  if (options.endDate) { params.push(options.endDate); conditions.push(`lr.start_date <= $${params.length}`); }
+  if (!viewerScope.allStaff) { params.push(viewerScope.userId); conditions.push(`s.user_id = $${params.length}`); }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await q.query(
+    `SELECT lr.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department, lt.name_ar as leave_type_name
+     FROM hr_leave_requests lr JOIN hr_staff s ON s.id = lr.staff_id JOIN hr_leave_types lt ON lt.code = lr.leave_type_code
+     ${whereClause} ORDER BY lr.created_at DESC`,
+    params,
+  );
+  return rows.map(mapLeaveRequestRow);
+}
+
+export async function leaveStaffOptionsWith(
+  q: CanonicalHrQuery,
+  viewerScope: { allStaff: boolean; userId: number },
+): Promise<Array<{ id: number; fullName: string; jobTitle: string }>> {
+  const { rows } = await q.query(
+    'SELECT id,full_name AS "fullName",job_title AS "jobTitle" FROM hr_staff WHERE ($1 OR user_id=$2) ORDER BY full_name',
+    [viewerScope.allStaff, viewerScope.userId],
+  );
+  return rows as Array<{ id: number; fullName: string; jobTitle: string }>;
+}
+
+export async function adjustLeaveBalanceOn(
+  client: DbClient,
+  staffId: number | string,
+  leaveTypeCode: string,
+  year: number,
+  allocatedDays: number,
+  reason: string,
+  actor: CanonicalWorkforceActor,
+  options?: { allowSelf?: boolean },
+  afterLock?: () => Promise<void>,
+): Promise<HrLeaveBalanceView> {
+  const sId = Number(staffId);
+  const yr = Number(year);
+  const days = Number(allocatedDays);
+  if (!Number.isSafeInteger(sId) || sId < 1 || !Number.isInteger(yr) || yr < 2000 || yr > 9999 || !Number.isFinite(days) || days < 0 || days > 366) {
+    throw new Error("تخصيص رصيد غير صالح أو غير مصرح به.");
+  }
+  await lockPersonIdentityForOperation(client);
+  const staffRow = await client.query("SELECT id, user_id FROM hr_staff WHERE id=$1 FOR UPDATE", [sId]);
+  if (afterLock) await afterLock();
+  if (!staffRow.rows[0]) throw new Error("الموظف غير موجود.");
+  if (options?.allowSelf === false && staffRow.rows[0].user_id === actor.userId) {
+    throw new HrWorkforceMutationError("لا يجوز تعديل رصيد إجازاتك الشخصي ذاتيًا.", 403);
+  }
+  await assertDocumentedStaffForOperation(client, sId);
+  const existing = await client.query("SELECT * FROM hr_leave_balances WHERE staff_id=$1 AND leave_type_code=$2 AND year=$3 FOR UPDATE", [sId, leaveTypeCode, yr]);
+  const pending = Number((await client.query("SELECT COALESCE(SUM(days_count),0) AS days FROM hr_leave_requests WHERE staff_id=$1 AND leave_type_code=$2 AND EXTRACT(YEAR FROM start_date)=$3 AND status IN ('pending','under_review')", [sId, leaveTypeCode, yr])).rows[0].days);
+  if (days + Number(existing.rows[0]?.carried_over_days ?? 0) < Number(existing.rows[0]?.used_days ?? 0) + pending) {
+    throw new Error("الرصيد المخصص أقل من الأيام المستخدمة والمعلقة.");
+  }
+  const { rows } = await client.query(
+    `INSERT INTO hr_leave_balances (staff_id, leave_type_code, year, allocated_days, effective_from, effective_to, pending_days)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (staff_id, leave_type_code, year) DO UPDATE
+     SET allocated_days = EXCLUDED.allocated_days, pending_days = EXCLUDED.pending_days, updated_at = NOW() RETURNING *`,
+    [sId, leaveTypeCode, yr, days, `${yr}-01-01`, `${yr}-12-31`, pending],
+  );
+  const balanceRes = await client.query(
+    `SELECT lb.*, s.full_name as staff_name, lt.name_ar as leave_type_name
+     FROM hr_leave_balances lb JOIN hr_staff s ON s.id = lb.staff_id JOIN hr_leave_types lt ON lt.code = lb.leave_type_code WHERE lb.id = $1`,
+    [rows[0].id],
+  );
+  const balance = mapLeaveBalanceRow(balanceRes.rows[0]);
+  await auditWithClient(client, "hr.leave.balance_adjust", actorAsSession(actor), "hr_leave_balance", balance.id, `${balance.staffName} (${balance.leaveTypeName} ${yr}: ${days} يوم)`, { staffId: sId, leaveTypeCode, year: yr, allocatedDays: days, reason });
+  return balance;
+}
+
+export async function createLeaveRequestOn(
+  client: DbClient,
+  input: CreateLeaveRequestInput,
+  actor: CanonicalWorkforceActor,
+  options: { allowAnyStaff: boolean },
+  afterLock?: () => Promise<void>,
+): Promise<HrLeaveRequestView> {
+  const staffId = Number(input.staffId);
+  if (input.attachmentRefs !== undefined && (!Array.isArray(input.attachmentRefs) || input.attachmentRefs.length > 20 || !input.attachmentRefs.every(validLeaveAttachmentRef))) {
+    throw new Error("مرجع المرفق يحتاج معرفًا واسمًا صالحين.");
+  }
+  const days = (Date.parse(input.endDate) - Date.parse(input.startDate)) / 86400000 + 1;
+  if (!Number.isInteger(days) || days < 1 || input.startDate.slice(0, 4) !== input.endDate.slice(0, 4) || !input.reason.trim() || input.isPartialDay || input.daysCount !== days) {
+    throw new Error("حدد أيام إجازة كاملة ضمن سنة واحدة؛ سياسة الإجازة الجزئية لم تُعتمد.");
+  }
+  await lockPersonIdentityForOperation(client);
+  const staff = await client.query("SELECT user_id FROM hr_staff WHERE id=$1 FOR UPDATE", [staffId]);
+  if (afterLock) await afterLock();
+  if (!staff.rows[0] || (!options.allowAnyStaff && staff.rows[0].user_id !== actor.userId)) {
+    throw new Error("الموظف غير موجود.");
+  }
+  await assertDocumentedStaffForOperation(client, staffId);
+  const identityEvidence = await captureRequestIdentity(client, staffId, actor.userId);
+  const overlapRes = await client.query(
+    `SELECT id FROM hr_leave_requests WHERE staff_id = $1 AND status IN ('approved', 'pending', 'under_review') AND start_date <= $3 AND end_date >= $2`,
+    [staffId, input.startDate, input.endDate],
+  );
+  if (overlapRes.rows.length > 0) throw new Error("يوجد طلب إجازة آخر متداخل في نفس الفترة الزمنية.");
+  const { rows } = await client.query(
+    `INSERT INTO hr_leave_requests (
+      staff_id, leave_type_code, start_date, end_date, days_count,
+      is_partial_day, partial_hours, reason, attachment_refs, created_by${identityEvidence ? ",requester_user_id,identity_evidence" : ""}
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10${identityEvidence ? ",$11,$12::jsonb" : ""}) RETURNING *`,
+    [
+      staffId, input.leaveTypeCode, input.startDate, input.endDate, input.daysCount,
+      input.isPartialDay ?? false, input.partialHours ?? null, input.reason.trim(),
+      JSON.stringify(input.attachmentRefs ?? []), actor.username,
+      ...(identityEvidence ? [actor.userId, JSON.stringify(identityEvidence)] : []),
+    ],
+  );
+  const year = new Date(input.startDate).getFullYear();
+  await client.query(
+    `UPDATE hr_leave_balances SET pending_days = pending_days + $1, updated_at = NOW() WHERE staff_id = $2 AND leave_type_code = $3 AND year = $4`,
+    [input.daysCount, staffId, input.leaveTypeCode, year],
+  );
+  const reqRes = await client.query(
+    `SELECT lr.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department, lt.name_ar as leave_type_name
+     FROM hr_leave_requests lr JOIN hr_staff s ON s.id = lr.staff_id JOIN hr_leave_types lt ON lt.code = lr.leave_type_code WHERE lr.id = $1`,
+    [rows[0].id],
+  );
+  const req = mapLeaveRequestRow(reqRes.rows[0]);
+  await auditWithClient(client, "hr.leave.request", actorAsSession(actor), "hr_leave_request", req.id, `${req.staffName} (${req.leaveTypeName} ${req.daysCount} يوم)`);
+  return req;
+}
+
+export async function decideLeaveRequestOn(
+  client: DbClient,
+  requestId: number | string,
+  decision: "approved" | "rejected" | "cancelled",
+  reason: string,
+  actor: CanonicalWorkforceActor,
+  options?: { forbidRequesterApproval?: boolean },
+  afterLock?: () => Promise<void>,
+): Promise<HrLeaveRequestView> {
+  if (!["approved", "rejected", "cancelled"].includes(decision)) throw new Error("قرار إجازة غير صالح.");
+  const reqId = Number(requestId);
+  await lockPersonIdentityForOperation(client);
+  const { rows: currRows } = await client.query(
+    `SELECT lr.*, s.full_name as staff_name, s.user_id as staff_user_id FROM hr_leave_requests lr JOIN hr_staff s ON s.id = lr.staff_id WHERE lr.id = $1 FOR UPDATE`,
+    [reqId],
+  );
+  if (afterLock) await afterLock();
+  if (!currRows[0]) throw new Error("طلب الإجازة غير موجود.");
+  const curr = currRows[0];
+  await client.query("SELECT id FROM hr_staff WHERE id=$1 FOR UPDATE", [curr.staff_id]);
+  if (decision === "approved") {
+    await assertPersonMayApprove(client, { actorUserId: actor.userId, subjectStaffId: curr.staff_id, requesterUserId: curr.requester_user_id, evidence: curr.identity_evidence, hasRequest: true });
+    if (curr.staff_user_id === actor.userId || (options?.forbidRequesterApproval && curr.created_by === actor.username)) {
+      throw new Error("لا يجوز اعتماد طلب الإجازة ذاتيًا.");
+    }
+  }
+  if (curr.status === decision) return mapLeaveRequestRow(curr);
+  const year = Number(postgresDateOnly(curr.start_date).slice(0, 4));
+  if (decision === "approved") {
+    const overlap = await client.query(`SELECT id FROM hr_leave_requests WHERE staff_id=$1 AND id<>$2 AND status IN ('pending','under_review','approved') AND start_date<=$4 AND end_date>=$3`, [curr.staff_id, reqId, curr.start_date, curr.end_date]);
+    if (overlap.rows.length) throw new Error("يوجد طلب إجازة متداخل؛ راجعه قبل الاعتماد.");
+    const type = await client.query("SELECT is_paid, requires_attachment FROM hr_leave_types WHERE code=$1 FOR SHARE", [curr.leave_type_code]);
+    if (type.rows[0]?.requires_attachment && (!Array.isArray(curr.attachment_refs) || !curr.attachment_refs.some(validLeaveAttachmentRef))) {
+      throw new Error("نوع الإجازة يتطلب مرفقًا قبل الاعتماد.");
+    }
+    const balance = await client.query("SELECT * FROM hr_leave_balances WHERE staff_id=$1 AND leave_type_code=$2 AND year=$3 FOR UPDATE", [curr.staff_id, curr.leave_type_code, year]);
+    const b = balance.rows[0];
+    if (type.rows[0]?.is_paid && (!b || Number(b.allocated_days) + Number(b.carried_over_days) - Number(b.used_days) - Number(b.pending_days) + (["pending", "under_review"].includes(curr.status) ? Number(curr.days_count) : 0) < Number(curr.days_count))) {
+      throw new Error("رصيد الإجازة المدفوعة يحتاج تخصيصًا معتمدًا وكافيًا.");
+    }
+    const attendance = await client.query("SELECT id FROM hr_attendance_records WHERE staff_id=$1 AND attendance_date BETWEEN $2 AND $3", [curr.staff_id, curr.start_date, curr.end_date]);
+    if (attendance.rows.length) throw new Error("يوجد سجل حضور في فترة الإجازة؛ راجعه قبل الاعتماد.");
+    if (curr.status === "pending" || curr.status === "under_review") {
+      await client.query(`UPDATE hr_leave_balances SET pending_days = GREATEST(0, pending_days - $1), used_days = used_days + $1, updated_at = NOW() WHERE staff_id = $2 AND leave_type_code = $3 AND year = $4`, [curr.days_count, curr.staff_id, curr.leave_type_code, year]);
+    } else {
+      await client.query(`UPDATE hr_leave_balances SET used_days = used_days + $1, updated_at = NOW() WHERE staff_id = $2 AND leave_type_code = $3 AND year = $4`, [curr.days_count, curr.staff_id, curr.leave_type_code, year]);
+    }
+    const start = new Date(`${postgresDateOnly(curr.start_date)}T00:00:00.000Z`);
+    const end = new Date(`${postgresDateOnly(curr.end_date)}T00:00:00.000Z`);
+    const cur = new Date(start);
+    while (cur <= end) {
+      const dStr = cur.toISOString().slice(0, 10);
+      await client.query(
+        `INSERT INTO hr_attendance_records (staff_id, attendance_date, status, notes, created_by)
+         VALUES ($1, $2, 'on_leave', $3, $4) ON CONFLICT (staff_id, attendance_date) DO UPDATE SET status = 'on_leave', notes = EXCLUDED.notes, updated_at = NOW()`,
+        [curr.staff_id, dStr, `إجازة معتمدة رقم #${reqId}`, actor.username],
+      );
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+  } else if (curr.status === "approved") {
+    await client.query(`UPDATE hr_leave_balances SET used_days = GREATEST(0, used_days - $1), updated_at = NOW() WHERE staff_id = $2 AND leave_type_code = $3 AND year = $4`, [curr.days_count, curr.staff_id, curr.leave_type_code, year]);
+    await client.query(
+      `DELETE FROM hr_attendance_records WHERE staff_id = $1 AND attendance_date BETWEEN $2 AND $3 AND status = 'on_leave'
+       AND notes = $4 AND check_in_raw IS NULL AND check_out_raw IS NULL
+       AND NOT EXISTS(SELECT 1 FROM hr_attendance_punch_events e WHERE e.attendance_id=hr_attendance_records.id)
+       AND NOT EXISTS(SELECT 1 FROM hr_attendance_corrections c WHERE c.attendance_id=hr_attendance_records.id)`,
+      [curr.staff_id, curr.start_date, curr.end_date, `إجازة معتمدة رقم #${reqId}`],
+    );
+    await client.query(
+      `UPDATE hr_attendance_records
+       SET status=CASE WHEN check_in_actual IS NOT NULL AND check_out_actual IS NOT NULL THEN 'present'
+                       WHEN check_in_actual IS NOT NULL OR check_out_actual IS NOT NULL THEN 'incomplete'
+                       ELSE 'absent' END,
+           is_incomplete=(check_in_actual IS NULL) <> (check_out_actual IS NULL), updated_at=NOW()
+       WHERE staff_id=$1 AND attendance_date BETWEEN $2 AND $3 AND status='on_leave'`,
+      [curr.staff_id, curr.start_date, curr.end_date],
+    );
+  } else if (curr.status === "pending" || curr.status === "under_review") {
+    await client.query(`UPDATE hr_leave_balances SET pending_days = GREATEST(0, pending_days - $1), updated_at = NOW() WHERE staff_id = $2 AND leave_type_code = $3 AND year = $4`, [curr.days_count, curr.staff_id, curr.leave_type_code, year]);
+  }
+  await client.query(`UPDATE hr_leave_requests SET status = $1, decision_by = $2, decision_at = NOW(), decision_reason = $3, updated_at = NOW() WHERE id = $4 RETURNING *`, [decision, actor.username, reason.trim(), reqId]);
+  const reqRes = await client.query(
+    `SELECT lr.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department, lt.name_ar as leave_type_name
+     FROM hr_leave_requests lr JOIN hr_staff s ON s.id = lr.staff_id JOIN hr_leave_types lt ON lt.code = lr.leave_type_code WHERE lr.id = $1`,
+    [reqId],
+  );
+  const req = mapLeaveRequestRow(reqRes.rows[0]);
+  await auditWithClient(client, "hr.leave.decision", actorAsSession(actor), "hr_leave_request", req.id, `${req.staffName} (${decision === "approved" ? "قبول" : "رفض"} ${req.leaveTypeName})`, { decision, reason });
+  return req;
+}

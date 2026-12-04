@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalOrthoPrivacyRulesPost } from "@/lib/canonical-orthocore";
 import { recordAudit } from "@/lib/db";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
   canSessionManagePermissionKey,
   createOrthoPermissionRuleDb,
@@ -14,12 +14,23 @@ import {
   type OrthoPermissionEffect,
   type OrthoSubjectType,
 } from "@/lib/orthocore/orthoPermissions";
+import { isAdmin } from "@/lib/roles";
+import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const canonical = await canonicalOrthoPrivacyRulesPost(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!isAdmin(session.role)) {
+    return NextResponse.json({ message: "إنشاء قواعد خصوصية التقويم للإدارة المخوّلة فقط." }, { status: 403, headers: NO_STORE });
+  }
 
   let body: {
     subjectType?: OrthoSubjectType;
@@ -34,7 +45,7 @@ export async function POST(request: Request) {
   try {
     body = await readJsonBody<typeof body>(request, SETTINGS_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const subjectType: OrthoSubjectType = body.subjectType === "user" ? "user" : "role";
@@ -45,10 +56,10 @@ export async function POST(request: Request) {
   const reason = (body.reason || "").trim();
 
   if (!subjectKey || !isOrthoPermissionKey(body.permissionKey) || reason.length < 3) {
-    return NextResponse.json({ message: "الهدف ومفتاح الصلاحية وسبب التعديل مطلوبة." }, { status: 400 });
+    return NextResponse.json({ message: "الهدف ومفتاح الصلاحية وسبب التعديل مطلوبة." }, { status: 400, headers: NO_STORE });
   }
   if (scopeType !== "global" && !scopeValue) {
-    return NextResponse.json({ message: "قيمة النطاق مطلوبة عند اختيار نطاق غير عام." }, { status: 400 });
+    return NextResponse.json({ message: "قيمة النطاق مطلوبة عند اختيار نطاق غير عام." }, { status: 400, headers: NO_STORE });
   }
 
   const gate = await canSessionManagePermissionKey(
@@ -73,7 +84,7 @@ export async function POST(request: Request) {
       reason,
       details: gate.message || "Denied permission rule creation",
     });
-    return NextResponse.json({ message: gate.message || "غير مصرّح." }, { status: 403 });
+    return NextResponse.json({ message: gate.message || "غير مصرّح." }, { status: 403, headers: NO_STORE });
   }
 
   const id = await createOrthoPermissionRuleDb({
@@ -112,5 +123,5 @@ export async function POST(request: Request) {
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true, id }, { status: 201 });
+  return NextResponse.json({ ok: true, id }, { status: 201, headers: NO_STORE });
 }

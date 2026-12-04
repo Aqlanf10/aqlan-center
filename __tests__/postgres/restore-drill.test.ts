@@ -195,7 +195,7 @@ describe("تدريب الاستعادة الكامل (قاعدة معزولة + 
     expect(result.validationErrors).toEqual([]);
     if (!result.ok) console.error("STAGED RESTORE ERRORS:", JSON.stringify(result.errors, null, 2));
     expect(result.ok).toBe(true);
-    expect(result.readyForCutover).toBe(true);
+    expect(result.readyForCutover).toBe(false);
     expect(result.documentsRestored).toBe(1);
     expect(result.documentsVerified).toBe(1);
     expect(result.verification.criticalProbeOk).toBe(true);
@@ -304,10 +304,10 @@ describe("تدريب الاستعادة الكامل (قاعدة معزولة + 
     await client.connect();
     try {
       const { rows: [maxBefore] } = await client.query(`SELECT MAX(id) AS m FROM patients`);
-      const { rows: [inserted] } = await client.query(
-        `INSERT INTO patients (patient_number, full_name) VALUES ('DRILL-AFTER', 'مريض بعد الاستعادة') RETURNING id`,
-      );
-      expect(inserted.id).toBeGreaterThan(Number(maxBefore.m)); // العدّاد تجاوز الأقصى
+      await expect(client.query("INSERT INTO patients(patient_number,full_name) VALUES('DRILL-AFTER','Synthetic held file')"))
+        .rejects.toMatchObject({code:"55000"});
+      const { rows: [serial] } = await client.query("SELECT nextval(pg_get_serial_sequence('patients','id')) AS id");
+      expect(BigInt(serial.id)).toBeGreaterThan(BigInt(maxBefore.m));
       // والوصفة الجديدة كذلك (SERIAL مستعاد بsequence reset)
       const { rows: [maxRx] } = await client.query(`SELECT MAX(id) AS m FROM prescriptions`);
       const { rows: [newRx] } = await client.query(

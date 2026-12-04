@@ -1,8 +1,8 @@
 /**
  * إعادة الضبط — مسح البيانات التجريبية وإبقاء الإعداد (قرار المالك).
  *
- * المركز جرّب النظام ببياناتٍ تجريبية، ثم يبدأ عمله الحقيقي من الصفر: فتُمسح المرضى
- * وكل ما تعلّق بهم والمال والتشغيل، ويبقى ما أُعدّ مرةً ليُستعمل كل يوم — المستخدمون
+ * يُرفض المسح عند وجود ملفات مرضى أو أرقام سابقة لحماية هوية الملفات.
+ * عند خلوها يمكن مسح التشغيل التجريبي، ويبقى ما أُعدّ للاستعمال اليومي — المستخدمون
  * والإعدادات والخدمات بأسعارها والأطباء والمختبرات وبنود المصروفات وأصناف المخزون.
  *
  * كل جدولٍ في القاعدة مصنَّف هنا **صراحةً** في إحدى القائمتين؛ واختبارٌ على القاعدة
@@ -13,8 +13,11 @@
  * إعادة الضبط نفسها — من نفّذها ومتى وكم مُسح ومعرّف النسخة الاحتياطية قبلها.
  */
 
+import { INVENTORY_PROTECTED_HISTORY_TABLES } from "./inventory-domain/reset-protection";
+
 /** ما يُمسح — مرتّبًا من الأطراف إلى الأصول (للقراءة؛ المسح في أمر TRUNCATE واحد). */
 export const RESET_WIPE_TABLES = [
+  "lab_dispatch_task_grants",
   "approved_agreement_principals",
   // التشغيل اليومي
   "ai_confirmation_claims",
@@ -154,15 +157,45 @@ export class ProtectedCollectionAttemptHistoryError extends Error {
   constructor() { super("لا يمكن إعادة الضبط بعد إثبات إلغاء محاولات تحصيل؛ يجب الاحتفاظ بمفاتيحها حتى لا تُسجَّل محاولة متأخرة بعد إعادة الضبط. لم يُمسح شيء."); this.name = "ProtectedCollectionAttemptHistoryError"; }
 }
 
+/** Committed and rejected invoice commands must survive identity reuse. */
+export const INVOICE_ACTION_HISTORY_TABLES = ["invoice_archive_events", "invoice_archive_rejections", "invoice_service_additions", "invoice_service_addition_rejections"] as const;
+export class ProtectedInvoiceActionHistoryError extends Error {
+  constructor() { super("لا يمكن إعادة الضبط بعد تسجيل أرشفة فاتورة أو إضافة خدمة أو رفض محفوظ؛ يجب الاحتفاظ بسجل الطلبات ومفاتيحها. لم يُمسح شيء."); this.name = "ProtectedInvoiceActionHistoryError"; }
+}
+
+export class ProtectedPatientNumberHistoryError extends Error {
+  constructor() { super("لا يمكن إعادة الضبط مع وجود ملفات مرضى أو أرقام ملفات سابقة؛ يجب الاحتفاظ بالأرقام السابقة لمنع إعادة استخدامها. لم يُمسح شيء."); this.name = "ProtectedPatientNumberHistoryError"; }
+}
+
+export const ORTHO_FOLLOWUP_HISTORY_TABLES = ["ortho_followup_coverage_revisions", "ortho_followup_coverage_rejections"] as const;
+export class ProtectedOrthoFollowupHistoryError extends Error {
+  constructor() { super("لا يمكن إعادة الضبط بعد تسجيل قرارات أو نتائج طلبات تغطية التقويم؛ يجب الاحتفاظ بمفاتيح الطلبات وقرارات التغطية وأدلة الزيارات الموقعة. لم يُمسح شيء."); this.name = "ProtectedOrthoFollowupHistoryError"; }
+}
+
+/** Durable lab source identity and terminal outcomes are never erased. */
+export const LAB_HISTORY_TABLES = ["lab_prescription_source_memberships", "lab_work_commands", "lab_work_members", "lab_work_intents"] as const;
+export class ProtectedLabHistoryError extends Error {
+  constructor() { super("لا يمكن إعادة الضبط بعد حفظ هويات أعمال المختبر أو نتائج طلباتها. لم يُمسح شيء؛ يجب الاحتفاظ بالمصادر ومفاتيح إعادة المحاولة."); this.name = "ProtectedLabHistoryError"; }
+}
+
 export const RESET_KEEP_TABLES = [
+  ...LAB_HISTORY_TABLES,
+  "lab_work_intent_schema",
+  ...ORTHO_FOLLOWUP_HISTORY_TABLES,
+  ...INVOICE_ACTION_HISTORY_TABLES,
+  "patient_numbering_policy",
+  "patient_number_series",
+  "patient_number_writer",
+  "staff_owner_bindings",
+  "staff_access_profiles",
+  "staff_access_audit",
+  "retired_patient_numbers",
   "inventory_purchase_receipts",
+  ...INVENTORY_PROTECTED_HISTORY_TABLES,
   // (#390) Kept like purchase receipts: a reset refuses while any row exists, and truncates them only when empty.
   ...AGREEMENT_HISTORY_TABLES,
   ...COLLECTION_ATTEMPT_HISTORY_TABLES,
   "users",
-  "staff_owner_bindings",
-  "staff_access_profiles",
-  "staff_access_audit",
   // (HR-1) ملفات الطاقم وسجل تغييراته: بيانات فريقٍ حقيقية كالمستخدمين — لا بيانات تجريبية
   "hr_staff",
   "hr_staff_changes",
@@ -176,10 +209,6 @@ export const RESET_KEEP_TABLES = [
   "hr_settings",
   "settings",
   "parties",
-  "insurance_companies",
-  "ortho_permission_rules",
-  "ortho_permission_delegations",
-  "ortho_permission_audit_logs",
   "doctor_commission_history",
   "services",
   "service_materials",
@@ -188,6 +217,13 @@ export const RESET_KEEP_TABLES = [
   "lab_pricing_rules",
   "expense_categories",
   "inventory_items",
+  "inventory_locations",
+  "inventory_item_unit_versions",
+  "inventory_approval_policies",
+  "insurance_companies",
+  "ortho_permission_rules",
+  "ortho_permission_delegations",
+  "ortho_permission_audit_logs",
   "material_rates",
   "material_rate_history",
   "ceph_reference_sets",
@@ -203,7 +239,7 @@ export const RESET_KEEP_TABLES = [
   "schema_migrations",
 ] as const;
 
-/** تعود عدّادات المستندات المالية إلى ١. يبقى عدّاد ملفات المرضى حتى لا تُعاد أرقام صدرت سابقًا. */
+/** ترقيم المستندات وملفات المرضى — يعود إلى ١ مع البداية الجديدة. */
 export const RESET_SEQUENCES = [
   "invoice_number_seq",
   "receipt_number_seq",

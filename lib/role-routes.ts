@@ -81,6 +81,9 @@ const RULES: Record<RestrictedRole, Rule[]> = {
     { path: "/api/shifts", methods: ["GET", "POST", "PATCH"] },
     { path: "/api/payments", methods: ["GET", "POST"] },
     { path: "/api/payments/attempts/retire", methods: ["POST"] },
+    { path: "/api/insurance/companies" },
+    { path: "/api/insurance/approvals" },
+    { path: "/api/insurance/payments", methods: ["POST"] },
     { path: "/api/invoices" },
     { path: "/api/invoices/[id]" },
     { path: "/api/expenses", methods: ["GET", "POST"] },
@@ -115,6 +118,10 @@ const RULES: Record<RestrictedRole, Rule[]> = {
     { path: "/reports" },
     { path: "/api/shifts" },
     { path: "/api/payments" },
+    { path: "/api/insurance/companies" },
+    { path: "/api/insurance/approvals" },
+    { path: "/api/insurance/payments" },
+    { path: "/api/insurance/receivables" },
     { path: "/api/invoices" },
     { path: "/api/invoices/[id]" },
     { path: "/api/expenses" },
@@ -198,9 +205,13 @@ export function restrictedRouteAllowed(role: string | null | undefined, pathname
   const access: FinanceAccess = financeAccessFor(role, rawAccess);
   // Financial references follow patient-ledger authority, including normalized trailing slashes.
   if (!access.viewPatientLedger && matches("/api/patients/[id]/treatment-financial-context", pathname)) return false;
+  if (matches("/api/invoices/archive", pathname) || matches("/api/invoices/[id]/archive", pathname)
+      || matches("/api/patients/[id]/statement", pathname)) {
+    return access.viewPatientLedger && READ.includes(verb);
+  }
   if (role === "cashier") {
     if (pathname === "/api/shifts" && (verb === "POST" || verb === "PATCH") && !access.operateShift) return false;
-    if ((pathname === "/api/payments" || pathname === "/api/payments/attempts/retire") && verb === "POST" && !access.collectPayments) return false;
+    if ((pathname === "/api/payments" || pathname === "/api/payments/attempts/retire" || pathname === "/api/insurance/payments") && verb === "POST" && !access.collectPayments) return false;
     if ((pathname === "/api/expenses" || pathname === "/api/expenses/quote"
       || /^\/api\/expenses\/\d+\/attachments$/.test(pathname)) && verb === "POST" && !access.createExpenses) return false;
     if ((!access.viewPatientLedger) && (/^\/api\/patients\/\d+\/ledger$/.test(pathname)
@@ -214,8 +225,9 @@ export function restrictedRouteAllowed(role: string | null | undefined, pathname
       || /^\/print\/(statement|family-statement)\/\d+$/.test(pathname)
       || pathname === "/api/finance/debts" || pathname === "/api/plans")) return false;
     if (!access.viewReports && (pathname === "/reports" || pathname.startsWith("/api/reports")
-      || pathname === "/finance/reports" || pathname === "/finance/accounting"
-      || pathname === "/api/accounting" || pathname === "/api/finance/report")) return false;
+      || pathname === "/finance/reports" || pathname === "/finance/accounting" || pathname.startsWith("/finance/insurance")
+      || pathname === "/api/accounting" || pathname === "/api/finance/report"
+      || pathname === "/api/insurance/receivables" || pathname === "/api/insurance/payments")) return false;
     if (!access.viewSuppliers && (pathname.startsWith("/finance/parties") || pathname === "/finance/lab-accounting"
       || matches("/print/party/[id]", pathname)
       || pathname === "/api/parties" || pathname === "/api/payables" || pathname === "/api/finance/lab-accounting")) return false;

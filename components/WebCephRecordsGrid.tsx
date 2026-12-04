@@ -38,7 +38,7 @@ export function WebCephRecordsGrid({
 }: WebCephRecordsGridProps) {
   const session = useSession();
   const hasSession = Boolean(session?.username?.trim());
-  const canRead = hasSession && (session?.role === "admin" || session?.role === "reception"
+  const canRead = hasSession && (session?.role === "admin"
     || (session?.role === "doctor" && session.permissions?.canViewXrays === true));
   const canUpload = canRead && (session?.role !== "doctor" || session.permissions?.canUploadXrays === true);
   const permissionScope = JSON.stringify(session?.permissions ?? null);

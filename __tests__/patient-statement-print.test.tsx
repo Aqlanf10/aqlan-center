@@ -50,7 +50,15 @@ describe("existing statement print with an explicit cutoff", () => {
     expect(mocks.getPatient).not.toHaveBeenCalled();
   });
 
-  it.each(["admin", "reception", "cashier", "accountant"])("preserves existing %s access to one patient and uses the canonical report", async (role) => {
+  it("withholds the full printable statement from reception, including known patient numbers", async () => {
+    mocks.session.mockResolvedValue({ role: "reception", username: "synthetic", userId: 1 });
+    await expect(run({ from: "2026-09-01", to: "2026-09-30", patientId: "17" })).rejects.toThrow();
+    await expect(run()).rejects.toThrow();
+    expect(mocks.buildReport).not.toHaveBeenCalled();
+    expect(mocks.patientLedger).not.toHaveBeenCalled();
+  });
+
+  it.each(["admin", "cashier", "accountant"])("preserves existing %s access to one patient and uses the canonical report", async (role) => {
     mocks.session.mockResolvedValue({ role, username: "synthetic", userId: 1 });
     const html = renderToStaticMarkup(await run({ from: "2026-09-01", to: "2026-09-30", patientId: "17", currency: "SAR", doctorId: "92" }));
     expect(mocks.buildReport).toHaveBeenCalledWith("patient-statement", expect.objectContaining({ patientId: 17,

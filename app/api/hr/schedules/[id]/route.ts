@@ -1,4 +1,5 @@
 import { IdentityPreviewError } from "@/lib/hr-identity-preview";
+import { canonicalHrScheduleDetailGet, canonicalHrSchedulePatch } from "@/lib/canonical-hr-workforce";
 import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -20,6 +21,8 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrScheduleDetailGet((await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (session.role !== "admin" && session.role !== "reception") {
@@ -43,6 +46,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrSchedulePatch(request, (await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) {

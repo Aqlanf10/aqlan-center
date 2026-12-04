@@ -1,3 +1,4 @@
+import { withFinancialReadSnapshot } from "./financial-read-snapshot";
 import { createHash } from "node:crypto";
 import {
   CLINIC_TIME_ZONE,
@@ -5,6 +6,8 @@ import {
   getPool,
   journalEntries,
   recordAudit,
+  usesSharedLocalDatabaseConnection,
+  type DbClient,
 } from "./db";
 import {
   isBalanced,
@@ -402,8 +405,8 @@ export function verifyLedgerEquilibrium(input: {
   };
 }
 
-async function fetchRawManualJournalRows(asOfDate: string): Promise<RawManualJournalLineRow[]> {
-  const { rows } = await getPool().query<{
+async function fetchRawManualJournalRows(asOfDate: string, q: Pick<DbClient, "query">): Promise<RawManualJournalLineRow[]> {
+  const { rows } = await q.query<{
     id: number;
     entry_date: Date | string;
     description: string;
@@ -433,13 +436,12 @@ async function fetchRawManualJournalRows(asOfDate: string): Promise<RawManualJou
   }));
 }
 
-async function computeLiveTrialBalanceReport(clinicDay: string): Promise<TrialBalanceCheckReport> {
-  await ensureSchema();
-  const rawManualRows = await fetchRawManualJournalRows(clinicDay);
+async function computeLiveTrialBalanceReport(clinicDay: string, q: Pick<DbClient, "query">): Promise<TrialBalanceCheckReport> {
+  const rawManualRows = await fetchRawManualJournalRows(clinicDay, q);
   let entries: JournalEntry[] | null = null;
   let journalReadError: unknown = null;
   try {
-    entries = await journalEntries(LEDGER_HISTORY_START, clinicDay);
+    entries = await journalEntries(LEDGER_HISTORY_START, clinicDay, q as DbClient);
   } catch (error) {
     journalReadError = error;
   }
@@ -451,12 +453,11 @@ async function computeLiveTrialBalanceReport(clinicDay: string): Promise<TrialBa
   });
 }
 
-async function readDailyAuditStatus(clinicDay: string, anomalyFingerprint: string | null): Promise<{
+async function readDailyAuditStatus(clinicDay: string, anomalyFingerprint: string | null, pool: Pick<DbClient, "query">): Promise<{
   dailyCheckDone: boolean;
   lastDailyCheckAt: string | null;
   alreadyAlerted: boolean;
 }> {
-  const pool = getPool();
   const [checkRes, alertRes] = await Promise.all([
     pool.query<{ created_at: Date; today_done: boolean }>(
       `SELECT created_at,
@@ -561,10 +562,11 @@ async function notifyActiveAdminsOfImbalance(report: TrialBalanceCheckReport): P
 /**
  * قراءة حالة توازن الميزانية الحالية دون تسجيل أثر كتابة (لمحاسب القراءة فقط).
  */
-export async function readTrialBalanceMonitorStatus(): Promise<TrialBalanceVerificationOutcome> {
+export async function readTrialBalanceMonitorStatus(q?: Pick<DbClient, "query">): Promise<TrialBalanceVerificationOutcome> {
+  if (!q) return withFinancialReadSnapshot(getPool(), readTrialBalanceMonitorStatus, usesSharedLocalDatabaseConnection());
   const clinicDay = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const report = await computeLiveTrialBalanceReport(clinicDay);
-  const status = await readDailyAuditStatus(clinicDay, report.anomalyFingerprint);
+  const report = await computeLiveTrialBalanceReport(clinicDay, q);
+  const status = await readDailyAuditStatus(clinicDay, report.anomalyFingerprint, q);
   return {
     ...report,
     trigger: "status",
@@ -598,8 +600,8 @@ export async function runTrialBalanceVerification(options: {
     }
 
     const clinicDay = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-    const report = await computeLiveTrialBalanceReport(clinicDay);
-    const prior = await readDailyAuditStatus(clinicDay, report.anomalyFingerprint);
+    const report = await computeLiveTrialBalanceReport(clinicDay, client);
+    const prior = await readDailyAuditStatus(clinicDay, report.anomalyFingerprint, client);
 
     const shouldRecordCheck = !prior.dailyCheckDone
       || options.trigger === "manual"

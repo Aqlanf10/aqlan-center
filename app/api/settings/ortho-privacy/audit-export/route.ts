@@ -1,18 +1,28 @@
 import { NextResponse } from "next/server";
-import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalOrthoPrivacyAuditExportPost } from "@/lib/canonical-orthocore";
+import { recordAudit } from "@/lib/db";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canAccessPatient } from "@/lib/patient-access";
-import { ensureSchema, recordAudit } from "@/lib/db";
-import { getHydratedOrthoWorkspace } from "@/lib/ortho-workspace-db";
 import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { getHydratedOrthoWorkspace } from "@/lib/ortho-workspace-db";
 import { buildDeterministicEduCaseCode } from "@/lib/orthocore/aqlanAiEngine";
+import { canAccessPatient } from "@/lib/patient-access";
+import { SETTINGS_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const canonical = await canonicalOrthoPrivacyAuditExportPost(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (session.role !== "admin" && session.role !== "doctor") {
+    return NextResponse.json({ message: "لا تملك صلاحية تصدير أو طباعة تقارير التقويم." }, { status: 403, headers: NO_STORE });
+  }
 
   let body: {
     caseId?: number | null;
@@ -22,37 +32,32 @@ export async function POST(request: Request) {
     approvedOnly?: boolean;
     selectedMediaIds?: string[];
     eyeMaskApplied?: boolean;
+    preview?: boolean;
   };
   try {
     body = await readJsonBody<typeof body>(request, SETTINGS_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const format = body.format || "pptx";
   const anonymized = Boolean(body.anonymized);
   const approvedOnly = body.approvedOnly !== false;
 
-  // Resolve caseId from body.caseId or patientId ("ortho-case-123")
   let numericCaseId = Number(body.caseId);
   if ((!Number.isInteger(numericCaseId) || numericCaseId <= 0) && typeof body.patientId === "string") {
     const m = /ortho-case-(\d+)/.exec(body.patientId);
     if (m) numericCaseId = Number(m[1]);
   }
 
-  await ensureSchema();
-  const hydrated = Number.isInteger(numericCaseId) && numericCaseId > 0
-    ? await getHydratedOrthoWorkspace(numericCaseId)
-    : null;
+  const hydrated =
+    Number.isInteger(numericCaseId) && numericCaseId > 0
+      ? await getHydratedOrthoWorkspace(numericCaseId)
+      : null;
 
-  if (hydrated) {
-    if (!(await canAccessPatient(session, hydrated.patient.id))) {
-      return NextResponse.json({ message: "غير مصرّح لك بالوصول لهذه الحالة." }, { status: 403 });
-    }
-  } else if (body.patientId && /^\d+$/.test(body.patientId)) {
-    if (!(await canAccessPatient(session, Number(body.patientId)))) {
-      return NextResponse.json({ message: "غير مصرّح لك بالوصول لملف هذا المريض." }, { status: 403 });
-    }
+  if (!hydrated) return NextResponse.json({ message: "حالة التقويم غير موجودة." }, { status: 404, headers: NO_STORE });
+  if (!(await canAccessPatient(session, hydrated.patient.id))) {
+    return NextResponse.json({ message: "غير مصرّح لك بالوصول لهذه الحالة." }, { status: 403, headers: NO_STORE });
   }
 
   const perms = await resolveSessionOrthoPermissions(
@@ -70,20 +75,18 @@ export async function POST(request: Request) {
   if (perms.blindEntryMode) {
     return NextResponse.json(
       { message: "تصدير أو طباعة التقارير والعروض غير متاح في وضع الإدخال الأعمى." },
-      { status: 403 },
+      { status: 403, headers: NO_STORE },
     );
   }
 
-  // Format-specific RBAC check
   if (format === "pptx") {
     if (!perms.isOwner && !perms.permissions["ortho.presentation.create"] && !perms.permissions["ortho.report.export"]) {
-      return NextResponse.json({ message: "لا تملك صلاحية إنشاء وتصدير عروض الحالة (PPTX)." }, { status: 403 });
+      return NextResponse.json({ message: "لا تملك صلاحية إنشاء وتصدير عروض الحالة (PPTX)." }, { status: 403, headers: NO_STORE });
     }
   } else if (!perms.isOwner && !perms.permissions["ortho.report.print"] && !perms.permissions["ortho.report.export"]) {
-    return NextResponse.json({ message: "لا تملك صلاحية طباعة أو تصدير تقارير التقويم." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية طباعة أو تصدير تقارير التقويم." }, { status: 403, headers: NO_STORE });
   }
 
-  // Identifiable vs Anonymized export governance
   if (!anonymized) {
     if (!perms.isOwner && !perms.permissions["ortho.report.export"]) {
       return NextResponse.json(
@@ -91,50 +94,43 @@ export async function POST(request: Request) {
           message:
             "لا تملك صلاحية تصدير تقارير تحتوي على بيانات هوية المريض الكاملة (ortho.report.export). يرجى تفعيل خيار إخفاء الهوية للتعليم (Anonymize).",
         },
-        { status: 403 },
+        { status: 403, headers: NO_STORE },
       );
     }
   } else if (!perms.isOwner && !perms.permissions["ortho.presentation.anonymize"]) {
+    return NextResponse.json({ message: "لا تملك صلاحية تصدير العروض مجهولة الهوية." }, { status: 403, headers: NO_STORE });
+  }
+
+  const anonymizedCaseCode = buildDeterministicEduCaseCode(`${hydrated.workspace.id}:${hydrated.workspace.caseNumber}`);
+
+  const selectedSet = new Set(body.selectedMediaIds ?? []);
+  const includedMedia = selectedSet.size > 0 ? hydrated.workspace.media.filter((m) => selectedSet.has(m.id)) : [];
+  const hasAnyMedia = selectedSet.size > 0 || includedMedia.length > 0;
+
+  if (includedMedia.length !== selectedSet.size || (selectedSet.size && !perms.isOwner && !perms.permissions["ortho.media.view"])) {
+    return NextResponse.json({ message: "غير مصرح بإدراج هذه الوسائط." }, { status: 403, headers: NO_STORE });
+  }
+  if (anonymized && hasAnyMedia) {
     return NextResponse.json(
-      { message: "لا تملك صلاحية تصدير العروض مجهولة الهوية." },
-      { status: 403 },
+      {
+        message:
+          "لا يُسمح بإدراج صور أو أشعة المريض في التصدير مجهول الهوية؛ يجب استبعاد جميع الوسائط السريرية بالكامل ولا يُكتفى بوسم إخفاء الوجه.",
+      },
+      { status: 400, headers: NO_STORE },
     );
   }
 
-  // Clinical consent & approval checks when case workspace is loaded
-  let anonymizedCaseCode: string | undefined;
-  if (hydrated) {
-    anonymizedCaseCode = buildDeterministicEduCaseCode(
-      `${hydrated.workspace.id}:${hydrated.workspace.caseNumber}`,
+  if (!approvedOnly && !perms.isOwner && !perms.permissions["ortho.diagnosis.approve"]) {
+    return NextResponse.json(
+      {
+        message:
+          "تصدير المسودات غير المعتمدة محصور بالأطباء المصرّح لهم بالاعتماد أو مالك المركز؛ يرجى الإبقاء على خيار «السجلات المعتمدة فقط».",
+      },
+      { status: 403, headers: NO_STORE },
     );
-
-    const selectedSet = new Set(body.selectedMediaIds ?? []);
-    const includedMedia =
-      selectedSet.size > 0
-        ? hydrated.workspace.media.filter((m) => selectedSet.has(m.id))
-        : [];
-    const hasAnyMedia = selectedSet.size > 0 || includedMedia.length > 0;
-
-    if (anonymized && hasAnyMedia) {
-      return NextResponse.json(
-        {
-          message:
-            "لا يُسمح بإدراج صور أو أشعة المريض في التصدير مجهول الهوية؛ يجب استبعاد جميع الوسائط السريرية بالكامل ولا يُكتفى بوسم إخفاء الوجه.",
-        },
-        { status: 400 },
-      );
-    }
-
-    if (!approvedOnly && !perms.isOwner && !perms.permissions["ortho.diagnosis.approve"]) {
-      return NextResponse.json(
-        {
-          message:
-            "تصدير المسودات غير المعتمدة محصور بالأطباء المصرّح لهم بالاعتماد أو مالك المركز؛ يرجى الإبقاء على خيار «السجلات المعتمدة فقط».",
-        },
-        { status: 403 },
-      );
-    }
   }
+
+  if (body.preview === true) return NextResponse.json({ ok: true }, { headers: NO_STORE });
 
   await logOrthoPrivacyAudit({
     actorId: String(session.userId),
@@ -162,8 +158,11 @@ export async function POST(request: Request) {
     actorRole: session.role,
   });
 
-  return NextResponse.json({
-    ok: true,
-    anonymizedCaseCode: anonymized ? anonymizedCaseCode : undefined,
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      anonymizedCaseCode: anonymized ? anonymizedCaseCode : undefined,
+    },
+    { headers: NO_STORE },
+  );
 }

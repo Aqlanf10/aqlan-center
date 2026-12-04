@@ -9,39 +9,24 @@ const fromEstree = createRequire(require.resolve("@typescript-eslint/typescript-
 const minimatch = fromEstree("minimatch").minimatch;
 const read = (name) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), "utf8"));
 
-describe("scoped minimatch fix without a lint toolchain migration", () => {
-  it("pins only the affected estree copy to the official development-only package", () => {
-    const manifest = read("package.json");
+describe("Studio parser and lint behavior on the reviewed integration toolchain", () => {
+  it("loads the integrity-pinned, development-only minimatch from the reviewed parser", () => {
     const lock = read("package-lock.json");
-    const fixedPath = "node_modules/@typescript-eslint/typescript-estree/node_modules/minimatch";
     const copies = Object.keys(lock.packages).filter((path) => path.endsWith("/minimatch"));
-    expect(copies.sort()).toEqual([fixedPath, "node_modules/minimatch"]);
-    expect(lock.packages[fixedPath]).toMatchObject({
+    expect(copies).toEqual(["node_modules/minimatch"]);
+    expect(lock.packages[copies[0]]).toMatchObject({
       version: "11.0.10",
       resolved: "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
       integrity: "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==",
       dev: true,
       engines: { node: "20 || >=22" },
     });
-    expect(fromEstree("minimatch/package.json").version).toBe("11.0.10");
-    expect(lock.packages["node_modules/minimatch"]).toMatchObject({ version: "3.1.5", dev: true });
+    expect(fromEstree.resolve("minimatch")).toBe(require.resolve("minimatch"));
     expect(lock.packages["node_modules/@isaacs/nonrecursive-glob-match"].dev).toBe(true);
-    expect(lock.packages["node_modules/eslint"].version).toBe("9.39.5");
-    expect(lock.packages["node_modules/eslint-plugin-react-hooks"].version).toBe("6.1.1");
-    expect(manifest.engines.node).toBe(">=22 <23");
-    expect(fromEstree.resolve("minimatch")).toContain(`${fixedPath}/`);
+    expect(lock.packages["node_modules/eslint"].version).toBe("10.14.0");
+    expect(lock.packages["node_modules/eslint-plugin-react-hooks"].version).toBe("7.1.1");
+    expect(read("package.json").engines.node).toBe(">=22 <23");
   });
-
-  it.each(["eslint", "@eslint/config-array", "@eslint/eslintrc"])(
-    "preserves the callable legacy minimatch API used by %s", (consumer) => {
-      const fromConsumer = createRequire(require.resolve(consumer));
-      const legacy = fromConsumer("minimatch");
-      expect(fromConsumer.resolve("minimatch")).toBe(require.resolve("minimatch"));
-      expect(typeof legacy).toBe("function");
-      expect(legacy("src/component.tsx", "src/**")).toBe(true);
-      expect(legacy("README.md", "**/*.{ts,tsx}")).toBe(false);
-    },
-  );
 
   it.each([
     ["config.js", "*.js", true],
@@ -84,7 +69,7 @@ describe("scoped minimatch fix without a lint toolchain migration", () => {
     const eslint = new ESLint();
     const config = await eslint.calculateConfigForFile("components/PrescriptionModal.tsx");
     expect(config.rules["react-hooks/rules-of-hooks"][0]).toBe(2);
-    expect(config.rules["react-hooks/component-hook-factories"][0]).toBe(2);
+    expect(config.rules["react-hooks/static-components"][0]).toBe(2);
     expect(await eslint.isPathIgnored("node_modules/synthetic/file.ts")).toBe(true);
     expect(await eslint.isPathIgnored(".next/synthetic/file.ts")).toBe(true);
     expect(await eslint.isPathIgnored("components/PrescriptionModal.tsx")).toBe(false);
