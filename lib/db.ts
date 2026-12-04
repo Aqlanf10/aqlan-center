@@ -1,5 +1,7 @@
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
+import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
+import { STAFF_CAPABILITY_HISTORY_SQL } from "./staff-capability-history-schema";
 import { PATIENT_NUMBER_SERIES_SQL } from "./patient-number-series-schema";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
 import { clearAccountLoginLimits, consumeSharedLoginLimits, consumeStaffAccountLimit } from "./login-limit-storage";
@@ -2223,11 +2225,12 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0097", name: "ortho_advanced_workspace_ai", filename: "0097_ortho_advanced_workspace_ai.sql", sql: ORTHO_ADVANCED_WORKSPACE_AI_SQL, checksum: checksumOf(ORTHO_ADVANCED_WORKSPACE_AI_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0098", name: "insurance_billing_automation", filename: "0098_insurance_billing_automation.sql", sql: INSURANCE_BILLING_AUTOMATION_SQL, checksum: checksumOf(INSURANCE_BILLING_AUTOMATION_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0099", name: "insurance_company_settings", filename: "0099_insurance_company_settings.sql", sql: INSURANCE_COMPANY_SETTINGS_SQL, checksum: checksumOf(INSURANCE_COMPANY_SETTINGS_SQL) }]);
-      await applyRuntimeMigrationFiles(getPool(), [{ version: "0100", name: "patient_number_series", filename: "0100_patient_number_series.sql", sql: PATIENT_NUMBER_SERIES_SQL, checksum: checksumOf(PATIENT_NUMBER_SERIES_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0100", name: "staff_capability_grants", filename: "0100_staff_capability_grants.sql", sql: STAFF_CAPABILITY_HISTORY_SQL, checksum: checksumOf(STAFF_CAPABILITY_HISTORY_SQL) }]);
       await getPool().query(HR_STAFF_SQL);
       await getPool().query(HR_TASKS_SQL);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0101", name: "lab_dispatch_and_units", filename: "0101_lab_dispatch_and_units.sql", sql: LAB_DISPATCH_AND_UNITS_SQL, checksum: checksumOf(LAB_DISPATCH_AND_UNITS_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0102", name: "supplier_partial_returns", filename: "0102_supplier_partial_returns.sql", sql: SUPPLIER_PARTIAL_RETURNS_SQL, checksum: checksumOf(SUPPLIER_PARTIAL_RETURNS_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0103", name: "patient_number_series", filename: "0103_patient_number_series.sql", sql: PATIENT_NUMBER_SERIES_SQL, checksum: checksumOf(PATIENT_NUMBER_SERIES_SQL) }]);
       await getPool().query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
       await getPool().query(HR_PAYROLL_SQL);
       await getPool().query(HR_PAYROLL_INTEGRITY_SQL);
@@ -18871,9 +18874,13 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     // classify a durable admission as uncommitted. Payload/actor/key stay exact.
     // B2: the identity columns 0076 adds to users/parties are target-owned too.
     const authorityColumns: readonly string[] = table === "users" ? STAFF_AUTHORITY_COLUMNS.users : table === "parties" ? STAFF_AUTHORITY_COLUMNS.parties : [];
+    // The old Studio boolean has no ownership provenance. Omit only that verified
+    // column from portable archives. Keep the original binding, profile and audit history.
+    const studioFlag = table === "users" && columnRows.some(row => row.column_name === "is_owner");
+    if (studioFlag) await assertStudioOwnerFlagForArchive(pool);
     const restoredColumns = (table === "inventory_command_bindings"
       ? columnRows.filter((row) => row.column_name !== "created_xid") : columnRows)
-      .filter((row) => !authorityColumns.includes(row.column_name));
+      .filter((row) => !authorityColumns.includes(row.column_name) && !(studioFlag && row.column_name === "is_owner"));
     const columns = restoredColumns.map((row) => row.column_name);
     if (columns.length === 0) continue;
     /* (P1.14) التسلسل واعٍ بأنواع الأعمدة: jsonb يُكتب JSON، وARRAY literal

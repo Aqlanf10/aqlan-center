@@ -14,7 +14,7 @@ describe("complete isolated HTTP CI partition", () => {
   expect(job).not.toMatch(/continue-on-error|passWithNoTests|allowFailure/);
   expect(job).toContain("node scripts/verify-braces-runtime.mjs\n");
   expect(job).toContain("node scripts/dependency-security/verify-lint-tooling-runtime.mjs\n");
-  expect(job).toContain("image: postgres:18-alpine");
+  expect(job).toContain("image: postgres:18.6-alpine");
  });
  it("partitions only the complete normal suite and retains the explicit full inventory run", () => {
   const runs = job.split("\n").filter(line => line.includes("run: npm run test:security-http"));

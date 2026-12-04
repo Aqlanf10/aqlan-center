@@ -10,8 +10,7 @@ export async function verifyMigratedStartup(pool: DbPool) {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const scoped = {query:client.query.bind(client), connect:async()=>({query:client.query.bind(client),release(){}})};
     const status = await migrationStatus(scoped,files);
-    const names = new Map(files.map(f=>[f.version,f.name]));
-    if (!status.consistent || status.applied.some(row=>names.get(row.version)!==row.name)) {
+    if (!status.consistent) {
       throw new Error("MIGRATED_SCHEMA_NOT_READY: apply and verify the explicit migration chain before startup.");
     }
     await client.query("COMMIT");

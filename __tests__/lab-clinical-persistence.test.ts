@@ -1,3 +1,4 @@
+import { labBootstrapQuery } from "./fixtures/lab-bootstrap-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LabClinicalSnapshot } from "../lib/lab-clinical-edit";
 import type { SessionPayload } from "../lib/auth";
@@ -27,13 +28,7 @@ beforeEach(async () => {
   boundary.end.mockResolvedValue(undefined); await resetPoolForTesting();
   boundary.poolQuery.mockImplementation(async (sql: string) => ({ rows: sql.includes("AS markers")
     ? [{ markers: "0", users_kind: null, parties_kind: null }] : [], rowCount: 0 }));
-  boundary.query.mockImplementation(async (sql: string) => ({
-    rows: sql.includes("AS markers")
-      ? [{ markers: "0", users_kind: null, parties_kind: null }]
-      : sql.includes("AS present")
-        ? [{ present: false }]
-        : [],
-  }));
+  boundary.query.mockImplementation(labBootstrapQuery());
   boundary.connect.mockResolvedValue({ query: boundary.query, release: boundary.release });
   await ensureSchema();
   boundary.poolQuery.mockClear(); boundary.query.mockClear(); boundary.connect.mockClear(); boundary.release.mockClear();

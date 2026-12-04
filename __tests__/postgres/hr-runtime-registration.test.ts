@@ -1,3 +1,4 @@
+import { STAFF_CAPABILITY_HISTORY_SQL } from "../../lib/staff-capability-history-schema";
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "../../lib/supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "../../lib/lab-dispatch-and-units-schema";
 import { PATIENT_NUMBER_SERIES_SQL } from "../../lib/patient-number-series-schema";
@@ -83,9 +84,10 @@ it('runtime registers exact additive contracts without fabricating facts, receip
     { version: "0097", name: "ortho_advanced_workspace_ai", checksum: createHash("sha256").update(ORTHO_ADVANCED_WORKSPACE_AI_SQL).digest("hex") },
     { version: "0098", name: "insurance_billing_automation", checksum: createHash("sha256").update(INSURANCE_BILLING_AUTOMATION_SQL).digest("hex") },
     { version: "0099", name: "insurance_company_settings", checksum: createHash("sha256").update(INSURANCE_COMPANY_SETTINGS_SQL).digest("hex") },
-    { version: "0100", name: "patient_number_series", checksum: createHash("sha256").update(PATIENT_NUMBER_SERIES_SQL).digest("hex") },
+    { version: "0100", name: "staff_capability_grants", checksum: createHash("sha256").update(STAFF_CAPABILITY_HISTORY_SQL).digest("hex") },
     { version: "0101", name: "lab_dispatch_and_units", checksum: createHash("sha256").update(LAB_DISPATCH_AND_UNITS_SQL).digest("hex") },
     { version: "0102", name: "supplier_partial_returns", checksum: createHash("sha256").update(SUPPLIER_PARTIAL_RETURNS_SQL).digest("hex") },
+    { version: "0103", name: "patient_number_series", checksum: createHash("sha256").update(PATIENT_NUMBER_SERIES_SQL).digest("hex") },
   ].map(file => ({ version: file.version, name: file.name, checksum: file.checksum, adopted: false })));
   for (const table of ['hr_effective_streams', 'hr_effective_revisions', 'hr_temporal_write_receipts', 'hr_staff', 'hr_settings', 'inventory_purchase_receipts']) {
     expect((await fixture.source.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0);

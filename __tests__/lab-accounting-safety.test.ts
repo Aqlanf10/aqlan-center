@@ -1,3 +1,4 @@
+import { labBootstrapQuery } from "./fixtures/lab-bootstrap-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const boundary = vi.hoisted(() => ({
@@ -38,13 +39,7 @@ beforeEach(async () => {
   boundary.end.mockResolvedValue(undefined);
   await resetPoolForTesting();
   boundary.poolQuery.mockImplementation(async (sql: string) => ({ rows: sql.includes("AS markers") ? [{ markers: "0", users_kind: null, parties_kind: null }] : [] }));
-  boundary.query.mockImplementation(async (sql: string) => ({
-    rows: sql.includes("AS markers")
-      ? [{ markers: "0", users_kind: null, parties_kind: null }]
-      : sql.includes("AS present")
-        ? [{ present: false }]
-        : [],
-  }));
+  boundary.query.mockImplementation(labBootstrapQuery());
   boundary.connect.mockResolvedValue({ query: boundary.query, release: boundary.release });
   await ensureSchema();
   // The real additive bootstrap now reserves a migration connection. Start

@@ -2,12 +2,12 @@
   "format": "aqlan-current-schema-contract",
   "formatVersion": 1,
   "generatedBy": "ensureSchema()",
-  "generatedOnServerVersion": "18.7",
+  "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 198,
-    "columns": 2290,
-    "constraints": 2946,
-    "indexes": 550,
+    "tables": 201,
+    "columns": 2316,
+    "constraints": 2977,
+    "indexes": 555,
     "triggers": 200
   },
   "tables": {
@@ -19871,6 +19871,183 @@
       },
       "triggers": {}
     },
+    "staff_access_audit": {
+      "columns": {
+        "actor_role": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "actor_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "added_grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "removed_grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "scope_changes_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "target_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "target_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "version_after": {
+          "type": "int4",
+          "nullable": false
+        },
+        "version_before": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "target_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_staff_access_audit_created": {
+          "columns": [
+            "created_at"
+          ],
+          "unique": false
+        },
+        "idx_staff_access_audit_target": {
+          "columns": [
+            "target_user_id",
+            "created_at"
+          ],
+          "unique": false
+        },
+        "staff_access_audit_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "staff_access_profiles": {
+      "columns": {
+        "appointment_scope": {
+          "type": "text",
+          "nullable": true
+        },
+        "grants_json": {
+          "type": "text",
+          "nullable": false
+        },
+        "patient_scope": {
+          "type": "text",
+          "nullable": true
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "updated_by_username": {
+          "type": "text",
+          "nullable": true
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "version": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "user_id"
+      ],
+      "unique": [],
+      "checks": [
+        "staff_access_profiles_appointment_scope_check",
+        "staff_access_profiles_patient_scope_check",
+        "staff_access_profiles_version_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "updated_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "staff_access_profiles_pkey": {
+          "columns": [
+            "user_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "staff_login_limits": {
       "columns": {
         "account_key": {
@@ -19896,6 +20073,57 @@
         "staff_login_limits_pkey": {
           "columns": [
             "account_key"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "staff_owner_bindings": {
+      "columns": {
+        "binding_version": {
+          "type": "text",
+          "nullable": false
+        },
+        "owner_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "singleton_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "verified_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "verified_by": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "singleton_id"
+      ],
+      "unique": [],
+      "checks": [
+        "staff_owner_bindings_singleton_id_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "owner_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "staff_owner_bindings_pkey": {
+          "columns": [
+            "singleton_id"
           ],
           "unique": true
         }
