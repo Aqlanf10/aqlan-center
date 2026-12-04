@@ -1,7 +1,5 @@
 import type { SessionPayload } from "../../lib/auth";
 import { seedLegacyStaffAdmin, signedLegacyStaffProof } from "./_legacy-staff-proof-fixture";
-import { responsibilityAdminFixture } from "./_responsibility-admin-fixture";
-let responsibilityFixtureSequence = 0;
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assertRealPostgresUrl, dropPublicSchema, stubPostgresEnv } from "./_setup";
@@ -51,7 +49,7 @@ async function scenario(options: { sessions?: number; billingRule?: "on_start" |
   ))[0].id;
   const doctor = await db.createParty({ name: `SYNTHETIC case-freeze doctor ${sequence}`, kind: "doctor", phone: null, commissionPercent: 30, note: null });
   const createCase = async (title: string, percent: number) => {
-    const result = await db.createClinicalCase({ admittedSession: await responsibilityAdminFixture("commission-case-attribution-freeze-responsibility-" + (++responsibilityFixtureSequence)),
+    const result = await db.createClinicalCase({
       patientId, specialty: "endodontics", title, site: null, problem: null,
       responsiblePartyId: doctor.id, orthoCaseId: null, actor: "case-freeze-admin", actorRole: "admin",
     });
