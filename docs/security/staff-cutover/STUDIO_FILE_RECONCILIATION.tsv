@@ -367,7 +367,7 @@ __tests__/postgres/lab-invoice-intent-integration.test.ts	252f03403145	4a9760a30
 __tests__/postgres/lab-prescription-completion.test.ts	252f03403145	f810af6aaa81	—	f810af6aaa81	f810af6aaa81	governance evidence restored
 __tests__/postgres/lab-report-counts.test.ts	252f03403145	40ee96b43fa4	f32a90643c1c	40ee96b43fa4	f32a90643c1c	Studio bytes retained
 __tests__/postgres/lab-runtime-registration.test.ts	252f03403145	6018a71bf9df	—	6018a71bf9df	6018a71bf9df	governance evidence restored
-__tests__/postgres/lab-status-financial-boundary.test.ts	252f03403145	c4f5e265a368	—	6e5a08586fa0	6e5a08586fa0	governance evidence restored
+__tests__/postgres/lab-status-financial-boundary.test.ts	252f03403145	c4f5e265a368	—	6e5a08586fa0	3bab93de6e37	governance evidence restored; explicit patient scope fixture
 __tests__/postgres/lab-work-intent-lifecycle.test.ts	252f03403145	f1a2cfdfb730	—	f6457ac04c42	f6457ac04c42	governance evidence restored
 __tests__/postgres/lab-work-restore-contract.test.ts	252f03403145	7f2e00db6053	—	7f2e00db6053	7f2e00db6053	governance evidence restored
 __tests__/postgres/leadership-operations.test.ts	252f03403145	273113037120	d1544ada1c86	273113037120	d1544ada1c86	Studio bytes retained
@@ -436,7 +436,7 @@ __tests__/postgres/patients-canonical-directory.test.ts	252f03403145	b1ea5d7a9e4
 __tests__/postgres/patients-canonical-writes.test.ts	252f03403145	be29513d2053	—	be29513d2053	be29513d2053	governance evidence restored
 __tests__/postgres/payment-day-canonical.test.ts	252f03403145	0d42855cedb4	—	23c8391d2883	c47b058e3ae0	governance evidence restored
 __tests__/postgres/payment-writes-canonical.test.ts	252f03403145	ff6ceeb442a7	—	ff6ceeb442a7	ff6ceeb442a7	governance evidence restored
-__tests__/postgres/performer-commission-reconciliation.test.ts	252f03403145	9bc01382c71d	951ec25fbdbb	1264ce3b8a4a	385e27ad98e5	integrated content; compare both sources
+__tests__/postgres/performer-commission-reconciliation.test.ts	252f03403145	9bc01382c71d	951ec25fbdbb	1264ce3b8a4a	3eb24beaf070	integrated content; synthetic signer fixture
 __tests__/postgres/periodontal-restore.test.ts	252f03403145	6302a53ca02a	4ffc57964ff7	768a0bca7802	1651df90f700	integrated content; compare both sources
 __tests__/postgres/plan-agreements-canonical.test.ts	252f03403145	563c0aaaea8d	—	563c0aaaea8d	563c0aaaea8d	governance evidence restored
 __tests__/postgres/plan-case-canonical-command.test.ts	252f03403145	44a3e7284fac	—	44a3e7284fac	44a3e7284fac	governance evidence restored
@@ -725,7 +725,7 @@ __tests__/staff-permission-envelope.test.ts	252f03403145	f4d9759656a7	95149ffee0
 __tests__/staff-permissions-panel.test.ts	53c4be78563d	—	13e7bf6be6d7	—	573a4657bc9d	integrated content; compare both sources
 __tests__/staff-session-selection.test.ts	252f03403145	6bb2ad1b6f1d	—	80caa224136a	5c6e0cbfd3a6	governance evidence restored
 __tests__/supplier-payable-transaction.test.ts	252f03403145	e870ad7fdc22	—	e870ad7fdc22	e870ad7fdc22	governance evidence restored
-__tests__/transactions.test.ts	252f03403145	1b41f15c1252	1cf052885874	1b41f15c1252	1cf052885874	Studio bytes retained
+__tests__/transactions.test.ts	252f03403145	1b41f15c1252	1cf052885874	1b41f15c1252	97c85906aa54	integrated transaction cleanup evidence
 __tests__/treatment-financial-context.test.ts	252f03403145	e6ffe46edc1c	435d7d9947fd	e6ffe46edc1c	435d7d9947fd	Studio bytes retained
 __tests__/trial-balance-monitor.test.ts	252f03403145	—	9a70384deca5	—	8a26b3dfc571	integrated content; compare both sources
 __tests__/unified-print-non-table.test.tsx	252f03403145	15571749c433	bae4f592c0fc	15571749c433	bae4f592c0fc	Studio bytes retained
@@ -3822,7 +3822,7 @@ lib/staff-runtime-schema.mjs	252f03403145	b4ab85a04822	—	b4ab85a04822	b4ab85a0
 lib/staff-session-admission.ts	252f03403145	d196f775a31f	—	d196f775a31f	d196f775a31f	governance dependency or surface restored
 lib/staff-starting-templates.ts	252f03403145	bc0880d3c553	—	59695b75a936	59695b75a936	governance dependency or surface restored
 lib/statement-lines.ts	252f03403145	c7023c761bf2	db9ec49e88bf	c7023c761bf2	db9ec49e88bf	Studio bytes retained
-lib/transactions.ts	252f03403145	0a99150e54dd	fc2a363cb388	0a99150e54dd	fc2a363cb388	Studio bytes retained
+lib/transactions.ts	252f03403145	0a99150e54dd	fc2a363cb388	0a99150e54dd	9ecf1f943cfc	integrated uncertain transaction cleanup
 lib/treatment-financial-context-db.ts	252f03403145	461e8dcbf057	e6b5a44e5e98	461e8dcbf057	461e8dcbf057	matches governance source; see feature-level behavior evidence
 lib/trial-balance-monitor.ts	252f03403145	—	ace496388d64	—	60a74c43a31e	integrated content; compare both sources
 lib/unavailable-lab-work.ts	252f03403145	—	d08acef45ebf	—	d08acef45ebf	Studio bytes retained

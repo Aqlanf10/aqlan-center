@@ -31,6 +31,8 @@ describe("lab status saved-money and live actor boundary", () => {
     await expect(db.updateLabOrderAccounting(id, { ...input, session: doctor })).rejects.toMatchObject({ code: "lab_accounting_forbidden" });
     await expect(db.updateLabOrderAccounting(id, { ...input, session: { ...admin, expiresAt: 1 } })).rejects.toMatchObject({ code: "lab_accounting_forbidden" });
     const cashier = await actor("cashier");
+    await expect(db.updateLabOrderAccounting(id, { ...input, session: cashier })).rejects.toMatchObject({ code: "lab_accounting_patient_forbidden" });
+    await q("INSERT INTO staff_access_profiles(user_id,patient_scope) VALUES($1,'all')", [cashier.userId]);
     expect((await db.updateLabOrderAccounting(id, { ...input, session: cashier }))?.costMinor).toBe(200);
     await q("UPDATE users SET role='doctor' WHERE id=$1", [cashier.userId]);
     const before = await q("SELECT * FROM lab_orders WHERE id=$1", [id]);
