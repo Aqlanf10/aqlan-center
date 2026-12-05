@@ -671,7 +671,7 @@ __tests__/security-http/operational-resource-rbac.test.ts	252f03403145	ada4deae5
 __tests__/security-http/ortho-adjustment-wire-defaults-ui.test.ts	252f03403145	d5502484b78e	ace5158a9094	d5502484b78e	ace5158a9094	Studio bytes retained
 __tests__/security-http/ortho-baseline-http.test.ts	252f03403145	e2accbb2112d	7074cc6e78d6	e2accbb2112d	7074cc6e78d6	Studio bytes retained
 __tests__/security-http/ortho-compatibility-reference-http.test.ts	252f03403145	f562a204f547	3ad37ac7b76e	f562a204f547	3ad37ac7b76e	Studio bytes retained
-__tests__/security-http/ortho-followup-booking-default-built-page.test.ts	252f03403145	66f04589871d	0a5d1f9f9cd6	66f04589871d	0a5d1f9f9cd6	Studio bytes retained
+__tests__/security-http/ortho-followup-booking-default-built-page.test.ts	252f03403145	66f04589871d	0a5d1f9f9cd6	66f04589871d	13b32a30db27	Studio journey with case responsibility and explicit nearby-appointment confirmation
 __tests__/security-http/ortho-package-read-state-ui.test.ts	252f03403145	08bf90bbe5be	dc7e63e486e8	08bf90bbe5be	dc7e63e486e8	Studio bytes retained
 __tests__/security-http/ortho-patient-scope-http.test.ts	252f03403145	88dbb9390a2e	5e72ed6b3e9f	79f18d4df993	7d78cccba945	integrated content; compare both sources
 __tests__/security-http/ortho-return-booking-source-http.test.ts	252f03403145	c4662cc38d9f	—	c4662cc38d9f	c4662cc38d9f	governance evidence restored
@@ -3593,7 +3593,7 @@ lib/csp.ts	252f03403145	141da9f2db7e	1be17b24e878	141da9f2db7e	1be17b24e878	Stud
 lib/daily-clinic-expense-report.ts	252f03403145	254cf6a2c587	338b914375bb	254cf6a2c587	338b914375bb	Studio bytes retained
 lib/database-scope.ts	252f03403145	d47f10492145	1fb9d0c717c0	94b96605bb06	d7273eaa2d5a	integrated content; compare both sources
 lib/db-tls.ts	252f03403145	4d70cf62b2fc	8607150540f5	4d70cf62b2fc	4d70cf62b2fc	matches governance source; see feature-level behavior evidence
-lib/db.ts	d2ba1b9378ec	01f94f24ddeb	d00e1b4910e2	5efa8f4b0026	cfa503d47345	integrated content; compare both sources
+lib/db.ts	d2ba1b9378ec	01f94f24ddeb	d00e1b4910e2	5efa8f4b0026	7ab5338c4320	integrated content; approved ceph comparisons retain empty sealed snapshots
 lib/debt-account-position.ts	252f03403145	e29e651c7fc0	fe43a836becf	e29e651c7fc0	fe43a836becf	Studio bytes retained
 lib/debt-installment-collection.ts	252f03403145	2e45bf3ff2b0	450df8ec5b62	2e45bf3ff2b0	2e45bf3ff2b0	matches governance source; see feature-level behavior evidence
 lib/debt-installments-db.ts	252f03403145	ecbdb8c5d0b0	6916ab1f3d64	ecbdb8c5d0b0	e466aeab8cc1	integrated content; compare both sources
