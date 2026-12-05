@@ -21546,7 +21546,11 @@ async function visitSuggestionsFor(
     appointmentType: source?.appointment_type ?? null,
     plannedTitle: context.plannedTitle,
     inOrtho: context.inOrtho,
-    nextPlanned: next ? { title: nextContexts.get(next.id)?.remainingWork ?? next.title, afterDays: next.after_days } : null,
+    nextPlanned: next ? {
+      title: next.title,
+      afterDays: next.after_days,
+      remainingWork: nextContexts.get(next.id)?.remainingWork ?? null,
+    } : null,
     doctorCandidates: [source?.actor_doctor ?? null, context.plannedDoctorId, source?.appointment_doctor ?? null, source?.primary_doctor ?? null],
     workDoctorCandidates: source?.work_doctors ?? [],
   });

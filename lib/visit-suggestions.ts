@@ -13,7 +13,7 @@ export interface VisitSuggestionInput {
   appointmentType: string | null;
   plannedTitle: string | null;
   inOrtho: boolean;
-  nextPlanned: { title: string; afterDays: number | null } | null;
+  nextPlanned: { title: string; afterDays: number | null; remainingWork?: string | null } | null;
   /** بترتيب الأولوية: الطبيب الداخل (إن كان طبيبًا)، طبيب الجلسة المخطَّطة، طبيب الموعد، طبيب المريض الأساسي. */
   doctorCandidates: (number | null)[];
   /** Verified active providers for every unfinished active work plan; null means unresolved. */
@@ -47,8 +47,11 @@ export function buildVisitSuggestions(input: VisitSuggestionInput): VisitSuggest
   // An active orthodontic case does not establish today's reason or performed work.
 
   const next = input.nextPlanned;
-  const nextPlan = next
-    ? `الجلسة القادمة: ${next.title}${next.afterDays ? ` — بعد ${arabicDays(next.afterDays)}` : ""}`
+  const storedTitle = next?.title.trim() ?? "";
+  const remainingWork = next?.remainingWork?.trim() || null;
+  const nextLabel = storedTitle || remainingWork;
+  const nextPlan = next && nextLabel
+    ? `الجلسة القادمة: ${nextLabel}${storedTitle && remainingWork && remainingWork !== storedTitle ? `؛ حالة العمل المتبقي: ${remainingWork}` : ""}${next.afterDays ? ` — بعد ${arabicDays(next.afterDays)}` : ""}`
     : null;
 
   const workDoctors = input.workDoctorCandidates ?? [];
