@@ -9,11 +9,6 @@ export const ORTHO_PRIVACY_PERMISSIONS_SQL = `-- 0095_ortho_privacy_permissions.
 -- Provisional migration number (0090 reserved for DOT/Codex coordination)
 -- Granular Orthodontic Privacy & Permissions Engine: True Owner vs Admin separation, 9 scope levels, delegation bounds & audit log
 
-ALTER TABLE users
-  ADD COLUMN IF NOT EXISTS is_owner BOOLEAN NOT NULL DEFAULT FALSE;
-
--- Ownership is attested separately; a role, account order or legacy flag is not evidence.
-
 CREATE TABLE IF NOT EXISTS ortho_permission_rules (
   id TEXT PRIMARY KEY,
   subject_type TEXT NOT NULL CHECK (subject_type IN ('role', 'user')),

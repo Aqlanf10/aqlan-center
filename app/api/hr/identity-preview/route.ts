@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { canonicalHrIdentityPreview } from '@/lib/canonical-hr-workforce';
 import { getPool } from '@/lib/db';
 import { readSessionPayload } from '@/lib/session';
 import { readHrIdentityPreview } from '@/lib/hr-identity-read';
@@ -9,6 +10,8 @@ import { JSON_BODY_LIMIT_BYTES } from '@/lib/security-limits';
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'private, no-store' };
 async function preview(request?: Request) {
+  const canonical = await canonicalHrIdentityPreview(request);
+  if (canonical) return canonical;
   try {
     const session = await readSessionPayload();
     if (!session) return NextResponse.json({ message: 'انتهت الجلسة. سجّل الدخول من جديد.' }, { status: 401, headers });

@@ -298,7 +298,7 @@ function mapPayment(row: InsurerPaymentRow): InsurancePayment {
 
 // ── شركات التأمين ─────────────────────────────────────────────────────────────
 
-export async function listInsuranceCompanies(options?: { activeOnly?: boolean }, client?: DbClient): Promise<InsuranceCompany[]> {
+export async function listInsuranceCompanies(options?: { activeOnly?: boolean }, client?: Pick<DbClient, "query">): Promise<InsuranceCompany[]> {
   if (!client) await ensureSchema();
   const activeOnly = options?.activeOnly ?? false;
   const { rows } = await (client ?? getPool()).query<CompanyRow>(
@@ -325,7 +325,7 @@ export async function createInsuranceCompany(input: {
   note?: string | null;
   createdBy: string;
   actorRole: string | null;
-}): Promise<InsuranceCompany> {
+}, outerClient?: DbClient): Promise<InsuranceCompany> {
   const name = input.name.trim();
   if (name.length < 2 || name.length > 160) {
     throw new InsuranceError("invalid", "اسم شركة التأمين مطلوب (بين حرفين و١٦٠ حرفًا).");
@@ -385,7 +385,7 @@ export async function createInsuranceCompany(input: {
       }
       throw error;
     }
-  });
+  }, outerClient);
 }
 
 export async function updateInsuranceCompany(input: {
@@ -404,7 +404,7 @@ export async function updateInsuranceCompany(input: {
   note?: string | null;
   updatedBy: string;
   actorRole: string | null;
-}): Promise<InsuranceCompany> {
+}, outerClient?: DbClient): Promise<InsuranceCompany> {
   if (!Number.isSafeInteger(input.id) || input.id <= 0) {
     throw new InsuranceError("invalid", "معرّف شركة التأمين غير صالح.");
   }
@@ -482,7 +482,7 @@ export async function updateInsuranceCompany(input: {
       }
       throw error;
     }
-  });
+  }, outerClient);
 }
 
 // ── القراءة الداخلية المساعدة للحصص المعتمدة ───────────────────────────────────
@@ -871,7 +871,7 @@ export async function voidInsuranceApproval(input: {
   reason: string;
   voidedBy: string;
   actorRole: string | null;
-}): Promise<InsuranceApproval> {
+}, outerClient?: DbClient): Promise<InsuranceApproval> {
   if (!Number.isSafeInteger(input.approvalId) || input.approvalId <= 0) {
     throw new InsuranceError("invalid", "معرّف موافقة التأمين غير صالح.");
   }
@@ -932,7 +932,7 @@ export async function voidInsuranceApproval(input: {
     });
 
     return updated;
-  });
+  }, outerClient);
 }
 
 // ── تحصيل دفعة أو مرتجع من/إلى شركة التأمين ───────────────────────────────────
@@ -952,7 +952,7 @@ export interface RecordInsurancePaymentInput {
   actorRole: string | null;
 }
 
-export async function recordInsurancePayment(input: RecordInsurancePaymentInput): Promise<{
+export async function recordInsurancePayment(input: RecordInsurancePaymentInput, outerClient?: DbClient): Promise<{
   payment: InsurancePayment;
   approval: InsuranceApproval;
   replayed: boolean;
@@ -1189,7 +1189,7 @@ export async function recordInsurancePayment(input: RecordInsurancePaymentInput)
     });
 
     return { payment, approval, replayed: false };
-  });
+  }, outerClient);
 }
 
 // ── ملخص تأمين المريض (للاستقبال وكشف المريض) ─────────────────────────────────
@@ -1338,10 +1338,10 @@ export async function listInsuranceApprovals(filters?: {
   invoiceId?: number;
   currency?: Currency;
   status?: "active" | "voided" | "all";
-}): Promise<InsuranceApproval[]> {
-  await ensureSchema();
+}, client?: Pick<DbClient, "query">): Promise<InsuranceApproval[]> {
+  if (!client) await ensureSchema();
   const statusFilter = filters?.status ?? "all";
-  const { rows } = await getPool().query<ApprovalRow>(
+  const { rows } = await (client ?? getPool()).query<ApprovalRow>(
     `SELECT a.id, a.insurance_company_id, a.insurer_name_snapshot, a.patient_id,
             p.full_name AS patient_name, p.patient_number,
             a.invoice_id, i.invoice_number, GREATEST(0, i.total_minor - i.discount_minor)::text AS invoice_net_minor,
@@ -1379,9 +1379,9 @@ export async function listInsurancePayments(filters?: {
   approvalId?: number;
   invoiceId?: number;
   currency?: Currency;
-}): Promise<InsurancePayment[]> {
-  await ensureSchema();
-  const { rows } = await getPool().query<InsurerPaymentRow>(
+}, client?: Pick<DbClient, "query">): Promise<InsurancePayment[]> {
+  if (!client) await ensureSchema();
+  const { rows } = await (client ?? getPool()).query<InsurerPaymentRow>(
     `SELECT ip.id, ip.receipt_number, ip.insurance_company_id, a.insurer_name_snapshot AS insurer_name,
             ip.approval_id, a.approval_number, ip.invoice_id, i.invoice_number,
             ip.patient_id, p.full_name AS patient_name, ip.kind, ip.reversal_of_id,
@@ -1410,12 +1410,12 @@ export async function listInsurancePayments(filters?: {
 export async function readInsuranceReceivablesStatement(filters?: {
   companyId?: number;
   currency?: Currency;
-}): Promise<{
+}, client?: Pick<DbClient, "query">): Promise<{
   statements: InsurerReceivableStatement[];
   totalsByCurrency: InsurerCurrencySummary[];
 }> {
-  await ensureSchema();
-  const companies = await listInsuranceCompanies({ activeOnly: false });
+  if (!client) await ensureSchema();
+  const companies = await listInsuranceCompanies({ activeOnly: false }, client);
   const targetCompanies = filters?.companyId
     ? companies.filter((c) => c.id === filters.companyId)
     : companies;
@@ -1425,11 +1425,11 @@ export async function readInsuranceReceivablesStatement(filters?: {
       companyId: filters?.companyId,
       currency: filters?.currency,
       status: "all",
-    }),
+    }, client),
     listInsurancePayments({
       companyId: filters?.companyId,
       currency: filters?.currency,
-    }),
+    }, client),
   ]);
 
   const grandTotals = new Map<Currency, InsurerCurrencySummary>();

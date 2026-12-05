@@ -3,6 +3,7 @@ import type { ParsedInvoiceInput } from "./invoice-input";
 import type { Service } from "./db";
 import { parseInvoiceInput } from "./invoice-input";
 import { checkInvoiceAuthority } from "./invoice-pricing";
+import type { PriceGrants } from "./price-authority";
 import { lineLinkage, validateLineSite } from "./invoice-clinical-linkage";
 import { formatAmount, isCurrency, parseAmount, type Currency } from "./money";
 import { previewLegacyReconciliation } from "./legacy-reconciliation-preview";
@@ -41,7 +42,7 @@ export interface HistoricalDocumentInput {
   repaymentTerms:DebtRepaymentTerms;repaymentRemainingMinor:number;repaymentVersion:number;repaymentSourceHash:string|null;
 }
 export function parseHistoricalDocument(source:Record<string,unknown>, services:ReadonlyMap<number,Service>, doctors:ReadonlySet<number>,
-  context:{today:string;role:string;maxDiscountPercent:number;rates?:ForeignRates}):{ok:true;value:HistoricalDocumentInput}|{ok:false;message:string} {
+  context:{today:string;role:string;maxDiscountPercent:number;rates?:ForeignRates;grants?:PriceGrants}):{ok:true;value:HistoricalDocumentInput}|{ok:false;message:string} {
   if(Object.keys(source).some(key=>!["patientId","currency","items","discount","discountReason","previouslyPaidAmount","historicalAsOf","note","idempotencyKey","repaymentTerms","repaymentRemainingMinor","repaymentVersion","repaymentSourceHash"].includes(key)))
     return {ok:false,message:"بيانات الاتفاق التاريخي غير صالحة؛ لا يُقبل قالب أو هوية مالية بديلة ضمن هذا الطلب."};
   if(!isCurrency(source.currency))return {ok:false,message:"اختر عملة الاتفاق."};
@@ -61,7 +62,7 @@ export function parseHistoricalDocument(source:Record<string,unknown>, services:
   if(!Number.isSafeInteger(totalMinor)||totalMinor<=0||parsed.discountMinor>=totalMinor)return {ok:false,message:"راجع مجموع الاتفاق والخصم؛ المتفق عليه يجب أن يكون موجبًا."};
   const discountReason=typeof source.discountReason==="string"?source.discountReason.trim()||null:null;
   const authority=checkInvoiceAuthority({ requireInvoiceManualReason:true,lines:parsed.authorityLines,currency:parsed.baseCurrency,rates:context.rates??{},role:context.role,
-    maxDiscountPercent:context.maxDiscountPercent,totalMinor,discountMinor:parsed.discountMinor,discountReason});
+    ...(context.grants?{grants:context.grants}:{}),maxDiscountPercent:context.maxDiscountPercent,totalMinor,discountMinor:parsed.discountMinor,discountReason});
   if(!authority.ok)return authority;
   const agreedMinor=totalMinor-parsed.discountMinor;
   const preview=previewLegacyReconciliation({draft:{currency:parsed.baseCurrency,agreedAmount:formatAmount(agreedMinor,parsed.baseCurrency),

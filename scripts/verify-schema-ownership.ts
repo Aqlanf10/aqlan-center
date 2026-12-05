@@ -41,7 +41,7 @@ export function validateOwnershipHarnessEnvironment(
 }
 
 export function validateGeneratedDatabaseName(name: string): void {
-  if (!DB_NAME_RE.test(name)) {
+  if (!DB_NAME_RE.test(name) || name.length > 63) {
     throw new Error(`SCHEMA_OWNERSHIP_UNSAFE_DATABASE_NAME: ${name}`);
   }
 }
@@ -86,7 +86,7 @@ async function assertPg18(client: Client): Promise<{ major: number; version: str
 
 export interface GeneratedDatabaseLifecycleClient {
   connect(): Promise<unknown>;
-  query(queryText: string): Promise<unknown>;
+  query(queryText: string, values?: string[]): Promise<unknown>;
   end(): Promise<void>;
 }
 
@@ -102,25 +102,36 @@ export async function withGeneratedDatabasePair<T>(
   let primaryFailure: unknown;
   let result: T | undefined;
   const cleanupFailures: unknown[] = [];
-  let connected = false;
+  const owned = new Map<string,string>();
+  async function identity(name: string) {
+    const result = await maintenance.query("SELECT oid::text,datdba::text AS owner FROM pg_database WHERE datname=$1", [name]) as {rows:{oid:string;owner:string}[]};
+    const row=result.rows[0];
+    if (result.rows.length!==1 || !/^\d+$/.test(row.oid) || !/^\d+$/.test(row.owner)) {
+      throw new Error("SCHEMA_OWNERSHIP_DATABASE_IDENTITY_UNAVAILABLE");
+    }
+    return row.oid + "/" + row.owner;
+  }
   try {
     await maintenance.connect();
-    connected = true;
     const server = await verifyServer(maintenance);
     const template = options.template0 ? " TEMPLATE template0" : "";
-    await maintenance.query(`CREATE DATABASE ${quoteGeneratedDatabase(names.migrations)}${template}`);
-    await maintenance.query(`CREATE DATABASE ${quoteGeneratedDatabase(names.runtime)}${template}`);
+    for (const name of [names.migrations,names.runtime]) {
+      await maintenance.query(`CREATE DATABASE ${quoteGeneratedDatabase(name)}${template}`);
+      owned.set(name,await identity(name));
+    }
     result = await operation(server);
   } catch (error) {
     primaryFailure = error;
   } finally {
-    if (connected) {
-      for (const name of [names.migrations, names.runtime]) {
-        try {
-          await maintenance.query(`DROP DATABASE IF EXISTS ${quoteGeneratedDatabase(name)} WITH (FORCE)`);
-        } catch (error) {
-          cleanupFailures.push(error);
+    for (const [name,originalIdentity] of owned) {
+      try {
+        if (await identity(name) === originalIdentity) {
+          await maintenance.query(`DROP DATABASE ${quoteGeneratedDatabase(name)}`);
+        } else {
+          cleanupFailures.push(new Error("SCHEMA_OWNERSHIP_DATABASE_IDENTITY_CHANGED"));
         }
+      } catch (error) {
+        cleanupFailures.push(error);
       }
     }
     try {
@@ -203,14 +214,14 @@ export function migrationProvenance(files: Awaited<ReturnType<typeof loadMigrati
 
 function assertExpectedMigrationChain(files: Awaited<ReturnType<typeof loadMigrationFiles>>): void {
   const expected = [...Array.from({ length: 43 }, (_, index) => String(index + 1).padStart(4, "0")),
-    '0045', '0046', '0048', '0049', '0050', '0051', '0052', '0056', '0057', '0058', '0059', '0060', '0061', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0078', '0087', '0089', '0095', '0096', '0097', '0098', '0099', '0100'];
+    '0045', '0046', '0048', '0049', '0050', '0051', '0052', '0056', '0057', '0058', '0059', '0060', '0061', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104'];
   const actual = files.map((file) => file.version);
   const reviewedSuffixes = ["0041_invoice_clinical_linkage.sql", "0042_legacy_treatment_agreements.sql", "0043_legacy_treatment_coverage.sql",
     '0045_hr_staff.sql', '0046_hr_tasks.sql', '0048_hr_contracts_attendance_leaves.sql',
     '0049_hr_payroll_disbursements.sql', '0050_hr_payroll_integrity.sql',
     '0051_ortho_treatment_strategy.sql', '0052_ortho_assessment.sql', '0056_hr_employment_history.sql',
     '0057_hr_schedule_policy_versions.sql', '0058_hr_temporal_write_receipts.sql',
-    '0059_invoice_debt_installments.sql', '0060_historical_treatment_documents.sql', '0061_invoice_correction_lineage.sql', '0063_invoice_currency_reclassification.sql', '0064_approved_agreement_principal.sql', '0065_inventory_purchase_receipts.sql', '0066_agreement_delta_amendments.sql', '0067_patient_appointment_history_index.sql', '0068_collection_attempt_retirements.sql', '0069_unpaid_currency_transitions.sql', '0078_agreement_reconciliation.sql', '0087_agreement_reminder_metadata.sql', '0089_lab_shade_specification.sql', '0095_ortho_privacy_permissions.sql', '0096_ortho_adjustment_photos.sql', '0097_ortho_advanced_workspace_ai.sql', '0098_insurance_billing_automation.sql', '0099_insurance_company_settings.sql', '0100_staff_capability_grants.sql'];
+    '0059_invoice_debt_installments.sql', '0060_historical_treatment_documents.sql', '0061_invoice_correction_lineage.sql', '0063_invoice_currency_reclassification.sql', '0064_approved_agreement_principal.sql', '0065_inventory_purchase_receipts.sql', '0066_agreement_delta_amendments.sql', '0067_patient_appointment_history_index.sql', '0068_collection_attempt_retirements.sql', '0069_unpaid_currency_transitions.sql', '0074_lab_work_intents.sql', '0078_agreement_reconciliation.sql', '0079_ortho_followup_coverage.sql', '0080_patient_numbering.sql', '0081_invoice_archive.sql', '0082_invoice_service_additions.sql', '0083_inventory_procurement.sql', '0084_inventory_custody.sql', '0085_inventory_supplier_finance.sql', '0086_inventory_command_lifecycle.sql', '0087_agreement_reminder_metadata.sql', '0089_lab_shade_specification.sql', '0095_ortho_privacy_permissions.sql', '0096_ortho_adjustment_photos.sql', '0097_ortho_advanced_workspace_ai.sql', '0098_insurance_billing_automation.sql', '0099_insurance_company_settings.sql', '0100_staff_capability_grants.sql', '0101_lab_dispatch_and_units.sql', '0102_supplier_partial_returns.sql', '0103_patient_number_series.sql', '0104_studio_numbering_handoff.sql'];
   if (actual.join(",") !== expected.join(",") || files.slice(40).some((file, index) => file.filename !== reviewedSuffixes[index])) {
     throw new Error(`SCHEMA_OWNERSHIP_MIGRATION_CHAIN: expected ${expected.join(",")}; got ${actual.join(",")}.`);
   }
@@ -437,11 +448,11 @@ export async function runSchemaOwnershipCharacterization(
     if (migrationCatalog.registry.rows.length !== provenance.length) {
       throw new Error("SCHEMA_OWNERSHIP_REGISTRY_MISMATCH: unexpected registry row count.");
     }
-    const runtimeExtensions = provenance.filter(item => ['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0078', '0087', '0089', '0095', '0096', '0097', '0098', '0099', '0100'].includes(item.version));
+    const runtimeExtensions = provenance.filter(item => ['0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069', '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089', '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104'].includes(item.version));
     if (runtimeCatalog.registry.rows.length !== runtimeExtensions.length || runtimeExtensions.some(item =>
       !runtimeCatalog.registry.rows.some(row => row.version === item.version && row.name === item.name
         && row.checksum === item.checksum && row.adopted === false))) {
-      throw new Error('SCHEMA_OWNERSHIP_RUNTIME_REGISTRY_MISMATCH: expected exact 0051–0052, 0056–0058, 0063–0069, 0078/0087/0089 and 0095–0100 extension contracts.');
+      throw new Error('SCHEMA_OWNERSHIP_RUNTIME_REGISTRY_MISMATCH: expected exact 0051–0052, 0056–0058, 0063–0069, 0074, 0078–0087, 0089 and 0095–0099 extension contracts.');
     }
 
     const rawComparison = compareDetailedSchemaCatalogs(migrationCatalog, runtimeCatalog);

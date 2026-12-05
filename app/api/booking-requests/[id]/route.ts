@@ -1,23 +1,46 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import {
-  confirmBookingRequest,
-  findUserByUsername,
-  rejectBookingRequest,
-  existingPatientForBookingRequest,
-  writeAppointmentInDay,
-} from "@/lib/db";
-import { loadCapacityContext, resolveService } from "@/lib/capacity-context";
-import type { CapacityVerdict } from "@/lib/capacity";
-import { actorCanOverride, judgeBookingInDay, recordCapacityOverride } from "@/lib/book-appointment";
+import { findUserByUsername, rejectBookingRequest } from "@/lib/db";
+import { confirmBookingRequestThroughEngine as confirmThroughEngine, confirmBookingRequestResponse as confirmResponse } from "@/lib/booking-request-confirm";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalWaitingFailure } from "@/lib/canonical-patient-http";
+import { commandCanonicalBookingRequestReject, commandCanonicalBookingRequestConfirm, CanonicalBookingRequestRefusal } from "@/lib/canonical-booking-requests";
+
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  /* M2 slice 21: a canonical envelope confirms under appointments.create (through the
+     same door below, on the admitted transaction) or rejects under appointments.cancel;
+     it never falls back to the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    const canonicalId = Number((await context.params).id);
+    let canonicalBody: unknown;
+    try { canonicalBody = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ code: "invalid_booking_request", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    const canonicalSource = (canonicalBody ?? {}) as Record<string, unknown>;
+    try {
+      if (canonicalSource.action === "reject") return NextResponse.json(await commandCanonicalBookingRequestReject(selected.handle, canonicalId), { headers: NO_STORE });
+      if (canonicalSource.action === "confirm") {
+        const result = await commandCanonicalBookingRequestConfirm(selected.handle, canonicalId, ({ client, actor, audit, allowNewPatient }) =>
+          confirmThroughEngine(canonicalId, canonicalSource, actor, { client, audit, allowNewPatient }));
+        return confirmResponse(result, NO_STORE);
+      }
+      return NextResponse.json({ code: "invalid_booking_request", message: "إجراء غير معروف." }, { status: 400, headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalBookingRequestRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+      if ((error as { code?: string }).code === "55P03") return NextResponse.json({ code: "return_booking_source_changed", message: "يجري تحديث سياق الحجز. حدّث الاقتراح وأعد المحاولة." }, { status: 409, headers: NO_STORE });
+      return canonicalWaitingFailure(error, "تعذّر تنفيذ الإجراء. أعد المحاولة.");
+    }
+  }
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -48,63 +71,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     if (action === "confirm") {
-      const date = typeof source.date === "string" ? source.date : "";
-      const time = typeof source.time === "string" ? source.time : "";
-      const durationMinutes = Number(source.durationMinutes ?? 30);
-      if (!DATE_PATTERN.test(date)) {
-        return NextResponse.json({ message: "تاريخ غير صالح." }, { status: 400 });
-      }
-
-      /* محرّك السعة نفسه الذي يحمي الحجز اليدوي: تأكيد الطلب حجزٌ كامل، ولو حكم
-         بقاعدةٍ أخفَّ لدخل من الباب الخلفي ما مُنع من الأمامي. والحكم والكتابة
-         معًا داخل قفل اليوم الذرّي — فلا يفلت تأكيدٌ متزامن من فحصٍ قرأ قبل
-         كتابة غيره. */
-      const capacityContext = await loadCapacityContext();
-      const service = await resolveService({
-        serviceId: Number(source.serviceId) > 0 ? Number(source.serviceId) : null,
-        appointmentType: typeof source.appointmentType === "string" ? source.appointmentType : null,
-      });
       const actorUser = await findUserByUsername(session.username).catch(() => null);
-      const canOverride = actorCanOverride({
-        username: session.username, role: session.role, channel: "ui",
+      const result = await confirmThroughEngine(id, source, {
+        username: session.username, userId: session.userId, role: session.role, channel: "ui",
         canOverrideCapacity: actorUser?.permissions?.canOverrideCapacity === true,
       });
-      const overrideReason = typeof source.overrideReason === "string"
-        ? source.overrideReason.trim().slice(0, 300) : "";
-      /* التجاوز يُلتقط هنا ليُسجَّل بعد نجاح الكتابة — لا يُهمل كما كان. */
-      const overrideState: { verdict: CapacityVerdict | null } = { verdict: null };
-      const result = await writeAppointmentInDay({
-        date,
-        judge: async (sameDay, client) => {
-          const judged = await judgeBookingInDay({
-            sameDay, client, date, time, durationMinutes, service,
-            context: capacityContext, canOverride, overrideReason,
-            // (P2-3) مريضٌ قائم بهاتف الطلب لا يُحجز فوق موعده.
-            patientId: await existingPatientForBookingRequest(id, client),
-          });
-          if (!judged.ok) return { ok: false as const, conflict: judged.conflict };
-          if (judged.overridden) overrideState.verdict = judged.verdict;
-          return { ok: true as const };
-        },
-        commit: (client) => confirmBookingRequest({ id, date, time, durationMinutes }, client),
-      });
-      if (!result.ok) {
-        return NextResponse.json(result.conflict, { status: 409 });
-      }
-      const confirmed = result.value;
-      if (!confirmed) {
-        return NextResponse.json({ message: "الطلب عولج سلفًا." }, { status: 409 });
-      }
-      if (overrideState.verdict) {
-        await recordCapacityOverride({
-          appointmentId: (confirmed as { appointmentId?: number; id?: number }).appointmentId
-            ?? (confirmed as { id?: number }).id ?? id,
-          verdict: overrideState.verdict, date, time, reason: overrideReason,
-          serviceName: service?.nameAr, actor: session.username,
-          actorRole: session.role, channel: "ui",
-        });
-      }
-      return NextResponse.json(confirmed, { status: 201 });
+      return confirmResponse(result);
     }
 
     return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });

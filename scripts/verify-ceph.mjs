@@ -155,6 +155,10 @@ try {
   for (const row of computed) {
     const live = row.value == null ? null : Number(row.value);
     const seal = stampedMap.has(row.code) ? stampedMap.get(row.code) : null;
+    if (row.code === "EXT_INDEX") {
+      check("مؤشر القلع المعلق بلا قيمة حيّة أو مختومة", live === null && seal === null);
+      continue;
+    }
     if (live == null) {
       if (seal != null) stampedButNotComputed.push(`${row.code}=${seal}`);
       const missing = ceph.missingFor(row.code, L).join(",");
@@ -177,8 +181,8 @@ try {
     stampedButNotComputed.join("، "));
   check("المختوم يساوي الحيَّ تمامًا — لا فرقَ ولا تقريبَ في الختم", divergent.length === 0,
     divergent.join(" | "));
-  check("وما لم يُحسب فلنقص معلَمٍ مسمّى لا لعطب",
-    wrongPending.length === 0 && computable.length + Object.keys(PENDING_LANDMARKS).length === computed.length,
+  check("القياسات المعلقة تقتصر على المعالم الناقصة ومؤشر القلع المحجوز",
+    wrongPending.length === 0 && computable.length + Object.keys(PENDING_LANDMARKS).length + 1 === computed.length,
     wrongPending.join(" | ") || `${computable.length} محسوبًا · ${Object.keys(PENDING_LANDMARKS).length} ينتظر معالمه`);
   check("ولقطة الاعتماد المُعادة هي نفسها المختومة في القاعدة",
     Array.isArray(done.measurements)

@@ -125,9 +125,13 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
   // Stable server-backed Draft Adjustment ID & Idempotency Key for current chairside session
   const [draftAdjustmentId, setDraftAdjustmentId] = useState<number | null>(null);
   const [draftVisitId, setDraftVisitId] = useState<number | null>(null);
-  const draftRequestKeyRef = useRef<string>(
-    `draft-${patient.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-  );
+  const draftRequestKeyRef = useRef<string | null>(null);
+  const getDraftRequestKey = () => {
+    if (!draftRequestKeyRef.current) {
+      draftRequestKeyRef.current = `draft-${patient.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+    return draftRequestKeyRef.current;
+  };
   const draftPromiseRef = useRef<Promise<{
     adjustmentId: number;
     visitId: number | null;
@@ -146,7 +150,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
       draftPromiseRef.current = api
         .createDraftAdjustment({
           caseId: patient.id,
-          clientRequestKey: draftRequestKeyRef.current,
+          clientRequestKey: getDraftRequestKey(),
           doneOn: date || today,
           phase: sessionPhase,
           performingDoctor: performingDoctor.trim() || actorName,
@@ -182,6 +186,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
     ? Boolean(orthoPerms['ortho.adjustments.record'])
     : role !== 'reception';
   const canApproveAdjustment = orthoPerms ? Boolean(orthoPerms['ortho.adjustments.approve']) : role === 'doctor';
+  const approveOnSubmit = role === 'doctor' && canApproveAdjustment && !blindEntryMode;
   const canReopenApproved = orthoPerms ? Boolean(orthoPerms['ortho.records.reopen_approved']) : false;
 
   // Chairside Voice-to-Session Dictation states
@@ -487,7 +492,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
     }
   };
 
-  const handleAddSession = async (e: React.FormEvent, asApproved: boolean) => {
+  const handleAddSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingSession) return;
     setSessionSaveError('');
@@ -522,7 +527,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
       const sessionId = resolvedAdjId ? `adj-${resolvedAdjId}` : `ses-${Date.now()}`;
       const existingNonDraftCount = patient.sessions.filter((s) => s.id !== sessionId).length;
       const nextNum = (patient.sessions[0]?.visitNumber || existingNonDraftCount) + 1;
-      const clientRequestKey = draftRequestKeyRef.current;
+      const clientRequestKey = getDraftRequestKey();
       const effectiveDoctor = performingDoctor.trim() || actorName;
 
       const linkedMediaRecords: MediaRecord[] = uploadedStaged.map((p) => ({
@@ -535,7 +540,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
       }));
       const photoIds = linkedMediaRecords.map((m) => m.id);
 
-      const shouldApprove = asApproved && canApproveAdjustment && !blindEntryMode;
+      const shouldApprove = approveOnSubmit;
       const newSes: TreatmentSession = {
         id: sessionId,
         visitNumber: nextNum,
@@ -802,7 +807,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════════════
           2. QUICK TIGHTENING & CLINICAL SESSION FORM (⚡ سجّل شدّة وجلسة جديدة)
           ═══════════════════════════════════════════════════════════════════════════ */}
-      <form onSubmit={(e) => handleAddSession(e, role === 'doctor')} className="bg-white border border-navy-200 rounded-xl p-5 space-y-4 shadow-sm">
+      <form onSubmit={handleAddSession} className="bg-white border border-navy-200 rounded-xl p-5 space-y-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="w-7 h-7 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center">
@@ -1312,7 +1317,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
                 <span>
                   {submittingSession
                     ? tr(lang, 'جاري التأكيد مع الخادم...', 'Confirming with server...')
-                    : canApproveAdjustment && !blindEntryMode
+                    : approveOnSubmit
                       ? tr(lang, 'حفظ واعتماد الشدّة', 'Save & Approve Adjustment')
                       : tr(lang, 'حفظ كمسودة للمراجعة', 'Save Session Draft')}
                 </span>

@@ -66,6 +66,12 @@ describe("بطاقة المريض A6 (P0.11)", () => {
     expect(result).toBeDefined();
   });
 
+  it.each(["DX-00040","P-00040","DX-٠٠٠٤٠"])("prints the stored file alias %s with its original prefix and digits",async alias=>{
+    const {renderToStaticMarkup}=await import("react-dom/server");
+    mocks.getPatient.mockResolvedValue({id:77,fullName:"Synthetic print",patientNumber:alias,phone:null,createdAt:"2026-12-01T12:00:00.000Z"});
+    expect(renderToStaticMarkup(await PatientCardPage({params:Promise.resolve({id:"77"})}))).toContain(alias);
+  });
+
   it("الطبيب المالك يفتح بطاقة مريضه: تعمل", async () => {
     const result = await PatientCardPage({ params: Promise.resolve({ id: "77" }) });
     expect(result).toBeDefined();

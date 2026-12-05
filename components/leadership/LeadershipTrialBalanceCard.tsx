@@ -84,9 +84,9 @@ function decodeTrialBalanceStatus(raw: unknown): DecodedTrialBalanceStatus | nul
   };
 }
 
-export default function LeadershipTrialBalanceCard() {
+export default function LeadershipTrialBalanceCard({ allowManual = true }: { allowManual?: boolean }) {
   const read = useLeadershipRead(
-    "/api/accounting/trial-balance-check?ensureDaily=1",
+    "/api/accounting/trial-balance-check",
     decodeTrialBalanceStatus,
   );
   const [runningManual, setRunningManual] = useState(false);
@@ -121,7 +121,7 @@ export default function LeadershipTrialBalanceCard() {
           {read.data && <p className={styles.sourceLine}>{read.data.summary}</p>}
         </div>
         <div className={styles.inlineLinks}>
-          <button
+          {allowManual && <button
             type="button"
             className={styles.smallButton}
             disabled={read.loading || runningManual}
@@ -129,7 +129,7 @@ export default function LeadershipTrialBalanceCard() {
           >
             <Icon name="check" className="h-4 w-4" />
             <span>{runningManual ? "جارٍ الفحص…" : "فحص التوازن الآن"}</span>
-          </button>
+          </button>}
           <a className={styles.textLink} href="/finance/accounting">
             فتح الدفاتر المحاسبية
           </a>

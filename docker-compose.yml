@@ -7,8 +7,8 @@
 # التزامن والاستعادة تُثبت سلوك 18، والبوابة ترفض غيره برسالةٍ صريحة.
 #
 #   docker compose up -d pg18
-#   DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/postgres?sslmode=disable \
-#   TEST_DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/aqlan_p1_test?sslmode=disable \
+#   DATABASE_URL=postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/postgres?sslmode=disable \
+#   TEST_DATABASE_URL=postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/aqlan_p1_test?sslmode=disable \
 #     npm run verify:full
 #
 # (تصحيح مراجعة المالك) الرابطان لهما دوران مختلفان لا يُدمجان:
@@ -34,10 +34,10 @@ services:
     container_name: aqlan-pg18
     environment:
       POSTGRES_USER: ci
-      POSTGRES_PASSWORD: ci
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set a unique password for this local PostgreSQL instance}
       POSTGRES_DB: aqlan_p1_test
     ports:
-      - "54329:5432"
+      - "127.0.0.1:54329:5432"
     # PostgreSQL 18+ في صور docker الرسمية: PGDATA = /var/lib/postgresql/18/docker،
     # والتركيب يكون على الأب /var/lib/postgresql. التركيب القديم على ‎.../data
     # يجعل الحاوية تخرج برمز 1 عند الإقلاع (P3-10). من كان لديه volume قديم

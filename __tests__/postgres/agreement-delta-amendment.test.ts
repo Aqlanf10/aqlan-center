@@ -294,7 +294,9 @@ it("protects recorded amendment history from a factory reset and from TRUNCATE; 
    const { rows: [{ n }] } = await q(`SELECT COUNT(*)::int AS n FROM ${table}`);
    if (n > 0) await expect(q(`TRUNCATE ${table} CASCADE`)).rejects.toThrow("immutable");
  }
- await expect(q("TRUNCATE patients CASCADE")).rejects.toThrow("immutable");
+ // The patient numbering trigger can refuse the parent before CASCADE reaches
+ // the agreement tables. Their independent immutability is asserted above.
+ await expect(q("TRUNCATE patients CASCADE")).rejects.toThrow("current patient identifiers cannot be truncated");
  expect(await snapshot()).toEqual(before);
 });
 

@@ -5,6 +5,9 @@ import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { canonicalFinanceRawRoute, canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { commandCanonicalCommissionOverrideCreate, readCanonicalCommissionOverrides } from "@/lib/canonical-accounting-commissions";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +19,12 @@ export const dynamic = "force-dynamic";
 const FORBIDDEN = "النسب الخاصة بالحالات للمدير وحده.";
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalCommissionOverrides(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل النسب الخاصة.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   if (!isAdmin(session.role)) return NextResponse.json({ message: FORBIDDEN }, { status: 403 });
@@ -33,6 +42,17 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRawRoute(async (handle) => {
+    let body: unknown = null;
+    try {
+      body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+    } catch (error) {
+      const bounded = bodyErrorResponse(error);
+      if (bounded) return bounded;
+    }
+    return NextResponse.json(await commandCanonicalCommissionOverrideCreate(handle, body), { status: 201, headers: NO_STORE });
+  }, "تعذّر حفظ النسبة الخاصة.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   if (!isAdmin(session.role)) return NextResponse.json({ message: FORBIDDEN }, { status: 403 });

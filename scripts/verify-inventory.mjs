@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import "./load-env.mjs";
 import { Client } from "pg";
+import { clinicDateString } from "../lib/schedule.ts";
 
 /**
  * هل المخزون سجلٌّ يُعتمد عليه؟
@@ -67,12 +68,16 @@ try {
   });
   check("تسوية موثَّقة السبب تمر", adj.ok === true && adj.balance === 10);
 
+  // The FEFO example uses two saleable lots on the movement's actual clinic day.
+  const now = Date.now();
+  const clinicDay = offset => clinicDateString(new Date(now + offset * 86400000), db.CLINIC_TIME_ZONE);
+  const earlier = clinicDay(30), later = clinicDay(90);
   // ٤) الاشتقاق الرياضي: إدخالان وصرفان — الرصيد مجموع الحركات بالضبط.
   await db.createInventoryMovement({
-    itemId: item.id, kind: "in", qty: 30, expiryDate: "2027-01-01", createdBy: "فاحص",
+    itemId: item.id, kind: "in", qty: 30, expiryDate: later, createdBy: "فاحص",
   });
   await db.createInventoryMovement({
-    itemId: item.id, kind: "in", qty: 20, expiryDate: "2026-02-01", createdBy: "فاحص",
+    itemId: item.id, kind: "in", qty: 20, expiryDate: earlier, createdBy: "فاحص",
   });
   await db.createInventoryMovement({
     itemId: item.id, kind: "out", qty: 25, createdBy: "فاحص",
@@ -85,17 +90,18 @@ try {
     itemId: item.id, kind: "out", qty: expected + 1, createdBy: "فاحص",
   })).ok === false);
 
-  // ٥) FEFO: صرف ٢٥ استهلك دفعة فبراير (الأقرب انتهاءً) كاملة و٥ من يناير.
+  // ٥) FEFO: صرف ٢٥ استهلك الدفعة الأقرب انتهاءً كاملة و٥ من الدفعة الأبعد.
   const batches = detail?.batches.batches ?? [];
-  const feb = batches.find((b) => b.expiryDate === "2026-02-01");
-  const jan = batches.find((b) => b.expiryDate === "2027-01-01");
-  check("الصرف يستهلك الأقرب انتهاءً أولًا", feb?.remaining === 0 && jan?.remaining === 25);
+  const earlierLot = batches.find((b) => b.expiryDate === earlier);
+  const laterLot = batches.find((b) => b.expiryDate === later);
+  check("الصرف يستهلك الأقرب انتهاءً أولًا", earlierLot?.remaining === 0 && laterLot?.remaining === 25);
 
   // ٦) التنبيهات: بند فوق الحد لا يُنذر — وبنقص الحد يُنذر.
-  await db.createInventoryMovement({
+  const lowIssue = await db.createInventoryMovement({
     itemId: item.id, kind: "out", qty: 31, createdBy: "فاحص",
   });
-  const alerts = await db.inventoryAlerts("2026-08-20");
+  check("صرف الرصيد المتاح قبل فحص التنبيهات", lowIssue.ok && lowIssue.balance === expected - 31);
+  const alerts = await db.inventoryAlerts(clinicDay(0));
   check("بند تحت حد الطلب يظهر في التنبيهات",
     alerts.lowItems.some((i) => i.id === item.id && i.balance === expected - 31));
 

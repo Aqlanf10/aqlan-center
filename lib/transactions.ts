@@ -8,8 +8,8 @@ import type { DbClient, DbPool } from "./db";
  *     عبر ROLLBACK قبل إعادة الرمي — فلا تظل معاملة معلّقة تُمسك أقفالًا
  *     (FOR UPDATE) وتُفسد التزامن التالي.
  *
- *  ٢) لا تسريب اتصال: `release()` في finally دائمًا، حتى لو فشل ROLLBACK
- *     نفسه — الاتصال يعود إلى الـpool في كل الأحوال.
+ *  ٢) لا تسريب اتصال ولا إعادة اتصال ملوّث: يعود الاتصال إلى الـpool فقط
+ *     بعد COMMIT أو ROLLBACK ناجح، وإلا يُدمَّر بـ `release(true)`.
  *
  * لا إعادة محاولة تلقائية هنا عمدًا: الكتابات المالية لا تُعاد محاولة تنفيذها
  * تلقائيًا (قد تُنفَّذ مرتين إذا كان الخطأ بعد COMMIT — unbounded retry ممنوع
@@ -20,24 +20,37 @@ export async function withTransaction<T>(
   pool: DbPool,
   work: (client: DbClient) => Promise<T>,
 ): Promise<T> {
+  return runOwnedTransaction(pool, "BEGIN", work);
+}
+
+async function runOwnedTransaction<T>(
+  pool: DbPool,
+  begin: string,
+  work: (client: DbClient) => Promise<T>,
+): Promise<T> {
   const client = await pool.connect();
   let began = false;
+  let reusable = false;
   try {
-    await client.query("BEGIN");
+    await client.query(begin);
     began = true;
     const result = await work(client);
     await client.query("COMMIT");
+    reusable = true;
     return result;
   } catch (error) {
     if (began) {
-      await client.query("ROLLBACK").catch(() => {
-        /* الاتصال سيُرجَع للـpool تالفًا أحيانًا — pg يدمّره عند release بعد فشل
-           المعاملة؛ تجاهُل فشل ROLLBACK نفسه أفضل من تسريب الاتصال. */
-      });
+      try {
+        await client.query("ROLLBACK");
+        reusable = true;
+      } catch {
+        reusable = false;
+      }
     }
     throw error;
   } finally {
-    client.release();
+    if (reusable) client.release();
+    else client.release(true);
   }
 }
 
@@ -61,18 +74,5 @@ export async function withIsolation<T>(
   level: "READ COMMITTED" | "REPEATABLE READ" | "SERIALIZABLE",
   work: (client: DbClient) => Promise<T>,
 ): Promise<T> {
-  const client = await pool.connect();
-  let began = false;
-  try {
-    await client.query(`BEGIN ISOLATION LEVEL ${level}`);
-    began = true;
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    if (began) await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  return runOwnedTransaction(pool, `BEGIN ISOLATION LEVEL ${level}`, work);
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrPayrollDisburseGet, canonicalHrPayrollDisbursePost } from "@/lib/canonical-hr-payroll";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
@@ -8,6 +9,8 @@ import { disbursePayrollItem, disburseEntireRun, findDisbursementByRequestId, re
 export const dynamic = "force-dynamic";
 const denied = (status: number) => NextResponse.json({ message: status === 401 ? "انتهت الجلسة. سجّل الدخول من جديد." : "صرف الرواتب والمستحقات للمدير وحده." }, { status });
 export async function GET(request: Request) {
+  const canonical = await canonicalHrPayrollDisburseGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied(401);
   if (!canManageStaff(session.role)) return denied(403);
@@ -21,6 +24,8 @@ export async function GET(request: Request) {
   }
 }
 export async function POST(request: Request) {
+  const canonical = await canonicalHrPayrollDisbursePost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied(401);
   if (!canManageStaff(session.role)) return denied(403);

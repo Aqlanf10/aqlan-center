@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalReceptionHandoffPost } from "@/lib/canonical-clinical-remaining";
 import { requireSession } from "@/lib/session";
 import { authorizeVisit } from "@/lib/operational-access";
 import { canSeeWalkout } from "@/lib/walkout-access";
@@ -13,6 +14,8 @@ const reply = (body: unknown, status = 200) => NextResponse.json(body, { status,
 
 /** An explicit, reasoned front-desk decision, never a payment or debt clearance. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalReceptionHandoffPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return reply({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
   if (!canReadReceptionHandoff(session.role)) return reply({ message: "إنهاء متابعة الاستقبال للاستقبال والمدير فقط." }, 403);

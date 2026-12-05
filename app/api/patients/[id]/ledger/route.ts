@@ -17,11 +17,23 @@ import { listLegacyBalanceArrangements, listLegacyOpeningPositions } from "@/lib
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { readReceptionPatientAccount } from "@/lib/reception-patient-account";
 import { readPatientInsuranceSummary } from "@/lib/insurance-db";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { readCanonicalPatientLedger } from "@/lib/canonical-patient-account";
+
 
 export const dynamic = "force-dynamic";
 
 /** حساب المريض: فواتيره ودفعاته ورصيده — الرقم الذي يُسأل عنه على الباب. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  // M2 slice 88: finance.patient-ledger.view inside the patient scope; the same body, grants for the controls.
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try { return NextResponse.json(await readCanonicalPatientLedger(selected.handle, Number((await context.params).id)), { headers: NO_STORE }); }
+    catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل حساب المريض."); }
+  }
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -33,7 +45,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
 
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["finance.patient_balance.view"]) {
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["finance.patient_balance.view"]) {
     return NextResponse.json(
       { message: "غير مصرّح لك بالاطلاع على حساب هذا المريض." },
       { status: 403 },

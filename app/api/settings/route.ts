@@ -8,6 +8,39 @@ import { CATEGORY_PERMISSION, denialMessage } from "@/lib/settings-permissions";
 import { validateSettingSet, validateTypedSetting } from "@/lib/settings-validate";
 import { requireSession } from "@/lib/session";
 import { canManageLiveSettingCategory, hasLiveCapability } from "@/lib/staff-access-server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalSettings, CanonicalSettingsRefusal, parseCanonicalSettingsUpdate, parseCanonicalSettingsReset, commandCanonicalSettingsWrite } from "@/lib/canonical-settings";
+import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
+import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
+const NO_STORE = { "Cache-Control": "private, no-store" } as const;
+
+function canonicalFailure(error: unknown, fallback: string) {
+  if (error instanceof CanonicalSettingsRefusal) {
+    return NextResponse.json({
+      code: error.code, message: error.message,
+      ...(error.key === undefined ? {} : { key: error.key }),
+      ...(error.currentUpdatedAt === undefined ? {} : { currentUpdatedAt: error.currentUpdatedAt }),
+    }, { status: error.status, headers: NO_STORE });
+  }
+  const refusal = staffAdmissionRefusal(error);
+  if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
+  return NextResponse.json({ message: fallback }, { status: 500, headers: NO_STORE });
+}
+
+async function canonicalWrite(request: Request, handle: VerifiedDurableSession, mode: "update" | "reset") {
+  let body: unknown;
+  try { body = await readJsonBody(request, SETTINGS_BODY_LIMIT_BYTES); } catch (error) {
+    const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+  }
+  try {
+    const write = mode === "update" ? parseCanonicalSettingsUpdate(body) : parseCanonicalSettingsReset(body);
+    return NextResponse.json(await commandCanonicalSettingsWrite(handle, write), { headers: NO_STORE });
+  } catch (error) {
+    return canonicalFailure(error, mode === "update" ? "تعذّر حفظ الإعدادات. أعد المحاولة." : "تعذّرت الإعادة إلى الافتراضي.");
+  }
+}
+
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +79,13 @@ async function settingsSnapshot(extra: Record<string, unknown> = {}) {
  * أنه لم يمحُ عمل غيره. والسرّ لا تُعاد قيمته أبدًا — تُعاد حالته وحدها.
  */
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") {
+    try { return NextResponse.json(await readCanonicalSettings(selected.handle), { headers: NO_STORE }); }
+    catch (error) { return canonicalFailure(error, "تعذّر تحميل الإعدادات."); }
+  }
+
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "settings.view"))) {
@@ -65,6 +105,10 @@ export async function GET() {
  * الصرف. والمقفل (ثابت نظام) يُرفض حتى للمدير — انظر docs/SYSTEM_INVARIANTS.md.
  */
 export async function PATCH(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") return canonicalWrite(request, selected.handle, "update");
+
   const session = await requireSession();
   if (!session) return denied();
 
@@ -149,6 +193,10 @@ export async function PATCH(request: Request) {
  * بمجرد ضغط «إعادة الافتراضي».
  */
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") return canonicalWrite(request, selected.handle, "reset");
+
   const session = await requireSession();
   if (!session) return denied();
 

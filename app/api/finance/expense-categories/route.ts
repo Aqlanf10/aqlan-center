@@ -18,6 +18,13 @@ import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { expenseCatalogueAccess, projectExpenseCategories } from "@/lib/expense-catalogue-visibility";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import {
+  commandCanonicalExpenseCategoryCreateOrSync,
+  commandCanonicalExpenseCategoryDelete,
+  commandCanonicalExpenseCategoryUpdate,
+  readCanonicalExpenseCategories,
+} from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +32,12 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: NextRequest) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalExpenseCategories(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل بنود المصروفات التشغيلية والميزانيات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const user = session.role === "doctor"
@@ -61,6 +74,12 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalExpenseCategoryCreateOrSync(handle, body),
+    "تعذّر إنشاء بند المصروف التشغيلي.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role) && session.role !== "accountant") {
@@ -157,6 +176,12 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalExpenseCategoryUpdate(handle, body),
+    "تعذّر حفظ تعديلات بند المصروف.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role) && session.role !== "accountant") {
@@ -240,6 +265,12 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => commandCanonicalExpenseCategoryDelete(handle, new URL(request.url).searchParams.get("id")),
+    "تعذّر حذف بند المصروف.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role) && session.role !== "accountant") {

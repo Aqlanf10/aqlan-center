@@ -181,8 +181,12 @@ export default function InventoryOverview({ integrationEnabled = false }: { inte
 function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: boolean }) {
   const session = useSession();
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const isAdmin = session?.role === "admin";
-  const canBill = session?.role === "admin" || session?.role === "reception";
+  const isCanonical = session?.canonical === true;
+  const canonicalCaps = new Set(session?.capabilities ?? []);
+  const isAdmin = isCanonical
+    ? session?.isOwner === true || canonicalCaps.has("inventory.costs.view")
+    : session?.role === "admin";
+  const canBill = isCanonical ? false : (session?.role === "admin" || session?.role === "reception");
 
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("stock");
 
@@ -859,9 +863,18 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
           { href: "/inventory", label: "المخزون", current: true },
           ...(integrationEnabled
             ? [
-                { href: "/inventory/procurement", label: "طلبات شراء المواد" },
-                ...(["admin", "doctor"].includes(session?.role ?? "")
-                  ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                ...(!isCanonical || session?.isOwner === true || canonicalCaps.has("inventory.requests.view")
+                  ? [{ href: "/inventory/procurement", label: "طلبات شراء المواد" }]
+                  : []),
+                ...(isCanonical
+                  ? session?.isOwner === true || canonicalCaps.has("inventory.custody.view")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []
+                  : ["admin", "doctor"].includes(session?.role ?? "")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []),
+                ...(isCanonical && (session?.isOwner === true || canonicalCaps.has("inventory.references.view"))
+                  ? [{ href: "/inventory/procurement/setup", label: "تهيئة المواد والمواقع" }]
                   : []),
               ]
             : []),

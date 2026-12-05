@@ -838,3 +838,70 @@ export async function reconcileRestoredPatientNumbering(
     nextIssuable: summary.nextIssuable,
   };
 }
+
+export interface StudioNumberingWitness {
+  lineage: string;
+  generation: string;
+  /** SHA-256 of JSON.stringify on the final Studio lineage record, captured from the stopped source. */
+  sha256: string;
+}
+
+interface StudioSeal {
+  transferredTo: string;
+  historicRecord: StoredLineageAuthority;
+}
+
+/** Explicit operator handoff only. A sealed lineage has no writable Studio record:
+ * even the immutable old allocator refuses it. Retain all original data for an
+ * interrupted database transaction to resume against the exact same writer. */
+export async function sealStudioNumberingSource(
+  expected: StudioNumberingWitness,
+  writerId: string,
+  mirror: string | null,
+): Promise<StoredLineageAuthority> {
+  if (!validIdentifier(expected.lineage) || !validIdentifier(expected.generation) ||
+      !/^[0-9a-f]{64}$/.test(expected.sha256) || !/^[0-9a-f-]{36}$/.test(writerId)) {
+    throw new Error("STUDIO_NUMBERING_WITNESS_INVALID");
+  }
+  return withAuthorityLock(async directory => {
+    const document = await readAuthorityDoc(directory);
+    const entries = document.lineages as Record<string, StoredLineageAuthority | StudioSeal>;
+    const entry = entries[expected.lineage];
+    if (!entry) throw new Error("STUDIO_NUMBERING_SOURCE_MISSING");
+    const previous = "transferredTo" in entry ? entry : null;
+    if (previous && previous.transferredTo !== writerId) throw new Error("STUDIO_NUMBERING_ALREADY_TRANSFERRED");
+    const record = "historicRecord" in entry ? entry.historicRecord : entry;
+    if (record.lineage !== expected.lineage || record.generation !== expected.generation ||
+        createHash("sha256").update(JSON.stringify(record)).digest("hex") !== expected.sha256) {
+      throw new Error("STUDIO_NUMBERING_SOURCE_MISMATCH");
+    }
+    const map = (value: unknown): value is Record<string, string> =>
+      !!value && typeof value === "object" && !Array.isArray(value);
+    if (!map(record.startNumbers) || !map(record.reservedThrough) ||
+        !PATIENT_PREFIX_PATTERN.test(record.activePrefix) ||
+        !Object.hasOwn(record.startNumbers, record.activePrefix)) throw new Error("STUDIO_NUMBERING_POLICY_INVALID");
+    for (const [prefix,start] of Object.entries(record.startNumbers)) {
+      if (!PATIENT_PREFIX_PATTERN.test(prefix) || typeof start !== "string" || !/^[1-9][0-9]{0,17}$/.test(start)) {
+        throw new Error("STUDIO_NUMBERING_SERIES_INVALID");
+      }
+    }
+    for (const [prefix,issued] of Object.entries(record.reservedThrough)) {
+      if (!Object.hasOwn(record.startNumbers, prefix) || typeof issued !== "string" ||
+          !/^(0|[1-9][0-9]{0,17})$/.test(issued)) throw new Error("STUDIO_NUMBERING_WATERMARK_INVALID");
+    }
+    if (mirror !== null) {
+      const policy = JSON.parse(mirror);
+      if (policy?.prefix !== record.activePrefix || String(policy.startNumber) !== record.startNumbers[record.activePrefix]) {
+        throw new Error("STUDIO_NUMBERING_POLICY_MISMATCH");
+      }
+    }
+    if (!previous) {
+      entries[expected.lineage] = {transferredTo:writerId,historicRecord:record};
+      await writeAuthorityDocDurable(directory, document);
+    }
+    // Also sync on resume if an earlier process exited between rename and fsync.
+    const parent = await open(directory, "r");
+    try { await parent.sync(); } finally { await parent.close(); }
+    return record;
+  });
+}

@@ -43,7 +43,7 @@ interface PatientWorkspaceProps {
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   blindEntryMode?: boolean;
   onBack: () => void;
-  onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<void>;
+  onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<PatientCase>;
 }
 
 type TabId = WorkspaceTabId;
@@ -89,21 +89,15 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     return Boolean(orthoPerms[key]);
   };
 
+  const inFlight = useRef<Promise<void> | null>(null);
+  const mounted = useRef(false);
   useEffect(() => {
-    if (timerRef.current) {
-      globalThis.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setDraft(patient);
-    latestRef.current = patient;
-    pendingReqIdRef.current = null;
+    mounted.current = true;
     return () => {
-      if (timerRef.current) {
-        globalThis.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      mounted.current = false;
+      if (timerRef.current) globalThis.clearTimeout(timerRef.current);
     };
-  }, [patient.id, patient.workspaceVersion]);
+  }, []);
 
   useEffect(() => {
     if (blindEntryMode) {
@@ -113,19 +107,45 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     }
   }, [initialTab, patient.id, blindEntryMode]);
 
-  const scheduleAutosave = (nextCase: PatientCase) => {
-    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
-    const reqId = ensurePendingReqId();
-    setSavingState('saving');
-    timerRef.current = globalThis.setTimeout(async () => {
-      timerRef.current = null;
+  const persistLatest = async (): Promise<void> => {
+    while (inFlight.current) await inFlight.current;
+    if (!mounted.current || !pendingReqIdRef.current) return;
+    const submitted = latestRef.current;
+    const requestId = pendingReqIdRef.current;
+    const save = async () => {
       try {
-        await onSavePatient(nextCase, { clientRequestId: reqId });
-        if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-        setSavingState('saved');
-      } catch {
-        setSavingState('error');
+        const saved = await onSavePatient(submitted, { clientRequestId: requestId });
+        if (!mounted.current) return;
+        // Keep edits made while the server normalized the submitted snapshot.
+        const next = { ...saved };
+        if (pendingReqIdRef.current !== requestId) {
+          for (const key of Object.keys(latestRef.current) as (keyof PatientCase)[]) {
+            if (key !== 'workspaceVersion' && submitted[key] !== latestRef.current[key]) {
+              Object.assign(next, { [key]: latestRef.current[key] });
+            }
+          }
+        } else {
+          pendingReqIdRef.current = null;
+          setSavingState('saved');
+        }
+        latestRef.current = next;
+        setDraft(next);
+      } catch (error) {
+        if (mounted.current) setSavingState('error');
+        throw error;
       }
+    };
+    inFlight.current = save().finally(() => { inFlight.current = null; });
+    await inFlight.current;
+  };
+
+  const scheduleAutosave = () => {
+    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
+    ensurePendingReqId();
+    setSavingState('saving');
+    timerRef.current = globalThis.setTimeout(() => {
+      timerRef.current = null;
+      void persistLatest().catch(() => { /* Error state and draft are retained. */ });
     }, 650);
   };
 
@@ -187,7 +207,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     pendingReqIdRef.current = null;
     setDraft(enriched);
     latestRef.current = enriched;
-    scheduleAutosave(enriched);
+    scheduleAutosave();
   };
 
   const handleCommitImmediate = async (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
@@ -196,41 +216,20 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
       timerRef.current = null;
     }
     const enriched = enrichCaseUpdate(next, timelineMsg);
-    const previousSnapshot = latestRef.current;
     pendingReqIdRef.current = null;
-    const reqId = ensurePendingReqId();
+    ensurePendingReqId();
     setDraft(enriched);
     latestRef.current = enriched;
     setSavingState('saving');
-    try {
-      await onSavePatient(enriched, { clientRequestId: reqId });
-      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-      setSavingState('saved');
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code !== 'VERSION_CONFLICT') {
-        setDraft(previousSnapshot);
-        latestRef.current = previousSnapshot;
-      }
-      setSavingState('error');
-      throw err;
-    }
+    await persistLatest();
   };
 
   const handleManualSave = async () => {
-    if (timerRef.current) {
-      globalThis.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const reqId = ensurePendingReqId();
+    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (!pendingReqIdRef.current) return;
     setSavingState('saving');
-    try {
-      await onSavePatient(latestRef.current, { clientRequestId: reqId });
-      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-      setSavingState('saved');
-    } catch {
-      setSavingState('error');
-    }
+    await persistLatest().catch(() => { /* The draft remains available for review. */ });
   };
 
   const completeness = getCaseCompleteness(draft);
@@ -491,7 +490,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         )}
       </div>
 
-      {canPrint && (
+      {canPrint && printState.open && (
         <PrintView
           open={printState.open}
           patient={draft}

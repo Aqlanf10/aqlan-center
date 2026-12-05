@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { createLabOrder, findUserByUsername, getSettings, labCounts, listLabNames, listLabOrders, listLabServices, listParties, recordAudit } from "@/lib/db";
+import { createLabOrder, findUserByUsername, getSettings, labCountsWith, listLabNamesWith, listLabOrdersWith, listLabServices, listLabServicesWith, withLabReadSnapshot, listParties, recordAudit } from "@/lib/db";
 import { DEFAULT_LAB_DAYS, PENDING_LAB_NAME, labToothInputProblem, parseLabTeeth } from "@/lib/lab";
 import { LabOrderPricingConflict } from "@/lib/lab-order-pricing";
 import { canDoctorViewCostPrices } from "@/lib/doctor-permissions";
@@ -14,6 +14,10 @@ import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 import { parseLabShadeSpecification } from "@/lib/lab-shades";
 import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { CanonicalLabReadRefusal, clinicalLabOrder, readCanonicalLabOrders } from "@/lib/canonical-lab-reads";
+import { CanonicalLabCreateRefusal, commandCanonicalLabCreate } from "@/lib/canonical-lab-create";
 
 export const dynamic = "force-dynamic";
 
@@ -22,13 +26,20 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
+  /* M2 slice 66: clinical.lab.view inside the patient scope, the money group only with
+     finance.cost-prices.view, in one owning snapshot; never the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      return NextResponse.json(await readCanonicalLabOrders(selected.handle, new URL(request.url).searchParams), { headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalLabReadRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+      return canonicalPatientReadFailure(error, "تعذّر تحميل أعمال المختبر.");
+    }
+  }
   const session = await requireSession();
   if (!session) return denied();
-  const liveAccess = await resolveLiveStaffAccess(session);
-  const mockedDoctorLookupFailed = !liveAccess && session.role === "doctor" && session.userId === undefined;
-  if (!mockedDoctorLookupFailed && (!liveAccess || !liveAccess.effective["lab.orders.view"])) {
-    return NextResponse.json({ message: "لا تملك صلاحية عرض أوامر المختبر." }, { status: 403 });
-  }
   const url = new URL(request.url);
   const summaryOnly = url.searchParams.get("summary") === "1";
   const patientIdRaw = url.searchParams.get("patientId");
@@ -41,34 +52,54 @@ export async function GET(request: Request) {
     && (patientFilter < -2_147_483_648 || patientFilter > 2_147_483_647);
   const withServices = url.searchParams.get("services") === "1";
 
-  /* أسعار تكلفة المعامل منفصلة عن عرض الأوامر: لا تظهر التكلفة ما لم يملك الحساب lab.pricing.view. */
-  let hideCosts = mockedDoctorLookupFailed || !liveAccess?.effective["lab.pricing.view"];
-  if (!hideCosts && session.role === "doctor" && liveAccess?.overrides["lab.pricing.view"] !== true) {
-    const user = await findUserByUsername(session.username).catch(() => null);
-    if (!canDoctorViewCostPrices(user?.permissions, session.role)) hideCosts = true;
-  }
-
   try {
-    if (summaryOnly) {
-      return NextResponse.json(await labCounts());
-    }
-    const [rawOrders, labs, labServices] = await Promise.all([
-      patientOutOfRange
-        ? Promise.resolve([])
-        : listLabOrders(patientFilter !== null ? { patientId: patientFilter } : undefined),
-      listLabNames(),
-      withServices ? listLabServices() : Promise.resolve([]),
-    ]);
-    const orders = hideCosts
-      ? rawOrders.map((o) => ({ ...o, costMinor: null, costCurrency: null }))
-      : rawOrders;
-    return NextResponse.json({ orders, labs, ...(withServices ? { labServices } : {}) });
+    return await withLabReadSnapshot(async client => {
+      const access = await resolveLiveStaffAccess(session, client);
+      if (!access?.effective["lab.orders.view"] || (access.patientScope !== "all"
+        && (access.patientScope !== "own" || !access.clinicianPartyId))) {
+        return NextResponse.json({ message: "لا تملك صلاحية عرض أوامر المختبر ضمن هذا النطاق." }, { status: 403, headers: NO_STORE });
+      }
+      const clinician = access.patientScope === "own" ? access.clinicianPartyId : null;
+      if (summaryOnly) {
+        return NextResponse.json(await labCountsWith(client, undefined, clinician), { headers: NO_STORE });
+      }
+      let costs = access.effective["lab.pricing.view"] === true;
+      if (costs && session.role === "doctor" && access.overrides["lab.pricing.view"] !== true) {
+        const user = await findUserByUsername(session.username, client).catch(() => null);
+        costs = canDoctorViewCostPrices(user?.permissions, session.role);
+      }
+      const rawOrders = patientOutOfRange ? [] : await listLabOrdersWith(client, patientFilter === null ? undefined : { patientId: patientFilter }, clinician);
+      const orders = costs ? rawOrders : rawOrders.map(order => ({ ...clinicalLabOrder(order), costMinor: null, costCurrency: null }));
+      const labs = await listLabNamesWith(client, clinician);
+      const labServices = withServices ? await listLabServicesWith(client, false, clinician) : undefined;
+      return NextResponse.json({ orders, labs, ...(withServices ? { labServices } : {}) }, { headers: NO_STORE });
+    });
   } catch {
     return NextResponse.json({ message: "تعذّر تحميل أعمال المختبر." }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  /* M2 slice 68: clinical.lab.order inside the patient scope, with a request key that
+     prevents duplicates; money and posting fields refused; never the legacy session. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    let body: unknown;
+    try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    const source = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    try {
+      const result = await commandCanonicalLabCreate(selected.handle, source);
+      return NextResponse.json(result, { status: result.replayed ? 200 : 201, headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalLabCreateRefusal) {
+        return NextResponse.json({ code: error.code, message: error.message, ...(error.field ? { field: error.field } : {}) }, { status: error.status, headers: NO_STORE });
+      }
+      return canonicalPatientReadFailure(error, "تعذّر حفظ العمل. أعد المحاولة.");
+    }
+  }
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "lab.orders.create"))) {

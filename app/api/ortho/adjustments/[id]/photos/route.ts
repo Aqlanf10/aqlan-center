@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { JSON_BODY_LIMIT_BYTES, UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { bodyErrorResponse, readBoundedFormData, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalOrthoAdjustmentPhotosGet,
+  canonicalOrthoAdjustmentPhotosPatch,
+  canonicalOrthoAdjustmentPhotosPost,
+} from "@/lib/canonical-orthocore";
 import { getPool, recordAudit } from "@/lib/db";
 import { putFile, removeFileByKey } from "@/lib/files";
+import { bodyErrorResponse, readBoundedFormData, readJsonBody } from "@/lib/http-body";
 import {
   findIdempotentAdjustmentPhoto,
   getAdjustmentContext,
@@ -16,22 +19,37 @@ import {
   type SqlQueryable,
 } from "@/lib/ortho-adjustment-photos-db";
 import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { canAccessPatient } from "@/lib/patient-access";
+import { JSON_BODY_LIMIT_BYTES, UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
+const READ_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+const WRITE_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
   const { id } = await context.params;
+  const canonical = await canonicalOrthoAdjustmentPhotosGet(id);
+  if (canonical) return canonical;
+
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!READ_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على صور هذه الشدّة." }, { status: 403, headers: NO_STORE });
+  }
+
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
-    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const adj = await getAdjustmentContext(adjustmentId);
-  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404 });
+  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404, headers: NO_STORE });
   if (!(await canAccessPatient(session, adj.patient_id))) {
-    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على صور هذه الشدّة." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على صور هذه الشدّة." }, { status: 403, headers: NO_STORE });
   }
 
   const perms = await resolveSessionOrthoPermissions(session, {
@@ -40,41 +58,53 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     doctorName: adj.responsible_doctor_name ?? undefined,
   });
   if (perms.blindEntryMode || !perms.permissions["ortho.media.view"]) {
-    return NextResponse.json({
-      photos: [],
-      photosVisible: false,
-      visitId: adj.visit_id,
-      lock: await getAdjustmentLock(adjustmentId),
-    });
+    return NextResponse.json(
+      {
+        photos: [],
+        photosVisible: false,
+        visitId: adj.visit_id,
+        lock: await getAdjustmentLock(adjustmentId),
+      },
+      { headers: NO_STORE },
+    );
   }
 
   const [photos, lock] = await Promise.all([
     listAdjustmentPhotos(adjustmentId),
     getAdjustmentLock(adjustmentId),
   ]);
-  return NextResponse.json({ photos, photosVisible: true, visitId: adj.visit_id, lock });
+  return NextResponse.json({ photos, photosVisible: true, visitId: adj.visit_id, lock }, { headers: NO_STORE });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
   const { id } = await context.params;
+  const canonical = await canonicalOrthoAdjustmentPhotosPost(request, id);
+  if (canonical) return canonical;
+
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!WRITE_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "لا تملك صلاحية التقاط أو رفع صور الشدّة." }, { status: 403, headers: NO_STORE });
+  }
+
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
-    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const adj = await getAdjustmentContext(adjustmentId);
-  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404 });
+  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404, headers: NO_STORE });
   if (!(await canAccessPatient(session, adj.patient_id))) {
-    return NextResponse.json({ message: "غير مصرّح لك برفع صور لهذه الشدّة." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك برفع صور لهذه الشدّة." }, { status: 403, headers: NO_STORE });
   }
 
   const lock = await getAdjustmentLock(adjustmentId);
   if (lock?.locked) {
     return NextResponse.json(
       { message: "هذه الشدّة معتمدة ومقفلة؛ لا يمكن إضافة أو تعديل صورها إلا بعد إعادة فتحها بصلاحية رسمية." },
-      { status: 409 },
+      { status: 409, headers: NO_STORE },
     );
   }
 
@@ -87,18 +117,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     !perms.permissions["ortho.module.access"] ||
     (!perms.isOwner && !perms.permissions["ortho.photo.capture"] && !perms.permissions["ortho.photo.upload"])
   ) {
-    return NextResponse.json({ message: "لا تملك صلاحية التقاط أو رفع صور الشدّة." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية التقاط أو رفع صور الشدّة." }, { status: 403, headers: NO_STORE });
   }
 
   let form: FormData;
   try {
     form = await readBoundedFormData(request, UPLOAD_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
   }
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0 || file.size > 20 * 1024 * 1024) {
-    return NextResponse.json({ message: "ملف صورة صالح مطلوب (حتى 20MB)." }, { status: 400 });
+    return NextResponse.json({ message: "ملف صورة صالح مطلوب (حتى 20MB)." }, { status: 400, headers: NO_STORE });
   }
 
   const clientUploadKey =
@@ -108,17 +138,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (clientUploadKey) {
     const dup = await findIdempotentAdjustmentPhoto(adjustmentId, clientUploadKey);
     if (dup) {
-      return NextResponse.json({
-        id: dup.id,
-        adjustmentId,
-        caseId: adj.case_id,
-        visitId: adj.visit_id,
-        documentId: dup.document_id,
-        url: `/api/documents/${dup.document_id}`,
-        capturePhase: normalizeCapturePhase(dup.capture_phase),
-        takenAt: new Date(dup.taken_at).toISOString(),
-        deduplicated: true,
-      });
+      return NextResponse.json(
+        {
+          id: dup.id,
+          adjustmentId,
+          caseId: adj.case_id,
+          visitId: adj.visit_id,
+          documentId: dup.document_id,
+          url: `/api/documents/${dup.document_id}`,
+          capturePhase: normalizeCapturePhase(dup.capture_phase),
+          takenAt: new Date(dup.taken_at).toISOString(),
+          deduplicated: true,
+        },
+        { headers: NO_STORE },
+      );
     }
   }
 
@@ -131,7 +164,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
     bytes.subarray(8, 12).toString("ascii") === "WEBP";
   if (!isJpeg && !isPng && !isWebp) {
-    return NextResponse.json({ message: "الصورة يجب أن تكون JPEG أو PNG أو WebP صالحة." }, { status: 415 });
+    return NextResponse.json({ message: "الصورة يجب أن تكون JPEG أو PNG أو WebP صالحة." }, { status: 415, headers: NO_STORE });
   }
   const ext = isJpeg ? "jpg" : isPng ? "png" : "webp";
   const mimeType = isJpeg ? "image/jpeg" : isPng ? "image/png" : "image/webp";
@@ -155,7 +188,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   ).slice(0, 120);
 
   if (isDerived && !perms.isOwner && !perms.permissions["ortho.photo.edit"]) {
-    return NextResponse.json({ message: "لا تملك صلاحية حفظ صور مشتقة معدّلة." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية حفظ صور مشتقة معدّلة." }, { status: 403, headers: NO_STORE });
   }
 
   if (parentPhotoId !== null) {
@@ -163,13 +196,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!check.ok) {
       return NextResponse.json(
         { message: "الصورة الأصلية المرجعية لا تنتمي إلى نفس الحالة وجلسة الشدّة." },
-        { status: 400 },
+        { status: 400, headers: NO_STORE },
       );
     }
   } else if (isDerived) {
     return NextResponse.json(
       { message: "حفظ صورة مشتقة يتطلب تحديد الصورة الأصلية (parentPhotoId) من نفس الشدّة." },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
 
@@ -181,7 +214,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     await client.query("BEGIN");
     const tx = client as unknown as SqlQueryable;
 
-    // Re-check lock and idempotency inside transaction
     const txLock = await getAdjustmentLock(adjustmentId, tx);
     if (txLock?.locked) {
       await client.query("ROLLBACK");
@@ -196,7 +228,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }
       return NextResponse.json(
         { message: "تم اعتماد وقفل هذه الشدّة للتو؛ لا يمكن تعديل صورها." },
-        { status: 409 },
+        { status: 409, headers: NO_STORE },
       );
     }
 
@@ -204,17 +236,20 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const txDup = await findIdempotentAdjustmentPhoto(adjustmentId, clientUploadKey, tx);
       if (txDup) {
         await client.query("COMMIT");
-        return NextResponse.json({
-          id: txDup.id,
-          adjustmentId,
-          caseId: adj.case_id,
-          visitId: adj.visit_id,
-          documentId: txDup.document_id,
-          url: `/api/documents/${txDup.document_id}`,
-          capturePhase: normalizeCapturePhase(txDup.capture_phase),
-          takenAt: new Date(txDup.taken_at).toISOString(),
-          deduplicated: true,
-        });
+        return NextResponse.json(
+          {
+            id: txDup.id,
+            adjustmentId,
+            caseId: adj.case_id,
+            visitId: adj.visit_id,
+            documentId: txDup.document_id,
+            url: `/api/documents/${txDup.document_id}`,
+            capturePhase: normalizeCapturePhase(txDup.capture_phase),
+            takenAt: new Date(txDup.taken_at).toISOString(),
+            deduplicated: true,
+          },
+          { headers: NO_STORE },
+        );
       }
     }
 
@@ -307,11 +342,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         performingDoctor,
         deduplicated: stored.deduplicated,
       },
-      { status: 201 },
+      { status: 201, headers: NO_STORE },
     );
-  } catch (err) {
+  } catch {
     await client.query("ROLLBACK").catch(() => {});
-    // Orphan file cleanup: remove newly written blob if zero DB documents reference it
     if (!stored.deduplicated) {
       try {
         const refCheck = await pool.query<{ c: string | number }>(
@@ -325,37 +359,41 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         // Ignore cleanup probe failure
       }
     }
-    console.error("[ortho/adjustments/photos] transaction failed:", err);
-    return NextResponse.json({ message: "فشل حفظ الصورة داخل قاعدة البيانات؛ لم يتم اعتماد الرفع." }, { status: 500 });
+    return NextResponse.json({ message: "فشل حفظ الصورة داخل قاعدة البيانات؛ لم يتم اعتماد الرفع." }, { status: 500, headers: NO_STORE });
   } finally {
     client.release();
   }
 }
 
-/**
- * PATCH /api/ortho/adjustments/[id]/photos
- * Updates capturePhase, photoView, or caption on an uploaded photo of an UNLOCKED adjustment.
- */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
   const { id } = await context.params;
+  const canonical = await canonicalOrthoAdjustmentPhotosPatch(request, id);
+  if (canonical) return canonical;
+
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!WRITE_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل بيانات صورة الشدّة." }, { status: 403, headers: NO_STORE });
+  }
+
   const adjustmentId = Number(id);
   if (!Number.isInteger(adjustmentId) || adjustmentId <= 0) {
-    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الشدّة غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const adj = await getAdjustmentContext(adjustmentId);
-  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404 });
+  if (!adj) return NextResponse.json({ message: "الشدّة غير موجودة." }, { status: 404, headers: NO_STORE });
   if (!(await canAccessPatient(session, adj.patient_id))) {
-    return NextResponse.json({ message: "غير مصرّح لك." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك." }, { status: 403, headers: NO_STORE });
   }
 
   const lock = await getAdjustmentLock(adjustmentId);
   if (lock?.locked) {
     return NextResponse.json(
       { message: "لا يمكن تعديل بيانات صور شدّة معتمدة ومقفلة إلا بعد إعادة فتحها." },
-      { status: 409 },
+      { status: 409, headers: NO_STORE },
     );
   }
 
@@ -370,7 +408,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     !perms.permissions["ortho.photo.upload"] &&
     !perms.permissions["ortho.photo.edit"]
   ) {
-    return NextResponse.json({ message: "لا تملك صلاحية تعديل بيانات صورة الشدّة." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل بيانات صورة الشدّة." }, { status: 403, headers: NO_STORE });
   }
 
   let body: {
@@ -383,7 +421,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try {
     body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
   } catch (err) {
-    return bodyErrorResponse(err) ?? NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400 });
+    return bodyErrorResponse(err) ?? NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400, headers: NO_STORE });
   }
 
   const pool = getPool();
@@ -396,7 +434,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   );
   const target = targetRes.rows[0];
   if (!target) {
-    return NextResponse.json({ message: "صورة الشدّة غير موجودة." }, { status: 404 });
+    return NextResponse.json({ message: "صورة الشدّة غير موجودة." }, { status: 404, headers: NO_STORE });
   }
 
   const nextPhase = body.capturePhase ? normalizeCapturePhase(body.capturePhase) : null;
@@ -439,5 +477,5 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     actorRole: session.role,
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

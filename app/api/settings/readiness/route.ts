@@ -4,6 +4,9 @@ import { isAdmin } from "@/lib/roles";
 import { getPool, getSettingsSafe } from "@/lib/db";
 import { SETTING_DEFAULTS } from "@/lib/settings";
 import { probeStorageReadiness } from "@/lib/storage-readiness";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalSettingsReadinessGet } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +22,13 @@ export interface ReadinessCheck {
 }
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSettingsReadinessGet(selected.handle);
+  }
   const session = await requireSession();
   if (!session || !isAdmin(session.role)) {
     return NextResponse.json({ message: "غير مصرّح." }, { status: 403 });

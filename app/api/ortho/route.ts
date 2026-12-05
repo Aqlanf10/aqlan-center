@@ -1,3 +1,7 @@
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalOrthoPatientFilter, readCanonicalOrthoCases } from "@/lib/canonical-ortho-reads";
+import { canonicalOrthoCasePost } from "@/lib/canonical-clinical-remaining";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -31,6 +35,14 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      const patientId = canonicalOrthoPatientFilter(new URL(request.url).searchParams);
+      return NextResponse.json(await readCanonicalOrthoCases(selected.handle, patientId), { headers: NO_STORE });
+    } catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل حالات التقويم."); }
+  }
   const session = await requireSession();
   if (!session) return denied();
   let hasLivePool = false;
@@ -114,6 +126,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalOrthoCasePost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "clinical.ortho.edit"))) {

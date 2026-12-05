@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalPatientPrescriptionsGet } from "@/lib/canonical-clinical-remaining";
 import { listPatientPrescriptions, prescribedBefore } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
 import { requireSession } from "@/lib/session";
@@ -10,6 +11,8 @@ export const dynamic = "force-dynamic";
  * وصفات المريض واقتراحاتها — للطبيب والمدير والمصرّح لهم.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalPatientPrescriptionsGet((await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

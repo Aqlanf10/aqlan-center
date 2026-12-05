@@ -11,6 +11,7 @@ import { useSetting } from "@/components/SettingsProvider";
 import { parseFlagList } from "@/lib/patient-identity";
 import { FamilyLinkSuggestion, linkNewPatientToFamily, type FamilyLinkChoice } from "@/components/FamilyLinkSuggestion";
 import { createPatientDuplicateWarningGuard, PATIENT_CREATE_RECHECK, PATIENT_CREATE_UNCERTAIN, type PatientCreateAttempt } from "@/lib/patient-create-warning";
+import { useSession } from "@/components/SessionProvider";
 
 /**
  * المرضى: بحث، وتصفّح، وإنشاء.
@@ -26,6 +27,8 @@ interface PatientSummary {
   fullName: string;
   phone: string | null;
   medicalAlert: string | null;
+  /** الملخص التشغيلي (الهوية الموحّدة): وجود تنبيه طبي دون نصه. */
+  hasMedicalAlert?: boolean;
   /** (PAT-1) في التصفّح فقط — البحث يعيد الأساسيات. */
   age?: number | null;
   lastVisitAt?: string | null;
@@ -37,9 +40,21 @@ interface PatientSummary {
   photoDocumentId?: number | null;
 }
 
-interface PageResult { rows: PatientSummary[]; total: number; page: number; pageSize: number }
+interface PageResult { rows: PatientSummary[]; total: number; page: number; pageSize: number; projection?: Projection }
+
+/** جلسة الهوية الموحّدة: مجموعات الأعمدة التي يملكها الموظف كما قرّرها الخادم. */
+interface Projection { care: boolean; operational?: boolean; schedule: boolean; balances: boolean }
+/** المرشّحات التي تحتاج بيانات العلاج — تُخفى لمن لا يملكها. */
+const CARE_FILTERS: readonly PatientListFilter[] = ["alert", "ortho"];
 
 export default function PatientsPage() {
+  /* الهوية الموحّدة (M2): القائمة تُقرأ بنطاق المرضى وبإسقاط الصلاحيات، والملف يفتح
+     الملف الموحّد المُسقط (components/patient/CanonicalPatientProfile). */
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  const canCreate = !canonical || session?.isOwner === true || session?.capabilities?.includes("patients.create") === true;
+  const [created, setCreated] = useState<string | null>(null);
+  const [projection, setProjection] = useState<Projection | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PatientSummary[]>([]);
   /* (PAT-1) المرشّح والترتيب على الخادم — يعملان على كل المرضى لا على الصفحة المعروضة. */
@@ -78,6 +93,7 @@ export default function PatientsPage() {
         setBrowsing(false);
       } else {
         const result = payload as PageResult;
+        setProjection(result.projection ?? null);
         setResults(result.rows);
         setTotal(result.total);
         setPageSize(result.pageSize);
@@ -110,19 +126,31 @@ export default function PatientsPage() {
             {browsing && total > 0 ? `${total} مريضًا مسجّلًا` : "ابحث بالاسم أو رقم الجوال أو رقم الملف"}
           </p>
         </div>
-        <button
-          onClick={() => setAdding((open) => !open)}
-          className="shrink-0 rounded-xl bg-brand-orange px-4 py-2 text-sm font-extrabold text-white"
-        >
-          {adding ? "إغلاق" : "+ مريض جديد"}
-        </button>
+        {!canCreate ? null : (
+          <button
+            onClick={() => setAdding((open) => !open)}
+            className="shrink-0 rounded-xl bg-brand-orange px-4 py-2 text-sm font-extrabold text-white"
+          >
+            {adding ? "إغلاق" : "+ مريض جديد"}
+          </button>
+        )}
       </header>
 
-      {adding ? (
+      {adding && canCreate ? (
         <NewPatientForm
-          onCreated={(patient) => { window.location.href = `/patients/${patient.id}`; }}
+          canonical={canonical}
+          onCreated={(patient) => {
+            // الهوية الموحّدة: ملف المريض لم يُنقل بعد، فيُعلن الإنشاء هنا وتُحدَّث القائمة.
+            if (!canonical) { window.location.href = `/patients/${patient.id}`; return; }
+            setAdding(false);
+            setCreated(`أُنشئ ملف ${patient.fullName ?? ""} برقم ${patient.patientNumber ?? ""}.`);
+            void load(query, page);
+          }}
           onCancel={() => setAdding(false)}
         />
+      ) : null}
+      {created ? (
+        <p role="status" className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800">{created}</p>
       ) : null}
 
       <input
@@ -136,7 +164,7 @@ export default function PatientsPage() {
       {/* (PAT-1) مرشّحات القائمة — على كل المرضى — والترتيب. تظهر في التصفّح؛ البحث يتجاوزها. */}
       {!query.trim() ? (
         <div className="mb-4 flex flex-wrap items-center gap-1.5">
-          {(Object.entries(PATIENT_LIST_FILTERS) as [PatientListFilter, string][]).map(([key, label]) => (
+          {(Object.entries(PATIENT_LIST_FILTERS) as [PatientListFilter, string][]).filter(([key]) => filterAllowed(key, projection)).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -157,11 +185,11 @@ export default function PatientsPage() {
             aria-label="ترتيب القائمة"
             className="mr-auto rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-600"
           >
-            {(Object.entries(PATIENT_LIST_SORTS) as [PatientListSort, string][]).map(([key, label]) => (
+            {(Object.entries(PATIENT_LIST_SORTS) as [PatientListSort, string][]).filter(([key]) => key !== "last_visit" || projection?.schedule !== false).map(([key, label]) => (
               <option key={key} value={key}>ترتيب: {label}</option>
             ))}
           </select>
-          {flagList.length > 0 ? (
+          {flagList.length > 0 && (projection === null || projection.care || projection.operational) ? (
             <select
               value={flag}
               onChange={(event) => { setFlag(event.target.value); setPage(0); }}
@@ -189,10 +217,7 @@ export default function PatientsPage() {
         <ul className="space-y-2">
           {filteredResults.map((patient) => (
             <li key={patient.id}>
-              <a
-                href={`/patients/${patient.id}`}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors shadow-2xs"
-              >
+              <PatientRowFrame href={`/patients/${patient.id}`}>
                 {patient.photoDocumentId ? (
                   <img src={`/api/documents/${patient.photoDocumentId}`} alt="" loading="lazy"
                     className="h-10 w-10 shrink-0 rounded-xl object-cover" />
@@ -208,6 +233,10 @@ export default function PatientsPage() {
                   {patient.medicalAlert ? (
                     <span className="mt-1.5 inline-block rounded-lg bg-red-50 border border-red-200 px-2 py-0.5 text-[11px] font-bold text-red-700">
                       ⚠ {patient.medicalAlert}
+                    </span>
+                  ) : patient.hasMedicalAlert ? (
+                    <span className="mt-1.5 inline-block rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                      ⚠ يوجد تنبيه طبي — نسّق مع الطبيب قبل الحجز
                     </span>
                   ) : null}
                   {/* (PAT-1) ما يُسأل عنه قبل فتح الملف: العمر، التقويم، آخر زيارة، الموعد القادم، المستحق. */}
@@ -235,7 +264,7 @@ export default function PatientsPage() {
                 <span className="max-w-[45%] shrink-0 text-xs font-mono font-bold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 [overflow-wrap:anywhere]">
                   {patient.patientNumber}
                 </span>
-              </a>
+              </PatientRowFrame>
             </li>
           ))}
         </ul>
@@ -264,8 +293,29 @@ export default function PatientsPage() {
   );
 }
 
-function NewPatientForm({ onCreated, onCancel }: {
-  onCreated: (patient: { id: number }) => void;
+/** المرشّح يظهر فقط إن كانت بياناته ضمن إسقاط الموظف (الجلسة القديمة: كلها). */
+function filterAllowed(filter: PatientListFilter, projection: Projection | null): boolean {
+  if (!projection) return true;
+  if (filter === "debt") return projection.balances;
+  if (filter === "no_next") return projection.schedule;
+  if (CARE_FILTERS.includes(filter)) return projection.care || projection.operational === true;
+  return true;
+}
+
+function DuplicateFrame({ href, children }: { href: string | null; children: React.ReactNode }) {
+  const className = "flex flex-wrap items-center gap-2 rounded-lg bg-white px-3 py-2 text-xs hover:bg-slate-50";
+  return href ? <a href={href} target="_blank" rel="noopener" className={className}>{children}</a> : <div className={className}>{children}</div>;
+}
+
+function PatientRowFrame({ href, children }: { href: string | null; children: React.ReactNode }) {
+  const className = "flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors shadow-2xs";
+  return href ? <a href={href} className={className}>{children}</a> : <div className={className} data-testid="patient-row">{children}</div>;
+}
+
+function NewPatientForm({ canonical, onCreated, onCancel }: {
+  /** الهوية الموحّدة: لا رصيد سابق ولا ربط عائلة (لم يُنقلا بعد)، والمرشّحون لا يُكشفون إلا لمن نطاقه كل المرضى. */
+  canonical: boolean;
+  onCreated: (patient: { id: number; patientNumber?: string; fullName?: string }) => void;
   onCancel: () => void;
 }) {
   const [fullName, setFullName] = useState("");
@@ -297,8 +347,8 @@ function NewPatientForm({ onCreated, onCancel }: {
   };
 
   const send = async (confirmDuplicate: boolean, reviewed?: PatientCreateAttempt) => {
-    const fields = { fullName, phone, gender, birthYear, medicalAlert, ...previousBalancePayload(previous) };
-    const family = familyChoice && { ...familyChoice };
+    const fields = { fullName, phone, gender, birthYear, medicalAlert, ...(canonical ? {} : previousBalancePayload(previous)) };
+    const family = !canonical && familyChoice ? { ...familyChoice } : null;
     const started = warningGuard.current.begin(JSON.stringify([fields, family]), confirmDuplicate, reviewed);
     if (started.kind === "busy") return;
     if (started.kind === "stale") {
@@ -317,7 +367,7 @@ function NewPatientForm({ onCreated, onCancel }: {
         body: JSON.stringify({ ...fields, confirmDuplicate }),
       });
       const payload = await response.json().catch(() => null);
-      if (response.status === 409 && Array.isArray(payload?.duplicates) && payload.duplicates.length > 0) {
+      if (response.status === 409 && Array.isArray(payload?.duplicates) && (payload.duplicates.length > 0 || (canonical && payload.disclosed === false))) {
         if (warningGuard.current.warn(attempt)) {
           setDuplicates({ matches: payload.duplicates as DuplicateMatch[], attempt });
           setError(payload?.message ?? null);
@@ -367,8 +417,7 @@ function NewPatientForm({ onCreated, onCancel }: {
           <ul className="mb-3 space-y-1.5">
             {duplicates.matches.map((match) => (
               <li key={match.patient.id}>
-                <a href={`/patients/${match.patient.id}`} target="_blank" rel="noopener"
-                  className="flex flex-wrap items-center gap-2 rounded-lg bg-white px-3 py-2 text-xs hover:bg-slate-50">
+                <DuplicateFrame href={canonical ? null : `/patients/${match.patient.id}`}>
                   <span className="font-bold text-navy-900">{match.patient.fullName}</span>
                   <span className="font-semibold text-slate-400 ltr-nums">{match.patient.patientNumber}</span>
                   {match.patient.phone ? (
@@ -377,7 +426,7 @@ function NewPatientForm({ onCreated, onCancel }: {
                   <span className="mr-auto rounded-full bg-warning-100 px-2 py-0.5 font-bold text-warning-900">
                     {MATCH_LABEL[match.reason]}
                   </span>
-                </a>
+                </DuplicateFrame>
               </li>
             ))}
           </ul>
@@ -422,9 +471,9 @@ function NewPatientForm({ onCreated, onCancel }: {
           className="w-28 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-brand-blue"
         />
       </div>
-      <div className="mb-2">
+      {!canonical && (<div className="mb-2">
         <FamilyLinkSuggestion phone={phone} value={familyChoice} onChange={changeFamily} />
-      </div>
+      </div>)}
       <div className="mb-2 flex gap-2">
         {(["male", "female", "unknown"] as Gender[]).map((option) => (
           <button
@@ -446,9 +495,9 @@ function NewPatientForm({ onCreated, onCancel }: {
         aria-label="تنبيه طبي"
         className="mb-3 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-brand-blue"
       />
-      <div className="mb-3">
+      {!canonical && (<div className="mb-3">
         <PreviousBalanceFields value={previous} onChange={(next) => { invalidateWarning(); setPrevious(next); }} />
-      </div>
+      </div>)}
       {error ? (
         <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
       ) : null}

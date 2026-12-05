@@ -28,26 +28,32 @@ export const dynamic = "force-dynamic";
  * ومواصفات الإطباق والحدود، مع رمز QR للمطابقة وسند استلام مندوب المعمل.
  */
 export default async function LabOrderPrintPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ task?: string | string[] }>;
 }) {
-  const session = await requireSession();
-  if (!session) notFound();
-
-  const { id: rawId } = await params;
+  const {id: rawId} = await params;
   const orderId = Number(rawId);
-  if (!Number.isInteger(orderId) || orderId <= 0) notFound();
-
-  const internalOrder = await getLabOrderById(orderId);
-  if (!internalOrder) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, internalOrder.patientId).catch(() => false))) notFound();
-
-
-  const settings = await getSettingsSafe();
-  const order = toLabDispatchExternal(internalOrder, settings);
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) notFound();
+  const task = (await searchParams)?.task;
+  async function readPrint() {
+    if (task !== undefined) {
+      if (typeof task !== "string" || !/^[1-9][0-9]{0,9}$/.test(task) || Number(task)>2147483647) notFound();
+      const {selectRequestStaffEnvelope} = await import("@/lib/staff-session-admission");
+      const selected = await selectRequestStaffEnvelope();
+      if (selected.kind !== "canonical") notFound();
+      const {readTaskDispatch} = await import("@/lib/lab-task-dispatch");
+      return await readTaskDispatch(selected.handle,Number(task),orderId).catch(()=>notFound());
+    }
+    const session = await requireSession();
+    if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+    const internalOrder = await getLabOrderById(orderId);
+    if (!internalOrder || !(await canAccessPatient(session, internalOrder.patientId).catch(() => false))) notFound();
+    const settings = await getSettingsSafe();
+    return { order: toLabDispatchExternal(internalOrder,settings), settings };
+  }
+  const {order,settings} = await readPrint();
   const toothMap = Object.fromEntries(order.teeth.map(({ code, role }) => [code, role]));
   const selectedTeethCodes = order.teeth.map(({ code }) => code);
   const qrPayload = labDispatchQrPayload(order);
