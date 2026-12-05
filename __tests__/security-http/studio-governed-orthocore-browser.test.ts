@@ -11,6 +11,11 @@ const accounts = {
 let journey: CanonicalJourney<keyof typeof accounts>;
 beforeAll(async () => {
   journey = await openCanonicalJourney({ accounts, ownerKey: "owner", portOffset: 161 });
+  await journey.db.query(
+    `INSERT INTO appointment_services
+       (code, name_ar, specialty, legacy_type, default_duration_minutes, created_by)
+     VALUES ('ORTHO_FOLLOW_UP', 'متابعة تقويم اصطناعية', 'orthodontics', 'follow_up', 10, 'synthetic')`,
+  );
 }, 300_000);
 afterAll(async () => { await journey?.close(); });
 
@@ -114,10 +119,18 @@ it("records one adjustment and report in the same case, resolves its responsible
       [String(caseId)],
     );
     expect((await audits()).rows).toHaveLength(0);
+    // Headless Chromium leaves window.print() active, preventing a later
+    // printToPDF. Observe the app's calls, then render the same sheet as PDF.
+    await page.evaluate(() => {
+      window.print = () => {
+        document.documentElement.dataset.printCalls = String(Number(document.documentElement.dataset.printCalls ?? 0) + 1);
+      };
+    });
     const print = studio.getByRole("button", { name: "طباعة / حفظ PDF", exact: true }).last();
     for (let copy = 1; copy <= 2; copy++) {
       await print.click();
       await expect.poll(async () => (await audits()).rows.length, { timeout: 10_000 }).toBe(copy);
+      await expect.poll(() => page.evaluate(() => Number(document.documentElement.dataset.printCalls ?? 0))).toBe(copy);
     }
     expect((await page.pdf({ format: "A4" })).subarray(0, 5).toString()).toBe("%PDF-");
     await studio.getByRole("button", { name: "Close", exact: true }).click();
@@ -127,7 +140,13 @@ it("records one adjustment and report in the same case, resolves its responsible
       return url.pathname === `/api/patients/${patientId}/return-booking-context` &&
         url.searchParams.get("kind") === "ortho_case" && url.searchParams.get("sourceId") === String(caseId);
     });
+    const catalogue = page.waitForResponse(response => new URL(response.url()).pathname === "/api/settings/appointment-services");
     await studio.getByRole("button", { name: "حجز موعد شدّة / متابعة", exact: true }).click();
+    const catalogueResponse = await catalogue;
+    expect(catalogueResponse.status()).toBe(200);
+    expect((await catalogueResponse.json()).services).toContainEqual(expect.objectContaining({
+      code: "ORTHO_FOLLOW_UP", specialty: "orthodontics", legacyType: "follow_up",
+    }));
     const responsibility = await source;
     expect(responsibility.status()).toBe(200);
     expect(await responsibility.json()).toMatchObject({ ok: true, orthoCaseId: caseId, doctorId: journey.parties.doctor });
@@ -150,18 +169,18 @@ it("records one adjustment and report in the same case, resolves its responsible
     )).rows).toEqual([{ doctor_id: journey.parties.doctor, appointment_type: "follow_up", code: "ORTHO_FOLLOW_UP" }]);
 
 
-    const uploaded = await context.request.post(`${journey.baseUrl}/api/ortho/${caseId}/media`, {
-      headers: { Origin: journey.baseUrl },
-      multipart: {
-        title: "وسيط تقويم اختباري",
-        file: { name: "synthetic.png", mimeType: "image/png",
-          buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Ff9kAAAAASUVORK5CYII=", "base64") },
-      },
-    });
-    expect(uploaded.status()).toBe(201);
-    const { documentId } = await uploaded.json();
+    const uploaded = await page.evaluate(async id => {
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Ff9kAAAAASUVORK5CYII="), char => char.charCodeAt(0));
+      const form = new FormData();
+      form.set("title", "وسيط تقويم اختباري");
+      form.set("file", new File([bytes], "synthetic.png", { type: "image/png" }));
+      const response = await fetch(`/api/ortho/${id}/media`, { method: "POST", body: form });
+      return { status: response.status, body: await response.json() };
+    }, caseId);
+    expect(uploaded.status).toBe(201);
+    const { documentId } = uploaded.body;
     const media = `/api/documents/${documentId}`;
-    expect((await context.request.get(journey.baseUrl + media)).status()).toBe(200);
+    expect(await page.evaluate(async path => (await fetch(path)).status, media)).toBe(200);
     const desk = await journey.login("desk");
     expect(desk.status).toBe(200);
     expect((await journey.api(media, desk.cookie)).status).toBe(403);

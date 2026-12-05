@@ -27,7 +27,7 @@ export interface ArrivalPanel {
  * (P0-D) لوحة الوصول — تجميعٌ للقراءة فقط من المصادر القائمة: الرصيد الكانوني (computeDebtRows)،
  * والرصيد السابق وترتيبه (P0-C)، وتقدم خطط الاتفاق (BILL-1)، والفواتير المفتوحة. لا كتابة ولا محرك دفع.
  */
-export async function arrivalPanel(patientId: number, options: { includeMoney: boolean }): Promise<ArrivalPanel | null> {
+export async function arrivalPanel(patientId: number, options: ArrivalPanelOptions): Promise<ArrivalPanel | null> {
   await ensureSchema();
   return arrivalPanelWith(getPool(), patientId, options, {
     debts: (ids, includeNonPositive) => computeDebtRows(ids, includeNonPositive),

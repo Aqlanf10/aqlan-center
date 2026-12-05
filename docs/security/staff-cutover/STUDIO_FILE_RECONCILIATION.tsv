@@ -691,8 +691,8 @@ __tests__/security-http/patient-statement-historical-print-ui.test.ts	252f034031
 __tests__/security-http/patient-statement-workflow-ui.test.ts	252f03403145	1af366f66dea	—	1af366f66dea	1af366f66dea	governance evidence restored
 __tests__/security-http/patient-workflow-clinical-draft-ui.test.ts	252f03403145	91815158c2b0	912a7c72e451	91815158c2b0	912a7c72e451	Studio bytes retained
 __tests__/security-http/phone-width-ui-journey.test.ts	252f03403145	865bd3a9a1a8	9f9c67306586	865bd3a9a1a8	9f9c67306586	Studio bytes retained
-__tests__/security-http/planned-visit-rebooking-browser.test.ts	252f03403145	9c274723935c	2a5314fc4707	9c274723935c	2a5314fc4707	Studio bytes retained
-__tests__/security-http/planned-visit-rebooking-http.test.ts	252f03403145	b0d3e1b66c93	b467c003467d	b0d3e1b66c93	b467c003467d	Studio bytes retained
+__tests__/security-http/planned-visit-rebooking-browser.test.ts	252f03403145	9c274723935c	2a5314fc4707	9c274723935c	a8d08f308614	Studio fixture updated for current responsibility contract
+__tests__/security-http/planned-visit-rebooking-http.test.ts	252f03403145	b0d3e1b66c93	b467c003467d	b0d3e1b66c93	503676033d32	Studio fixture updated for current responsibility contract
 __tests__/security-http/positive-print-routes-ui.test.ts	252f03403145	e9b7079a3cc2	1b602295d2cc	e9b7079a3cc2	1b602295d2cc	Studio bytes retained
 __tests__/security-http/prescription-diagnosis-ui.test.ts	252f03403145	52caa2df0c4d	a5c72bb0b7e8	52caa2df0c4d	a5c72bb0b7e8	Studio bytes retained
 __tests__/security-http/rbac.test.ts	252f03403145	ee197bc5846e	c0e2e185bbc7	36084af1e525	36084af1e525	matches governance source; see feature-level behavior evidence
@@ -830,7 +830,7 @@ app/api/ortho/billing-decisions/route.ts	252f03403145	eadca3825769	ab808bfd391c	
 app/api/ortho/followups/route.ts	252f03403145	261b1f596fa2	864941591a54	261b1f596fa2	ee16b313696b	integrated content; compare both sources
 app/api/ortho/route.ts	252f03403145	53cccf4b31cb	0a994acaf76c	1ed4535124db	996bdc94131e	integrated content; compare both sources
 app/api/parties/route.ts	252f03403145	f9b5b24d495d	fadee4fc6acc	f96a6530c45d	2a10675a0aef	integrated content; compare both sources
-app/api/patients/[id]/arrival-panel/route.ts	252f03403145	906307ac968b	bbb0882cc2fd	906307ac968b	30a1a724b9aa	integrated content; compare both sources
+app/api/patients/[id]/arrival-panel/route.ts	252f03403145	906307ac968b	bbb0882cc2fd	906307ac968b	0b699f4b51bd	integrated content; reception and cashier clinical read restricted
 app/api/patients/[id]/cases/route.ts	252f03403145	d4514626a49c	0c230af71789	d4514626a49c	f2252d401706	integrated content; compare both sources
 app/api/patients/[id]/ceph/route.ts	252f03403145	dfffc04ee376	a3abc7d0bb8c	dfffc04ee376	5af98097d76e	integrated content; compare both sources
 app/api/patients/[id]/chart/route.ts	252f03403145	f4a0ca50dff4	814ff7f0436a	f4a0ca50dff4	b54644775938	integrated content; compare both sources
@@ -3443,7 +3443,7 @@ docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json	252f03403145	076821e827
 docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.md	252f03403145	7e0403f0ddcd	—	8d7182b1fc18	8d7182b1fc18	governance evidence restored
 docs/security/staff-cutover/OWNER_READINESS_AND_ISSUANCE.md	252f03403145	84403d568424	—	84403d568424	84403d568424	governance evidence restored
 docs/security/staff-cutover/UNIFIED_SETTINGS_INVENTORY.md	252f03403145	1775758b4633	—	1775758b4633	1775758b4633	governance evidence restored
-docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	f652c548d116	governance evidence restored; source digest refreshed
+docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	5b11a36e93cd	governance evidence restored; source digest refreshed
 docs/skills/clinic-leadership/SKILL.md	252f03403145	f933e3a24286	—	f933e3a24286	—	Studio removal retained
 docs/system_security_audit_report.md	252f03403145	ed3e8e014d95	—	ed3e8e014d95	—	Studio removal retained
 eslint.config.mjs	252f03403145	8dfe8b12547d	c65b9c830d8f	8dfe8b12547d	4d01fc9767f5	integrated content; compare both sources
@@ -3453,7 +3453,7 @@ lib/agreement-reconciliation-db.ts	252f03403145	41309deeed06	5b7a365aa324	41309d
 lib/ai-providers/adapters.ts	252f03403145	a69fb863062b	d54209c286a1	a69fb863062b	d54209c286a1	Studio bytes retained
 lib/ai-providers/registry.ts	252f03403145	95cffe81463e	40b9b7dcce5b	95cffe81463e	40b9b7dcce5b	Studio bytes retained
 lib/approved-agreements.ts	252f03403145	8f6878ba987d	80252bcb90aa	8f6878ba987d	502256fcdfc6	integrated content; compare both sources
-lib/arrival-panel-db.ts	252f03403145	f431db31e80b	98fb9666968e	f431db31e80b	f431db31e80b	matches governance source; see feature-level behavior evidence
+lib/arrival-panel-db.ts	252f03403145	f431db31e80b	98fb9666968e	f431db31e80b	17cdf64c5fd1	clinical read options forwarded for arrival privacy
 lib/assistant-patient-file.ts	252f03403145	—	ab251246f91b	—	ab251246f91b	Studio bytes retained
 lib/audit-coverage.ts	252f03403145	50503e7e0396	009f0a693562	50503e7e0396	50503e7e0396	matches governance source; see feature-level behavior evidence
 lib/audit.ts	252f03403145	8d1d39043c2b	9cc643cf8670	9bbca3ad801c	d58a93f4efc4	integrated content; compare both sources
