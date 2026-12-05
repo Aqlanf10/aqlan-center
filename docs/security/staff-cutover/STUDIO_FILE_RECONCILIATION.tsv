@@ -555,7 +555,7 @@ __tests__/security-headers-regression.test.ts	252f03403145	03b0e934a4a7	79353395
 __tests__/security-http/_canonical-journey-harness.ts	252f03403145	06757f0f918a	—	405a486e2ec1	405a486e2ec1	governance evidence restored
 __tests__/security-http/_positive-print-branding.ts	252f03403145	—	53c48b23eed1	—	53c48b23eed1	Studio bytes retained
 __tests__/security-http/_schema-bootstrap.mts	252f03403145	0d9be38e9f9b	—	0d9be38e9f9b	0d9be38e9f9b	governance evidence restored
-__tests__/security-http/appointment-action-error-ui-journey.test.ts	252f03403145	7f3cd5b1c114	0fe693293ddb	7f3cd5b1c114	0fe693293ddb	Studio bytes retained
+__tests__/security-http/appointment-action-error-ui-journey.test.ts	252f03403145	7f3cd5b1c114	0fe693293ddb	7f3cd5b1c114	857694b6fa92	Studio journey with isolated rescheduling patient
 __tests__/security-http/appointment-recorded-type-search-ui-journey.test.ts	252f03403145	—	e66c8a4075ec	—	e66c8a4075ec	Studio bytes retained
 __tests__/security-http/appointment-reschedule-scenario-isolation-http.test.ts	252f03403145	c40c082258dd	—	c40c082258dd	c40c082258dd	governance evidence restored
 __tests__/security-http/arrival-panel-http.test.ts	252f03403145	ff6f70b51b60	42dcc70630be	ff6f70b51b60	42dcc70630be	Studio bytes retained
@@ -680,10 +680,10 @@ __tests__/security-http/party-statement-print-http.test.ts	252f03403145	457a33f5
 __tests__/security-http/patient-cases-navigation-ui.test.ts	252f03403145	03301a072cad	a4a6dca61a61	03301a072cad	a4a6dca61a61	Studio bytes retained
 __tests__/security-http/patient-diagnosis-ui.test.ts	252f03403145	2389ef068bc0	58f3a63c1ff0	2389ef068bc0	58f3a63c1ff0	Studio bytes retained
 __tests__/security-http/patient-identity-http.test.ts	252f03403145	d82d341ae831	edacac008533	d82d341ae831	edacac008533	Studio bytes retained
-__tests__/security-http/patient-lab-query-http.test.ts	252f03403145	9aceb7cde221	c93f721738c3	9aceb7cde221	c93f721738c3	Studio bytes retained
+__tests__/security-http/patient-lab-query-http.test.ts	252f03403145	9aceb7cde221	c93f721738c3	9aceb7cde221	0f49e325c67a	Studio lab journey with scoped doctor and financial projection
 __tests__/security-http/patient-list-http.test.ts	252f03403145	c1ce612e8ecd	b6a9327b094c	c1ce612e8ecd	b6a9327b094c	Studio bytes retained
 __tests__/security-http/patient-ortho-real-react.test.ts	252f03403145	bb0e8d11a15b	494585128d2c	bb0e8d11a15b	494585128d2c	Studio bytes retained
-__tests__/security-http/patient-overlap-http.test.ts	252f03403145	fb5399dbd0c6	ab09764a9e55	fb5399dbd0c6	ab09764a9e55	Studio bytes retained
+__tests__/security-http/patient-overlap-http.test.ts	252f03403145	fb5399dbd0c6	ab09764a9e55	fb5399dbd0c6	f01ab89cf4eb	Studio overlap guard with real nearby-booking confirmation
 __tests__/security-http/patient-prescription-history-ui.test.ts	252f03403145	—	eeb979b8ee19	—	eeb979b8ee19	Studio bytes retained
 __tests__/security-http/patient-statement-current-print-ui.test.ts	252f03403145	e001c760dc09	16d5352d80ff	e001c760dc09	16d5352d80ff	Studio bytes retained
 __tests__/security-http/patient-statement-cutoff-ui.test.ts	252f03403145	75c15acd7910	314413ee5f83	75c15acd7910	314413ee5f83	Studio bytes retained
@@ -808,7 +808,7 @@ app/api/lab/[id]/route.ts	252f03403145	3be326c3c7ba	9e473be39e75	3be326c3c7ba	d7
 app/api/lab/backlog/route.ts	252f03403145	4214548ebba4	52ca94a38af3	4214548ebba4	4214548ebba4	matches governance source; see feature-level behavior evidence
 app/api/lab/pricing/[id]/route.ts	252f03403145	23a336d1cb18	9339639cab25	23a336d1cb18	23a336d1cb18	matches governance source; see feature-level behavior evidence
 app/api/lab/pricing/route.ts	252f03403145	a74ff3231d7f	d84cdea1230a	a74ff3231d7f	5eea700e9844	integrated content; compare both sources
-app/api/lab/route.ts	252f03403145	88b2ab133881	2d41898e3b47	88b2ab133881	4a398ba968f3	integrated content; compare both sources
+app/api/lab/route.ts	252f03403145	88b2ab133881	2d41898e3b47	88b2ab133881	46654d196d5e	integrated content; read-only snapshot doctor permission lookup
 app/api/lab/services/[id]/route.ts	252f03403145	781c914a9634	9692490829d2	781c914a9634	781c914a9634	matches governance source; see feature-level behavior evidence
 app/api/lab/services/route.ts	252f03403145	1359623d08b8	5456f13b9217	1359623d08b8	1359623d08b8	matches governance source; see feature-level behavior evidence
 app/api/lab/work-intents/capability/route.ts	252f03403145	96964bc0374e	—	96964bc0374e	96964bc0374e	governance dependency or surface restored

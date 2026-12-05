@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { createLabOrder, findUserByUsername, getSettings, labCountsWith, listLabNamesWith, listLabOrdersWith, listLabServices, listLabServicesWith, withLabReadSnapshot, listParties, recordAudit } from "@/lib/db";
+import { createLabOrder, findLegacyUserByUsernameReadOnlySnapshot, getSettings, labCountsWith, listLabNamesWith, listLabOrdersWith, listLabServices, listLabServicesWith, withLabReadSnapshot, listParties, recordAudit } from "@/lib/db";
 import { DEFAULT_LAB_DAYS, PENDING_LAB_NAME, labToothInputProblem, parseLabTeeth } from "@/lib/lab";
 import { LabOrderPricingConflict } from "@/lib/lab-order-pricing";
 import { canDoctorViewCostPrices } from "@/lib/doctor-permissions";
@@ -65,7 +65,7 @@ export async function GET(request: Request) {
       }
       let costs = access.effective["lab.pricing.view"] === true;
       if (costs && session.role === "doctor" && access.overrides["lab.pricing.view"] !== true) {
-        const user = await findUserByUsername(session.username, client).catch(() => null);
+        const user = await findLegacyUserByUsernameReadOnlySnapshot(session.username, client);
         costs = canDoctorViewCostPrices(user?.permissions, session.role);
       }
       const rawOrders = patientOutOfRange ? [] : await listLabOrdersWith(client, patientFilter === null ? undefined : { patientId: patientFilter }, clinician);
