@@ -3443,7 +3443,7 @@ docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json	252f03403145	076821e827
 docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.md	252f03403145	7e0403f0ddcd	—	8d7182b1fc18	8d7182b1fc18	governance evidence restored
 docs/security/staff-cutover/OWNER_READINESS_AND_ISSUANCE.md	252f03403145	84403d568424	—	84403d568424	84403d568424	governance evidence restored
 docs/security/staff-cutover/UNIFIED_SETTINGS_INVENTORY.md	252f03403145	1775758b4633	—	1775758b4633	1775758b4633	governance evidence restored
-docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	e651682e087c	governance evidence restored
+docs/security/staff-cutover/inventory.json	252f03403145	a54b9afc97a5	—	803c359ba960	f652c548d116	governance evidence restored; source digest refreshed
 docs/skills/clinic-leadership/SKILL.md	252f03403145	f933e3a24286	—	f933e3a24286	—	Studio removal retained
 docs/system_security_audit_report.md	252f03403145	ed3e8e014d95	—	ed3e8e014d95	—	Studio removal retained
 eslint.config.mjs	252f03403145	8dfe8b12547d	c65b9c830d8f	8dfe8b12547d	4d01fc9767f5	integrated content; compare both sources
