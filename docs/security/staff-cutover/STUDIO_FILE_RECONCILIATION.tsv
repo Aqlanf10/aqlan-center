@@ -613,7 +613,7 @@ __tests__/security-http/canonical-patient-cases-journey.test.ts	252f03403145	15c
 __tests__/security-http/canonical-patient-lifecycle-journey.test.ts	252f03403145	a175eebb089f	—	a8eeae04a5e8	a8eeae04a5e8	governance evidence restored
 __tests__/security-http/canonical-patient-number-journey.test.ts	252f03403145	efeb4fc1e51a	—	df504b7501e9	df504b7501e9	governance evidence restored
 __tests__/security-http/canonical-patient-writes-journey.test.ts	252f03403145	08ff69c3196d	—	245edb52dec8	245edb52dec8	governance evidence restored
-__tests__/security-http/canonical-patients-journey.test.ts	252f03403145	7a361e9609c5	—	8a27acb79be9	8a27acb79be9	governance evidence restored
+__tests__/security-http/canonical-patients-journey.test.ts	252f03403145	7a361e9609c5	—	8a27acb79be9	4da1c53d315e	governance evidence; current patient form and duplicate warning
 __tests__/security-http/canonical-plan-case-command-journey.test.ts	252f03403145	d536357c2411	—	a1ee1811613b	a1ee1811613b	governance evidence restored
 __tests__/security-http/canonical-plan-clinical-journey.test.ts	252f03403145	9c59fd142ce4	—	69c25443027d	69c25443027d	governance evidence restored
 __tests__/security-http/canonical-plan-dependency-journey.test.ts	252f03403145	78e6d07373b0	—	0dbb5e2a72e0	0dbb5e2a72e0	governance evidence restored
@@ -637,10 +637,10 @@ __tests__/security-http/canonical-visit-sign-journey.test.ts	252f03403145	644767
 __tests__/security-http/canonical-waiting-list-journey.test.ts	252f03403145	0c81a1014f04	—	7c2ac64d8493	7c2ac64d8493	governance evidence restored
 __tests__/security-http/ceph-comparison-record-order-http.test.ts	252f03403145	769c22a85b94	—	769c22a85b94	769c22a85b94	governance evidence restored
 __tests__/security-http/ceph-page-authorization.test.ts	252f03403145	6fc981ee4c00	ca69c201beaa	ba9aef67d478	ca69c201beaa	Studio bytes retained
-__tests__/security-http/clinical-visit-ortho-entry-ui.test.ts	252f03403145	70da04f01da0	6340d15fda6a	70da04f01da0	6340d15fda6a	Studio bytes retained
-__tests__/security-http/clinical-visit-owner-ui.test.ts	252f03403145	50824fac47a1	b906e62d0b7b	50824fac47a1	b906e62d0b7b	Studio bytes retained
-__tests__/security-http/clinical-visit-pending-notes-ui.test.ts	252f03403145	dad303829e51	e696968f508d	dad303829e51	e696968f508d	Studio bytes retained
-__tests__/security-http/clinical-visit-workspace-ui.test.ts	252f03403145	be5837e77279	3de6cc3ac13a	be5837e77279	3de6cc3ac13a	Studio bytes retained
+__tests__/security-http/clinical-visit-ortho-entry-ui.test.ts	252f03403145	70da04f01da0	6340d15fda6a	70da04f01da0	4e34e836735e	Studio fixture updated for lab capability and session documentation
+__tests__/security-http/clinical-visit-owner-ui.test.ts	252f03403145	50824fac47a1	b906e62d0b7b	50824fac47a1	39057c638199	Studio fixture updated for read-only lab capability
+__tests__/security-http/clinical-visit-pending-notes-ui.test.ts	252f03403145	dad303829e51	e696968f508d	dad303829e51	f6c9d2ce6deb	Studio fixture updated for read-only lab capability
+__tests__/security-http/clinical-visit-workspace-ui.test.ts	252f03403145	be5837e77279	3de6cc3ac13a	be5837e77279	ccff7457fe01	Studio fixture updated for read-only lab capability
 __tests__/security-http/collections-native-currency-ui.test.ts	252f03403145	af1394c6b961	e6f69d96f876	af1394c6b961	e6f69d96f876	Studio bytes retained
 __tests__/security-http/document-associations-http.test.ts	252f03403145	e7b4bb988976	3ef88ee4962b	f1fdd497b66e	91f1feee8b43	integrated content; compare both sources
 __tests__/security-http/endodontics-ui-journey.test.ts	252f03403145	52c24baa39d0	4a9bd16fa518	52c24baa39d0	4a9bd16fa518	Studio bytes retained
@@ -653,7 +653,7 @@ __tests__/security-http/inventory-disabled-http-ui.test.ts	252f03403145	40c36487
 __tests__/security-http/inventory-procurement-http-ui.test.ts	252f03403145	1bb2aaf80389	b3b0ea2e157c	1bb2aaf80389	b3b0ea2e157c	Studio bytes retained
 __tests__/security-http/inventory-reference-closed-http-ui.test.ts	252f03403145	97a9f86902c6	—	97a9f86902c6	97a9f86902c6	governance evidence restored
 __tests__/security-http/inventory-supplier-operational-http-ui.test.ts	252f03403145	26cff7dae94c	—	43a41e2dda7e	43a41e2dda7e	governance evidence restored
-__tests__/security-http/invoice-clinic-continuity-journey.test.ts	252f03403145	a5b760098fbb	b832bd494396	a5b760098fbb	b832bd494396	Studio bytes retained
+__tests__/security-http/invoice-clinic-continuity-journey.test.ts	252f03403145	a5b760098fbb	b832bd494396	a5b760098fbb	7b24bb03189c	Studio journey with audited responsibility and real booking fingerprint
 __tests__/security-http/invoice-correction-ui-journey.test.ts	252f03403145	05e5426500c7	bf15dfa62666	05e5426500c7	bf15dfa62666	Studio bytes retained
 __tests__/security-http/invoice-debt-lifecycle-http.test.ts	252f03403145	43219f92fb3b	7a9f80e09bd7	43219f92fb3b	7a9f80e09bd7	Studio bytes retained
 __tests__/security-http/invoice-explicit-selection-ui-journey.test.ts	252f03403145	d636f50b1da2	75a92a72e88b	d636f50b1da2	75a92a72e88b	Studio bytes retained
@@ -667,7 +667,7 @@ __tests__/security-http/lab-work-capability-http.test.ts	252f03403145	108de24cc8
 __tests__/security-http/legacy-onboarding-checklist-ui.test.ts	252f03403145	d78ac70ad110	c8e20842d01b	d78ac70ad110	c8e20842d01b	Studio bytes retained
 __tests__/security-http/legacy-reconciliation-preview-built-page.test.ts	252f03403145	ef8447b88dfb	fb7a55fa30ba	ef8447b88dfb	fb7a55fa30ba	Studio bytes retained
 __tests__/security-http/multi-tooth-fillings-journey.test.ts	252f03403145	4e1a9f904d84	12f610fd043c	4e1a9f904d84	12f610fd043c	Studio bytes retained
-__tests__/security-http/operational-resource-rbac.test.ts	252f03403145	ada4deae58f8	812e696116f9	ada4deae58f8	812e696116f9	Studio bytes retained
+__tests__/security-http/operational-resource-rbac.test.ts	252f03403145	ada4deae58f8	812e696116f9	ada4deae58f8	31fda2367727	Studio authorization fixture uses distinct appointment dates
 __tests__/security-http/ortho-adjustment-wire-defaults-ui.test.ts	252f03403145	d5502484b78e	ace5158a9094	d5502484b78e	ace5158a9094	Studio bytes retained
 __tests__/security-http/ortho-baseline-http.test.ts	252f03403145	e2accbb2112d	7074cc6e78d6	e2accbb2112d	7074cc6e78d6	Studio bytes retained
 __tests__/security-http/ortho-compatibility-reference-http.test.ts	252f03403145	f562a204f547	3ad37ac7b76e	f562a204f547	3ad37ac7b76e	Studio bytes retained
@@ -689,20 +689,20 @@ __tests__/security-http/patient-statement-current-print-ui.test.ts	252f03403145	
 __tests__/security-http/patient-statement-cutoff-ui.test.ts	252f03403145	75c15acd7910	314413ee5f83	75c15acd7910	314413ee5f83	Studio bytes retained
 __tests__/security-http/patient-statement-historical-print-ui.test.ts	252f03403145	5f3d0c75689d	0d7bca4a648b	5f3d0c75689d	0d7bca4a648b	Studio bytes retained
 __tests__/security-http/patient-statement-workflow-ui.test.ts	252f03403145	1af366f66dea	—	1af366f66dea	1af366f66dea	governance evidence restored
-__tests__/security-http/patient-workflow-clinical-draft-ui.test.ts	252f03403145	91815158c2b0	912a7c72e451	91815158c2b0	912a7c72e451	Studio bytes retained
+__tests__/security-http/patient-workflow-clinical-draft-ui.test.ts	252f03403145	91815158c2b0	912a7c72e451	91815158c2b0	6a5d746c59b2	Studio fixture updated for read-only lab capability
 __tests__/security-http/phone-width-ui-journey.test.ts	252f03403145	865bd3a9a1a8	9f9c67306586	865bd3a9a1a8	9f9c67306586	Studio bytes retained
 __tests__/security-http/planned-visit-rebooking-browser.test.ts	252f03403145	9c274723935c	2a5314fc4707	9c274723935c	a8d08f308614	Studio fixture updated for current responsibility contract
 __tests__/security-http/planned-visit-rebooking-http.test.ts	252f03403145	b0d3e1b66c93	b467c003467d	b0d3e1b66c93	503676033d32	Studio fixture updated for current responsibility contract
 __tests__/security-http/positive-print-routes-ui.test.ts	252f03403145	e9b7079a3cc2	1b602295d2cc	e9b7079a3cc2	1b602295d2cc	Studio bytes retained
-__tests__/security-http/prescription-diagnosis-ui.test.ts	252f03403145	52caa2df0c4d	a5c72bb0b7e8	52caa2df0c4d	a5c72bb0b7e8	Studio bytes retained
+__tests__/security-http/prescription-diagnosis-ui.test.ts	252f03403145	52caa2df0c4d	a5c72bb0b7e8	52caa2df0c4d	3881bdfc1ec2	Studio fixture updated for read-only lab capability
 __tests__/security-http/rbac.test.ts	252f03403145	ee197bc5846e	c0e2e185bbc7	36084af1e525	36084af1e525	matches governance source; see feature-level behavior evidence
 __tests__/security-http/receipt-correction-ui-journey.test.ts	252f03403145	66a65eb11994	415f850fa4dd	66a65eb11994	415f850fa4dd	Studio bytes retained
 __tests__/security-http/receipt-provenance-ui.test.ts	252f03403145	1b00b8d14a43	4121ebade69f	d906e34c3f79	d906e34c3f79	matches governance source; see feature-level behavior evidence
 __tests__/security-http/reception-exact-checkout-ui.test.ts	252f03403145	f964b38f1bf4	1a941d075bb4	f964b38f1bf4	1a941d075bb4	Studio bytes retained
 __tests__/security-http/reception-signature-handoff-ui.test.ts	252f03403145	672a723573db	7d24f16f2d57	672a723573db	7d24f16f2d57	Studio bytes retained
 __tests__/security-http/return-booking-responsibility-browser.test.ts	252f03403145	9bb96cf25076	—	9bb96cf25076	9bb96cf25076	governance evidence restored
-__tests__/security-http/roles-cashier-accountant-http.test.ts	252f03403145	e0b3786a4f71	f45b2a18332c	e0b3786a4f71	f45b2a18332c	Studio bytes retained
-__tests__/security-http/shift-close-http.test.ts	252f03403145	9e6abd7cfae9	eac6b8065766	f583956cc646	334b6c993e79	integrated content; compare both sources
+__tests__/security-http/roles-cashier-accountant-http.test.ts	252f03403145	e0b3786a4f71	f45b2a18332c	e0b3786a4f71	111d877320db	Studio finance fixture tests explicit patient scope
+__tests__/security-http/shift-close-http.test.ts	252f03403145	9e6abd7cfae9	eac6b8065766	f583956cc646	e701e6923629	integrated content; verifies status-only reception projection
 __tests__/security-http/supplier-payments-http.test.ts	252f03403145	2cac19b57076	7df89fe39ee3	2cac19b57076	7df89fe39ee3	Studio bytes retained
 __tests__/security-http/td05-currency-safety-3.test.ts	252f03403145	830a0f271525	2fa102f2bfc5	830a0f271525	2fa102f2bfc5	Studio bytes retained
 __tests__/security-http/waiting-room-local-voice-ui.test.ts	252f03403145	—	12733c232727	—	12733c232727	Studio bytes retained

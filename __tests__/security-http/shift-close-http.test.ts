@@ -90,7 +90,8 @@ describe("إقفال الوردية — جردٌ أعمى وفرقٌ لا يُق
     expect(new URL(reception.headers.get("location")!, baseUrl).pathname).toBe("/patients");
     expect(await reception.text()).not.toContain("مبلغ زائد تركه مريض");
     const feed = await fetch(`${baseUrl}/api/shifts`, { headers: { cookie: h.sessions.reception.cookie } });
-    expect(feed.status).toBe(403);
+    expect(feed.status).toBe(200);
+    expect(await feed.json()).toEqual({ open: null });
     const denied = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.doctorA.cookie } });
     expect(denied.status).toBe(404);
 

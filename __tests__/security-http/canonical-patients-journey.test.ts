@@ -174,15 +174,15 @@ it("browser: a reception account creates a patient, confirms a duplicate warning
   expect(await page.getByText("مريض سابق: لديه مبلغ متبقٍ").count()).toBe(0);
   await page.getByLabel("الاسم الكامل").fill("مريضة جديدة تجريبية");
   await page.getByLabel("رقم الجوال").fill("0577777777");
-  await page.getByRole("button", { name: "احفظ الملف" }).click();
+  await page.getByRole("button", { name: "احفظ وافتح الملف", exact: true }).click();
   await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/أُنشئ ملف مريضة جديدة تجريبية/);
   await page.getByText("مريضة جديدة تجريبية").first().waitFor();
   // Same phone again: the warning names the existing file (all-patient scope); confirm creates.
   await page.getByRole("button", { name: "+ مريض جديد" }).click();
   await page.getByLabel("الاسم الكامل").fill("مريضة ثانية تجريبية");
   await page.getByLabel("رقم الجوال").fill("0577777777");
-  await page.getByRole("button", { name: "احفظ الملف" }).click();
-  const warning = page.getByTestId("duplicate-warning");
+  await page.getByRole("button", { name: "احفظ وافتح الملف", exact: true }).click();
+  const warning = page.locator("form").filter({ has: page.getByRole("button", { name: "ليس أحدهم — أضف مريضًا جديدًا" }) });
   await warning.getByText("مريضة جديدة تجريبية").waitFor();
   expect(await warning.locator("a").count()).toBe(0);
   await warning.getByRole("button", { name: "ليس أحدهم — أضف مريضًا جديدًا" }).click();

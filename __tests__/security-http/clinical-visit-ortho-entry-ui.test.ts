@@ -101,6 +101,7 @@ async function fixture(width: number, ortho = true, regimen: "ordinary" | "basel
     else if (path === "/api/parties") await json(route, [{ id: doctorId, name: "طبيب تجريبي" }]);
     else if (path === "/api/booking-requests") await json(route, []);
     else if (path === "/api/lab") await json(route, { late: 0 });
+    else if (path === "/api/lab/work-intents/capability" && method === "GET") await json(route, { supported: false });
     else if (path === "/api/messages") await json(route, { unread: 0, urgent: 0 });
     else if (path === "/api/auth/me") await json(route, { username: "secadmin", role: "admin" });
     else if (path.startsWith("/api/") || path.startsWith("/print/")) { unexpected.push(`${method} ${path}`); await json(route, { message: "Unexpected synthetic read blocked" }, 404); }
@@ -376,13 +377,16 @@ describe("Today baseline elastic confirmation in the built RTL page", () => {
       await expect.poll(() => elasticClass.isEnabled()).toBe(true);
       expect(f.writes[0]).not.toHaveProperty("orthoSession"); expect(await elasticClass.inputValue()).toBe("");
       await elasticClass.selectOption(width === 1280 ? "class_ii" : "none");
+      await review(f.page).click();
+      await f.page.getByRole("alert").filter({ hasText: "وثّق ما تم في جلسة التقويم" }).waitFor();
+      await done(f.page).fill("مراجعة اصطناعية دون تغيير");
       await review(f.page).click(); await dialog(f.page).waitFor();
       expect(await dialog(f.page).getByTestId("ortho-session-review").textContent()).toContain(width === 1280 ? "صنف ثانٍ" : "بلا مطاطات");
       await dialog(f.page).getByRole("button", { name: /وقّع الزيارة/ }).click();
       await expect.poll(() => f.writes.filter((body) => body.action === "sign").length).toBe(1);
       expect(f.writes.find((body) => body.action === "sign")?.orthoSession).toMatchObject(width === 1280
-        ? { elastics: "class_ii", elasticNote: "صنف ثانٍ 3/16 — ليلًا", done: "" }
-        : { elastics: "none", elasticNote: "", done: "" });
+        ? { elastics: "class_ii", elasticNote: "صنف ثانٍ 3/16 — ليلًا", done: "مراجعة اصطناعية دون تغيير" }
+        : { elastics: "none", elasticNote: "", done: "مراجعة اصطناعية دون تغيير" });
       assertSafe(f);
     } finally { await f.context.close(); }
   });
@@ -394,6 +398,7 @@ describe("Today baseline elastic confirmation in the built RTL page", () => {
       expect(await f.page.getByLabel("مطاطات هذه الشدّة", { exact: true }).inputValue()).toBe("none");
       expect(await f.page.getByLabel("أسابيع حتى الشدّة القادمة", { exact: true }).inputValue()).toBe("8");
       expect(await f.page.getByTestId("visit-baseline-elastics").count()).toBe(0);
+      await done(f.page).fill("مراجعة اصطناعية دون تغيير");
       await review(f.page).click(); await dialog(f.page).waitFor(); assertSafe(f);
     } finally { await f.context.close(); }
   });
