@@ -306,13 +306,13 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
                   <label>الدور
-                    <select className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-2" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
+                    <select className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-2" aria-label="الدور" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
                       <option value="">كل الأدوار</option>
                       {Object.entries(ROLE_LABEL).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
                     </select>
                   </label>
                   <label>حالة الحساب
-                    <select className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-2" value={activeFilter} onChange={e => setActiveFilter(e.target.value)}>
+                    <select className="mt-1 min-h-10 w-full rounded-lg border border-slate-200 px-2" aria-label="حالة الحساب" value={activeFilter} onChange={e => setActiveFilter(e.target.value)}>
                       <option value="">كل الحالات</option><option value="active">نشط</option><option value="inactive">غير نشط</option>
                     </select>
                   </label>
@@ -320,7 +320,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
                 {canManage && <label className="block text-xs font-bold text-slate-700 sm:hidden">
                   اختيار الموظف
                   <select className="mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3"
-                    value={selected ?? ""} onChange={e => setSelected(e.target.value ? Number(e.target.value) : null)}>
+                    aria-label="اختيار الموظف" value={selected ?? ""} onChange={e => setSelected(e.target.value ? Number(e.target.value) : null)}>
                     <option value="">اختر موظفًا</option>
                     {filteredRows.map(row => <option key={row.id} value={row.id}>{row.username} · {roleLabel(row.role)}</option>)}
                   </select>

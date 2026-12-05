@@ -18237,36 +18237,11 @@ export interface CreatePayableInput {
   createdBy: string;
 }
 
-export async function createPayable(input: {
-  partyId: number;
-  category: string;
-  description: string;
-  amountMinor: number;
-  currency: Currency;
-  baseCurrency: Currency;
-  exchangeRate: number;
-  labOrderId: number | null;
-  dueDate: string | null;
-  createdBy: string;
-}): Promise<Payable | null> {
+export async function createPayable(input: CreatePayableInput): Promise<Payable | null> {
   await ensureSchema();
-  const baseAmount = toBaseAmount(
-    input.amountMinor, input.currency, input.baseCurrency, input.exchangeRate,
-  );
-  const { rows } = await getPool().query<{ id: number }>(
-    `INSERT INTO payables (party_id, category, description, amount_minor, currency,
-                           exchange_rate, base_amount_minor, base_currency, lab_order_id, due_date, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::int, $10::date, $11)
-     ON CONFLICT (lab_order_id) WHERE lab_order_id IS NOT NULL DO NOTHING
-     RETURNING id`,
-    [
-      input.partyId, input.category, input.description, input.amountMinor, input.currency,
-      input.exchangeRate, baseAmount, input.baseCurrency, input.labOrderId, input.dueDate, input.createdBy,
-    ],
-  );
-  if (!rows[0]) return null;
-  const { rows: full } = await getPool().query<PayableRow>(`${PAYABLE_SELECT} WHERE b.id = $1`, [rows[0].id]);
-  return full[0] ? toPayable(full[0]) : null;
+  // Return a freshly read payable only if both the write and the read succeed.
+  // The legacy route retains ownership of its audit contract.
+  return withTransaction(getPool(), client => createPayableInTransaction(client, input));
 }
 
 /**
