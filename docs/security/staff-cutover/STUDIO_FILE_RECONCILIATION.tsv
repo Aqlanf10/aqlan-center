@@ -215,7 +215,7 @@ __tests__/patient-appointment-history-schema.test.ts	252f03403145	c0889335a32d	3
 __tests__/patient-cases-navigation.test.tsx	252f03403145	a1386efdb2c5	70656005ebb2	a1386efdb2c5	70656005ebb2	Studio bytes retained
 __tests__/patient-create-warning-ui.private.test.tsx	252f03403145	—	663e22fc3c60	—	d1f1c4ada575	integrated content; compare both sources
 __tests__/patient-invoice-recovery-labels.test.tsx	252f03403145	f4957d5b0df0	9d7ad1eae0ec	f4957d5b0df0	9d7ad1eae0ec	Studio bytes retained
-__tests__/patient-lab-query-route.test.ts	252f03403145	0660636debc9	ec09073ee554	0660636debc9	db99d761237b	integrated content; compare both sources
+__tests__/patient-lab-query-route.test.ts	252f03403145	0660636debc9	ec09073ee554	0660636debc9	fa8af216d4a0	integrated content; snapshot permission lookup and refusal evidence
 __tests__/patient-ledger-write-feedback.test.tsx	252f03403145	3cb803c987bd	8c8c5318b760	3cb803c987bd	8c8c5318b760	Studio bytes retained
 __tests__/patient-numbering-allocator.test.ts	252f03403145	743b97e56c50	—	743b97e56c50	743b97e56c50	governance evidence restored
 __tests__/patient-numbering-and-restore-floor.test.ts	d2ba1b9378ec	—	2a97082f33d3	—	2a636211a81f	integrated content; compare both sources
@@ -3438,7 +3438,7 @@ docs/security/staff-cutover/D1_LEGACY_INITIALIZATION_FENCE.md	252f03403145	451b1
 docs/security/staff-cutover/HANDOFF.md	252f03403145	0c58de0e51ef	—	ffea1edf1936	ffea1edf1936	governance evidence restored
 docs/security/staff-cutover/LOGIN_SESSION_SECURITY.md	252f03403145	2be80cb9470e	—	2be80cb9470e	2be80cb9470e	governance evidence restored
 docs/security/staff-cutover/M1_ENTRY_SLICE_DESIGN.md	252f03403145	ec8e5280547f	—	ec8e5280547f	ec8e5280547f	governance evidence restored
-docs/security/staff-cutover/M2_PROJECTION_INVENTORY.json	252f03403145	7fa2e6f9171a	—	b2f71641d893	bdc566d813b8	governance evidence restored
+docs/security/staff-cutover/M2_PROJECTION_INVENTORY.json	252f03403145	7fa2e6f9171a	—	b2f71641d893	5109f41d3adc	governance evidence updated for arrival-panel privacy
 docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.json	252f03403145	076821e827fe	—	50826875aa03	47df691af577	governance evidence restored
 docs/security/staff-cutover/M2_ROUTE_CAPABILITY_MAP.md	252f03403145	7e0403f0ddcd	—	8d7182b1fc18	8d7182b1fc18	governance evidence restored
 docs/security/staff-cutover/OWNER_READINESS_AND_ISSUANCE.md	252f03403145	84403d568424	—	84403d568424	84403d568424	governance evidence restored

@@ -134,9 +134,9 @@
  "/api/patients/[id]/arrival-panel": [
   "canHandleMoney(",
   "financeAccess",
+  "role !== \"reception\"",
   "role === \"cashier\"",
-  "role === \"doctor\"",
-  "role === \"reception\""
+  "role === \"doctor\""
  ],
  "/api/patients/[id]/documents": [
   "isAdmin(",

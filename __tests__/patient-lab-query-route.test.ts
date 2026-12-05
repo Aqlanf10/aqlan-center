@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const boundary = vi.hoisted(() => ({
-  client: { query: vi.fn() }, resolveLiveStaffAccess: vi.fn(), requireSession: vi.fn(), findUserByUsername: vi.fn(), listLabOrders: vi.fn(),
+  client: { query: vi.fn() }, resolveLiveStaffAccess: vi.fn(), requireSession: vi.fn(), findLegacyUserByUsernameReadOnlySnapshot: vi.fn(), listLabOrders: vi.fn(),
   listLabNames: vi.fn(), listLabServices: vi.fn(), labCounts: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({ requireSession: boundary.requireSession }));
@@ -93,29 +93,34 @@ describe("patient lab GET canonical query boundary", () => {
     boundary.requireSession.mockResolvedValue({ username: "synthetic-reader", role: "admin" });
     const adminRes = await GET(request("?patientId=101"));
     expect((await adminRes.json()).orders).toEqual(orders);
-    expect(boundary.findUserByUsername).not.toHaveBeenCalled();
+    expect(boundary.findLegacyUserByUsernameReadOnlySnapshot).not.toHaveBeenCalled();
 
     boundary.requireSession.mockResolvedValue({ username: "synthetic-reader", role: "reception" });
     const recRes = await GET(request("?patientId=101"));
     expect((await recRes.json()).orders).toEqual(clinicalOrders);
-    expect(boundary.findUserByUsername).not.toHaveBeenCalled();
+    expect(boundary.findLegacyUserByUsernameReadOnlySnapshot).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("preserves doctor cost visibility = %s", async (canViewCostPrices) => {
     boundary.requireSession.mockResolvedValue({ username: "synthetic-doctor", role: "doctor" });
-    boundary.findUserByUsername.mockResolvedValue({ permissions: { canViewCostPrices } });
+    boundary.findLegacyUserByUsernameReadOnlySnapshot.mockResolvedValue({ permissions: { canViewCostPrices } });
     const response = await GET(request("?patientId=101"));
+    expect(response.status).toBe(200);
+    expect(boundary.findLegacyUserByUsernameReadOnlySnapshot).toHaveBeenCalledExactlyOnceWith("synthetic-doctor", boundary.client);
     expect(boundary.listLabOrders).toHaveBeenCalledExactlyOnceWith(boundary.client, { patientId: 101 }, null);
     expect((await response.json()).orders).toEqual(canViewCostPrices
       ? orders : clinicalOrders);
     expect(orders.map((order) => order.costCurrency)).toEqual(["USD", "SAR", "YER"]);
   });
 
-  it("keeps doctor costs masked when the user lookup fails", async () => {
+  it("refuses the whole read when the doctor permission lookup fails", async () => {
     boundary.requireSession.mockResolvedValue({ username: "synthetic-doctor", role: "doctor" });
-    boundary.findUserByUsername.mockRejectedValue(new Error("Synthetic lookup failure"));
-    expect((await (await GET(request("?patientId=101"))).json()).orders)
-      .toEqual(clinicalOrders);
+    boundary.findLegacyUserByUsernameReadOnlySnapshot.mockRejectedValue(new Error("Synthetic lookup failure"));
+    const response = await GET(request("?patientId=101"));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: "تعذّر تحميل أعمال المختبر." });
+    expect(boundary.listLabOrders).not.toHaveBeenCalled();
+    expect(boundary.listLabNames).not.toHaveBeenCalled();
   });
 
   it.each([null, { patientScope: "none" }, { patientScope: "own", clinicianPartyId: null }])("refuses clinical data when live scope is unverified: %j", async access => {
