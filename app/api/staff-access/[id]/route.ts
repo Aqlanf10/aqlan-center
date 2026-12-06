@@ -10,6 +10,7 @@ import {
 } from "@/lib/staff-access-server";
 
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { currentStaffEntryMode } from "@/lib/staff-entry-mode";
 import { readStaffCapabilityTarget, updateStaffCapabilities } from "@/lib/staff-capability-editor";
 import { canonicalEnvelopeOrResponse, canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
 import { FORM_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -38,6 +39,12 @@ export async function GET(
     } catch (error) {
       return canonicalErrorResponse(error);
     }
+  }
+  if ((await currentStaffEntryMode()) === "canonical") {
+    return NextResponse.json(
+      { message: "هذه الشاشة متاحة في وضع الهوية الموحّدة فقط." },
+      { status: 403, headers: NO_STORE },
+    );
   }
   const session = await requireSession();
   if (!session) return unauthorized();

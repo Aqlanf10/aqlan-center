@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "aeded6f6384d3e36f76ec619a8f0dc0533d47aa1b6908eddd3499a4dcab876b2",
+  "sourceDigest": "1e2bea604a2ebce7d7640fce721f6e1e6f34aa836da3911cd6b0feb995d190f0",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -4171,11 +4171,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 86
         }
       ]
     },
@@ -4188,7 +4188,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 36
         }
       ]
     },
@@ -4201,7 +4201,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 26
+          "line": 33
         }
       ]
     },
@@ -22963,7 +22963,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 26
+          "line": 33
         }
       ]
     },
@@ -23007,11 +23007,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 86
         }
       ]
     },
@@ -23034,11 +23034,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 86
         }
       ]
     },
@@ -23074,11 +23074,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 42
+          "line": 49
         },
         {
           "symbol": "requireSession",
-          "line": 79
+          "line": 86
         }
       ]
     },
@@ -23150,7 +23150,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 36
         }
       ]
     },

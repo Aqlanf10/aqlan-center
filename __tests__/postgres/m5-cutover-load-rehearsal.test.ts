@@ -110,7 +110,7 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
       }
       if (i < 50) {
         await fixture.source.query(
-          "INSERT INTO ortho_cases(patient_id,status,note) VALUES($1,'active',$2)",
+          "INSERT INTO ortho_cases(patient_id,status,note,created_by) VALUES($1,'active',$2,'syn-m5-admin')",
           [patientId, `SYN-M5-ORTHO-${i}`],
         );
       }

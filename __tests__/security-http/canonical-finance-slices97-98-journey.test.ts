@@ -204,9 +204,12 @@ it("opens Studio leadership and reads the trial balance in all three currencies 
     await trial.waitFor();
     for (const currency of ["YER", "SAR", "USD"]) await trial.getByText(currency, { exact: true }).waitFor();
     expect(await trial.getByRole("button", { name: "فحص التوازن الآن" }).count()).toBe(0);
-    const oldUrl = await context.request.get(journey.baseUrl + "/api/accounting/trial-balance-check?ensureDaily=1");
-    expect(oldUrl.status()).toBe(200);
-    expect(await oldUrl.json()).toMatchObject({ trigger: "status" });
+    const oldUrl = await page.evaluate(async () => {
+      const response = await fetch("/api/accounting/trial-balance-check?ensureDaily=1");
+      return { status: response.status, body: await response.json() };
+    });
+    expect(oldUrl.status).toBe(200);
+    expect(oldUrl.body).toMatchObject({ trigger: "status" });
     expect(await financialFootprint()).toEqual(before);
     const front = await journey.login("reception");
     expect((await journey.api("/api/accounting/trial-balance-check", front.cookie)).status).toBe(403);
@@ -225,7 +228,9 @@ it("lets reception collect, print and reprint its own receipt while withholding 
   const patient = (await journey.db.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-FIN-RECEIPT','مريض سند تجريبي') RETURNING id")).rows[0].id;
   const issue = async (cookie: string, amount: string, idempotencyKey: string) => {
     const response = await journey.api("/api/payments", cookie, {
-      method: "POST", body: JSON.stringify({ patientId: patient, currency: "YER", kind: "payment", amount, method: "cash", idempotencyKey }),
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ patientId: patient, currency: "YER", kind: "payment", amount, method: "cash" }),
     });
     expect(response.status).toBe(201);
     return (await response.json()) as { id: number; receiptNumber: string };

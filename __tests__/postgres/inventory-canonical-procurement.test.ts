@@ -64,7 +64,7 @@ async function effects() { return (await fx.pool.query("SELECT (SELECT count(*) 
 
 describe("command → exact capability map", () => {
   it("every procurement/custody command maps to exactly one catalogue capability", () => {
-    expect(Object.keys(PROCUREMENT_COMMAND_CAPABILITIES).sort()).toEqual(["custody.acknowledge", "custody.approve_waste", "custody.close_package", "custody.consume", "custody.dispatch", "custody.object_settlement", "custody.propose_settlement", "custody.return_to_store", "custody.stocktake", "invoice.match", "legacy.reconcile", "order.amend", "order.issue", "quarantine.resolve", "receipt.post", "request.approve", "request.revise", "request.submit"]);
+    expect(Object.keys(PROCUREMENT_COMMAND_CAPABILITIES).sort()).toEqual(["custody.acknowledge", "custody.approve_waste", "custody.close_package", "custody.consume", "custody.dispatch", "custody.object_settlement", "custody.propose_settlement", "custody.return_to_store", "custody.stocktake", "invoice.match", "legacy.reconcile", "opening.import", "order.amend", "order.issue", "quarantine.resolve", "receipt.post", "request.approve", "request.revise", "request.submit", "supplier.advance.record", "supplier.advance.settle"]);
   });
 });
 

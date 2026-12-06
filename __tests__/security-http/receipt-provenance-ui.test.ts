@@ -6,7 +6,8 @@ import { mkdir } from "node:fs/promises";
 import type { ReceiptProvenance } from "../../lib/receipt-provenance";
 import { guardBrowserRoutes } from "../helpers/guarded-browser-routes";
 import { assertPrintPdfHeader, assertReceiptPrintPdfSignature, matchesPrintPdfWord, type PrintPdfPage } from "../helpers/print-pdf-glyphs";
-import { authedGet, authedMutation, baseUrl, harness } from "./_server";
+import { hashPassword } from "../../lib/auth";
+import { authedGet, authedMutation, baseUrl, harness, loginStaff } from "./_server";
 import { emitReceiptProvenanceEvidence, emitReceiptProvenanceFailedPdf, type ReceiptProvenanceEvidenceMember } from "./_receipt-provenance-evidence";
 
 // SOURCE-ONLY CANDIDATE. All fixtures belong to the isolated HTTP database.
@@ -18,6 +19,9 @@ let h: Awaited<ReturnType<typeof harness>>;
 let db: Client;
 let browser: Browser;
 let patientId = 0, invoiceId = 0, shiftId = 0;
+let scopedCashier: { cookie: string };
+let scopedAccountant: { cookie: string };
+const scopedFinanceIds: number[] = [];
 let original: Payment, reversal: Payment, replacement: Payment, voidOriginal: Payment, voidReversal: Payment;
 let ordinary: Payment, ordinaryRefund: Payment;
 const artifacts = ".settings-ui-artifacts";
@@ -67,10 +71,23 @@ beforeAll(async () => {
   ({ reversal: voidReversal } = await voided.json() as { reversal: Payment });
   ordinary = await seedReceipt("ORDINARY", 8_000);
   ordinaryRefund = await seedReceipt("REFUND", 8_000, ordinary.id);
+  const finHash = await hashPassword("SyntheticProv#Pass1");
+  for (const role of ["cashier", "accountant"] as const) {
+    const finUser = `rpv${role}${Date.now()}`;
+    const { rows: [fin] } = await db.query<{ id: number }>(
+      `INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id`,
+      [finUser, `Synthetic provenance ${role}`, finHash, role],
+    );
+    await db.query(`INSERT INTO staff_access_profiles (user_id, patient_scope) VALUES ($1, 'all')`, [fin.id]);
+    scopedFinanceIds.push(fin.id);
+    const finSession = await loginStaff(finUser, "SyntheticProv#Pass1");
+    if (role === "cashier") scopedCashier = finSession;
+    else scopedAccountant = finSession;
+  }
   await mkdir(artifacts, { recursive: true });
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
 }, 240_000);
-afterAll(async () => { try { await browser?.close(); } finally { await db?.end(); } });
+afterAll(async () => { try { await browser?.close(); if (db && scopedFinanceIds.length) await db.query(`DELETE FROM users WHERE id = ANY($1::int[])`, [scopedFinanceIds]); } finally { await db?.end(); } });
 
 const payments = () => [original, reversal, replacement, voidOriginal, voidReversal, ordinary, ordinaryRefund];
 async function snapshot() {
@@ -118,18 +135,30 @@ function assertProjection(feed: Feed) {
 describe("receipt provenance through existing authorized read routes", () => {
   it("adds separate privacy-minimal provenance while retaining permissions, face values and stored origin links", async () => {
     const before = await snapshot();
+    const roleSessions = {
+      admin: h.sessions.admin,
+      reception: h.sessions.reception,
+      cashier: scopedCashier,
+      accountant: scopedAccountant,
+    } as const;
     for (const role of ["admin", "reception", "cashier", "accountant"] as const) {
-      const ledger = await authedGet(`/api/patients/${patientId}/ledger`, h.sessions[role]);
+      const ledger = await authedGet(`/api/patients/${patientId}/ledger`, roleSessions[role]);
       expect(ledger.status).toBe(200);
       const body = await ledger.json() as Feed;
       assertProjection(body);
       if (role !== "admin") expect(body.receiptRemaining).toBeUndefined();
-      const shift = await authedGet("/api/shifts", h.sessions[role]);
+      const shift = await authedGet("/api/shifts", roleSessions[role]);
       if (role === "reception") {
-        expect(shift.status).toBe(403);
-        const refusal = await shift.json();
-        expect(refusal).not.toHaveProperty("payments");
-        expect(refusal).not.toHaveProperty("receiptProvenance");
+        expect(shift.status).toBe(200);
+        expect(shift.headers.get("cache-control")).toContain("no-store");
+        const rawShift = await shift.text();
+        expect(rawShift).not.toContain(original.receiptNumber);
+        expect(rawShift).not.toContain(privateReason);
+        const statusOnly = JSON.parse(rawShift) as Record<string, unknown>;
+        expect(statusOnly).toEqual({ open: { id: shiftId } });
+        for (const forbidden of ["payments", "receiptProvenance", "drawer", "totals", "expenses", "recent"]) {
+          expect(statusOnly).not.toHaveProperty(forbidden);
+        }
       } else {
         expect(shift.status).toBe(200);
         assertProjection(await shift.json() as Feed);

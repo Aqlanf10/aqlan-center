@@ -62,6 +62,7 @@ const OWNER_GRANTS: Record<string, boolean> = {
   "inventory.custody.acknowledge": true,
   "inventory.reconcile": true,
   "inventory.costs.view": true,
+  "finance.cost-prices.view": true,
   "finance.suppliers.view": true,
   "finance.expenses.view": true,
   "finance.expenses.create": true,

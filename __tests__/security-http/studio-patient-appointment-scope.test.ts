@@ -62,7 +62,7 @@ beforeAll(async () => {
   const { rows: [appointment] } = await db.query<{ id: number }>(`INSERT INTO appointments(patient_id,doctor_id,scheduled_date,scheduled_time,duration_minutes,status)
     VALUES($1,$2,$3,'11:30',10,'booked') RETURNING id`, [patient, doctorId, appointmentDate]);
   ownAppointment = appointment.id;
-  await db.query("INSERT INTO lab_orders(patient_id,lab_name,work_type,status) VALUES($1,'مختبر وهمي','تاج بروفة','received')", [patient]);
+  await db.query("INSERT INTO lab_orders(patient_id,lab_name,work_type,due_date,status) VALUES($1,'مختبر وهمي','تاج بروفة',$2::date,'received')", [patient, appointmentDate]);
   const { rows: [plan] } = await db.query<{ id: number }>("INSERT INTO planned_visits(patient_id,doctor_id,sequence,title) VALUES($1,$2,1,'خطة ظاهرة') RETURNING id", [patient, doctorId]);
   ownPlan = plan.id;
   await db.query("INSERT INTO planned_visits(patient_id,doctor_id,sequence,title) VALUES($1,$2,2,'خطة خارج النطاق')", [patient, otherDoctorId]);

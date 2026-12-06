@@ -10,6 +10,7 @@ import { NO_STORE, canonicalErrorResponse } from "@/lib/canonical-route";
 
 import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { currentStaffEntryMode } from "@/lib/staff-entry-mode";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,12 @@ export async function GET(request?: Request) {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthorized();
   if (selected.kind === "canonical") return canonicalDirectory(selected.handle, request);
+  if ((await currentStaffEntryMode()) === "canonical") {
+    return NextResponse.json(
+      { message: "هذه الشاشة متاحة في وضع الهوية الموحّدة فقط." },
+      { status: 403, headers: NO_STORE },
+    );
+  }
   const session = await requireSession();
   if (!session) return unauthorized();
 

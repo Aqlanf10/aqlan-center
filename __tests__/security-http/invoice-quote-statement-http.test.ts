@@ -61,7 +61,14 @@ describe("actual saved converted-quote invoice in statement SSR", () => {
     const before = await facts(patientId);
     expect(before.invoices).toHaveLength(1); expect(before.payments).toBeNull();
     expect(before.arrangements).toHaveLength(1); expect(before.revisions).toHaveLength(1);
-    const statement = await authedGet(`/print/statement/${patientId}`, h.sessions[role]);
+    if (role === "reception") {
+      expect((await authedGet(`/print/statement/${patientId}`, h.sessions.reception)).status).toBe(404);
+      const redacted = await authedGet(`/api/patients/${patientId}/statement`, h.sessions.reception);
+      expect(redacted.status).toBe(200);
+      const payload = await redacted.json();
+      expect(payload).toMatchObject({ patient: { id: patientId } });
+    }
+    const statement = await authedGet(`/print/statement/${patientId}`, h.sessions.admin);
     expect(statement.status).toBe(200);
     const html = await statement.text();
     const tables = html.match(/<table\b[^>]*class="[^"]*statement-invoice[^"]*"[^>]*>[\s\S]*?<\/table>/g) ?? [];

@@ -4,6 +4,7 @@ import { listStaffAccessAudit, resolveLiveStaffAccess } from "@/lib/staff-access
 
 import { readCanonicalStaffAudit } from "@/lib/canonical-staff-audit";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { currentStaffEntryMode } from "@/lib/staff-entry-mode";
 import { canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,12 @@ export async function GET(request: Request) {
     } catch (error) {
       return canonicalErrorResponse(error);
     }
+  }
+  if ((await currentStaffEntryMode()) === "canonical") {
+    return NextResponse.json(
+      { message: "هذه الشاشة متاحة في وضع الهوية الموحّدة فقط." },
+      { status: 403, headers: NO_STORE },
+    );
   }
   const session = await requireSession();
   if (!session) {
