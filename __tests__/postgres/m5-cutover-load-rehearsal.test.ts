@@ -75,7 +75,7 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
     const passHash = await hashPassword("syn-m5-password-2026");
     const ownerRes = await fixture.source.query<{ id: number }>(
       "INSERT INTO users(username,display_name,password_hash,role,is_active,permissions) VALUES('syn-m5-owner','SYN M5 Owner',$1,'admin',TRUE,$2) RETURNING id",
-      [passHash, JSON.stringify(capabilityDocument({ grants: { "staff.view": true, "patients.number.manage": true } }))],
+      [passHash, JSON.stringify(capabilityDocument({ grants: { "staff.view": true } }))],
     );
     const adminRes = await fixture.source.query<{ id: number }>(
       "INSERT INTO users(username,display_name,password_hash,role,is_active,permissions) VALUES('syn-m5-admin','SYN M5 Admin',$1,'admin',TRUE,$2) RETURNING id",
@@ -292,5 +292,30 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
     await expect(
       withStaffOperation(fixture.source, ownerSession!, "staff.view", async () => "owner-admitted"),
     ).resolves.toBe("owner-admitted");
+
+    // Verify invalid/missing-prerequisite and legacy stale documents remain strictly rejected
+    await fixture.source.query("UPDATE users SET permissions = $1 WHERE id = $2", [
+      JSON.stringify(capabilityDocument({ grants: { "staff.view": true, "patients.number.manage": true } })),
+      adminId,
+    ]);
+    const invalidPrereqSession = readVerifiedDurableSession(
+      syntheticSign(await syntheticClaims(fixture.source, "public", adminId)),
+    );
+    expect(invalidPrereqSession).not.toBeNull();
+    await expect(
+      withStaffOperation(fixture.source, invalidPrereqSession!, "staff.view", async () => "should-not-run"),
+    ).rejects.toThrow("STAFF_OPERATION_PERMISSIONS_STALE");
+
+    const staleLegacySession = readVerifiedDurableSession(
+      syntheticSign(await syntheticClaims(fixture.source, "public", adminId)),
+    );
+    expect(staleLegacySession).not.toBeNull();
+    await fixture.source.query("UPDATE users SET permissions = $1 WHERE id = $2", [
+      JSON.stringify({ canViewPatients: true }),
+      adminId,
+    ]);
+    await expect(
+      withStaffOperation(fixture.source, staleLegacySession!, "staff.view", async () => "should-not-run"),
+    ).rejects.toThrow("STAFF_OPERATION_PERMISSIONS_STALE");
   }, 180_000);
 });
