@@ -53,7 +53,7 @@ type DecisionCapability = typeof INVENTORY_DECISION_CAPABILITIES[number];
 interface AuthorityState {
   readonly client: DbClient;
   readonly handle: StaffOperationHandle;
-  readonly action: InventoryRuntimeAction;
+  readonly action: InventoryRuntimeAction | "finance.expenses.create";
   readonly schema: string;
   readonly userId: number;
   readonly username: string;
@@ -120,7 +120,7 @@ export function canonicalInventoryClinician(authority: CanonicalInventoryAuthori
 export async function withCanonicalInventoryOperation<T>(
   pool: DbPool,
   session: VerifiedDurableSession,
-  action: InventoryRuntimeAction,
+  action: InventoryRuntimeAction | "finance.expenses.create",
   work: (authority: CanonicalInventoryAuthority) => Promise<T>,
   schema = "public",
 ): Promise<T> {

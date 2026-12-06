@@ -1,4 +1,14 @@
 import { admitSupplierIntent, executeSupplierIntent, readSupplierFinance } from "@/lib/inventory-domain/supplier-transport";
+import {
+  importHistoricalInventoryBalances,
+  type HistoricalBalanceImportInput,
+} from "@/lib/inventory-domain/historical-balance-import";
+import {
+  recordSupplierOrderAdvance,
+  settleSupplierOrderAdvance,
+  type SupplierOrderAdvanceInput,
+  type SupplierOrderAdvanceSettlementInput,
+} from "@/lib/inventory-domain/supplier-advances";
 import { referenceTransport } from "@/lib/inventory-domain/reference-transport";
 import type { ReferenceIntent } from "@/lib/inventory-reference-protocol";
 import type { SupplierIntent, SupplierAdmission } from "@/lib/inventory-supplier-protocol";
@@ -75,6 +85,13 @@ const CONFLICT_CODES = new Set([
   "receipt_already_invoiced",
   "quarantine_overresolved",
   "already_reconciled",
+  "advance_exceeds_order",
+  "advance_voided",
+  "advance_order_mismatch",
+  "advance_insufficient",
+  "settlement_exceeds_payable",
+  "duplicate_import_key",
+  "no_shift",
   "legacy_source_reconciliation_required",
   "duplicate_consumption",
   "package_or_evidence_already_closed",
@@ -206,6 +223,9 @@ export async function POST(request:Request){const selected=await selectRequestSt
     case "receipt.post":shape(source.document,command);return success(await postInspectedReceipt(actor,source.operationKey,source.document as ReceiptRevision),{status:201});
     case "quarantine.resolve":{const resolution=record(source.resolution ?? source.document);return success(await resolveQuarantineReceipt(actor,source.operationKey,resolution as unknown as Parameters<typeof resolveQuarantineReceipt>[2]),{status:201});}
     case "invoice.match":shape(source.document,command);return success(await recordSupplierInvoiceMatch(actor,source.operationKey,source.document as SupplierInvoiceRevision),{status:201});
+    case "supplier.advance.record":{const advance=record(source.advance ?? source.document);return success(await recordSupplierOrderAdvance(actor,source.operationKey,advance as unknown as SupplierOrderAdvanceInput),{status:201});}
+    case "supplier.advance.settle":{const settlement=record(source.settlement ?? source.document);return success(await settleSupplierOrderAdvance(actor,source.operationKey,settlement as unknown as SupplierOrderAdvanceSettlementInput),{status:201});}
+    case "opening.import":{const importBatch=record(source.importBatch ?? source.document);return success(await importHistoricalInventoryBalances(actor,source.operationKey,importBatch as unknown as HistoricalBalanceImportInput),{status:201});}
     default:throw new InventoryDomainError("invalid_command","Use a supported procurement transition");
   }
 }catch(error){return failure(error);}}
@@ -263,6 +283,9 @@ function canonicalInput(command:string,source:Record<string,unknown>):CanonicalP
     case "custody.propose_settlement":return {command,settlement:record(source.settlement ?? source.document) as unknown as CustodySettlementProposalInput};
     case "custody.object_settlement":return {command,objection:record(source.objection ?? source.document) as unknown as CustodySettlementObjectionInput};
     case "legacy.reconcile":return {command,reconciliation:record(source.reconciliation ?? source.document) as unknown as LegacyReconciliationInput};
+    case "supplier.advance.record":return {command,advance:record(source.advance ?? source.document) as unknown as SupplierOrderAdvanceInput};
+    case "supplier.advance.settle":return {command,settlement:record(source.settlement ?? source.document) as unknown as SupplierOrderAdvanceSettlementInput};
+    case "opening.import":return {command,importBatch:record(source.importBatch ?? source.document) as unknown as HistoricalBalanceImportInput};
     default:throw new InventoryDomainError("invalid_command","Use a supported procurement transition");
   }
 }

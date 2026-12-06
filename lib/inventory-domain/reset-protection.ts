@@ -16,6 +16,10 @@ export const INVENTORY_PROTECTED_HISTORY_TABLES = [
   "inventory_command_bindings", "inventory_command_retirements", "inventory_supplier_intents",
   "inventory_supplier_intent_rejections",
   "supplier_invoice_number_claims",
+  "supplier_po_advances",
+  "supplier_po_advance_settlements",
+  "inventory_opening_import_batches",
+  "inventory_opening_import_rows",
 ] as const;
 
 export class ProtectedInventoryHistoryError extends Error {

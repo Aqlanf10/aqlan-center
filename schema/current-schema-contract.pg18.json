@@ -4,11 +4,11 @@
   "generatedBy": "ensureSchema()",
   "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 201,
-    "columns": 2316,
-    "constraints": 2977,
-    "indexes": 555,
-    "triggers": 200
+    "tables": 205,
+    "columns": 2363,
+    "constraints": 3059,
+    "indexes": 570,
+    "triggers": 204
   },
   "tables": {
     "agreement_delta_amendments": {
@@ -9117,6 +9117,273 @@
           "timing": "BEFORE",
           "events": [
             "DELETE"
+          ]
+        }
+      }
+    },
+    "inventory_opening_import_batches": {
+      "columns": {
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "import_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "imported_rows": {
+          "type": "int4",
+          "nullable": false
+        },
+        "location_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "reconciliation": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "rejected_rows": {
+          "type": "int4",
+          "nullable": false
+        },
+        "source_label": {
+          "type": "text",
+          "nullable": false
+        },
+        "unknown_price_rows": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "import_key"
+        ]
+      ],
+      "checks": [
+        "inventory_opening_import_batches_import_key_check",
+        "inventory_opening_import_batches_imported_rows_check",
+        "inventory_opening_import_batches_reason_check",
+        "inventory_opening_import_batches_reconciliation_check",
+        "inventory_opening_import_batches_rejected_rows_check",
+        "inventory_opening_import_batches_source_label_check",
+        "inventory_opening_import_batches_unknown_price_rows_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "location_id"
+          ],
+          "refTable": "inventory_locations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_opening_import_batches_import_key_key": {
+          "columns": [
+            "import_key"
+          ],
+          "unique": true
+        },
+        "inventory_opening_import_batches_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_opening_import_batches_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "inventory_opening_import_rows": {
+      "columns": {
+        "base_qty": {
+          "type": "numeric",
+          "nullable": true
+        },
+        "batch_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "cost_status": {
+          "type": "text",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "entered_qty": {
+          "type": "text",
+          "nullable": false
+        },
+        "expiry_date": {
+          "type": "date",
+          "nullable": true
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "item_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "lot_code": {
+          "type": "text",
+          "nullable": true
+        },
+        "lot_id": {
+          "type": "uuid",
+          "nullable": true
+        },
+        "movement_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "rejection_reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "row_number": {
+          "type": "int4",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "unit_cost_minor": {
+          "type": "int8",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "batch_id",
+          "row_number"
+        ],
+        [
+          "lot_id"
+        ],
+        [
+          "movement_id"
+        ]
+      ],
+      "checks": [
+        "inventory_opening_import_rows_cost_status_check",
+        "inventory_opening_import_rows_row_number_check",
+        "inventory_opening_import_rows_status_check",
+        "inventory_opening_import_rows_unit_cost_minor_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "item_id"
+          ],
+          "refTable": "inventory_items",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "movement_id"
+          ],
+          "refTable": "inventory_movements",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "batch_id"
+          ],
+          "refTable": "inventory_opening_import_batches",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lot_id"
+          ],
+          "refTable": "stock_lots",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "inventory_opening_import_rows_batch_id_row_number_key": {
+          "columns": [
+            "batch_id",
+            "row_number"
+          ],
+          "unique": true
+        },
+        "inventory_opening_import_rows_lot_id_key": {
+          "columns": [
+            "lot_id"
+          ],
+          "unique": true
+        },
+        "inventory_opening_import_rows_movement_id_key": {
+          "columns": [
+            "movement_id"
+          ],
+          "unique": true
+        },
+        "inventory_opening_import_rows_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "inventory_opening_import_rows_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
           ]
         }
       }
@@ -21149,6 +21416,287 @@
           ]
         },
         "supplier_invoices_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_po_advance_settlements": {
+      "columns": {
+        "advance_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "allocation_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "invoice_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "payable_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "settled_minor": {
+          "type": "int8",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "allocation_id"
+        ]
+      ],
+      "checks": [
+        "supplier_po_advance_settlements_currency_check",
+        "supplier_po_advance_settlements_reason_check",
+        "supplier_po_advance_settlements_settled_minor_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "allocation_id"
+          ],
+          "refTable": "expense_payable_allocations",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "payable_id"
+          ],
+          "refTable": "payables",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "invoice_id"
+          ],
+          "refTable": "supplier_invoice_postings",
+          "refColumns": [
+            "invoice_id"
+          ]
+        },
+        {
+          "columns": [
+            "advance_id"
+          ],
+          "refTable": "supplier_po_advances",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_po_advance_settlements_advance_idx": {
+          "columns": [
+            "advance_id"
+          ],
+          "unique": false
+        },
+        "supplier_po_advance_settlements_allocation_id_key": {
+          "columns": [
+            "allocation_id"
+          ],
+          "unique": true
+        },
+        "supplier_po_advance_settlements_invoice_idx": {
+          "columns": [
+            "invoice_id"
+          ],
+          "unique": false
+        },
+        "supplier_po_advance_settlements_payable_idx": {
+          "columns": [
+            "payable_id"
+          ],
+          "unique": false
+        },
+        "supplier_po_advance_settlements_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "supplier_po_advance_settlements_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "supplier_po_advances": {
+      "columns": {
+        "amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "base_amount_minor": {
+          "type": "int8",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by": {
+          "type": "int4",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "exchange_rate": {
+          "type": "numeric",
+          "nullable": false
+        },
+        "expense_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "order_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "supplier_party_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "expense_id"
+        ]
+      ],
+      "checks": [
+        "supplier_po_advances_amount_minor_check",
+        "supplier_po_advances_base_amount_minor_check",
+        "supplier_po_advances_currency_check",
+        "supplier_po_advances_exchange_rate_check",
+        "supplier_po_advances_reason_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "expense_id"
+          ],
+          "refTable": "expenses",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "supplier_party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "order_id"
+          ],
+          "refTable": "purchase_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "supplier_po_advances_expense_id_key": {
+          "columns": [
+            "expense_id"
+          ],
+          "unique": true
+        },
+        "supplier_po_advances_order_idx": {
+          "columns": [
+            "order_id"
+          ],
+          "unique": false
+        },
+        "supplier_po_advances_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "supplier_po_advances_supplier_idx": {
+          "columns": [
+            "supplier_party_id"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "supplier_po_advances_immutable": {
           "timing": "BEFORE",
           "events": [
             "DELETE",

@@ -3,6 +3,16 @@ import { getPool } from "../db";
 import type { VerifiedDurableSession } from "../staff-durable-session";
 import type { InventoryRuntimeAction } from "../staff-operation-runtime";
 import { canonicalInventoryActor, withCanonicalInventoryOperation, type CanonicalInventoryAuthority } from "./canonical-operation";
+import {
+  importHistoricalInventoryBalances,
+  type HistoricalBalanceImportInput,
+} from "./historical-balance-import";
+import {
+  recordSupplierOrderAdvance,
+  settleSupplierOrderAdvance,
+  type SupplierOrderAdvanceInput,
+  type SupplierOrderAdvanceSettlementInput,
+} from "./supplier-advances";
 import { InventoryDomainError, invariant } from "./quantities";
 import {
   amendPurchaseOrder, approvePurchaseRequest, issuePurchaseOrder, postInspectedReceipt, recordSupplierInvoiceMatch,
@@ -47,7 +57,10 @@ export const PROCUREMENT_COMMAND_CAPABILITIES = Object.freeze({
   "custody.propose_settlement": "inventory.custody.settlement.propose",
   "custody.object_settlement": "inventory.custody.settlement.object",
   "legacy.reconcile": "inventory.reconcile",
-} as const satisfies Readonly<Record<string, InventoryRuntimeAction>>);
+  "supplier.advance.record": "finance.expenses.create",
+  "supplier.advance.settle": "inventory.supplier-invoices.record",
+  "opening.import": "inventory.reconcile",
+} as const satisfies Readonly<Record<string, InventoryRuntimeAction | "finance.expenses.create">>);
 export type CanonicalProcurementCommand = keyof typeof PROCUREMENT_COMMAND_CAPABILITIES;
 export function isCanonicalProcurementCommand(value: string): value is CanonicalProcurementCommand {
   return Object.prototype.hasOwnProperty.call(PROCUREMENT_COMMAND_CAPABILITIES, value);
@@ -71,7 +84,10 @@ export type CanonicalProcurementInput =
   | { command: "custody.approve_waste"; approval: CustodyWasteApprovalInput }
   | { command: "custody.propose_settlement"; settlement: CustodySettlementProposalInput }
   | { command: "custody.object_settlement"; objection: CustodySettlementObjectionInput }
-  | { command: "legacy.reconcile"; reconciliation: LegacyReconciliationInput };
+  | { command: "legacy.reconcile"; reconciliation: LegacyReconciliationInput }
+  | { command: "supplier.advance.record"; advance: SupplierOrderAdvanceInput }
+  | { command: "supplier.advance.settle"; settlement: SupplierOrderAdvanceSettlementInput }
+  | { command: "opening.import"; importBatch: HistoricalBalanceImportInput };
 
 async function dispatch(actor: InventoryActor, key: string, input: CanonicalProcurementInput, authority: CanonicalInventoryAuthority): Promise<object> {
   switch (input.command) {
@@ -98,6 +114,9 @@ async function dispatch(actor: InventoryActor, key: string, input: CanonicalProc
     case "custody.propose_settlement": return proposeAnnualCustodySettlement(actor, key, input.settlement, authority);
     case "custody.object_settlement": return objectCustodySettlement(actor, key, input.objection, authority);
     case "legacy.reconcile": return reconcileHistoricalMovements(actor, key, input.reconciliation, authority);
+    case "supplier.advance.record": return recordSupplierOrderAdvance(actor, key, input.advance, authority);
+    case "supplier.advance.settle": return settleSupplierOrderAdvance(actor, key, input.settlement, authority);
+    case "opening.import": return importHistoricalInventoryBalances(actor, key, input.importBatch, authority);
     default: throw new InventoryDomainError("invalid_command", "Use a supported procurement transition");
   }
 }

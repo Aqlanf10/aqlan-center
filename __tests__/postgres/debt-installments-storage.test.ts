@@ -35,7 +35,7 @@ describe("0059 existing-debt allocation storage",()=>{
     expect(readFileSync("migrations/0059_invoice_debt_installments.sql","utf8")).toBe(DEBT_INSTALLMENTS_SQL);
     expect((await q("SELECT to_jsonb(i) AS facts FROM invoices i WHERE id=$1",[invoiceId]))[0].facts).toEqual(oldInvoice);
     const latestFiles = (await loadMigrationFiles()).filter(file => file.version >= "0100");
-    expect(latestFiles.map(file => file.version)).toEqual(["0100", "0101", "0102", "0103", "0104"]);
+    expect(latestFiles.map(file => file.version)).toEqual(["0100", "0101", "0102", "0103", "0104", "0105"]);
     const receipts = await q(
       "SELECT version, name, checksum, adopted FROM schema_migrations WHERE version >= '0100' ORDER BY version",
     );

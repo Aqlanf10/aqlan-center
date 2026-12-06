@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "3fe0cbe9b9ea9b48b8f91f03a6d267d65b347c7a17707f9edf0bb77a8e785a8e",
+  "sourceDigest": "aeded6f6384d3e36f76ec619a8f0dc0533d47aa1b6908eddd3499a4dcab876b2",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -1813,15 +1813,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 172
         },
         {
           "symbol": "requireSession",
-          "line": 156
+          "line": 173
         }
       ]
     },
@@ -10972,15 +10972,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 172
         },
         {
           "symbol": "requireSession",
-          "line": 156
+          "line": 173
         }
       ]
     },
@@ -11016,15 +11016,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 7
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 172
         },
         {
           "symbol": "requireSession",
-          "line": 156
+          "line": 173
         }
       ]
     },

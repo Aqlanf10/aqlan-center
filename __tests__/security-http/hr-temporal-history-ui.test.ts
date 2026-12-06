@@ -26,7 +26,7 @@ beforeAll(async () => {
   expect(registered.rows.map(row => row.version)).toEqual([
     '0051', '0052', '0056', '0057', '0058', '0063', '0064', '0065', '0066', '0067', '0068', '0069',
     '0074', '0078', '0079', '0080', '0081', '0082', '0083', '0084', '0085', '0086', '0087', '0089',
-    '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104',
+    '0095', '0096', '0097', '0098', '0099', '0100', '0101', '0102', '0103', '0104', '0105',
   ]);
   await owned.db.query('ALTER TABLE hr_temporal_write_receipts RENAME TO synthetic_withheld_receipts');
   try { expect((await api('GET', `/api/hr/staff/${id}/history`))).toMatchObject({ status: 503, body: { code: 'integration_pending' } }); }
