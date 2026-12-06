@@ -28,6 +28,7 @@ import {
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
 import { readLegacyStaffSchema } from "../../lib/legacy-staff-schema.mjs";
 import { installRestoreHold } from "../../lib/restore/restore-hold";
+import { transferPatientNumberWriter } from "../../lib/patient-number-transfer";
 
 const execFileAsync = promisify(execFile);
 
@@ -148,6 +149,21 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
     expect(restored.stdout).toContain("تمت الاستعادة");
     expect(dumpMs).toBeGreaterThanOrEqual(0);
     expect(restoreMs).toBeLessThan(60_000);
+
+    // Restored target must hold patient number issuance until an explicit one-way writer handoff.
+    const { rows: [heldState] } = await fixture.sqlTarget.query<{ state: string }>(
+      "SELECT state FROM patient_number_writer WHERE singleton",
+    );
+    expect(heldState.state).toBe("restored");
+    await expect(fixture.sqlTarget.query("SELECT aqlan_allocate_patient_number()")).rejects.toThrow("patient_number_issuance_held");
+
+    await transferPatientNumberWriter(fixture.source, fixture.sqlTarget);
+
+    const { rows: [sourceState] } = await fixture.source.query<{ state: string }>(
+      "SELECT state FROM patient_number_writer WHERE singleton",
+    );
+    expect(sourceState.state).toBe("transferred");
+    await expect(fixture.source.query("SELECT aqlan_allocate_patient_number()")).rejects.toThrow("patient_number_issuance_held");
 
     // Verify 250 patients, 150 invoices, 50 ortho cases, writer state & 7000 numbering monotonicity after restore
     const restoredCounts = await fixture.sqlTarget.query<{

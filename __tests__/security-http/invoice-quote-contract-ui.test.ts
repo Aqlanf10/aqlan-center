@@ -145,7 +145,7 @@ describe("invoice converted source, manual reasons and saved contract", () => {
         await statement.close();
         const redacted=await context.request.get(`${baseUrl}/api/patients/${patientId}/statement`);
         expect(redacted.status()).toBe(200);
-        expect(await redacted.json()).toMatchObject({patient:{id:patientId}});
+        expect(await redacted.json()).toMatchObject({patient:{name:"Synthetic invoice contract patient"}});
       }else{
         expect(statementResponse?.status()).toBe(200);
         // Current statements group stored treatment lines in a table per invoice;

@@ -145,7 +145,11 @@ describe("built patient walkout verifies balances for reception", () => {
         if (fault === "amount") (body.checkout.current as { YER: unknown }).YER = "0";
         if (fault === "foreign") body.patientId++;
         await json(route, body);
-      } else if (path === `/api/patients/${patientId}/historical-documents`) await json(route, { documents: [] });
+      }
+      else if (method === "GET" && path === "/api/invoices/archive" && url.search === `?patientId=${patientId}`) {
+        await json(route, { readiness: "migration_pending", invoices: [], archivedInvoices: [] });
+      }
+      else if (path === `/api/patients/${patientId}/historical-documents`) await json(route, { documents: [] });
       else if (path === `/api/patients/${patientId}/debt-repayments`) await json(route, { patientId, arrangements: [], targets: [] });
       else if (path === "/api/visits/readiness") await json(route, { visit: null });
       else if (path === "/api/visits") await json(route, []);

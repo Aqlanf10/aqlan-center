@@ -66,7 +66,7 @@ describe("actual saved converted-quote invoice in statement SSR", () => {
       const redacted = await authedGet(`/api/patients/${patientId}/statement`, h.sessions.reception);
       expect(redacted.status).toBe(200);
       const payload = await redacted.json();
-      expect(payload).toMatchObject({ patient: { id: patientId } });
+      expect(payload).toMatchObject({ patient: { name: "Synthetic quote statement patient" } });
     }
     const statement = await authedGet(`/print/statement/${patientId}`, h.sessions.admin);
     expect(statement.status).toBe(200);

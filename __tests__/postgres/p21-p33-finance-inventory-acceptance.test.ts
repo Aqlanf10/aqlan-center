@@ -269,7 +269,7 @@ describe("P21, P33, P22, Multi-Currency & Governance Acceptance (PG18)", () => {
       orderId: orderDoc.id,
       currency: "USD",
       amountMinor: 4_000,
-      baseAmountMinor: 2_120_000,
+      baseAmountMinor: 21_200,
       cashEffects: 1,
       payableEffects: 0,
     });

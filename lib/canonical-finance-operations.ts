@@ -1207,6 +1207,7 @@ type ReconcileShiftSummary = Omit<CashierShift, "note" | "differenceReason"> &
 
 export async function readCanonicalFinanceReconciliation(session: VerifiedDurableSession) {
   return runCanonicalReadSnapshot(session, "finance.reconciliation.view", async (query, scope) => {
+    if (scope.role === "reception" && !scope.isProtectedOwner()) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
     const canSeeNotes = scope.granted("finance.payments.view")
       && scope.granted("finance.expenses.view")
       && scope.patientScope.kind === "all";
