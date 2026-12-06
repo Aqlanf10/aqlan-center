@@ -151,11 +151,7 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
     expect(restoreMs).toBeLessThan(60_000);
 
     // Restored target must hold patient number issuance until an explicit one-way writer handoff.
-    const { rows: [heldState] } = await fixture.sqlTarget.query<{ state: string }>(
-      "SELECT state FROM patient_number_writer WHERE singleton",
-    );
-    expect(heldState.state).toBe("restored");
-    await expect(fixture.sqlTarget.query("SELECT aqlan_allocate_patient_number()")).rejects.toThrow("patient_number_issuance_held");
+    expect(await expectedRestoredNumberWriter(fixture.source, fixture.sqlTarget)).toBeTruthy();
 
     await transferPatientNumberWriter(fixture.source, fixture.sqlTarget);
 
@@ -165,7 +161,7 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
     expect(sourceState.state).toBe("transferred");
     await expect(fixture.source.query("SELECT aqlan_allocate_patient_number()")).rejects.toThrow("patient_number_issuance_held");
 
-    // Verify 250 patients, 150 invoices, 50 ortho cases, writer state & 7000 numbering monotonicity after restore
+    // Verify 250 patients, 150 invoices, 50 ortho cases & 7000 numbering monotonicity after handoff
     const restoredCounts = await fixture.sqlTarget.query<{
       patients: number;
       invoices: number;
@@ -184,7 +180,6 @@ describe("M5 Representative Load Cutover, 7000-Numbering Restore, and Rollback R
       ortho: 50,
       next_num: "P-07250",
     });
-    expect(await expectedRestoredNumberWriter(fixture.source, fixture.sqlTarget)).toBeTruthy();
 
     // Canonical 0076 + substrate + B2 incarnation binding + owner binding + ready seal + D1 fence + rollback on archiveTarget
     await expect(readLegacyStaffSchema(fixture.source)).resolves.toBeTruthy();
