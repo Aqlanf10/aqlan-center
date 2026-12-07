@@ -112,7 +112,7 @@ async function targetProof(client: DbClient, targetUserId: number, s: string): P
  if (!Number.isSafeInteger(targetUserId) || targetUserId <= 0) refuse("TARGET_INVALID");
  try { return await loadLockedIssuanceAuthority(client, targetUserId, s); }
  catch (error) {
-  if (error instanceof Error && /^STAFF_OPERATION_(ACCOUNT_INVALID|SUBJECT_STALE|PROVIDER_STALE|PERMISSIONS_STALE)$/.test(error.message)) refuse("TARGET_INVALID");
+  if (error instanceof Error && /^STAFF_OPERATION_(ACCOUNT_INVALID|SUBJECT_STALE|BINDING_STALE|PROVIDER_STALE|PERMISSIONS_STALE)$/.test(error.message)) refuse("TARGET_INVALID");
   throw error;
  }
 }

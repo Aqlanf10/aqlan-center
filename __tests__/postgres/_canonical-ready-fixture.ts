@@ -83,10 +83,10 @@ export async function dropSyntheticSchema(pool: Pool, schema: string) {
 /** Current claims for an account, read directly for negative/positive token fixtures. */
 export async function syntheticClaims(pool: Pool, schema: string, userId: number, expiresInMs = 60_000) {
  const { rows: [r] } = await pool.query(`SELECT u.id,u.username,u.password_hash,u.authorization_epoch::text,u.permissions,u.party_id,p.clinical_authority_epoch::text,
-  h.realm_id::text,h.generation_id::text,h.registry_revision::text,c.binding_epoch::text,b.subject_id::text
+  h.realm_id::text,h.generation_id::text,h.registry_revision::text,c.binding_epoch::text,b.subject_id::text,b.bound_registry_revision::text
   FROM ${schema}.users u CROSS JOIN ${schema}.staff_identity_state h CROSS JOIN ${schema}.staff_authority_control c
   JOIN ${schema}.staff_identity_current b ON b.user_id=$1 LEFT JOIN ${schema}.parties p ON p.id=u.party_id WHERE u.id=$1`, [userId]);
- return { userId: r.id, username: r.username, expiresAt: Date.now() + expiresInMs, durableIdentity: { schemaVersion: 2, policyVersion: STAFF_AUTHORIZATION_POLICY_VERSION, realmId: r.realm_id, subjectId: r.subject_id, generationId: r.generation_id, registryRevision: r.registry_revision, controlEpoch: r.binding_epoch, accountEpoch: r.authorization_epoch, permissionRevision: JSON.parse(r.permissions).revision, credentialVersion: sessionCredentialVersion(r.password_hash), provider: r.party_id === null ? null : { partyId: r.party_id, clinicalEpoch: r.clinical_authority_epoch } } };
+ return { userId: r.id, username: r.username, expiresAt: Date.now() + expiresInMs, durableIdentity: { schemaVersion: 3 as const, policyVersion: STAFF_AUTHORIZATION_POLICY_VERSION, realmId: r.realm_id, subjectId: r.subject_id, generationId: r.generation_id, boundRegistryRevision: r.bound_registry_revision, controlEpoch: r.binding_epoch, accountEpoch: r.authorization_epoch, permissionRevision: JSON.parse(r.permissions).revision, credentialVersion: sessionCredentialVersion(r.password_hash), provider: r.party_id === null ? null : { partyId: r.party_id, clinicalEpoch: r.clinical_authority_epoch } } };
 }
 /** Test-only HMAC signer over the test SESSION_SECRET (never the production signer). */
 export function syntheticSign(payload: unknown) {

@@ -22,13 +22,18 @@ export function readCanonicalStaffAudit(handle: VerifiedDurableSession, userId: 
                details->'patientScope' AS patient_scope, details->'appointmentScope' AS appointment_scope,
                details->'revision' AS revision, details->'fields' AS fields
           FROM audit_log
-         WHERE entity='user' AND action IN ('staff.capabilities.update','staff.account.update')
+         WHERE entity='user' AND action IN ('staff.capabilities.update','staff.account.update','staff.account.create')
            AND ($1::text IS NULL OR entity_id=$1::text)
          ORDER BY created_at DESC, audit_log.id DESC LIMIT $2`, [userId === null ? null : String(userId), limit]);
     return {
       entries: rows.map(row => ({
         id: row.id, action: row.action, entityId: row.entity_id, actor: row.actor,
-        summary: row.action === "staff.capabilities.update" ? "تعديل صلاحيات الموظف" : "تعديل حساب الموظف",
+        summary:
+          row.action === "staff.capabilities.update"
+            ? "تعديل صلاحيات الموظف"
+            : row.action === "staff.account.create"
+              ? "إنشاء حساب الموظف (B2)"
+              : "تعديل حساب الموظف",
         createdAt: row.created_at.toISOString(),
         added: grantList(row.added), removed: grantList(row.removed),
         patientScope: scopeChange(row.patient_scope), appointmentScope: scopeChange(row.appointment_scope),

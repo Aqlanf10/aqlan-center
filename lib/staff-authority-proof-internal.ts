@@ -22,6 +22,7 @@ export interface ProvedAccountAuthority {
  readonly ownerUserId: number;
  readonly readyOwnerSubjectId: string;
  readonly subjectId: string;
+ readonly boundRegistryRevision: string;
  readonly user: Readonly<{ id: number; username: string; displayName: string | null; role: string; authorizationEpoch: string; passwordHash: string }>;
  readonly provider: Readonly<{ partyId: number; clinicalEpoch: string }> | null;
  readonly document: StaffCapabilityDocument;
@@ -67,9 +68,11 @@ async function proveAccount(client: Pick<DbClient, "query">, userId: number, sch
  if(!owner || !owner.is_active || owner.role!=="admin" || owner.authorization_mode!=="canonical" || !user || !user.is_active || user.authorization_mode!=="canonical")refuse("ACCOUNT_INVALID");
  if(await isUserBlockedByLifecycleOn(client,user.id,{schema:s,ownerUserId:c.owner_user_id}))refuse("ACCOUNT_INVALID");
  if(typeof user.username!=="string" || user.username.length<1 || user.username.length>200 || typeof user.password_hash!=="string" || !user.password_hash)refuse("ACCOUNT_INVALID");
- const {rows:bindings}=await client.query<{user_id:number;subject_id:string}>(`SELECT user_id,subject_id::text FROM ${s}.staff_identity_current WHERE user_id=ANY($1::integer[]) ORDER BY user_id${rowLock}`,[[c.owner_user_id,userId]]);
- const subjectId=bindings.find(b=>b.user_id===userId)?.subject_id;
- if(bindings.find(b=>b.user_id===c.owner_user_id)?.subject_id!==h.ready_owner_subject_id || typeof subjectId!=="string")refuse("SUBJECT_STALE");
+ const {rows:bindings}=await client.query<{user_id:number;subject_id:string;bound_registry_revision:string}>(`SELECT user_id,subject_id::text,bound_registry_revision::text FROM ${s}.staff_identity_current WHERE user_id=ANY($1::integer[]) ORDER BY user_id${rowLock}`,[[c.owner_user_id,userId]]);
+ const currentBinding=bindings.find(b=>b.user_id===userId);
+ const subjectId=currentBinding?.subject_id;
+ const boundRegistryRevision=currentBinding?.bound_registry_revision;
+ if(bindings.find(b=>b.user_id===c.owner_user_id)?.subject_id!==h.ready_owner_subject_id || typeof subjectId!=="string" || typeof boundRegistryRevision!=="string" || !/^[1-9][0-9]{0,18}$/.test(boundRegistryRevision))refuse("SUBJECT_STALE");
  let provider:ProvedAccountAuthority["provider"]=null;
  if(user.party_id!==null){
   const {rows}=await client.query<{id:number;kind:string;is_active:boolean;clinical_authority_epoch:string}>(`SELECT id,kind,is_active,clinical_authority_epoch::text FROM ${s}.parties WHERE id=$1${rowLock}`,[user.party_id]);
@@ -83,7 +86,7 @@ async function proveAccount(client: Pick<DbClient, "query">, userId: number, sch
  const access=resolveStaffCapabilities({subject:{userId:user.id,role:user.role,isActive:user.is_active,clinicianPartyId:provider?.partyId ?? null},permissionDocument:parsed.value},ownerContext);
  if(access.status!=="allowed")refuse("ACCOUNT_INVALID");
  const displayName=typeof user.display_name==="string" && user.display_name.length<=200 ? user.display_name : null;
- return Object.freeze({realmId:h.realm_id,generationId:h.generation_id,registryRevision:h.registry_revision,controlEpoch:c.binding_epoch,ownerUserId:c.owner_user_id,readyOwnerSubjectId:h.ready_owner_subject_id,subjectId,
+ return Object.freeze({realmId:h.realm_id,generationId:h.generation_id,registryRevision:h.registry_revision,controlEpoch:c.binding_epoch,ownerUserId:c.owner_user_id,readyOwnerSubjectId:h.ready_owner_subject_id,subjectId,boundRegistryRevision,
   user:Object.freeze({id:user.id,username:user.username,displayName,role:user.role,authorizationEpoch:user.authorization_epoch,passwordHash:user.password_hash}),
   provider,document:parsed.value,access});
 }
@@ -91,7 +94,12 @@ async function proveAccount(client: Pick<DbClient, "query">, userId: number, sch
 function assertClaimsCurrent(proof: ProvedAccountAuthority, claims: Readonly<DurableSessionClaims>): void {
  const d = claims.durableIdentity;
  if(proof.realmId!==d.realmId || proof.controlEpoch!==d.controlEpoch)refuse("CONTROL_STALE");
- if(proof.generationId!==d.generationId || proof.registryRevision!==d.registryRevision)refuse("IDENTITY_NOT_READY");
+ if(proof.generationId!==d.generationId)refuse("IDENTITY_NOT_READY");
+ if(d.schemaVersion===3){
+  if(proof.boundRegistryRevision!==d.boundRegistryRevision)refuse("BINDING_STALE");
+ }else if(proof.registryRevision!==d.registryRevision){
+  refuse("IDENTITY_NOT_READY");
+ }
  if(proof.subjectId!==d.subjectId)refuse("SUBJECT_STALE");
  if(proof.user.username!==claims.username)refuse("USERNAME_STALE");
  if(proof.user.authorizationEpoch!==d.accountEpoch || sessionCredentialVersion(proof.user.passwordHash)!==d.credentialVersion)refuse("CREDENTIAL_OR_ACCOUNT_STALE");
@@ -147,7 +155,7 @@ export async function lockedAccountHoldsCapability(client: DbClient, userId: num
   const proof = await proveAccount(client, userId, schema, " FOR SHARE");
   return hasStaffCapability(proof.access, capability);
  } catch (error) {
-  if (error instanceof Error && /^STAFF_OPERATION_(ACCOUNT_INVALID|SUBJECT_STALE|PROVIDER_STALE|PERMISSIONS_STALE)$/.test(error.message)) return false;
+  if (error instanceof Error && /^STAFF_OPERATION_(ACCOUNT_INVALID|SUBJECT_STALE|BINDING_STALE|PROVIDER_STALE|PERMISSIONS_STALE)$/.test(error.message)) return false;
   throw error;
  }
 }

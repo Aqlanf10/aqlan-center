@@ -63,14 +63,14 @@ async function issuanceReady(pool: DbPool, s: string): Promise<boolean> {
  * the locked proof must reproduce every field or issuance is refused. */
 interface Candidate {
  readonly id: number; readonly username: string; readonly passwordHash: string; readonly accountEpoch: string;
- readonly subjectId: string;
+ readonly subjectId: string; readonly boundRegistryRevision: string;
  readonly realmId: string; readonly controlEpoch: string; readonly generationId: string;
  readonly providerPartyId: number | null; readonly providerEpoch: string | null;
 }
 async function candidate(pool: DbPool, s: string, username: string): Promise<Candidate | null> {
- const { rows } = await pool.query<{ id: number; username: string; password_hash: string; authorization_epoch: string; subject_id: string | null;
+ const { rows } = await pool.query<{ id: number; username: string; password_hash: string; authorization_epoch: string; subject_id: string | null; bound_registry_revision: string | null;
   realm_id: string | null; binding_epoch: string | null; generation_id: string | null; party_id: number | null; clinical_epoch: string | null }>(
-  `SELECT u.id, u.username, u.password_hash, u.authorization_epoch::text, b.subject_id::text,
+  `SELECT u.id, u.username, u.password_hash, u.authorization_epoch::text, b.subject_id::text, b.bound_registry_revision::text,
     c.realm_id::text, c.binding_epoch::text, h.generation_id::text, u.party_id, p.clinical_authority_epoch::text AS clinical_epoch
    FROM ${s}.users u
    LEFT JOIN ${s}.staff_identity_current b ON b.user_id=u.id
@@ -81,11 +81,11 @@ async function candidate(pool: DbPool, s: string, username: string): Promise<Can
  // Ambiguous case-insensitive matches never select an account by row order.
  if (rows.length !== 1) return null;
  const r = rows[0];
- if (typeof r.password_hash !== "string" || !Number.isSafeInteger(r.id) || typeof r.subject_id !== "string"
+ if (typeof r.password_hash !== "string" || !Number.isSafeInteger(r.id) || typeof r.subject_id !== "string" || typeof r.bound_registry_revision !== "string"
   || typeof r.realm_id !== "string" || typeof r.binding_epoch !== "string" || typeof r.generation_id !== "string") return null;
  if (await isUserBlockedByLifecycleOn(pool, r.id, { schema: s })) return null;
  return Object.freeze({ id: r.id, username: r.username, passwordHash: r.password_hash, accountEpoch: r.authorization_epoch,
-  subjectId: r.subject_id, realmId: r.realm_id, controlEpoch: r.binding_epoch, generationId: r.generation_id,
+  subjectId: r.subject_id, boundRegistryRevision: r.bound_registry_revision, realmId: r.realm_id, controlEpoch: r.binding_epoch, generationId: r.generation_id,
   providerPartyId: r.party_id, providerEpoch: r.party_id === null ? null : r.clinical_epoch });
 }
 async function transactionId(client: DbClient): Promise<string> {
@@ -99,9 +99,9 @@ function claimsFrom(proof: ProvedAccountAuthority, expiresAt: number): DurableSe
  return {
   userId: proof.user.id, username: proof.user.username, expiresAt,
   durableIdentity: {
-   schemaVersion: 2, policyVersion: STAFF_AUTHORIZATION_POLICY_VERSION,
+   schemaVersion: 3, policyVersion: STAFF_AUTHORIZATION_POLICY_VERSION,
    realmId: proof.realmId, subjectId: proof.subjectId, generationId: proof.generationId,
-   registryRevision: proof.registryRevision, controlEpoch: proof.controlEpoch,
+   boundRegistryRevision: proof.boundRegistryRevision, controlEpoch: proof.controlEpoch,
    accountEpoch: proof.user.authorizationEpoch, permissionRevision: proof.document.revision,
    credentialVersion: sessionCredentialVersion(proof.user.passwordHash),
    provider: proof.provider === null ? null : { partyId: proof.provider.partyId, clinicalEpoch: proof.provider.clinicalEpoch },
@@ -110,6 +110,7 @@ function claimsFrom(proof: ProvedAccountAuthority, expiresAt: number): DurableSe
 }
 function sameTuple(a: ProvedAccountAuthority, b: ProvedAccountAuthority): boolean {
  return a.realmId === b.realmId && a.generationId === b.generationId && a.registryRevision === b.registryRevision
+  && a.boundRegistryRevision === b.boundRegistryRevision
   && a.controlEpoch === b.controlEpoch && a.ownerUserId === b.ownerUserId && a.readyOwnerSubjectId === b.readyOwnerSubjectId
   && a.subjectId === b.subjectId && isDeepStrictEqual(a.user, b.user) && isDeepStrictEqual(a.provider, b.provider)
   && isDeepStrictEqual(a.document, b.document);
@@ -118,7 +119,7 @@ function matchesCandidate(proof: ProvedAccountAuthority, captured: Candidate): b
  return proof.user.id === captured.id && proof.user.username === captured.username
   && proof.user.passwordHash === captured.passwordHash && proof.user.authorizationEpoch === captured.accountEpoch
   // Same subject incarnation: a numeric ID re-bound to a new subject is another person.
-  && proof.subjectId === captured.subjectId
+  && proof.subjectId === captured.subjectId && proof.boundRegistryRevision === captured.boundRegistryRevision
   && proof.realmId === captured.realmId && proof.controlEpoch === captured.controlEpoch && proof.generationId === captured.generationId
   && (proof.provider === null
    ? captured.providerPartyId === null

@@ -105,7 +105,7 @@ export function UnifiedOnboardingModal({
       }
       const cat = data as HrOnboardingCatalog;
       setCatalog(cat);
-      if (cat.b2AccountCreateReserved && accountMode === "create_new") {
+      if ((cat.b2AccountCreateReserved || cat.canCreateAccounts === false) && accountMode === "create_new") {
         setAccountMode("none");
       }
     } catch (err) {
@@ -133,7 +133,9 @@ export function UnifiedOnboardingModal({
       setJobTitle("طبيب أسنان");
       setContractKind("commission");
       setRole("doctor");
-      setAccountMode(catalog?.b2AccountCreateReserved ? "none" : "create_new");
+      setAccountMode(
+        catalog?.b2AccountCreateReserved || catalog?.canCreateAccounts === false ? "none" : "create_new",
+      );
       setPartyMode("create_new");
       setIncludeSchedule(true);
     } else {
@@ -665,13 +667,18 @@ export function UnifiedOnboardingModal({
                     type="radio"
                     name="accountMode"
                     checked={accountMode === "create_new"}
-                    disabled={Boolean(catalog?.b2AccountCreateReserved)}
+                    disabled={Boolean(catalog?.b2AccountCreateReserved || catalog?.canCreateAccounts === false)}
                     onChange={() => {
                       setAccountMode("create_new");
                       invalidatePreview();
                     }}
                   />
-                  إنشاء حساب دخول جديد {catalog?.b2AccountCreateReserved ? "(محجوز لـ B2)" : ""}
+                  إنشاء حساب دخول جديد{" "}
+                  {catalog?.b2AccountCreateReserved
+                    ? "(محجوز لـ B2)"
+                    : catalog?.canCreateAccounts === false
+                      ? "(يتطلب صلاحية إنشاء الحسابات)"
+                      : ""}
                 </label>
               </div>
 
@@ -687,9 +694,14 @@ export function UnifiedOnboardingModal({
                 >
                   <option value="">— اختر حساب الدخول بالمعرّف الصريح —</option>
                   {(catalog?.accounts ?? []).map((u) => (
-                    <option key={u.id} value={u.id} disabled={u.claimedByStaffId !== null}>
+                    <option
+                      key={u.id}
+                      value={u.id}
+                      disabled={u.claimedByStaffId !== null || Boolean(u.isProtectedOwner)}
+                    >
                       حساب #{u.id} — @{u.username} ({u.displayName}) · {ROLE_LABEL[u.role as Role] ?? u.role}
                       {u.partyId ? ` · جهة #${u.partyId}` : ""}
+                      {u.isProtectedOwner ? " [حساب المالك المحمي]" : ""}
                       {u.claimedByStaffId ? ` [مرتبط بالملف #${u.claimedByStaffId}]` : ""}
                     </option>
                   ))}
@@ -749,7 +761,11 @@ export function UnifiedOnboardingModal({
                         }}
                         className="rounded-xl border border-navy-200 bg-white px-3 py-2 text-sm font-normal"
                       >
-                        {ROLES.filter((r) => r !== "doctor").map((r) => (
+                        {ROLES.filter(
+                          (r) =>
+                            r !== "doctor"
+                            && (r !== "admin" || catalog?.canCreateAdminAccounts !== false),
+                        ).map((r) => (
                           <option key={r} value={r}>
                             {ROLE_LABEL[r]}
                           </option>

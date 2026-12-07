@@ -167,6 +167,7 @@ export type AuditAction =
   | "ortho.case_update"
   | "ortho.followup_coverage.append"
   | "planned_visit.reconcile"
+  | "staff.account.create"
   | "staff.account.update"
   | "staff.capabilities.update"
   | "staff.owner.setup_token.issue"
@@ -476,6 +477,7 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "hr.staff.reactivate": "إعادة تفعيل خدمة موظف/طبيب بقرار مخوّل",
   "user.access.suspend": "تعليق دخول حساب مستخدم أمنيًا",
   "user.access.unsuspend": "رفع تعليق الدخول الأمني عن حساب مستخدم",
+  "staff.account.create": "إنشاء حساب دخول موحّد لموظف/طبيب بعد الختم (B2)",
   "staff.account.update": "تعديل حساب موظف (تفعيل/إيقاف/اسم/دور/ربط طبيب/كلمة مرور مؤقتة)",
   "lab_order.prescription_updated": "تحديث مواصفات إرسالية المختبر",
   "ortho.case_update": "تحديث مرحلة أو مثبت أو إقفال حالة تقويم",
@@ -516,6 +518,7 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "invoice.archive",
   "invoice.restore",
   "invoice.service_add",
+  "staff.account.create",
   "staff.account.update",
   "staff.capabilities.update",
   "staff.owner.setup_token.issue",

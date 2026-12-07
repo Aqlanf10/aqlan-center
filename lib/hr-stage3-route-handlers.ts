@@ -41,6 +41,7 @@ import {
   withStaffOperation,
 } from "./staff-operation-runtime";
 import { staffAdmissionRefusal } from "./staff-capability-editor";
+import { currentStaffEntryMode } from "./staff-entry-mode";
 import { selectRequestStaffEnvelope } from "./staff-session-admission";
 import { withTransaction } from "./transactions";
 
@@ -96,7 +97,14 @@ export async function handleHrOnboardingGet(): Promise<NextResponse> {
       const catalog = await runCanonicalReadSnapshot(
         selected.handle,
         "hr.staff.manage",
-        (q) => loadHrOnboardingCatalogOn(q),
+        (q, scope) =>
+          loadHrOnboardingCatalogOn(q, {
+            b2CanonicalAuthorized: true,
+            actor: {
+              canCreateAccounts: scope.isProtectedOwner() || scope.granted("staff.accounts.create"),
+              canCreateAdminAccounts: scope.isProtectedOwner(),
+            },
+          }),
         { errorPrefix: "HR_ONBOARDING_CATALOG", maxBytes: 2 * 1024 * 1024 },
       );
       return json(catalog);
@@ -105,6 +113,16 @@ export async function handleHrOnboardingGet(): Promise<NextResponse> {
       if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
       return json({ message: "تعذّر تحميل دليل التسجيل الموحّد." }, 500);
     }
+  }
+
+  if ((await currentStaffEntryMode()) === "canonical") {
+    return json(
+      {
+        code: "ready_account_create_requires_b2",
+        message: "هذا المسار يتطلب جلسة الهوية الموحّدة المختومة (B2).",
+      },
+      403,
+    );
   }
 
   const session = await requireSession();
@@ -116,7 +134,13 @@ export async function handleHrOnboardingGet(): Promise<NextResponse> {
 
   try {
     await ensureSchema();
-    const catalog = await loadHrOnboardingCatalogOn(getPool());
+    const catalog = await loadHrOnboardingCatalogOn(getPool(), {
+      b2CanonicalAuthorized: false,
+      actor: {
+        canCreateAccounts: access.isOwner || access.effective["staff.accounts.create"] !== false,
+        canCreateAdminAccounts: access.isOwner,
+      },
+    });
     return json(catalog);
   } catch {
     return json({ message: "تعذّر تحميل دليل التسجيل الموحّد." }, 500);
@@ -148,6 +172,15 @@ export async function handleHrOnboardingPost(request: Request): Promise<NextResp
       return forbidden("إضافة وربط الموظفين والأطباء للمدير المخوّل وحده.");
     }
   } else {
+    if ((await currentStaffEntryMode()) === "canonical") {
+      return json(
+        {
+          code: "ready_account_create_requires_b2",
+          message: "إنشاء الحسابات في وضع الهوية المختومة محجوز لمسار B2 بجلسة موحّدة مصرح بها.",
+        },
+        409,
+      );
+    }
     const session = await requireSession();
     if (!session) return unauthenticated();
     const access = await resolveLiveStaffAccess(session);
@@ -165,19 +198,27 @@ export async function handleHrOnboardingPost(request: Request): Promise<NextResp
   }
 
   const mode = body.mode === "commit" ? "commit" : "preview";
+  const canonicalSession = selected.kind === "canonical" ? selected.handle : undefined;
   try {
     if (mode === "preview") {
-      const preview = await previewHrUnifiedOnboarding(getPool(), body, actor);
+      const preview = await previewHrUnifiedOnboarding(getPool(), body, actor, {
+        canonicalSession,
+      });
       return json(preview);
     }
     const result = await commitHrUnifiedOnboarding(getPool(), body, actor, {
       idempotencyKey: body.idempotencyKey,
       confirmedPlan: body.confirmedPlan,
+      canonicalSession,
     });
     return json(result, result.replayed ? 200 : 201);
   } catch (error) {
     if (error instanceof HrOnboardingError) {
       return json({ code: error.code, message: error.message }, error.status);
+    }
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) {
+      return json({ code: refusal.code, message: refusal.message }, refusal.status);
     }
     return json({ message: "تعذّر إتمام عملية التسجيل والربط الموحّد." }, 500);
   }

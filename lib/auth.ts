@@ -95,9 +95,15 @@ export function createSessionToken(payload: SessionPayload): string {
 }
 
 const durableClaimKeys = ["durableIdentity", "expiresAt", "userId", "username"] as const;
-const durableIdentityKeys = ["accountEpoch", "controlEpoch", "credentialVersion", "generationId", "permissionRevision", "policyVersion", "provider", "realmId", "registryRevision", "schemaVersion", "subjectId"] as const;
+const durableIdentityKeysV2 = ["accountEpoch", "controlEpoch", "credentialVersion", "generationId", "permissionRevision", "policyVersion", "provider", "realmId", "registryRevision", "schemaVersion", "subjectId"] as const;
+const durableIdentityKeysV3 = ["accountEpoch", "boundRegistryRevision", "controlEpoch", "credentialVersion", "generationId", "permissionRevision", "policyVersion", "provider", "realmId", "schemaVersion", "subjectId"] as const;
 const exactKeys = (value: unknown, keys: readonly string[]) => !!value && typeof value === "object" && !Array.isArray(value)
   && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).sort().join(",") === keys.join(",");
+function validDurableIdentityShape(value: unknown): boolean {
+  if (exactKeys(value, durableIdentityKeysV2)) return (value as { schemaVersion?: unknown }).schemaVersion === 2;
+  if (exactKeys(value, durableIdentityKeysV3)) return (value as { schemaVersion?: unknown }).schemaVersion === 3;
+  return false;
+}
 /**
  * PRIVATE durable signer. Only `lib/staff-durable-issuer.ts` may import it; an AST
  * allowlist test enforces that. It reuses the existing signing configuration without
@@ -106,7 +112,7 @@ const exactKeys = (value: unknown, keys: readonly string[]) => !!value && typeof
  * account tuple and then round-trips the token through the strict durable parser.
  */
 export function signDurableSessionClaims(claims: unknown): string {
-  if (!exactKeys(claims, durableClaimKeys) || !exactKeys((claims as { durableIdentity: unknown }).durableIdentity, durableIdentityKeys)) {
+  if (!exactKeys(claims, durableClaimKeys) || !validDurableIdentityShape((claims as { durableIdentity: unknown }).durableIdentity)) {
     throw new Error("DURABLE_SESSION_SHAPE_INVALID");
   }
   const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
