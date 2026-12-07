@@ -1205,6 +1205,15 @@ describe("B2 — Ready-State HR Account Creation & Per-Account Binding (PG18)", 
       status: 409,
     });
 
+    // 9D: Unauthenticated request without any cookie still answers 401
+    const unauthRes = await postOnboardingAs(undefined, {
+      mode: "preview",
+      personKind: "staff",
+      staff: { mode: "create_new", fullName: "بلا جلسة", department: "other" },
+      account: { mode: "none" },
+    });
+    expect(unauthRes.status).toBe(401);
+
     const blockedUsersCount = Number(
       (
         await pool.query(
