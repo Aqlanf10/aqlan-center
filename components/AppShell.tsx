@@ -340,8 +340,17 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-bold text-navy-900">{session.displayName || session.username}</p>
-                <p className="text-[10px] font-semibold text-slate-600">
-                  {ROLE_LABEL[session.role as Role] ?? session.role}
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                  {session.isOwner ? (
+                    <span
+                      data-testid="owner-role-badge"
+                      className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900"
+                    >
+                      المالك
+                    </span>
+                  ) : (
+                    <span>{ROLE_LABEL[session.role as Role] ?? session.role}</span>
+                  )}
                 </p>
               </div>
               <Link href="/account" prefetch={false} aria-label="حسابي — تغيير كلمة المرور"

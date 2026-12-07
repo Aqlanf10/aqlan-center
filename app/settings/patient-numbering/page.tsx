@@ -9,7 +9,7 @@ import { parseNumberingFloor, validSeriesPrefix, formatSeriesNumber, numberingRe
 
 export default function PatientNumberingPage() {
   const session = useSession();
-  if (!session?.canonical || !session.isOwner) return <p role="alert">لا توجد صلاحية لإعداد ترقيم الملفات.</p>;
+  if (!session?.isOwner) return <p role="alert">لا توجد صلاحية لإعداد ترقيم الملفات.</p>;
   return <PatientNumberingWorkspace key={JSON.stringify([session.username, session.role, session.permissions ?? null])} />;
 }
 

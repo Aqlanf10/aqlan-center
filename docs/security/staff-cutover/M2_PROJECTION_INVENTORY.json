@@ -246,6 +246,9 @@
  "/api/settings/ortho-privacy": [
   "role === \"admin\""
  ],
+ "/api/settings/owner-setup": [
+  "role !== \"admin\""
+ ],
  "/api/settings/readiness": [
   "isAdmin("
  ],

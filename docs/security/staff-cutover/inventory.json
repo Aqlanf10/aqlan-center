@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "d9ddf50ed47d15250b853f709b5a526f15a576759ef4ec187d6ea98bb102a487",
+  "sourceDigest": "7820de78815f44fdcd4f0bf3d3559139396b73c23955ac279cce6ad0d0143b66",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 455,
+    "routeMethods": 457,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -129,22 +129,22 @@
       "staff-canonical-done": 375,
       "staff-entry": 5,
       "staff-excluded": 16,
-      "staff-owner-only": 24,
+      "staff-owner-only": 26,
       "staff-self": 2,
       "unknown": 0,
       "webhook": 4
     },
-    "pages": 100,
+    "pages": 101,
     "pageClassifications": {
       "canonical-ready": 0,
       "patient-portal": 1,
       "private-print": 25,
       "public-page": 3,
       "staff-entry": 2,
-      "staff-page": 69,
+      "staff-page": 70,
       "unknown": 0
     },
-    "legacyReferenceFiles": 275,
+    "legacyReferenceFiles": 276,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -406,6 +406,7 @@
     "app/api/settings/ortho-privacy/route.ts",
     "app/api/settings/ortho-privacy/rules/[id]/route.ts",
     "app/api/settings/ortho-privacy/rules/route.ts",
+    "app/api/settings/owner-setup/route.ts",
     "app/api/settings/patient-numbering/route.ts",
     "app/api/settings/production-backup/route.ts",
     "app/api/settings/readiness/route.ts",
@@ -538,6 +539,7 @@
     "app/settings/material-rates/page.tsx",
     "app/settings/messaging/page.tsx",
     "app/settings/ortho-privacy/page.tsx",
+    "app/settings/owner-setup/page.tsx",
     "app/settings/page.tsx",
     "app/settings/patient-numbering/page.tsx",
     "app/settings/plan-templates/page.tsx",
@@ -4058,6 +4060,23 @@
       ]
     },
     {
+      "file": "app/api/settings/owner-setup/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 8
+        },
+        {
+          "symbol": "requireSession",
+          "line": 38
+        },
+        {
+          "symbol": "requireSession",
+          "line": 82
+        }
+      ]
+    },
+    {
       "file": "app/api/settings/patient-numbering/route.ts",
       "evidence": [
         {
@@ -4066,7 +4085,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 18
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
         }
       ]
     },
@@ -4585,11 +4608,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 69
+          "line": 70
         },
         {
           "symbol": "requireSession",
-          "line": 75
+          "line": 76
         },
         {
           "symbol": "findUserByUsername",
@@ -4597,7 +4620,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 93
+          "line": 96
         }
       ]
     },
@@ -4974,11 +4997,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 69
+          "line": 70
         },
         {
           "symbol": "requireSession",
-          "line": 75
+          "line": 76
         },
         {
           "symbol": "findUserByUsername",
@@ -4986,7 +5009,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 93
+          "line": 96
         }
       ]
     },
@@ -22470,6 +22493,90 @@
       ]
     },
     {
+      "route": "/api/settings/owner-setup",
+      "method": "GET",
+      "file": "app/api/settings/owner-setup/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/owner-setup",
+        "operation": "GET",
+        "projection": "owner binding status, non-secret environment label and active challenge state"
+      },
+      "boundary": "read",
+      "reason": "Read non-secret owner binding readiness and challenge status for the signed-in admin.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 8
+        },
+        {
+          "symbol": "requireSession",
+          "line": 38
+        },
+        {
+          "symbol": "requireSession",
+          "line": 82
+        }
+      ]
+    },
+    {
+      "route": "/api/settings/owner-setup",
+      "method": "POST",
+      "file": "app/api/settings/owner-setup/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/owner-setup",
+        "operation": "POST",
+        "projection": "atomic single-use owner binding confirmation without secrets"
+      },
+      "boundary": "command or external effect",
+      "reason": "Consume an operator-approved, single-use, account- and environment-bound owner setup token to write staff_owner_bindings without changing passwords or creating accounts.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 8
+        },
+        {
+          "symbol": "requireSession",
+          "line": 38
+        },
+        {
+          "symbol": "requireSession",
+          "line": 82
+        }
+      ]
+    },
+    {
       "route": "/api/settings/patient-numbering",
       "method": "GET",
       "file": "app/api/settings/patient-numbering/route.ts",
@@ -22486,20 +22593,20 @@
         ],
         "anyOf": []
       },
-      "scope": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
+      "scope": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403.",
       "data": {
         "resource": "/api/settings/patient-numbering",
         "operation": "GET",
         "projection": {
-          "legacy": "Denied: legacy admin cannot prove protected ownership.",
+          "legacy": "Denied unless bound in staff_owner_bindings with positive operator provenance.",
           "groups": {
-            "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — settings.operational.edit under numberingLocks + re-assert"
+            "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — owner-verified read under numberingLocks + re-assert"
           },
           "rows": "singleton patient numbering policy preview."
         }
       },
       "boundary": "read",
-      "reason": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
+      "reason": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403.",
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
@@ -22507,7 +22614,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 18
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
         }
       ]
     },
@@ -22528,14 +22639,14 @@
         ],
         "anyOf": []
       },
-      "scope": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
+      "scope": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403.",
       "data": {
         "resource": "/api/settings/patient-numbering",
         "operation": "PATCH",
-        "projection": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy."
+        "projection": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403."
       },
       "boundary": "command or external effect",
-      "reason": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
+      "reason": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403.",
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
@@ -22543,7 +22654,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 17
+          "line": 18
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
         }
       ]
     },
@@ -26624,6 +26739,23 @@
       },
       "scope": "privacy configuration",
       "data": "orthodontic photo policy",
+      "reason": "Presentation classification only; the handler and its record scope govern the data.",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/settings/owner-setup",
+      "file": "app/settings/owner-setup/page.tsx",
+      "classification": "staff-page",
+      "workflow": "other-review-required",
+      "guard": {
+        "proxy": "staff page admission",
+        "layouts": [
+          "app/layout.tsx"
+        ],
+        "pageChecks": []
+      },
+      "scope": "operator-approved owner binding",
+      "data": "owner binding status and one-time activation form",
       "reason": "Presentation classification only; the handler and its record scope govern the data.",
       "directHelperEvidence": []
     },

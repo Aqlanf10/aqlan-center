@@ -327,6 +327,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/settings/ortho-privacy/presets": { POST: CLINIC },
   "/api/settings/ortho-privacy/rules": { POST: CLINIC },
   "/api/settings/ortho-privacy/rules/[id]": { DELETE: CLINIC },
+  "/api/settings/owner-setup": { GET: ADMIN, POST: ADMIN },
   "/api/settings/production-backup": { POST: ADMIN },
   "/api/settings/readiness": { GET: ADMIN },
   "/api/settings/reset": { GET: ADMIN, POST: ADMIN },

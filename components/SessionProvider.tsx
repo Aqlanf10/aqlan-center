@@ -160,10 +160,10 @@ export function SessionProvider({ value, children }: {
               username: me.username,
               displayName: me.displayName,
               role: me.role,
+              isOwner: me.isOwner === true,
               permissions: me.canonical ? null : me.permissions ?? null,
               ...(me.canonical === true ? {
                 canonical: true,
-                isOwner: me.isOwner === true,
                 capabilities: Array.isArray(me.capabilities) ? me.capabilities.filter((c): c is string => typeof c === "string") : [],
                 patientScope: recordScope(me.patientScope),
                 appointmentScope: recordScope(me.appointmentScope),

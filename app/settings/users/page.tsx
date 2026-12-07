@@ -460,6 +460,14 @@ export default function UsersAndDoctorsPage() {
           >
             ‹ رجوع للإعدادات
           </a>
+          {!governed && session?.role === "admin" && !session?.isOwner ? (
+            <a
+              href="/settings/owner-setup"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-extrabold text-amber-900 transition-colors hover:bg-amber-100"
+            >
+              إعداد حساب المالك
+            </a>
+          ) : null}
           {users.length > 0 ? (
             <button
               type="button"
@@ -828,8 +836,8 @@ export default function UsersAndDoctorsPage() {
                           {ROLE_LABEL[user.role]}
                         </span>
                         {user.isOwner ? (
-                          <span className="text-[11px] font-extrabold text-amber-700">
-                            · المالك الموثّق
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
+                            المالك الموثّق
                           </span>
                         ) : null}
                         {user.hasCustomOverrides ? (

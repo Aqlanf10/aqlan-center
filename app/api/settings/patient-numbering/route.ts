@@ -6,22 +6,22 @@ import {
   canonicalSettingsPatientNumberingGet,
   canonicalSettingsPatientNumberingPatch,
 } from "@/lib/canonical-settings-users";
+import {
+  studioSettingsPatientNumberingGet,
+  studioSettingsPatientNumberingPatch,
+} from "@/lib/patient-numbering-owner-route";
 export const dynamic = "force-dynamic";
 export async function GET() {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401, headers: NO_STORE});
   if (selected.kind === "canonical") return canonicalSettingsPatientNumberingGet(selected.handle);
-  return legacyPolicyRefusal();
-}
-async function legacyPolicyRefusal() {
   const session = await requireSession();
-  return NextResponse.json({ message: session ? "إعداد الترقيم محصور بالمالك المحمي." : "سجّل الدخول من جديد." }, {
-    status: session ? 403 : 401, headers: NO_STORE,
-  });
+  return studioSettingsPatientNumberingGet(session);
 }
 export async function PATCH(request: Request) {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return NextResponse.json({message: "سجّل الدخول من جديد."}, {status: 401, headers: NO_STORE});
   if (selected.kind === "canonical") return canonicalSettingsPatientNumberingPatch(request, selected.handle);
-  return legacyPolicyRefusal();
+  const session = await requireSession();
+  return studioSettingsPatientNumberingPatch(request, session);
 }

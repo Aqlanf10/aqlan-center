@@ -4,10 +4,10 @@
   "generatedBy": "ensureSchema()",
   "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 205,
-    "columns": 2363,
-    "constraints": 3059,
-    "indexes": 570,
+    "tables": 206,
+    "columns": 2376,
+    "constraints": 3081,
+    "indexes": 573,
     "triggers": 204
   },
   "tables": {
@@ -20391,6 +20391,122 @@
         "staff_owner_bindings_pkey": {
           "columns": [
             "singleton_id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "staff_owner_setup_tokens": {
+      "columns": {
+        "binding_version": {
+          "type": "text",
+          "nullable": false
+        },
+        "consumed_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "consumed_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "environment_fingerprint": {
+          "type": "text",
+          "nullable": false
+        },
+        "environment_label": {
+          "type": "text",
+          "nullable": false
+        },
+        "expires_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "issued_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "revoked_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "target_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "target_username": {
+          "type": "text",
+          "nullable": false
+        },
+        "token_hash": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "token_hash"
+        ]
+      ],
+      "checks": [
+        "staff_owner_setup_tokens_binding_version_check",
+        "staff_owner_setup_tokens_check",
+        "staff_owner_setup_tokens_check1",
+        "staff_owner_setup_tokens_environment_fingerprint_check",
+        "staff_owner_setup_tokens_environment_label_check",
+        "staff_owner_setup_tokens_issued_by_check",
+        "staff_owner_setup_tokens_target_username_check",
+        "staff_owner_setup_tokens_token_hash_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "consumed_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "target_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "idx_staff_owner_setup_tokens_target_active": {
+          "columns": [
+            "target_user_id",
+            "expires_at"
+          ],
+          "unique": false
+        },
+        "staff_owner_setup_tokens_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "staff_owner_setup_tokens_token_hash_key": {
+          "columns": [
+            "token_hash"
           ],
           "unique": true
         }

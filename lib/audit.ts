@@ -169,6 +169,8 @@ export type AuditAction =
   | "planned_visit.reconcile"
   | "staff.account.update"
   | "staff.capabilities.update"
+  | "staff.owner.setup_token.issue"
+  | "staff.owner.bind"
   | "visit.link";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
@@ -458,6 +460,8 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "invoice.service_add": "إضافة خدمة بمستند مرتبط",
   "auth.canonical_login": "تسجيل دخول موظف (الهوية الموحّدة)",
   "staff.capabilities.update": "تعديل صلاحيات موظف",
+  "staff.owner.setup_token.issue": "إصدار رمز إعداد حساب المالك",
+  "staff.owner.bind": "اعتماد وربط حساب المالك",
   "staff.account.update": "تعديل حساب موظف (تفعيل/إيقاف/اسم/دور/ربط طبيب/كلمة مرور مؤقتة)",
   "lab_order.prescription_updated": "تحديث مواصفات إرسالية المختبر",
   "ortho.case_update": "تحديث مرحلة أو مثبت أو إقفال حالة تقويم",
@@ -500,6 +504,8 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "invoice.service_add",
   "staff.account.update",
   "staff.capabilities.update",
+  "staff.owner.setup_token.issue",
+  "staff.owner.bind",
 ];
 
 export function isSensitive(action: AuditAction): boolean {

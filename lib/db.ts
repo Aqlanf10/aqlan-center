@@ -7,6 +7,7 @@ import { patientNumberSequenceRestoreSql } from "./patient-numbering-backup";
 import { readPatientStatementEvidence } from "./patient-statement-evidence";
 import { STUDIO_NUMBERING_HANDOFF_SQL } from "./studio-numbering-handoff-schema";
 import { SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL } from "./supplier-advances-and-opening-import-schema";
+import { OWNER_SETUP_TOKENS_SQL } from "./owner-setup-schema";
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
 import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
@@ -2264,6 +2265,7 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0103", name: "patient_number_series", filename: "0103_patient_number_series.sql", sql: PATIENT_NUMBER_SERIES_SQL, checksum: checksumOf(PATIENT_NUMBER_SERIES_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0104", name: "studio_numbering_handoff", filename: "0104_studio_numbering_handoff.sql", sql: STUDIO_NUMBERING_HANDOFF_SQL, checksum: checksumOf(STUDIO_NUMBERING_HANDOFF_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0105", name: "supplier_advances_and_opening_import", filename: "0105_supplier_advances_and_opening_import.sql", sql: SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL, checksum: checksumOf(SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0106", name: "owner_setup_tokens", filename: "0106_owner_setup_tokens.sql", sql: OWNER_SETUP_TOKENS_SQL, checksum: checksumOf(OWNER_SETUP_TOKENS_SQL) }]);
       await getPool().query(HR_CONTRACTS_ATTENDANCE_LEAVES_SQL);
       await getPool().query(HR_PAYROLL_SQL);
       await getPool().query(HR_PAYROLL_INTEGRITY_SQL);
@@ -20456,8 +20458,8 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
   const planVisitLinks: { itemId: number; visitId: number }[] = [];
 
   for (const table of ordered) {
-    // Capability belongs to the target migration, never to restored application data.
-    if (table === "lab_work_intent_schema" || table === "patient_number_writer" || table === "lab_dispatch_task_grants") continue;
+    // Capability and ephemeral target-local owner setup tokens belong to the target environment, never portable archives.
+    if (table === "lab_work_intent_schema" || table === "patient_number_writer" || table === "lab_dispatch_task_grants" || table === "staff_owner_setup_tokens") continue;
     // Restore protocol B1: identity is not data. The target owns its realm, generations,
     // subjects and control; the manifest carries only a provenance line.
     if (STAFF_AUTHORITY_RELATIONS.includes(table)) {

@@ -6953,6 +6953,34 @@
   "note": "Step 6 (OrthoCore Privacy): one admitted staff.permissions.edit transaction revoking an orthodontic permission rule."
  },
  {
+  "route": "/api/settings/owner-setup",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Read non-secret owner binding readiness and challenge status for the signed-in admin."
+ },
+ {
+  "route": "/api/settings/owner-setup",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Consume an operator-approved, single-use, account- and environment-bound owner setup token to write staff_owner_bindings without changing passwords or creating accounts."
+ },
+ {
   "route": "/api/settings/patient-numbering",
   "method": "GET",
   "legacyRoles": [],
@@ -6962,11 +6990,11 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy.",
+  "note": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403.",
   "projection": {
-   "legacy": "Denied: legacy admin cannot prove protected ownership.",
+   "legacy": "Denied unless bound in staff_owner_bindings with positive operator provenance.",
    "groups": {
-    "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — settings.operational.edit under numberingLocks + re-assert"
+    "preview": "minimumNext, version, sequence state, maximumCurrent/Retired and nextNumber — owner-verified read under numberingLocks + re-assert"
    },
    "rows": "singleton patient numbering policy preview."
   }
@@ -6981,7 +7009,7 @@
   "anyOf": [],
   "scope": null,
   "status": "canonical-done",
-  "note": "Protected owner proof plus settings.operational.edit, numbering locks and re-assertion. Legacy identities cannot change or preview this policy."
+  "note": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403."
  },
  {
   "route": "/api/settings/production-backup",

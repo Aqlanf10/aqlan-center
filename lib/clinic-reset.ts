@@ -187,6 +187,7 @@ export const RESET_KEEP_TABLES = [
   "patient_number_series",
   "patient_number_writer",
   "staff_owner_bindings",
+  "staff_owner_setup_tokens",
   "staff_access_profiles",
   "staff_access_audit",
   "retired_patient_numbers",

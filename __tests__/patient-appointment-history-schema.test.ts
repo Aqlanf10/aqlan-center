@@ -40,6 +40,7 @@ describe("patient appointment history index provenance", () => {
       "0103_patient_number_series.sql",
       "0104_studio_numbering_handoff.sql",
       "0105_supplier_advances_and_opening_import.sql",
+      "0106_owner_setup_tokens.sql",
     ]);
   });
 

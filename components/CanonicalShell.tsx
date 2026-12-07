@@ -64,8 +64,17 @@ export function CanonicalShell({ children }: { children: React.ReactNode }) {
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-bold text-navy-900" data-testid="canonical-display-name">{session.displayName || session.username}</p>
-              <p className="text-[10px] font-semibold text-slate-600">
-                {roleLabel}{session.isOwner ? " — المالك المحمي" : ""}
+              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                {session.isOwner ? (
+                  <span
+                    data-testid="owner-role-badge"
+                    className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900"
+                  >
+                    المالك
+                  </span>
+                ) : (
+                  <span>{roleLabel}</span>
+                )}
               </p>
             </div>
             <button type="button" onClick={() => void signOut()} aria-label="تسجيل الخروج"

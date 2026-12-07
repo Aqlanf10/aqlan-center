@@ -87,3 +87,4 @@ version	name	sha256	53c4be78	dc281da6	8c8caf85	repair	empty_ensure_schema	empty_
 0103	patient_number_series	48cca935c7cf01b6d4443ba99a86e1b6d2c234b261625b7de8ebf266314735a5	-	-	-	file	registered	registered	registered	registered	-	-	file	registered	registered	registered	file
 0104	studio_numbering_handoff	c991c1beb121d4704ad5360f29a23f4525e95f42ef401b8ce2f187a2bc8a5a98	-	-	-	-	registered	registered	registered	registered	-	-	-	-	registered	registered	file
 0105	supplier_advances_and_opening_import	0a2897b314765d3d6391ec2b2fb78598505bcf9e6ef6143b4333ab8c6764c0b0	-	-	-	-	registered	registered	registered	registered	-	-	-	-	registered	registered	file
+0106	owner_setup_tokens	b5ebd44c0137ee80256211e26e5d6992bd30b5d74a41273553c296f9e9759d0e	-	-	-	-	registered	registered	registered	registered	-	-	-	-	registered	registered	file

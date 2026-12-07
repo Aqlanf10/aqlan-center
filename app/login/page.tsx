@@ -193,6 +193,7 @@ export default function LoginPage() {
           username: payload.username,
           displayName: payload.displayName,
           role: payload.role,
+          isOwner: payload.isOwner === true,
           ...(payload.permissions !== undefined ? { permissions: payload.permissions } : {}),
         });
       }

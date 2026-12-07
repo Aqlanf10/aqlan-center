@@ -86,6 +86,7 @@ const CATEGORY_HELP: Partial<Record<SettingCategory, string>> = {
 
 const SPECIALIZED_LINKS = [
   ["/settings/users", "الطاقم والصلاحيات"],
+  ["/settings/owner-setup", "إعداد حساب المالك"],
   ["/settings/ortho-privacy", "خصوصية وصلاحيات وحدة التقويم"],
   ["/finance/insurance/settings", "شركات التأمين والتغطية"],
   ["/settings/appointment-services", "خدمات المواعيد وأنواع الزيارات"],
@@ -366,7 +367,14 @@ export default function SettingsPage() {
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
         <div>
-          <p className="text-sm font-black text-navy-950">{displayName ? `مرحبًا ${displayName}` : "إدارة إعدادات المركز"}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-black text-navy-950">{displayName ? `مرحبًا ${displayName}` : "إدارة إعدادات المركز"}</p>
+            {session?.isOwner ? (
+              <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900">
+                المالك
+              </span>
+            ) : null}
+          </div>
           <p className="mt-1 text-xs text-slate-500">{canEditAny ? (canonical ? "يمكنك تعديل المفاتيح المصرّح بها لحسابك فقط؛ كل حفظ يُتحقّق منه على الخادم ويُسجّل في التدقيق." : "يمكنك تعديل الفئات المصرح بها. التغييرات الحساسة تُسجّل مع سببها.") : "عرض للقراءة فقط حسب صلاحيات حسابك."}</p>
         </div>
         <div className="flex items-center gap-2">
@@ -538,6 +546,7 @@ export default function SettingsPage() {
           <p className="mt-1 text-xs text-slate-500">الشاشات الموحّدة المتاحة لحسابك تظهر أدناه بحسب منحك الفعلية؛ أما الشاشات الإدارية المتبقية فتُنقل تباعًا بصلاحياتها الخاصة، وما لم يُنقل بعد لا يظهر هنا.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {staffTab ? <Link href="/staff-access" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">استوديو صلاحيات الطاقم والحوكمة</Link> : null}
+            {session?.isOwner === true ? <Link href="/settings/patient-numbering" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">ترقيم ملفات المرضى والأرشفة</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.laboratories.manage")) ? <Link href="/settings/laboratories" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل المختبرات</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.lab.view")) ? <Link href="/settings/lab-services" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل خدمات المختبر</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).some((c) => c === "finance.cost-prices.view" || c === "finance.lab-prices.edit")) ? <Link href="/settings/lab-pricing" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تسعير المختبرات</Link> : null}

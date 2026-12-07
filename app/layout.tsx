@@ -9,6 +9,7 @@ import { publicSubset } from "@/lib/settings";
 import { SettingsProvider } from "@/components/SettingsProvider";
 import { SessionProvider } from "@/components/SessionProvider";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { AppShell } from "@/components/AppShell";
 import { PwaRegister } from "@/components/PwaRegister";
@@ -89,8 +90,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   let user = null;
+  let liveAccess = null;
   if (session) {
-    user = await findUserByUsername(session.username).catch(() => null);
+    [user, liveAccess] = await Promise.all([
+      findUserByUsername(session.username).catch(() => null),
+      resolveLiveStaffAccess(session).catch(() => null),
+    ]);
   }
   const sessionValue = canonicalView
     ? {
@@ -109,6 +114,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           username: session.username,
           role: session.role,
           displayName: user?.displayName || session.username,
+          isOwner: liveAccess?.isOwner === true,
           permissions: user?.permissions || null,
         }
       : null;

@@ -63,6 +63,7 @@ const pageRows = `
 /settings/material-rates|inventory cost configuration|material cost rates
 /settings/messaging|messaging configuration|outbound messaging settings
 /settings/ortho-privacy|privacy configuration|orthodontic photo policy
+/settings/owner-setup|operator-approved owner binding|owner binding status and one-time activation form
 /settings/patient-numbering|protected owner|number series and start
 /settings/plan-templates|clinical configuration|treatment plan templates
 /settings/readiness|protected configuration|readiness diagnostics
@@ -113,6 +114,8 @@ export const ownerData = {
   'GET /api/backup/full': 'full backup archive including documents and business records',
   'GET /api/export': 'requested business dataset in export format',
   'GET /api/settings/messaging': 'messaging provider configuration and masked credential state',
+  'GET /api/settings/owner-setup': 'owner binding status, non-secret environment label and active challenge state',
+  'POST /api/settings/owner-setup': 'atomic single-use owner binding confirmation without secrets',
   'PUT /api/settings/messaging': 'channel configuration update result',
   'POST /api/settings/messaging/test': 'test delivery result for the selected channel',
   'GET /api/settings/reset': 'reset eligibility and inventory of affected records',
