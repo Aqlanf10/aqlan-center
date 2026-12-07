@@ -6,6 +6,7 @@ import { confirmBookingRequestThroughEngine as confirmThroughEngine, confirmBook
 import { requireSession } from "@/lib/session";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalWaitingFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { commandCanonicalBookingRequestReject, commandCanonicalBookingRequestConfirm, CanonicalBookingRequestRefusal } from "@/lib/canonical-booking-requests";
 
 
@@ -80,7 +81,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
-  } catch {
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر تنفيذ الإجراء. أعد المحاولة." }, { status: 500 });
   }
 }

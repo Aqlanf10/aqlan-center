@@ -116,6 +116,8 @@ export const ownerData = {
   'GET /api/settings/messaging': 'messaging provider configuration and masked credential state',
   'GET /api/settings/owner-setup': 'owner binding status, non-secret environment label and active challenge state',
   'POST /api/settings/owner-setup': 'atomic single-use owner binding confirmation without secrets',
+  'GET /api/settings/patient-numbering/handoff': 'read-only writer hold diagnosis, database high-water marks and Studio witness readiness',
+  'POST /api/settings/patient-numbering/handoff': 'audited Studio numbering handoff confirmation or blocking safeguard',
   'PUT /api/settings/messaging': 'channel configuration update result',
   'POST /api/settings/messaging/test': 'test delivery result for the selected channel',
   'GET /api/settings/reset': 'reset eligibility and inventory of affected records',

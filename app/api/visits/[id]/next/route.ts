@@ -4,6 +4,7 @@ import { CanonicalNextSessionRefusal, commandCanonicalNextSession } from "@/lib/
 import { readReturnBookingContext } from "@/lib/return-booking-context";
 import { parseReturnBookingSource } from "@/lib/return-booking-source";
 import { NextResponse } from "next/server";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createNextSession, prepareNextSessionPatient, findUserByUsername, getClinicalVisit, writeAppointmentInDay } from "@/lib/db";
@@ -169,6 +170,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     return NextResponse.json({ ...created, doctorId: overrideState.doctorId, doctorName: overrideState.doctorName }, { status: 201 });
   } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     if ((error as { code?: string }).code === "55P03") {
       return NextResponse.json({ code: "return_booking_source_changed", message: "يجري تحديث ملف المريض. أعد المحاولة بعد لحظة." }, { status: 409 });
     }

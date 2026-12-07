@@ -6,6 +6,7 @@ import { CanonicalVisitRefusal } from "./canonical-visits";
 import { CanonicalWaitingRefusal } from "./canonical-waiting-list";
 import { CanonicalAppointmentRefusal } from "./canonical-appointments";
 import { staffAdmissionRefusal } from "./staff-capability-editor";
+import { patientNumberIssuanceHeldResponse } from "./patient-numbering-hold-error";
 import { selectRequestStaffEnvelope } from "./staff-session-admission";
 import type { VerifiedDurableSession } from "./staff-durable-session";
 
@@ -20,6 +21,8 @@ import type { VerifiedDurableSession } from "./staff-durable-session";
  */
 export const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 export function canonicalPatientReadFailure(error: unknown, fallback: string): NextResponse {
+  const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+  if (held) return held;
   if (error instanceof CanonicalPatientReadRefusal) {
     const status = error.code === "patient_not_found" ? 404 : error.code === "invalid_patient_query" ? 400 : 403;
     return NextResponse.json({ code: error.code, message: error.message }, { status, headers: NO_STORE });
@@ -53,6 +56,8 @@ export function canonicalVisitFailure(error: unknown, fallback: string): NextRes
 /** Canonical waiting-list routes (M2 slice 14). Scope refusals read as no access to the
  * schedule, not to patients. */
 export function canonicalWaitingFailure(error: unknown, fallback: string): NextResponse {
+  const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+  if (held) return held;
   if (error instanceof CanonicalWaitingRefusal || error instanceof CanonicalAppointmentRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
   const refusal = staffAdmissionRefusal(error);
   if (refusal) {

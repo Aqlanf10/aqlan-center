@@ -7012,6 +7012,34 @@
   "note": "Verified protected owner proof (canonical control or explicit staff_owner_bindings with positive operator provenance in Studio), numbering locks and re-assertion. Unbound legacy admins are refused 403."
  },
  {
+  "route": "/api/settings/patient-numbering/handoff",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.operational.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Read-only diagnosis of patient_number_writer hold classification (0104 Studio handoff vs restore target), database high-water marks, and external Studio authority witness status for the verified protected owner."
+ },
+ {
+  "route": "/api/settings/patient-numbering/handoff",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.operational.edit"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Audited, environment-verified, idempotent Studio 0104 numbering handoff for the verified protected owner; seals external Studio record and keeps restore-target protection intact."
+ },
+ {
   "route": "/api/settings/production-backup",
   "method": "POST",
   "legacyRoles": [

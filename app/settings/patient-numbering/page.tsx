@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readNumberingPreview } from "@/lib/patient-numbering-read-model";
 import { useSession } from "@/components/SessionProvider";
 import { parseNumberingFloor, validSeriesPrefix, formatSeriesNumber, numberingReason, type NumberingPreview } from "@/lib/patient-numbering";
+import { StudioNumberingHandoffPanel } from "@/components/settings/StudioNumberingHandoffPanel";
 
 export default function PatientNumberingPage() {
   const session = useSession();
@@ -54,6 +55,7 @@ function PatientNumberingWorkspace() {
     <Link href="/settings" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"><ArrowRight className="h-4 w-4" />العودة إلى الإعدادات</Link>
     <PageHeader title="ترقيم ملفات المرضى والأرشفة" subtitle="ضبط البادئة ورقم البداية للملفات الجديدة مع حفظ الأرقام التاريخية." />
     <p>يبدأ الترقيم من <b dir="ltr">P-07000</b> أو أعلى رقم متاح بعد العداد والأرقام المستخدمة سابقًا. لا يعيد هذا الإعداد ترقيم المرضى السابقين، ولا يُرجع العداد للخلف.</p>
+    <StudioNumberingHandoffPanel onReleased={() => void load()} />
     {error && <p role="alert" className="text-red-700">{error}</p>}{success && <p role="status" className="text-emerald-700">{success}</p>}
     {busy && !preview && <p role="status">جارٍ تحميل المعاينة…</p>}
     {preview && <>

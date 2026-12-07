@@ -9,6 +9,7 @@ import { isAdmin } from "@/lib/roles";
 import { hasLiveCapability } from "@/lib/staff-access-server";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalVisitFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { commandCanonicalVisitLink, commandCanonicalVisitOpenFile, canonicalVisitFileFailure, commandCanonicalVisitDelete } from "@/lib/canonical-visit-file";
 import { commandCanonicalVisitDefer, parseCanonicalVisitDefer, commandCanonicalVisitMove, parseCanonicalVisitMove } from "@/lib/canonical-visits";
 
@@ -231,7 +232,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     return NextResponse.json({ message: "إجراء غير معروف." }, { status: 400 });
-  } catch {
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر تنفيذ الإجراء. أعد المحاولة." }, { status: 500 });
   }
 }

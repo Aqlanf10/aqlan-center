@@ -5,6 +5,7 @@ import { LabWorkIntentError } from "@/lib/lab-work-intent-db";
 import { InventoryBusy, InventoryTrackingRequired } from "@/lib/inventory-domain/legacy-write-guard";
 import { ClinicalDoctorIdentityConflict } from "@/lib/clinical-doctor-identity";
 import { NextResponse } from "next/server";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { addVisitAddendum, getClinicalVisit, getSettings, recordAudit, saveClinicalNotes, setVisitProcedures, signClinicalVisit, ClinicalPlanConflict, ProcedurePriceRejected, InventoryShortage, type ProcedurePriceOverride } from "@/lib/db";
@@ -373,6 +374,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (error instanceof InventoryShortage) {
       return NextResponse.json({ message: error.message, code: "inventory_shortage" }, { status: 409 });
     }
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر حفظ الزيارة." }, { status: 500 });
   }
 }

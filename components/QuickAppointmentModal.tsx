@@ -368,7 +368,12 @@ export function QuickAppointmentModal({
             body: JSON.stringify({ fullName: name, phone: phone.trim() }),
           });
           if (!pRes.ok) {
-            setError("تعذّر إنشاء ملف للمريض الجديد.");
+            const pPayload = await pRes.json().catch(() => null);
+            setError(
+              pPayload?.code === "patient_number_issuance_held" && typeof pPayload?.message === "string"
+                ? pPayload.message
+                : "تعذّر إنشاء ملف للمريض الجديد."
+            );
             return;
           }
           const newP = await pRes.json();

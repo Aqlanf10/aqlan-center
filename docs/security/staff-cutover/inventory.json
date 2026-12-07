@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "453d2b9bf8aa3ed1f35ee1261d7635d4517d439a72a1f82c8d8c0338d5f00a3b",
+  "sourceDigest": "4de4cb6823c6362ce787610f34560660e36dbebbf30ec233ab2afdefbb795b73",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 457,
+    "routeMethods": 459,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -129,7 +129,7 @@
       "staff-canonical-done": 375,
       "staff-entry": 5,
       "staff-excluded": 16,
-      "staff-owner-only": 26,
+      "staff-owner-only": 28,
       "staff-self": 2,
       "unknown": 0,
       "webhook": 4
@@ -144,7 +144,7 @@
       "staff-page": 70,
       "unknown": 0
     },
-    "legacyReferenceFiles": 276,
+    "legacyReferenceFiles": 277,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -407,6 +407,7 @@
     "app/api/settings/ortho-privacy/rules/[id]/route.ts",
     "app/api/settings/ortho-privacy/rules/route.ts",
     "app/api/settings/owner-setup/route.ts",
+    "app/api/settings/patient-numbering/handoff/route.ts",
     "app/api/settings/patient-numbering/route.ts",
     "app/api/settings/production-backup/route.ts",
     "app/api/settings/readiness/route.ts",
@@ -843,7 +844,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 45
         },
         {
           "symbol": "findUserByUsername",
@@ -851,7 +852,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 74
+          "line": 75
         }
       ]
     },
@@ -3104,11 +3105,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 37
         }
       ]
     },
@@ -3121,11 +3122,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 85
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 155
         },
         {
           "symbol": "findUserByUsername",
@@ -3133,7 +3134,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 106
+          "line": 109
         }
       ]
     },
@@ -4077,6 +4078,23 @@
       ]
     },
     {
+      "file": "app/api/settings/patient-numbering/handoff/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 24
+        },
+        {
+          "symbol": "requireSession",
+          "line": 36
+        }
+      ]
+    },
+    {
       "file": "app/api/settings/patient-numbering/route.ts",
       "evidence": [
         {
@@ -4365,15 +4383,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 101
         }
       ]
     },
@@ -4421,19 +4439,19 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 45
+          "line": 46
         },
         {
           "symbol": "findUserByUsername",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "findUserByUsername",
-          "line": 95
+          "line": 96
         }
       ]
     },
@@ -4459,11 +4477,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 70
+          "line": 71
         },
         {
           "symbol": "requireSession",
-          "line": 258
+          "line": 261
         }
       ]
     },
@@ -6119,7 +6137,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 45
         },
         {
           "symbol": "findUserByUsername",
@@ -6127,7 +6145,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 74
+          "line": 75
         }
       ]
     },
@@ -14699,11 +14717,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 85
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 155
         },
         {
           "symbol": "findUserByUsername",
@@ -14711,7 +14729,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 106
+          "line": 109
         }
       ]
     },
@@ -14753,11 +14771,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 85
         },
         {
           "symbol": "requireSession",
-          "line": 152
+          "line": 155
         },
         {
           "symbol": "findUserByUsername",
@@ -14765,7 +14783,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 106
+          "line": 109
         }
       ]
     },
@@ -17814,11 +17832,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 36
+          "line": 37
         }
       ]
     },
@@ -22663,6 +22681,90 @@
       ]
     },
     {
+      "route": "/api/settings/patient-numbering/handoff",
+      "method": "GET",
+      "file": "app/api/settings/patient-numbering/handoff/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.operational.edit"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/patient-numbering/handoff",
+        "operation": "GET",
+        "projection": "read-only writer hold diagnosis, database high-water marks and Studio witness readiness"
+      },
+      "boundary": "read",
+      "reason": "Read-only diagnosis of patient_number_writer hold classification (0104 Studio handoff vs restore target), database high-water marks, and external Studio authority witness status for the verified protected owner.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 24
+        },
+        {
+          "symbol": "requireSession",
+          "line": 36
+        }
+      ]
+    },
+    {
+      "route": "/api/settings/patient-numbering/handoff",
+      "method": "POST",
+      "file": "app/api/settings/patient-numbering/handoff/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.operational.edit"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/patient-numbering/handoff",
+        "operation": "POST",
+        "projection": "audited Studio numbering handoff confirmation or blocking safeguard"
+      },
+      "boundary": "command or external effect",
+      "reason": "Audited, environment-verified, idempotent Studio 0104 numbering handoff for the verified protected owner; seals external Studio record and keeps restore-target protection intact.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 2
+        },
+        {
+          "symbol": "requireSession",
+          "line": 24
+        },
+        {
+          "symbol": "requireSession",
+          "line": 36
+        }
+      ]
+    },
+    {
       "route": "/api/settings/production-backup",
       "method": "POST",
       "file": "app/api/settings/production-backup/route.ts",
@@ -23986,11 +24088,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 70
+          "line": 71
         },
         {
           "symbol": "requireSession",
-          "line": 258
+          "line": 261
         }
       ]
     },
@@ -24032,11 +24134,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 70
+          "line": 71
         },
         {
           "symbol": "requireSession",
-          "line": 258
+          "line": 261
         }
       ]
     },
@@ -24134,15 +24236,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 101
         }
       ]
     },
@@ -24180,15 +24282,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 13
+          "line": 14
         },
         {
           "symbol": "requireSession",
-          "line": 53
+          "line": 54
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 101
         }
       ]
     },
@@ -24368,19 +24470,19 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 15
         },
         {
           "symbol": "requireSession",
-          "line": 45
+          "line": 46
         },
         {
           "symbol": "findUserByUsername",
-          "line": 9
+          "line": 10
         },
         {
           "symbol": "findUserByUsername",
-          "line": 95
+          "line": 96
         }
       ]
     },

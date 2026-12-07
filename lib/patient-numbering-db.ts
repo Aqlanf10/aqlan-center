@@ -4,9 +4,10 @@ import { revalidateSessionInTransaction } from "./session";
 import { isAdmin } from "./roles";
 import { withTransaction } from "./transactions";
 import { validSeriesPrefix, formatSeriesNumber, parsePatientNumber, parseNumberingFloor, parseNumberingVersion, numberingReason, PATIENT_NUMBER_MAXIMUM, type NumberingPreview, type PatientNumberSnapshot } from "./patient-numbering";
+import { isPatientNumberIssuanceHeldError, PATIENT_NUMBER_ISSUANCE_HELD_MESSAGE } from "./patient-numbering-hold-error";
 
 export class PatientNumberingError extends Error {
-  constructor(readonly code: "invalid" | "forbidden" | "stale" | "duplicate" | "missing" | "busy", message: string) { super(message); }
+  constructor(readonly code: "invalid" | "forbidden" | "stale" | "duplicate" | "missing" | "busy" | "held", message: string) { super(message); }
 }
 /** Integration seam: canonical patients.number.edit / patients.numbering.configure.
  * Only server-admitted signed session payloads may enter; no caller-supplied roles. */
@@ -34,6 +35,7 @@ async function transaction<T>(session: SessionPayload, work: (client: DbClient) 
 }
 /** A unique violation or a lock conflict in Arabic; anything else unchanged. */
 export function numberingDatabaseError(error: unknown): unknown {
+  if (isPatientNumberIssuanceHeldError(error)) return new PatientNumberingError("held", PATIENT_NUMBER_ISSUANCE_HELD_MESSAGE);
   if ((error as {code?: string}).code === "23505") return new PatientNumberingError("duplicate", "رقم الملف مستخدم حاليًا أو سبق استخدامه؛ اختر رقمًا آخر.");
   if (["55P03", "40P01"].includes((error as {code?: string}).code ?? "")) return new PatientNumberingError("busy", "هناك عملية ترقيم أخرى؛ حدّث المعاينة وأعد المحاولة.");
   return error;

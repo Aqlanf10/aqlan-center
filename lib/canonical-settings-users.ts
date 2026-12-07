@@ -32,6 +32,14 @@ import {
   previewNumberingOn,
 } from "./patient-numbering-db";
 import { patientNumberingErrorResponse } from "./patient-numbering-response";
+import {
+  parseStudioHandoffBody,
+  studioHandoffErrorResponse,
+} from "./patient-numbering-owner-route";
+import {
+  handoffStudioNumbering,
+  inspectStudioNumberingHandoffOn,
+} from "./studio-numbering-handoff";
 import { isRole } from "./roles";
 import { JSON_BODY_LIMIT_BYTES, SETTINGS_BODY_LIMIT_BYTES } from "./security-limits";
 import { chairCount, SETTING_DEFAULTS } from "./settings";
@@ -643,6 +651,84 @@ export async function canonicalSettingsPatientNumberingPatch(
       return patientNumberingErrorResponse(mapped);
     }
     return canonicalErrorResponse(error);
+  }
+}
+
+export async function canonicalSettingsPatientNumberingHandoffGet(
+  handle: VerifiedDurableSession,
+): Promise<NextResponse> {
+  try {
+    const preview = await withStaffOperation(
+      getPool(),
+      handle,
+      "settings.operational.edit",
+      async (client, op) => {
+        if (!await staffOperationIsProtectedOwner(client, op, "settings.operational.edit")) {
+          throw new PatientNumberingError("forbidden", "إعداد الترقيم محصور بالمالك المحمي.");
+        }
+        await numberingLocks(client);
+        await assertStaffOperation(client, op, "settings.operational.edit");
+        return inspectStudioNumberingHandoffOn(client);
+      },
+    );
+    return json(preview);
+  } catch (error) {
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
+    return studioHandoffErrorResponse(error);
+  }
+}
+
+export async function canonicalSettingsPatientNumberingHandoffPost(
+  request: Request,
+  handle: VerifiedDurableSession,
+): Promise<NextResponse> {
+  let parsed: ReturnType<typeof parseStudioHandoffBody>;
+  try {
+    const body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+    parsed = parseStudioHandoffBody(body);
+  } catch (error) {
+    return bodyErrorResponse(error) ?? json({ message: "الطلب غير صالح." }, 400);
+  }
+  if (!parsed) {
+    return json(
+      { code: "invalid_witness", message: "أدخل شاهد تسليم الترقيم الكامل (lineage / generation / sha256) وسبب الاعتماد." },
+      400,
+    );
+  }
+
+  try {
+    const actor = await withStaffOperation(
+      getPool(),
+      handle,
+      "settings.operational.edit",
+      async (client, op) => {
+        const identity = await staffOperationIdentity(client, op, "settings.operational.edit");
+        if (!await staffOperationIsProtectedOwner(client, op, "settings.operational.edit")) {
+          throw new PatientNumberingError("forbidden", "إعداد الترقيم محصور بالمالك المحمي.");
+        }
+        await assertStaffOperation(client, op, "settings.operational.edit");
+        return { username: identity.username, role: identity.role };
+      },
+    );
+    const result = await handoffStudioNumbering(
+      getPool(),
+      {
+        lineage: parsed.lineage,
+        generation: parsed.generation,
+        sha256: parsed.sha256,
+      },
+      {
+        actor,
+        reason: parsed.reason,
+        expectedEnvironmentFingerprint: parsed.expectedEnvironmentFingerprint,
+      },
+    );
+    return json({ ok: true, ...result });
+  } catch (error) {
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
+    return studioHandoffErrorResponse(error);
   }
 }
 

@@ -64,6 +64,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/visits/[id]/lab-work-command": { GET: CLINICAL },
   "/api/ortho/[id]/followup-coverage": { GET: ADMIN, POST: ADMIN, PUT: ADMIN },
   "/api/settings/patient-numbering": { GET: ADMIN, PATCH: ADMIN },
+  "/api/settings/patient-numbering/handoff": { GET: ADMIN, POST: ADMIN },
   "/api/patients/[id]/statement": { GET: ["admin", "reception", "cashier", "accountant"] },
   "/api/hr/identity-preview": { GET: ADMIN, POST: ADMIN },
   "/api/hr/staff": { GET: ADMIN, POST: ADMIN },

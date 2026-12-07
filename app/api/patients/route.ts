@@ -15,6 +15,7 @@ import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
 import { readCanonicalPatientSearch, readCanonicalPatientBrowse } from "@/lib/canonical-patient-reads";
 import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { commandCanonicalPatientCreate } from "@/lib/canonical-patient-writes";
 import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
 async function canonicalGet(request: Request, handle: VerifiedDurableSession) {
@@ -60,6 +61,8 @@ async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
     }
     return NextResponse.json(result.patient, { status: 201, headers: NO_STORE });
   } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+    if (held) return held;
     const refusal = staffAdmissionRefusal(error);
     if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
     return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500, headers: NO_STORE });
@@ -230,7 +233,9 @@ export async function POST(request: Request) {
       publicCreated,
       { status: 201, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
     );
-  } catch {
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500 });
   }
 }
