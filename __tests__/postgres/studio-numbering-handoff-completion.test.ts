@@ -213,13 +213,16 @@ it("enforces migration 0104 Studio self-hold, blocks missing/tampered/wrong-scop
     expect(replayRes.reservedThrough.ST).toBe("22005");
 
     const auditRows = (
-      await source.query<{ actor: string; details: string }>(
+      await source.query<{ actor: string; details: Record<string, unknown> | string }>(
         "SELECT actor, details FROM audit_log WHERE action = 'patient.numbering.studio_handoff'",
       )
     ).rows;
     expect(auditRows).toHaveLength(1);
     expect(auditRows[0]!.actor).toBe("syn-studio-owner");
-    expect(JSON.parse(auditRows[0]!.details)).toMatchObject({
+    const rawAuditDetails = auditRows[0]!.details;
+    const parsedAuditDetails =
+      typeof rawAuditDetails === "string" ? JSON.parse(rawAuditDetails) : rawAuditDetails;
+    expect(parsedAuditDetails).toMatchObject({
       lineage: witness.lineage,
       activePrefix: "ST",
       witnessSha256: witness.sha256,

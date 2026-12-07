@@ -286,14 +286,14 @@ it("surfaces clear Arabic 409 hold message while preserving form inputs before h
   // 5. After handoff: create TWO synthetic patients and verify unique numbers above ST-22005 without touching old records
   const createdRes1 = await api("/api/patients", adminLogin.cookie, {
     method: "POST",
-    body: JSON.stringify({ fullName: "مريض اصطناعي بعد التسليم أ", phone: "774445551" }),
+    body: JSON.stringify({ fullName: "سامي خالد الاختباري", phone: "774445551" }),
   });
   expect(createdRes1.status).toBe(201);
   const created1 = (await createdRes1.json()) as { id: number; patientNumber: string };
 
   const createdRes2 = await api("/api/patients", ownerLogin.cookie, {
     method: "POST",
-    body: JSON.stringify({ fullName: "مريض اصطناعي بعد التسليم ب", phone: "774445552" }),
+    body: JSON.stringify({ fullName: "نورة فهد التجريبية", phone: "776668882" }),
   });
   expect(createdRes2.status).toBe(201);
   const created2 = (await createdRes2.json()) as { id: number; patientNumber: string };
