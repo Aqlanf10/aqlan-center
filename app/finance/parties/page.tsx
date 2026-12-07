@@ -188,7 +188,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
       ) : parties.length === 0 && loadError ? null : parties.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">
-          لا جهات بعد. أضف مختبراتك ومورّديك أو سجّل الأطباء عبر الموارد البشرية.
+          لا جهات بعد. أضف مختبراتك وأطباءك أولًا.
         </p>
       ) : (
         DISPLAY_KINDS.map((kind) => {

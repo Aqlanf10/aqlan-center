@@ -144,7 +144,7 @@ it("browser: a coordinator without clinical.lab.cancel sees the moves but no can
 
 it("browser: the assigned employee can print only the granted dispatch and loses it on revocation", async () => {
   const { rows: [staff] } = await journey.db.query<{id:number}>(
-    "INSERT INTO hr_staff(full_name,user_id,created_by) VALUES('موظف تسليم تجريبي',$1,'Synthetic') RETURNING id", [journey.ids.courier]);
+    "INSERT INTO hr_staff(full_name,user_id,work_status,contract_kind,created_by) VALUES('موظف تسليم تجريبي',$1,'active','commission','Synthetic') RETURNING id", [journey.ids.courier]);
   const { rows: [task] } = await journey.db.query<{id:number}>(`INSERT INTO hr_tasks
     (title,owner_user_id,owner_display_name,assignee_staff_id,assignee_user_id,assignee_label,created_by)
     VALUES('إرسالية مختبر تجريبية',$1,'Synthetic',$2,$3,'Synthetic courier','Synthetic') RETURNING id`,
