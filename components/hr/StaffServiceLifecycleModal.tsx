@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { clinicDateString } from "@/lib/schedule";
 import type { StaffServiceTerminationView } from "@/lib/staff-lifecycle";
 
@@ -19,7 +20,7 @@ export function StaffServiceLifecycleModal({
   const [termination, setTermination] = useState<StaffServiceTerminationView | null>(null);
   const [loading, setLoading] = useState(true);
   const [timingMode, setTimingMode] = useState<"immediate" | "scheduled_date">("immediate");
-  const [effectiveDate, setEffectiveDate] = useState(() => clinicDateString(new Date(), "Asia/Aden"));
+  const [effectiveDate, setEffectiveDate] = useState(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

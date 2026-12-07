@@ -81,7 +81,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       rows: [ownerStaffRow],
     } = await fixture.source.query<{ id: number }>(
       `INSERT INTO hr_staff(full_name, user_id, department, work_status, contract_kind, created_by)
-       VALUES ('المالك الاصطناعي الموثّق', $1, 'other', 'active', 'commission', 'seed')
+       VALUES ('المالك الاصطناعي الموثّق', $1, 'other', 'active', 'unspecified', 'seed')
        RETURNING id`,
       [ownerUserId],
     );
@@ -133,7 +133,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
         fullName: "د. مازن سيف الاختباري",
         jobTitle: "أخصائي تقويم",
         department: "doctors",
-        hireDate: "2026-02-01",
+        hireDate: "2026-05-01",
         contractKind: "commission",
       },
       account: {
@@ -262,9 +262,8 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     );
     expect(bookable).toBe(true);
 
-    // 1E: B2 reservation in canonical ready mode refuses new account creation (409) without bypassing guard, while allowing preview & linking
-    const prevMode = process.env.STAFF_ENTRY_MODE;
-    process.env.STAFF_ENTRY_MODE = "ready";
+    // 1E: B2 reservation in canonical mode refuses new account creation (409) without bypassing guard, while allowing preview & linking
+    await pool.query("CREATE TABLE staff_restore_hold(synthetic INTEGER)");
     try {
       const b2Preview = await previewHrUnifiedOnboarding(
         pool,
@@ -296,8 +295,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
         status: 409,
       });
     } finally {
-      if (prevMode === undefined) delete process.env.STAFF_ENTRY_MODE;
-      else process.env.STAFF_ENTRY_MODE = prevMode;
+      await pool.query("DROP TABLE IF EXISTS staff_restore_hold");
     }
   });
 
@@ -344,6 +342,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
           fullName: "د. هيثم كمال الاختباري",
           jobTitle: "طبيب عام",
           department: "doctors",
+          hireDate: "2026-05-01",
           contractKind: "commission",
         },
         account: { mode: "link_existing", userId: existingUser.id },
@@ -378,7 +377,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       pool,
       {
         personKind: "doctor",
-        staff: { mode: "create_new", fullName: sharedName, department: "doctors", contractKind: "commission" },
+        staff: { mode: "create_new", fullName: sharedName, department: "doctors", hireDate: "2026-05-01", contractKind: "commission" },
         account: { mode: "create_new", username: "dr.tareq.one", password: "SyntheticPassword#1", role: "doctor" },
         party: { mode: "create_new", kind: "doctor", commissionPercent: 30, commissionBasis: "collected_cash", confirmNewParty: true },
         reason: "تسجيل الطبيب الأول بنفس الاسم",
@@ -391,7 +390,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       pool,
       {
         personKind: "doctor",
-        staff: { mode: "create_new", fullName: sharedName, department: "doctors", contractKind: "commission" },
+        staff: { mode: "create_new", fullName: sharedName, department: "doctors", hireDate: "2026-05-01", contractKind: "commission" },
         account: { mode: "create_new", username: "dr.tareq.two", password: "SyntheticPassword#2", role: "doctor" },
         party: { mode: "create_new", kind: "doctor", commissionPercent: 45, commissionBasis: "collected_cash", confirmNewParty: true },
         reason: "تسجيل الطبيب الثاني المستقل بنفس الاسم",
@@ -404,7 +403,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       pool,
       {
         personKind: "doctor",
-        staff: { mode: "create_new", fullName: sharedName, department: "doctors", contractKind: "commission" },
+        staff: { mode: "create_new", fullName: sharedName, department: "doctors", hireDate: "2026-05-01", contractKind: "commission" },
         account: { mode: "create_new", username: "dr.tareq.two", password: "SyntheticPassword#2", role: "doctor" },
         party: { mode: "create_new", kind: "doctor", commissionPercent: 45, commissionBasis: "collected_cash", confirmNewParty: true },
         reason: "تسجيل الطبيب الثاني المستقل بنفس الاسم",
@@ -459,10 +458,15 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       ],
     });
     expect(inv).not.toBeNull();
+    const {
+      rows: [shiftSameName],
+    } = await pool.query<{ id: number }>(
+      "INSERT INTO cashier_shifts(opened_by) VALUES ('syn_stage3_admin') RETURNING id",
+    );
     await pool.query(
-      `INSERT INTO payments(receipt_number, invoice_id, patient_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
-       VALUES ('REC-SYN-S3-SAMENAME', $1, $2, 'payment', 100000, 'YER', 1, 100000, 'cash', 'syn_stage3_admin', '2026-05-10T10:00:00Z')`,
-      [inv!.id, patient.id],
+      `INSERT INTO payments(receipt_number, invoice_id, patient_id, shift_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
+       VALUES ('REC-SYN-S3-SAMENAME', $1, $2, $3, 'payment', 100000, 'YER', 1, 100000, 'cash', 'syn_stage3_admin', '2026-05-10T10:00:00Z')`,
+      [inv!.id, patient.id, shiftSameName.id],
     );
 
     const reportRows = await db.commissionReport("2026-01-01", "2026-12-31");
@@ -540,8 +544,8 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     expect(empWithoutAccount.userId).toBeNull();
     expect(empWithoutAccount.partyId).not.toBeNull();
 
-    // Run 1: 2026-07
-    const p1 = await payroll.getOrCreatePayrollPeriod("2026-07", adminSession);
+    // Run 1: 2026-01 (before May/Oct 2026 hire_dates of commission-only test doctors)
+    const p1 = await payroll.getOrCreatePayrollPeriod("2026-01", adminSession);
     const r1 = await payroll.calculatePayrollRun(p1.id, "YER", adminSession);
     const app1 = await payroll.approvePayrollRun(r1.id, adminSession);
     expect(app1.status).toBe("approved");
@@ -562,8 +566,8 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       "SELECT count(*)::int AS \"countAfterRun1\" FROM parties",
     );
 
-    // Run 2: 2026-08 (consecutive month MUST reuse exact same party IDs and create ZERO new parties!)
-    const p2 = await payroll.getOrCreatePayrollPeriod("2026-08", adminSession);
+    // Run 2: 2026-02 (consecutive month MUST reuse exact same party IDs and create ZERO new parties!)
+    const p2 = await payroll.getOrCreatePayrollPeriod("2026-02", adminSession);
     const r2 = await payroll.calculatePayrollRun(p2.id, "YER", adminSession);
     const app2 = await payroll.approvePayrollRun(r2.id, adminSession);
     expect(app2.status).toBe("approved");
@@ -687,10 +691,22 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       [invMarch.id, docParty.id],
     );
     const {
+      rows: [openShift],
+    } = await pool.query<{ id: number }>(
+      "SELECT id FROM cashier_shifts WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1",
+    );
+    const shiftCommission =
+      openShift ??
+      (
+        await pool.query<{ id: number }>(
+          "INSERT INTO cashier_shifts(opened_by) VALUES ('syn_stage3_admin') RETURNING id",
+        )
+      ).rows[0];
+    const {
       rows: [visitMarch],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO visits(patient_id, doctor_id, invoice_id, status, arrived_at)
-       VALUES ($1, $2, $3, 'completed', '2026-03-10T08:30:00Z')
+      `INSERT INTO visits(patient_id, patient_name, doctor_id, invoice_id, status, arrived_at)
+       VALUES ($1, 'بلقيس ياسر الاختبارية', $2, $3, 'completed', '2026-03-10T08:30:00Z')
        RETURNING id`,
       [patient.id, docParty.id, invMarch.id],
     );
@@ -702,14 +718,14 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       note: null,
     });
     await pool.query(
-      `INSERT INTO lab_orders(patient_id, visit_id, doctor_id, lab_party_id, lab_name, work_type, due_date, cost_minor, cost_currency, status)
+      `INSERT INTO lab_orders(patient_id, visit_id, doctor_id, party_id, lab_name, work_type, due_date, cost_minor, cost_currency, status)
        VALUES ($1, $2, $3, $4, 'مختبر الخزف الاصطناعي', 'تركيبة خزفية', '2026-03-15', 50000, 'YER', 'received')`,
       [patient.id, visitMarch.id, docParty.id, labForDeduction.id],
     );
     await pool.query(
-      `INSERT INTO payments(receipt_number, invoice_id, patient_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
-       VALUES ('REC-SYN-S3-MAR', $1, $2, 'payment', 200000, 'YER', 1, 200000, 'cash', 'syn_stage3_admin', '2026-03-11T10:00:00Z')`,
-      [invMarch.id, patient.id],
+      `INSERT INTO payments(receipt_number, invoice_id, patient_id, shift_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
+       VALUES ('REC-SYN-S3-MAR', $1, $2, $3, 'payment', 200000, 'YER', 1, 200000, 'cash', 'syn_stage3_admin', '2026-03-11T10:00:00Z')`,
+      [invMarch.id, patient.id, shiftCommission.id],
     );
 
     const marchReport = await db.commissionReport("2026-03-01", "2026-03-31");
@@ -751,9 +767,9 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       [invJuly.id, docParty.id],
     );
     await pool.query(
-      `INSERT INTO payments(receipt_number, invoice_id, patient_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
-       VALUES ('REC-SYN-S3-JUL', $1, $2, 'payment', 100000, 'YER', 1, 100000, 'cash', 'syn_stage3_admin', '2026-07-05T10:00:00Z')`,
-      [invJuly.id, patient.id],
+      `INSERT INTO payments(receipt_number, invoice_id, patient_id, shift_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
+       VALUES ('REC-SYN-S3-JUL', $1, $2, $3, 'payment', 100000, 'YER', 1, 100000, 'cash', 'syn_stage3_admin', '2026-07-05T10:00:00Z')`,
+      [invJuly.id, patient.id, shiftCommission.id],
     );
     const julyReport = await db.commissionReport("2026-07-01", "2026-07-31");
     expect(
@@ -961,7 +977,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
         actor: { userId: adminActor.userId, username: adminActor.username, role: adminActor.role },
       }),
     ).rejects.toMatchObject({
-      code: "owner_protected",
+      code: "owner_account_protected",
       status: 403,
     });
     await expect(
@@ -972,7 +988,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
         actor: { userId: adminActor.userId, username: adminActor.username, role: adminActor.role },
       }),
     ).rejects.toMatchObject({
-      code: "owner_protected",
+      code: "owner_account_protected",
       status: 403,
     });
 

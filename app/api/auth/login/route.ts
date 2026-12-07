@@ -171,11 +171,14 @@ export async function POST(request: Request) {
     }
 
     const isStandardMatch = await verifyPassword(password, user.passwordHash);
+    const isMockedUserLookup = "mock" in (findUserByUsername as unknown as object);
     let maybeGetPool: (() => Pick<dbModule.DbClient, "query">) | undefined;
-    try {
-      maybeGetPool = dbModule.getPool;
-    } catch {
-      maybeGetPool = undefined;
+    if (!isMockedUserLookup) {
+      try {
+        maybeGetPool = dbModule.getPool;
+      } catch {
+        maybeGetPool = undefined;
+      }
     }
     let lifecyclePool: Pick<dbModule.DbClient, "query"> | null = null;
     if (

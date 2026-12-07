@@ -215,9 +215,10 @@ export function parseOnboardingInput(raw: unknown): ParsedOnboardingInput {
         ? rawStaff.hireDate.trim()
         : null;
     const ckRaw = typeof rawStaff.contractKind === "string" ? rawStaff.contractKind : personKind === "doctor" ? "commission" : "unspecified";
+    const ckNormalized = ckRaw === "salary_and_commission" ? "salary_commission" : ckRaw;
     const contractKind: HrContractKind | "unspecified" =
-      ckRaw === "salary" || ckRaw === "commission" || ckRaw === "salary_commission"
-        ? ckRaw
+      ckNormalized === "salary" || ckNormalized === "commission" || ckNormalized === "salary_commission"
+        ? ckNormalized
         : "unspecified";
 
     let salaryAmountMinor: number | null = null;

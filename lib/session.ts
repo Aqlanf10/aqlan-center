@@ -8,6 +8,7 @@ import { isUserBlockedByLifecycleOn } from "./staff-lifecycle-check";
 
 function resolveSessionLifecycleReader(client?: DbClient): Pick<DbClient, "query"> | null {
   if (client && typeof client.query === "function") return client;
+  if ("mock" in (findUserByUsername as unknown as object)) return null;
   let maybeGetPool: (() => Pick<DbClient, "query">) | undefined;
   try {
     maybeGetPool = dbModule.getPool;

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/Modal";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { clinicDateString } from "@/lib/schedule";
 import {
   HR_CONTRACT_KIND_LABEL,
@@ -56,12 +57,12 @@ export function UnifiedOnboardingModal({
   const [jobTitle, setJobTitle] = useState("طبيب أسنان");
   const [department, setDepartment] = useState<HrDepartment>("doctors");
   const [phone, setPhone] = useState("");
-  const [hireDate, setHireDate] = useState(() => clinicDateString(new Date(), "Asia/Aden"));
+  const [hireDate, setHireDate] = useState(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
   const [contractKind, setContractKind] = useState<HrContractKind>("commission");
   const [salaryAmount, setSalaryAmount] = useState("");
   const [salaryCurrency, setSalaryCurrency] = useState<Currency>("YER");
   const [salaryPeriod, setSalaryPeriod] = useState<HrSalaryPeriod>("monthly");
-  const [salaryEffectiveOn, setSalaryEffectiveOn] = useState(() => clinicDateString(new Date(), "Asia/Aden"));
+  const [salaryEffectiveOn, setSalaryEffectiveOn] = useState(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
 
   const [accountMode, setAccountMode] = useState<"none" | "link_existing" | "create_new">("create_new");
   const [existingUserId, setExistingUserId] = useState<string>("");
@@ -82,7 +83,7 @@ export function UnifiedOnboardingModal({
   const [shiftStartTime, setShiftStartTime] = useState("09:00");
   const [shiftEndTime, setShiftEndTime] = useState("17:00");
   const [workingDays, setWorkingDays] = useState<number[]>([6, 0, 1, 2, 3, 4]);
-  const [scheduleEffectiveFrom, setScheduleEffectiveFrom] = useState(() => clinicDateString(new Date(), "Asia/Aden"));
+  const [scheduleEffectiveFrom, setScheduleEffectiveFrom] = useState(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
 
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<HrOnboardingPlanPreview | null>(null);
