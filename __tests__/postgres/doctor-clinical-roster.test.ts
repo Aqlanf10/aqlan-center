@@ -31,7 +31,7 @@ beforeAll(async () => {
   const pool = getPool();
   doctorId = (await pool.query("INSERT INTO parties(kind,name) VALUES('doctor','Synthetic roster doctor') RETURNING id")).rows[0].id;
   const userId = (await pool.query("INSERT INTO users(username,display_name,password_hash,role,party_id) VALUES('synthetic_roster','Synthetic roster','not-a-login-hash','doctor',$1) RETURNING id", [doctorId])).rows[0].id;
-  staffId = (await pool.query("INSERT INTO hr_staff(full_name,user_id,department,created_by) VALUES('Synthetic roster',$1,'doctors','test') RETURNING id", [userId])).rows[0].id;
+  staffId = (await pool.query("INSERT INTO hr_staff(full_name,user_id,department,work_status,contract_kind,created_by) VALUES('Synthetic roster',$1,'doctors','active','commission','test') RETURNING id", [userId])).rows[0].id;
   await pool.query(`INSERT INTO hr_work_schedules(staff_id,name,effective_from,working_days,shift_start_time,shift_end_time,crosses_midnight,schedule_type,created_by)
     VALUES($1,'Synthetic night','2026-01-01','[0,1,2,3,4,5,6]','22:00','04:00',true,'night','test')`, [staffId]);
 });

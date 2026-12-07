@@ -506,13 +506,12 @@ export async function handleHrIdentityReconcilePost(request: Request): Promise<N
 // ─── /api/hr/staff/[id]/lifecycle ────────────────────────────────────────────
 
 export async function handleHrStaffLifecycleGet(rawId: string): Promise<NextResponse> {
-  const staffId = parseId(rawId);
-  if (!staffId) return json({ message: "معرّف الموظف غير صالح." }, 400);
-
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
 
   if (selected.kind === "canonical") {
+    const staffId = parseId(rawId);
+    if (!staffId) return json({ message: "معرّف الموظف غير صالح." }, 400);
     try {
       const termination = await runCanonicalReadSnapshot(
         selected.handle,
@@ -535,6 +534,9 @@ export async function handleHrStaffLifecycleGet(rawId: string): Promise<NextResp
     return forbidden("قراءة حالة إنهاء الخدمة للمدير المخوّل وحده.");
   }
 
+  const staffId = parseId(rawId);
+  if (!staffId) return json({ message: "معرّف الموظف غير صالح." }, 400);
+
   await ensureSchema();
   const map = await loadOpenStaffServiceTerminationsWith(getPool());
   return json({ staffId, termination: map.get(staffId) ?? null });
@@ -544,22 +546,8 @@ export async function handleHrStaffLifecyclePost(
   request: Request,
   rawId: string,
 ): Promise<NextResponse> {
-  const staffId = parseId(rawId);
-  if (!staffId) return json({ message: "معرّف الموظف غير صالح." }, 400);
-
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
-
-  let body: Record<string, unknown>;
-  try {
-    const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      return json({ message: "الطلب غير صالح." }, 400);
-    }
-    body = raw as Record<string, unknown>;
-  } catch (error) {
-    return bodyErrorResponse(error) ?? json({ message: "الطلب غير صالح." }, 400);
-  }
 
   let actor: { userId: number; username: string; role: string };
   if (selected.kind === "canonical") {
@@ -586,6 +574,20 @@ export async function handleHrStaffLifecyclePost(
     }
     await ensureSchema();
     actor = { userId: session.userId, username: session.username, role: session.role };
+  }
+
+  const staffId = parseId(rawId);
+  if (!staffId) return json({ message: "معرّف الموظف غير صالح." }, 400);
+
+  let body: Record<string, unknown>;
+  try {
+    const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return json({ message: "الطلب غير صالح." }, 400);
+    }
+    body = raw as Record<string, unknown>;
+  } catch (error) {
+    return bodyErrorResponse(error) ?? json({ message: "الطلب غير صالح." }, 400);
   }
 
   try {
@@ -623,22 +625,8 @@ export async function handleUserSuspensionPost(
   request: Request,
   rawId: string,
 ): Promise<NextResponse> {
-  const targetUserId = parseId(rawId);
-  if (!targetUserId) return json({ message: "رقم المستخدم غير صالح." }, 400);
-
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
-
-  let body: Record<string, unknown>;
-  try {
-    const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      return json({ message: "الطلب غير صالح." }, 400);
-    }
-    body = raw as Record<string, unknown>;
-  } catch (error) {
-    return bodyErrorResponse(error) ?? json({ message: "الطلب غير صالح." }, 400);
-  }
 
   let actor: { userId: number; username: string; role: string };
   if (selected.kind === "canonical") {
@@ -675,9 +663,14 @@ export async function handleUserSuspensionPost(
   } else {
     const session = await requireSession();
     if (!session) return unauthenticated();
+    if (session.role !== "admin") {
+      return forbidden("تعليق الدخول الأمني للمدير المخوّل وحده.");
+    }
+    const targetIdEarly = parseId(rawId);
+    if (!targetIdEarly) return json({ message: "رقم المستخدم غير صالح." }, 400);
     const authDecision = await authorizeUserAccountMutation({
       actorSession: session,
-      targetUserId,
+      targetUserId: targetIdEarly,
       isDeactivating: true,
     });
     if (!authDecision.ok) {
@@ -685,6 +678,20 @@ export async function handleUserSuspensionPost(
     }
     await ensureSchema();
     actor = { userId: session.userId, username: session.username, role: session.role };
+  }
+
+  const targetUserId = parseId(rawId);
+  if (!targetUserId) return json({ message: "رقم المستخدم غير صالح." }, 400);
+
+  let body: Record<string, unknown>;
+  try {
+    const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return json({ message: "الطلب غير صالح." }, 400);
+    }
+    body = raw as Record<string, unknown>;
+  } catch (error) {
+    return bodyErrorResponse(error) ?? json({ message: "الطلب غير صالح." }, 400);
   }
 
   try {

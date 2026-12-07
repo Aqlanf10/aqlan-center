@@ -143,6 +143,15 @@ async function ensureStaffParty(client: DbClient, staffId: number, fullName: str
 
   if (witnessIds.length === 1) {
     const targetPartyId = witnessIds[0]!;
+    if (doctorId) {
+      const lockedDoctor = await client.query<{ id: number }>(
+        "SELECT id FROM parties WHERE id = $1 AND kind = 'doctor' FOR UPDATE",
+        [targetPartyId],
+      );
+      if (!lockedDoctor.rows[0]) {
+        fail("doctor_missing", "الجهة المالية المرتبطة بالملف غير موجودة أو ليست من نوع طبيب؛ راجع الربط قبل اعتماد المسير.");
+      }
+    }
     const { rows } = await client.query<{ id: number; kind: string; is_active: boolean }>(
       "SELECT id, kind, is_active FROM parties WHERE id = $1 FOR UPDATE",
       [targetPartyId],

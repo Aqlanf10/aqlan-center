@@ -416,7 +416,7 @@ describe("Slice 100: HR money projection (rule 6615124926), staff linking, leave
     expect(corrReqRes!.status).toBe(201);
     const corr = await corrReqRes!.json();
 
-    // Same requester cannot approve -> 400
+    // Same requester cannot approve -> 403 (person-level SoD)
     const selfCorrApprove = await asActor("leaveApprover", () =>
       hrWorkforce.canonicalHrAttendanceCorrectionsPost(
         jsonReq("http://localhost/api/hr/attendance/corrections", "POST", {
@@ -426,7 +426,7 @@ describe("Slice 100: HR money projection (rule 6615124926), staff linking, leave
         }),
       ),
     );
-    expect(selfCorrApprove!.status).toBe(400);
+    expect(selfCorrApprove!.status).toBe(403);
 
     // Second corrector approves -> 200
     const otherCorrApprove = await asActor("attendanceCorrectorB", () =>

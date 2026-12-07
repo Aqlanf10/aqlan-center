@@ -1,7 +1,9 @@
 import { positiveOverridesForUser } from "@/lib/staff-access-server";
 import { isVerifiedStudioOwnerAccount } from "@/lib/owner-setup";
 import { NextResponse } from "next/server";
+import * as dbModule from "@/lib/db";
 import { clearAccountLoginAttempts, consumeStaffLoginAttempt, findUserByUsername } from "@/lib/db";
+import { isUserBlockedByLifecycleOn } from "@/lib/staff-lifecycle-check";
 import { accountLimitKey, consumeLoginAttemptFor, legacyStaffAccountKey } from "@/lib/loginLimit";
 import { currentStaffEntryMode } from "@/lib/staff-entry-mode";
 import { issueDurableStaffSession } from "@/lib/staff-durable-issuer";
@@ -169,8 +171,30 @@ export async function POST(request: Request) {
     }
 
     const isStandardMatch = await verifyPassword(password, user.passwordHash);
+    let maybeGetPool: (() => Pick<dbModule.DbClient, "query">) | undefined;
+    try {
+      maybeGetPool = dbModule.getPool;
+    } catch {
+      maybeGetPool = undefined;
+    }
+    let lifecyclePool: Pick<dbModule.DbClient, "query"> | null = null;
+    if (
+      typeof maybeGetPool === "function" &&
+      (Boolean(process.env.DATABASE_URL?.trim()) || process.env.USE_LOCAL_DB === "true")
+    ) {
+      try {
+        const candidate = maybeGetPool();
+        lifecyclePool = candidate && typeof candidate.query === "function" ? candidate : null;
+      } catch {
+        lifecyclePool = null;
+      }
+    }
+    const isBlockedByLifecycle =
+      isStandardMatch && lifecyclePool
+        ? await isUserBlockedByLifecycleOn(lifecyclePool, user.id)
+        : false;
 
-    if (!isStandardMatch) {
+    if (!isStandardMatch || isBlockedByLifecycle) {
       if (isHtmlRequest) {
         return NextResponse.redirect(getRedirectUrl("/login?error=invalid_credentials", request), 303);
       }

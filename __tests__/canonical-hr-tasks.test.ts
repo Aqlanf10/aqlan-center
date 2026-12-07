@@ -126,7 +126,7 @@ describe("M2 Slices 99 & 100 — Canonical HR & Tasks invariants", () => {
     ) as Array<{ route: string; method: string; status: string; need: string[] }>;
 
     const hrTasks = map.filter((e) => e.route.startsWith("/api/hr/") || e.route.startsWith("/api/tasks"));
-    expect(hrTasks).toHaveLength(51);
+    expect(hrTasks).toHaveLength(56);
     const delegation = hrTasks.filter(e => e.status !== "canonical-done");
     expect(delegation).toEqual([expect.objectContaining({route: "/api/tasks/[id]/lab-dispatch", method: "PATCH", status: "owner-only"})]);
     expect(hrTasks.find(e => e.route === "/api/tasks/[id]/lab-dispatch" && e.method === "GET")?.need).toContain("tasks.use");

@@ -73,7 +73,7 @@ describe("M2 Slices 101–105 — Final 50 canonical staff routes invariants", (
     for (const route of ["/api/accounting/trial-balance-check", "/api/staff-access", "/api/staff-access/[id]", "/api/staff-access/audit"]) {
       expect(map.find(entry => entry.method === "GET" && entry.route === route)?.status).toBe("canonical-done");
     }
-    expect(counts["canonical-done"]).toBe(375);
+    expect(counts["canonical-done"]).toBe(381);
   });
 
   it("forbids ensureSchema() and post-commit recordAudit() inside all canonical modules", () => {

@@ -9,7 +9,6 @@ import { STUDIO_NUMBERING_HANDOFF_SQL } from "./studio-numbering-handoff-schema"
 import { SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL } from "./supplier-advances-and-opening-import-schema";
 import { OWNER_SETUP_TOKENS_SQL } from "./owner-setup-schema";
 import { HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL } from "./hr-person-identity-lifecycle-schema";
-import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
 import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
@@ -3382,7 +3381,6 @@ export async function findUserByUsername(username: string, client?: DbClient): P
   );
   if (!rows[0]) return null;
   assertLegacyPermissionEnvelope(rows[0].permissions);
-  if (await isUserBlockedByLifecycleOn(client, rows[0].id)) return null;
   return toUser(rows[0]);
 }
 
@@ -3397,7 +3395,6 @@ export async function findLegacyUserByUsernameReadOnlySnapshot(username: string,
   );
   if (!rows[0]) return null;
   assertLegacyPermissionEnvelope(rows[0].permissions);
-  if (await isUserBlockedByLifecycleOn(client, rows[0].id)) return null;
   return toUser(rows[0]);
 }
 

@@ -23,6 +23,7 @@ import {
   suspendUserLoginAccess,
   terminateStaffService,
 } from "../../lib/staff-lifecycle";
+import { revalidateSessionInTransaction } from "../../lib/session";
 import { withTransaction } from "../../lib/transactions";
 import { identityDatabaseState } from "../helpers/hr-identity-state";
 import { openBackupTimestampFixture } from "./_backup-timestamp-fixture";
@@ -244,7 +245,7 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
         },
       ),
     ).rejects.toMatchObject({
-      code: "idempotency_payload_mismatch",
+      code: "idempotency_key_payload_mismatch",
       status: 409,
     });
 
@@ -458,18 +459,11 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
       ],
     });
     expect(inv).not.toBeNull();
-    await db.recordPayment({
-      patientId: patient.id,
-      invoiceId: inv!.id,
-      kind: "payment",
-      amountMinor: 100_000,
-      currency: "YER",
-      baseCurrency: "YER",
-      exchangeRate: 1,
-      method: "cash",
-      note: null,
-      createdBy: "syn_stage3_admin",
-    });
+    await pool.query(
+      `INSERT INTO payments(receipt_number, invoice_id, patient_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, method, created_by, created_at)
+       VALUES ('REC-SYN-S3-SAMENAME', $1, $2, 'payment', 100000, 'YER', 1, 100000, 'cash', 'syn_stage3_admin', '2026-05-10T10:00:00Z')`,
+      [inv!.id, patient.id],
+    );
 
     const reportRows = await db.commissionReport("2026-01-01", "2026-12-31");
     const rowDoc1 = reportRows.find((d) => d.doctorId === doc1.partyId && d.currency === "YER");
@@ -503,14 +497,18 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
           password: "SyntheticPassword#2026",
           role: "reception",
         },
-        party: { mode: "none" },
-        reason: "تسجيل موظفة استقبال بحساب دخول",
+        party: {
+          mode: "create_new",
+          kind: "employee",
+          confirmNewParty: true,
+        },
+        reason: "تسجيل موظفة استقبال بحساب دخول وجهة موظف صريحة",
       },
       adminActor,
       { idempotencyKey: "onb-emp-with-acc-001", confirmedPlan: true },
     );
     expect(empWithAccount.userId).not.toBeNull();
-    expect(empWithAccount.partyId).toBeNull();
+    expect(empWithAccount.partyId).not.toBeNull();
 
     const empWithoutAccount = await commitHrUnifiedOnboarding(
       pool,
@@ -529,14 +527,18 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
           salaryEffectiveOn: "2026-01-01",
         },
         account: { mode: "none" },
-        party: { mode: "none" },
-        reason: "تسجيل موظف بلا حساب دخول",
+        party: {
+          mode: "create_new",
+          kind: "employee",
+          confirmNewParty: true,
+        },
+        reason: "تسجيل موظف بلا حساب دخول مع جهة موظف صريحة",
       },
       adminActor,
       { idempotencyKey: "onb-emp-no-acc-001", confirmedPlan: true },
     );
     expect(empWithoutAccount.userId).toBeNull();
-    expect(empWithoutAccount.partyId).toBeNull();
+    expect(empWithoutAccount.partyId).not.toBeNull();
 
     // Run 1: 2026-07
     const p1 = await payroll.getOrCreatePayrollPeriod("2026-07", adminSession);
@@ -674,8 +676,8 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     const {
       rows: [invMarch],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, paid_minor, base_currency, status, created_by, created_at)
-       VALUES ('INV-SYN-S3-MAR', $1, 200000, 0, 200000, 'YER', 'paid', 'syn_stage3_admin', '2026-03-10T09:00:00Z')
+      `INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by, created_at)
+       VALUES ('INV-SYN-S3-MAR', $1, 200000, 0, 'YER', 'paid', 'syn_stage3_admin', '2026-03-10T09:00:00Z')
        RETURNING id`,
       [patient.id],
     );
@@ -738,8 +740,8 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     const {
       rows: [invJuly],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, paid_minor, base_currency, status, created_by, created_at)
-       VALUES ('INV-SYN-S3-JUL', $1, 100000, 0, 100000, 'YER', 'paid', 'syn_stage3_admin', '2026-07-05T09:00:00Z')
+      `INSERT INTO invoices(invoice_number, patient_id, total_minor, discount_minor, base_currency, status, created_by, created_at)
+       VALUES ('INV-SYN-S3-JUL', $1, 100000, 0, 'YER', 'paid', 'syn_stage3_admin', '2026-07-05T09:00:00Z')
        RETURNING id`,
       [patient.id],
     );
@@ -831,13 +833,28 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     const {
       rows: [entitlementPayable],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO payables(party_id, category, description, amount_minor, paid_minor, currency, status)
-       VALUES ($1, 'salaries', 'مستحق سابق اصطناعي محفوظ', 250000, 0, 'YER', 'unpaid')
+      `INSERT INTO payables(party_id, category, description, amount_minor, currency, exchange_rate, base_amount_minor, base_currency, created_by)
+       VALUES ($1, 'salaries', 'مستحق سابق اصطناعي محفوظ', 250000, 'YER', 1, 250000, 'YER', 'syn_stage3_admin')
        RETURNING id`,
       [doc.partyId],
     );
 
-    // 5A: Security login suspension blocks login/session immediately WITHOUT touching hr_staff.work_status, salary, or party
+    const {
+      rows: [docUserRow],
+    } = await pool.query<{ password_hash: string }>(
+      "SELECT password_hash FROM users WHERE id = $1",
+      [doc.userId],
+    );
+    const preExistingDocSession: SessionPayload = {
+      userId: doc.userId!,
+      username: "dr.nabil.lifecycle",
+      role: "doctor",
+      partyId: doc.partyId,
+      credentialVersion: sessionCredentialVersion(docUserRow.password_hash),
+      expiresAt: Date.now() + 3600_000,
+    };
+
+    // 5A: Security login suspension blocks login & pre-existing session immediately WITHOUT touching hr_staff.work_status, salary, or party
     await suspendUserLoginAccess(pool, {
       targetUserId: doc.userId!,
       reason: "اشتباه أمني مؤقت في كلمة المرور",
@@ -845,8 +862,12 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     });
 
     expect(await isUserBlockedByLifecycleOn(pool, doc.userId!)).toBe(true);
-    // findUserByUsername returns undefined immediately for pre-existing session cookies!
-    expect(await db.findUserByUsername("dr.nabil.lifecycle")).toBeUndefined();
+    // revalidateSessionInTransaction returns null immediately for pre-existing session cookies!
+    expect(
+      await withTransaction(pool, (client) =>
+        revalidateSessionInTransaction(preExistingDocSession, client),
+      ),
+    ).toBeNull();
 
     const {
       rows: [staffDuringSuspend],
@@ -872,8 +893,10 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     });
     expect(await isUserBlockedByLifecycleOn(pool, doc.userId!)).toBe(false);
     // Session opened BEFORE future termination is currently valid:
-    const activePreExistingSessionUser = await db.findUserByUsername("dr.nabil.lifecycle");
-    expect(activePreExistingSessionUser?.id).toBe(doc.userId);
+    const activePreExistingSession = await withTransaction(pool, (client) =>
+      revalidateSessionInTransaction(preExistingDocSession, client),
+    );
+    expect(activePreExistingSession?.userId).toBe(doc.userId);
 
     // 5B: Future service termination does NOT cut off access or clinical booking early!
     const futureIso = new Date(Date.now() + 2 * 3600_000).toISOString();
@@ -885,7 +908,13 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     });
     expect(scheduledTerm.status).toBe("scheduled");
     expect(await isUserBlockedByLifecycleOn(pool, doc.userId!)).toBe(false);
-    expect((await db.findUserByUsername("dr.nabil.lifecycle"))?.id).toBe(doc.userId);
+    expect(
+      (
+        await withTransaction(pool, (client) =>
+          revalidateSessionInTransaction(preExistingDocSession, client),
+        )
+      )?.userId,
+    ).toBe(doc.userId);
     expect(await isDoctorPartyServiceTerminatedOn(pool, doc.partyId!)).toBe(false);
 
     // 5C: When effective_at arrives — WITH CRON COMPLETELY STOPPED (hr_staff.work_status is STILL 'active'!) —
@@ -904,7 +933,11 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
 
     // Real-time checks reject the pre-existing session and block clinical booking anyway!
     expect(await isUserBlockedByLifecycleOn(pool, doc.userId!)).toBe(true);
-    expect(await db.findUserByUsername("dr.nabil.lifecycle")).toBeUndefined();
+    expect(
+      await withTransaction(pool, (client) =>
+        revalidateSessionInTransaction(preExistingDocSession, client),
+      ),
+    ).toBeNull();
     expect(await isDoctorPartyServiceTerminatedOn(pool, doc.partyId!)).toBe(true);
     const blockedBooking = await withTransaction(pool, (client) =>
       lockBookableAppointmentDoctor(client, doc.partyId!),
@@ -914,11 +947,11 @@ describe("Stage 3 Unified Staff/Doctor Onboarding, Commission Policy & Real-Time
     // Entitlements, payable, party row, and hr_staff row remain 100% intact!
     const {
       rows: [preservedPayable],
-    } = await pool.query<{ amount_minor: string; status: string }>(
-      "SELECT amount_minor::text, status FROM payables WHERE id = $1",
+    } = await pool.query<{ amount_minor: string; party_id: number }>(
+      "SELECT amount_minor::text, party_id FROM payables WHERE id = $1",
       [entitlementPayable.id],
     );
-    expect(preservedPayable).toEqual({ amount_minor: "250000", status: "unpaid" });
+    expect(preservedPayable).toEqual({ amount_minor: "250000", party_id: doc.partyId });
 
     // 5D: Verified Owner is protected against both security suspension and service termination (403)
     await expect(

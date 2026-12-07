@@ -53,6 +53,7 @@ function fixture() {
   if (sql.includes("FROM public.users WHERE id=ANY")) return { rows: [state.owner, state.actor] };
   if (sql.includes("FROM public.staff_identity_current WHERE user_id=ANY")) return { rows: state.bindings };
   if (sql.includes("FROM public.parties WHERE id=$1")) return { rows: [state.provider] };
+  if (sql.includes("to_regclass(")) return { rows: [{ has_control: false, has_bindings: false, has_suspensions: false, has_terminations: false, has_staff: false, has_account_links: false }] };
   if (/FROM public\.users\s+u\b/.test(sql)) return { rows: state.directory };
   if (/^(BEGIN|SET LOCAL|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/.test(sql) || (sql.includes("pg_advisory_lock_shared") || sql.includes("pg_advisory_xact_lock_shared"))) return { rows: [] };
   throw new Error(`Unhandled synthetic query: ${sql}`);

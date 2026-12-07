@@ -2,12 +2,36 @@ import { cookies, headers } from "next/headers";
 import { SESSION_COOKIE, readSessionToken, sessionCredentialVersion, carryLegacySessionEvidence, readSignedSessionEnvelope, hasCanonicalSessionMarker, type SessionPayload } from "./auth";
 import { sessionPermissionVersion } from "./auth";
 import { financeAccessFor } from "./finance-permissions";
+import * as dbModule from "./db";
 import { findUserByUsername, findLegacyUserByUsernameReadOnlySnapshot, type StaffUser, type DbClient } from "./db";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle-check";
+
+function resolveSessionLifecycleReader(client?: DbClient): Pick<DbClient, "query"> | null {
+  if (client && typeof client.query === "function") return client;
+  let maybeGetPool: (() => Pick<DbClient, "query">) | undefined;
+  try {
+    maybeGetPool = dbModule.getPool;
+  } catch {
+    maybeGetPool = undefined;
+  }
+  if (typeof maybeGetPool !== "function") return null;
+  if (!process.env.DATABASE_URL?.trim() && process.env.USE_LOCAL_DB !== "true") return null;
+  try {
+    const pool = maybeGetPool();
+    return pool && typeof pool.query === "function" ? pool : null;
+  } catch {
+    return null;
+  }
+}
 
 async function currentSession(payload: SessionPayload | null, client?: DbClient): Promise<SessionPayload | null> {
   if (!payload?.credentialVersion) return null;
   const user = client ? await findUserByUsername(payload.username, client) : await findUserByUsername(payload.username);
-  return currentSessionForUser(payload, user);
+  const checked = currentSessionForUser(payload, user);
+  if (!checked || !user) return null;
+  const lifecycleReader = resolveSessionLifecycleReader(client);
+  if (lifecycleReader && await isUserBlockedByLifecycleOn(lifecycleReader, user.id)) return null;
+  return checked;
 }
 
 function currentSessionForUser(payload: SessionPayload, user: StaffUser | null): SessionPayload | null {
@@ -103,5 +127,9 @@ export async function revalidateSessionInTransaction(
  * snapshot. Never use this read projection as permission to mutate. */
 export async function revalidateLegacySessionReadOnlySnapshot(payload: SessionPayload, client: DbClient): Promise<SessionPayload | null> {
   if (!payload?.credentialVersion) return null;
-  return currentSessionForUser(payload, await findLegacyUserByUsernameReadOnlySnapshot(payload.username, client));
+  const user = await findLegacyUserByUsernameReadOnlySnapshot(payload.username, client);
+  const checked = currentSessionForUser(payload, user);
+  if (!checked || !user) return null;
+  if (await isUserBlockedByLifecycleOn(client, user.id)) return null;
+  return checked;
 }

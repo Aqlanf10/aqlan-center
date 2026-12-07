@@ -67,7 +67,7 @@ it("limits a revocable print grant to the assigned staff identity, task and orde
   const {changeTaskDispatch,listTaskDispatches,readTaskDispatch}=await import("../../lib/lab-task-dispatch");
   const owner=await fx.session("owner"), courier=await fx.session("courier");
   const [{id:user}]=await q("SELECT id FROM users WHERE username=$1",[ACCOUNTS.courier.username]);
-  const [{id:staff}]=await q("INSERT INTO hr_staff(full_name,user_id,created_by) VALUES('Synthetic courier',$1,'Synthetic') RETURNING id",[user]);
+  const [{id:staff}]=await q("INSERT INTO hr_staff(full_name,user_id,work_status,contract_kind,created_by) VALUES('Synthetic courier',$1,'active','commission','Synthetic') RETURNING id",[user]);
   const [{id:task}]=await q(`INSERT INTO hr_tasks(title,owner_user_id,owner_display_name,assignee_staff_id,assignee_user_id,assignee_label,created_by)
     VALUES('Synthetic delivery',$1,'Synthetic',$2,$1,'Synthetic courier','Synthetic') RETURNING id`,[user,staff]);
   const first=await order("sent"), other=await order("sent");
