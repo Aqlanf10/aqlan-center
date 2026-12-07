@@ -258,7 +258,7 @@ describe("Owner Account Setup («إعداد حساب المالك») on isolated
       ownerUserId: ownerCandidateId,
       ownerUsername: "syn-owner-candidate",
       verifiedBy: "operator:pg18-test-02",
-      passwordChanged: false,
+      credentialsUnchanged: true,
       duplicateAccountCreated: false,
     });
     expect(JSON.stringify(auditRes.rows)).not.toContain(validIssued.token);

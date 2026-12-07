@@ -175,6 +175,7 @@ it("binds an existing admin via operator-issued single-use token over HTTP + bro
   const { resetPoolForTesting } = await import(pathToFileURL(join(process.cwd(), "lib/db.ts")).href);
   const serverEnv = {
     ...process.env,
+    NODE_ENV: "production",
     DATABASE_ENVIRONMENT: "staging",
     APP_ORIGIN: baseUrl,
   };

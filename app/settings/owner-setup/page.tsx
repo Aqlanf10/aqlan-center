@@ -74,7 +74,6 @@ export default function OwnerSetupPage() {
         payload?.message
           ?? "تم ربط حسابك الحالي بصفته «المالك» بنجاح دون إنشاء حساب مكرر أو تغيير كلمة المرور. سجّل الدخول من جديد لتفعيل صفة «المالك».",
       );
-      setSession(null);
     } catch {
       setError("تعذّر الاتصال بالخادم.");
     } finally {
@@ -108,6 +107,7 @@ export default function OwnerSetupPage() {
           </div>
           <a
             href="/login"
+            onClick={() => setSession(null)}
             className="inline-flex min-h-11 items-center rounded-xl bg-navy-900 px-5 py-2.5 text-sm font-bold text-white hover:bg-navy-800"
           >
             تسجيل الدخول من جديد

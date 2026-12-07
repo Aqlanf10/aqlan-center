@@ -525,7 +525,7 @@ export async function completeOwnerAccountSetupOn(
           environmentLabel: currentEnv.label,
           environmentFingerprintPrefix: currentEnv.fingerprint.slice(0, 12),
           challengeId: challenge.id,
-          passwordChanged: false,
+          credentialsUnchanged: true,
           duplicateAccountCreated: false,
         },
       });
