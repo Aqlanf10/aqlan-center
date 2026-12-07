@@ -2,7 +2,9 @@ import { legacySessionEvidence } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { createStaffUser, findUserByUsername, listUsers, recordAudit } from "@/lib/db";
+import { createStaffUser, ensureSchema, findUserByUsername, getPool, listUsers, recordAudit } from "@/lib/db";
+import { loadDoctorEffectiveCommissionPoliciesWith } from "@/lib/doctor-commission-policy-view";
+import { loadOpenUserAccessSuspensionsWith } from "@/lib/staff-lifecycle";
 import { hashPassword } from "@/lib/auth";
 import { isAdmin, isRole } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
@@ -40,11 +42,24 @@ export async function GET() {
   }
   if (!actor.isOwner && !actor.effective["staff.view"]) return forbidden();
   try {
-    const [users, accessList] = await Promise.all([
+    await ensureSchema();
+    const pool = getPool();
+    const [users, accessList, policies, suspensions, staffLinksRes] = await Promise.all([
       listUsers(),
       listAllStaffAccessSnapshots(),
+      loadDoctorEffectiveCommissionPoliciesWith(pool),
+      loadOpenUserAccessSuspensionsWith(pool),
+      pool.query<{ user_id: number; staff_id: number }>(
+        `SELECT user_id, id AS staff_id FROM hr_staff WHERE user_id IS NOT NULL
+         UNION
+         SELECT user_id, staff_id FROM hr_staff_account_links WHERE closed_at IS NULL`,
+      ),
     ]);
     const accessById = new Map(accessList.map((entry) => [entry.userId, entry]));
+    const staffByUserId = new Map<number, number>();
+    for (const r of staffLinksRes.rows) {
+      staffByUserId.set(Number(r.user_id), Number(r.staff_id));
+    }
     return NextResponse.json(
       users.map((user) => {
         const access = accessById.get(user.id);
@@ -53,6 +68,12 @@ export async function GET() {
           isOwner: access?.isOwner ?? false,
           permissionVersion: access?.version ?? 1,
           hasCustomOverrides: access?.hasCustomOverrides ?? false,
+          hrStaffId: staffByUserId.get(user.id) ?? null,
+          accessSuspension: suspensions.get(user.id) ?? null,
+          effectiveCommissionPolicy:
+            user.partyId !== null && user.partyId !== undefined
+              ? policies.get(user.partyId) ?? null
+              : null,
         };
       }),
     );
@@ -131,9 +152,15 @@ export async function POST(request: Request) {
     }
     const evidence = legacySessionEvidence(session);
     if (!evidence) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+    const explicitPartyId =
+      typeof source.partyId === "number" && Number.isSafeInteger(source.partyId) && source.partyId > 0
+        ? source.partyId
+        : null;
     const created = await createStaffUser({
       username, displayName, role: source.role,
       passwordHash: await hashPassword(password),
+      partyId: explicitPartyId,
+      createNewParty: source.createNewParty === false ? false : undefined,
       specialty, branch, permissions, commissionConfig,
     }, { actor: session.username, actorRole: session.role, reason: "إنشاء مستخدم" }, { evidence, studio: true });
     await recordAudit({

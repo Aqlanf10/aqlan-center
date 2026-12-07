@@ -4,11 +4,11 @@
   "generatedBy": "ensureSchema()",
   "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 206,
-    "columns": 2376,
-    "constraints": 3081,
-    "indexes": 573,
-    "triggers": 204
+    "tables": 213,
+    "columns": 2444,
+    "constraints": 3189,
+    "indexes": 592,
+    "triggers": 214
   },
   "tables": {
     "agreement_delta_amendments": {
@@ -5194,6 +5194,10 @@
           "type": "int4",
           "nullable": false
         },
+        "identity_evidence": {
+          "type": "jsonb",
+          "nullable": true
+        },
         "new_check_in": {
           "type": "timestamptz",
           "nullable": true
@@ -5226,6 +5230,10 @@
           "type": "text",
           "nullable": false
         },
+        "requester_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
         "staff_id": {
           "type": "int4",
           "nullable": false
@@ -5241,6 +5249,7 @@
       "unique": [],
       "checks": [
         "hr_attendance_corrections_field_corrected_check",
+        "hr_attendance_corrections_identity_evidence_check",
         "hr_attendance_corrections_reason_check",
         "hr_attendance_corrections_status_check"
       ],
@@ -5262,6 +5271,15 @@
           "refColumns": [
             "id"
           ]
+        },
+        {
+          "columns": [
+            "requester_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
         }
       ],
       "indexes": {
@@ -5278,7 +5296,14 @@
           "unique": true
         }
       },
-      "triggers": {}
+      "triggers": {
+        "hr_correction_identity_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "UPDATE"
+          ]
+        }
+      }
     },
     "hr_attendance_punch_events": {
       "columns": {
@@ -5907,6 +5932,213 @@
         }
       }
     },
+    "hr_identity_events": {
+      "columns": {
+        "action": {
+          "type": "text",
+          "nullable": false
+        },
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "details": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "revision": {
+          "type": "int4",
+          "nullable": false
+        },
+        "run_id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "source_ref": {
+          "type": "text",
+          "nullable": false
+        },
+        "staff_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "hr_identity_events_action_check",
+        "hr_identity_events_details_check",
+        "hr_identity_events_reason_check",
+        "hr_identity_events_revision_check",
+        "hr_identity_events_source_ref_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "run_id"
+          ],
+          "refTable": "hr_identity_import_runs",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "staff_id"
+          ],
+          "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_identity_events_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "hr_identity_events_staff_idx": {
+          "columns": [
+            "staff_id",
+            "revision",
+            "id"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "hr_identity_events_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "hr_identity_import_runs": {
+      "columns": {
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "intent_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "operation": {
+          "type": "text",
+          "nullable": false
+        },
+        "plan_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "request_id": {
+          "type": "text",
+          "nullable": false
+        },
+        "response": {
+          "type": "jsonb",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "actor_user_id",
+          "operation",
+          "request_id"
+        ],
+        [
+          "plan_digest"
+        ]
+      ],
+      "checks": [
+        "hr_identity_import_runs_intent_digest_check",
+        "hr_identity_import_runs_operation_check",
+        "hr_identity_import_runs_plan_digest_check",
+        "hr_identity_import_runs_request_id_check",
+        "hr_identity_import_runs_response_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_identity_import_runs_actor_user_id_operation_request_id_key": {
+          "columns": [
+            "actor_user_id",
+            "operation",
+            "request_id"
+          ],
+          "unique": true
+        },
+        "hr_identity_import_runs_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "hr_identity_import_runs_plan_digest_key": {
+          "columns": [
+            "plan_digest"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "hr_identity_runs_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
     "hr_leave_balances": {
       "columns": {
         "allocated_days": {
@@ -6054,6 +6286,10 @@
           "type": "int4",
           "nullable": false
         },
+        "identity_evidence": {
+          "type": "jsonb",
+          "nullable": true
+        },
         "is_partial_day": {
           "type": "bool",
           "nullable": false
@@ -6069,6 +6305,10 @@
         "reason": {
           "type": "text",
           "nullable": false
+        },
+        "requester_user_id": {
+          "type": "int4",
+          "nullable": true
         },
         "staff_id": {
           "type": "int4",
@@ -6094,6 +6334,7 @@
       "checks": [
         "hr_leave_requests_check",
         "hr_leave_requests_days_count_check",
+        "hr_leave_requests_identity_evidence_check",
         "hr_leave_requests_partial_hours_check",
         "hr_leave_requests_reason_check",
         "hr_leave_requests_status_check"
@@ -6113,6 +6354,15 @@
             "staff_id"
           ],
           "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "requester_user_id"
+          ],
+          "refTable": "users",
           "refColumns": [
             "id"
           ]
@@ -6140,7 +6390,14 @@
           "unique": false
         }
       },
-      "triggers": {}
+      "triggers": {
+        "hr_leave_identity_immutable": {
+          "timing": "BEFORE",
+          "events": [
+            "UPDATE"
+          ]
+        }
+      }
     },
     "hr_leave_types": {
       "columns": {
@@ -6201,6 +6458,119 @@
             "id"
           ],
           "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "hr_onboarding_runs": {
+      "columns": {
+        "actor_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "uuid",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": false
+        },
+        "intent_digest": {
+          "type": "text",
+          "nullable": false
+        },
+        "party_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "response": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "staff_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key"
+        ]
+      ],
+      "checks": [
+        "hr_onboarding_runs_idempotency_key_check",
+        "hr_onboarding_runs_intent_digest_check",
+        "hr_onboarding_runs_response_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "staff_id"
+          ],
+          "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "actor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_onboarding_runs_idempotency_key_unique": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "hr_onboarding_runs_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "hr_onboarding_runs_staff_idx": {
+          "columns": [
+            "staff_id",
+            "created_at"
+          ],
+          "unique": false
         }
       },
       "triggers": {}
@@ -6853,6 +7223,117 @@
       },
       "triggers": {}
     },
+    "hr_service_terminations": {
+      "columns": {
+        "effective_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "effective_date": {
+          "type": "date",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "reactivated_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "reactivated_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "reactivated_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "reactivation_reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "recorded_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "staff_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "hr_service_terminations_reactivation_complete",
+        "hr_service_terminations_reason_check",
+        "hr_service_terminations_recorded_by_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "staff_id"
+          ],
+          "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "reactivated_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "recorded_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_service_terminations_effective_idx": {
+          "columns": [
+            "effective_at"
+          ],
+          "unique": false
+        },
+        "hr_service_terminations_open_staff_idx": {
+          "columns": [
+            "staff_id"
+          ],
+          "unique": true
+        },
+        "hr_service_terminations_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "hr_settings": {
       "columns": {
         "description": {
@@ -6946,6 +7427,10 @@
           "type": "int4",
           "nullable": false
         },
+        "identity_revision": {
+          "type": "int4",
+          "nullable": false
+        },
         "job_title": {
           "type": "text",
           "nullable": false
@@ -7005,6 +7490,7 @@
         "hr_staff_contract_kind_check",
         "hr_staff_department_check",
         "hr_staff_full_name_check",
+        "hr_staff_identity_revision_check",
         "hr_staff_job_title_check",
         "hr_staff_note_check",
         "hr_staff_pay_terms_complete",
@@ -7052,7 +7538,130 @@
           "unique": false
         }
       },
-      "triggers": {}
+      "triggers": {
+        "hr_identity_legacy_guard": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "hr_staff_account_links": {
+      "columns": {
+        "closed_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "closed_event_id": {
+          "type": "int8",
+          "nullable": true
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "opened_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "opened_event_id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "staff_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "hr_staff_account_links_check",
+        "hr_staff_account_links_check1"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "closed_event_id"
+          ],
+          "refTable": "hr_identity_events",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "opened_event_id"
+          ],
+          "refTable": "hr_identity_events",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "staff_id"
+          ],
+          "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_staff_account_links_current_user": {
+          "columns": [
+            "user_id"
+          ],
+          "unique": true
+        },
+        "hr_staff_account_links_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "hr_staff_account_links_staff_history": {
+          "columns": [
+            "staff_id",
+            "user_id",
+            "id"
+          ],
+          "unique": false
+        }
+      },
+      "triggers": {
+        "hr_account_link_history": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        },
+        "hr_identity_account_source": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        }
+      }
     },
     "hr_staff_changes": {
       "columns": {
@@ -7132,6 +7741,125 @@
       },
       "triggers": {
         "hr_staff_changes_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "hr_staff_party_links": {
+      "columns": {
+        "closed_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "closed_event_id": {
+          "type": "int8",
+          "nullable": true
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "opened_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "opened_event_id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "party_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "staff_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "hr_staff_party_links_check",
+        "hr_staff_party_links_check1"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "closed_event_id"
+          ],
+          "refTable": "hr_identity_events",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "opened_event_id"
+          ],
+          "refTable": "hr_identity_events",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "staff_id"
+          ],
+          "refTable": "hr_staff",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "hr_staff_party_links_current_party": {
+          "columns": [
+            "party_id"
+          ],
+          "unique": true
+        },
+        "hr_staff_party_links_current_staff": {
+          "columns": [
+            "staff_id"
+          ],
+          "unique": true
+        },
+        "hr_staff_party_links_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "hr_identity_party_kind": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "hr_identity_party_source": {
+          "timing": "BEFORE",
+          "events": [
+            "INSERT"
+          ]
+        },
+        "hr_party_link_history": {
           "timing": "BEFORE",
           "events": [
             "DELETE",
@@ -22159,6 +22887,103 @@
             "visit_id"
           ],
           "unique": false
+        }
+      },
+      "triggers": {}
+    },
+    "user_access_suspensions": {
+      "columns": {
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "lift_reason": {
+          "type": "text",
+          "nullable": true
+        },
+        "lifted_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "lifted_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "lifted_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "suspended_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "suspended_by": {
+          "type": "text",
+          "nullable": false
+        },
+        "suspended_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "user_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "user_access_suspensions_lift_complete",
+        "user_access_suspensions_reason_check",
+        "user_access_suspensions_suspended_by_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "lifted_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "suspended_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "user_access_suspensions_open_user_idx": {
+          "columns": [
+            "user_id"
+          ],
+          "unique": true
+        },
+        "user_access_suspensions_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
         }
       },
       "triggers": {}

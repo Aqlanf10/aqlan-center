@@ -21,6 +21,8 @@ import { toInputAmount } from "@/lib/money";
 import { CommissionCategoryEditor } from "@/components/settings/CommissionCategoryEditor";
 import { StaffAccessPanel } from "@/components/settings/StaffAccessPanel";
 import { financeAccessFor, type FinanceAccess } from "@/lib/finance-permissions";
+import type { DoctorEffectiveCommissionPolicyView } from "@/lib/doctor-commission-policy-view";
+import type { UserAccessSuspensionView } from "@/lib/staff-lifecycle";
 import { Shield } from "lucide-react";
 
 interface ClinicServiceItem {
@@ -46,6 +48,9 @@ interface StaffAccount {
   isOwner?: boolean;
   permissionVersion?: number;
   hasCustomOverrides?: boolean;
+  hrStaffId?: number | null;
+  accessSuspension?: UserAccessSuspensionView | null;
+  effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
   createdAt: string;
 }
 
@@ -493,15 +498,23 @@ export default function UsersAndDoctorsPage() {
               </span>
             </button>
           ) : null}
+          <a
+            href="/hr?tab=staff&onboarding=1"
+            data-testid="settings-hr-onboarding-link"
+            className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
+          >
+            إضافة موظف / طبيب (الموارد البشرية)
+          </a>
           {governed ? (
-            <p className="max-w-xs text-xs text-slate-600">إنشاء حساب جديد بعد تثبيت الهوية يتطلب مسار تسجيل مستقلًا. يمكن إدارة الحسابات المرتبطة أدناه.</p>
+            <p className="max-w-xs text-xs text-slate-600">إنشاء حساب دخول جديد بعد تثبيت الهوية محجوز لـ B2؛ يمكن ربط وإدارة الحسابات أدناه أو عبر الموارد البشرية.</p>
           ) : (<button
+            type="button"
             onClick={() => {
               setAdding(true);
               setPermissionsPanelUserId(null);
               closeEditor();
             }}
-            className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
+            className="rounded-xl border border-brand-orange/40 bg-brand-orange/10 px-3.5 py-2 text-xs font-extrabold text-brand-orange transition-colors hover:bg-brand-orange/20"
           >
             + إضافة طبيب / مستخدم جديد
           </button>)}
@@ -840,6 +853,20 @@ export default function UsersAndDoctorsPage() {
                             المالك الموثّق
                           </span>
                         ) : null}
+                        {user.accessSuspension ? (
+                          <span
+                            data-testid={`user-suspended-badge-${user.id}`}
+                            title={`سبب التعليق الأمني: ${user.accessSuspension.reason}`}
+                            className="rounded-md border border-red-300 bg-red-50 px-2 py-0.5 text-[10px] font-black text-red-800"
+                          >
+                            🔒 الدخول معلّق أمنيًا
+                          </span>
+                        ) : null}
+                        {user.hrStaffId !== undefined ? (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            {user.hrStaffId ? `ملف HR #${user.hrStaffId}` : "بلا ملف HR"}
+                          </span>
+                        ) : null}
                         {user.hasCustomOverrides ? (
                           <span className="text-[11px] font-bold text-brand-blue">
                             · صلاحيات مخصّصة
@@ -864,16 +891,55 @@ export default function UsersAndDoctorsPage() {
                   </div>
 
                   {/* Doctor Commission & Permissions Badges */}
+                  {isDoctor && governed && user.effectiveCommissionPolicy && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div
+                        data-testid={`settings-doctor-commission-${user.id}`}
+                        className={`rounded-xl border px-3 py-1.5 text-right ${
+                          user.effectiveCommissionPolicy.status === "conflict"
+                            ? "border-amber-300 bg-amber-50"
+                            : "border-emerald-100 bg-emerald-50/70"
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold text-emerald-800">سياسة العمولة السارية</div>
+                        <div className="text-xs font-black text-emerald-950">
+                          {user.effectiveCommissionPolicy.status === "conflict"
+                            ? "⚠️ تعارض عمولة يحتاج مراجعة"
+                            : `${user.effectiveCommissionPolicy.summaryAr}${
+                                user.effectiveCommissionPolicy.effectiveFrom
+                                  ? ` · منذ ${user.effectiveCommissionPolicy.effectiveFrom}`
+                                  : ""
+                              }`}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {isDoctor && !governed && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 px-3 py-1.5 text-right">
-                        <div className="text-[10px] font-bold text-emerald-800">طريقة الاحتساب</div>
+                      <div
+                        data-testid={`settings-doctor-commission-${user.id}`}
+                        title={user.effectiveCommissionPolicy?.conflictMessageAr ?? undefined}
+                        className={`rounded-xl border px-3 py-1.5 text-right ${
+                          user.effectiveCommissionPolicy?.status === "conflict"
+                            ? "border-amber-300 bg-amber-50"
+                            : "border-emerald-100 bg-emerald-50/70"
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold text-emerald-800">سياسة العمولة السارية</div>
                         <div className="text-xs font-black text-emerald-900">
-                          {comm.calculationMode === "by_category"
-                            ? "نسب متغيرة حسب الخدمة"
-                            : comm.calculationMode === "fixed"
-                            ? "مبلغ ثابت"
-                            : `${comm.defaultPercent}% عامة`}
+                          {user.effectiveCommissionPolicy
+                            ? user.effectiveCommissionPolicy.status === "conflict"
+                              ? "⚠️ تعارض عمولة يحتاج مراجعة"
+                              : `${user.effectiveCommissionPolicy.summaryAr}${
+                                  user.effectiveCommissionPolicy.effectiveFrom
+                                    ? ` · منذ ${user.effectiveCommissionPolicy.effectiveFrom}`
+                                    : ""
+                                }`
+                            : comm.calculationMode === "by_category"
+                              ? "نسب متغيرة حسب الخدمة"
+                              : comm.calculationMode === "fixed"
+                                ? "مبلغ ثابت"
+                                : `${comm.defaultPercent}% عامة`}
                         </div>
                       </div>
 
@@ -953,6 +1019,9 @@ export default function UsersAndDoctorsPage() {
                     >
                       تعديل الملف
                     </button>
+                    {!user.isOwner && (
+                      <UserSecuritySuspensionControl user={user} onUpdated={load} />
+                    )}
                   </div>
                 </div>
               </div>
@@ -3054,5 +3123,120 @@ export default function UsersAndDoctorsPage() {
         </div>
       )}
     </main>
+  );
+}
+
+function UserSecuritySuspensionControl({
+  user,
+  onUpdated,
+}: {
+  user: StaffAccount;
+  onUpdated: () => Promise<void> | void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const isSuspended = Boolean(user.accessSuspension);
+
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/users/${user.id}/suspension`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: isSuspended ? "unsuspend" : "suspend",
+          reason: reason.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.message ?? "تعذّر تحديث تعليق الدخول الأمني.");
+      }
+      setOpen(false);
+      setReason("");
+      await onUpdated();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "تعذّر تحديث تعليق الدخول الأمني.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid={`user-security-suspend-btn-${user.id}`}
+        onClick={() => {
+          setOpen(true);
+          setErr(null);
+        }}
+        className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+          isSuspended
+            ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            : "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+        }`}
+      >
+        {isSuspended ? "رفع تعليق الدخول" : "تعليق الدخول الأمني"}
+      </button>
+      {open && (
+        <div
+          data-testid={`user-security-suspend-modal-${user.id}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl" dir="rtl">
+            <h3 className="text-sm font-black text-navy-900">
+              {isSuspended ? "رفع تعليق الدخول الأمني" : "تعليق الدخول الأمني الفوري"}: {user.displayName}
+            </h3>
+            <p className="mt-1 text-xs leading-6 text-slate-600">
+              إجراء أمني مستقل على حساب الدخول فقط (@{user.username}): يوقف تسجيل الدخول والجلسات النشطة فورًا دون تغيير حالة العمل في الموارد البشرية أو العقد أو الراتب أو الجهة المالية.
+            </p>
+            {user.accessSuspension && (
+              <div className="mt-2 rounded-lg bg-red-50 p-2.5 text-xs text-red-900">
+                السبب الحالي: {user.accessSuspension.reason}
+              </div>
+            )}
+            <label className="mt-3 block text-xs font-bold text-slate-700">
+              السبب الإلزامي (يُسجّل في التدقيق) *
+              <input
+                aria-label="سبب تعليق أو رفع تعليق الدخول"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={isSuspended ? "سبب رفع التعليق الأمني" : "سبب تعليق الدخول الأمني"}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-normal"
+              />
+            </label>
+            {err && (
+              <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-xs font-bold text-red-700">
+                {err}
+              </p>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-600"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                data-testid={`confirm-user-security-suspend-${user.id}`}
+                disabled={busy || reason.trim().length < 3}
+                onClick={() => void submit()}
+                className={`rounded-xl px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-50 ${
+                  isSuspended ? "bg-emerald-700" : "bg-red-700"
+                }`}
+              >
+                {busy ? "جارٍ الحفظ…" : isSuspended ? "تأكيد رفع التعليق" : "تأكيد تعليق الدخول"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

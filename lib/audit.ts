@@ -172,6 +172,12 @@ export type AuditAction =
   | "staff.owner.setup_token.issue"
   | "staff.owner.bind"
   | "patient.numbering.studio_handoff"
+  | "hr.onboarding.complete"
+  | "hr.identity.reconcile"
+  | "hr.staff.terminate"
+  | "hr.staff.reactivate"
+  | "user.access.suspend"
+  | "user.access.unsuspend"
   | "visit.link";
 
 export const AUDIT_LABEL: Record<AuditAction, string> = {
@@ -464,6 +470,12 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "staff.owner.setup_token.issue": "إصدار رمز إعداد حساب المالك",
   "staff.owner.bind": "اعتماد وربط حساب المالك",
   "patient.numbering.studio_handoff": "اعتماد تسليم ترقيم Studio إلى قاعدة الإصدار",
+  "hr.onboarding.complete": "إتمام التسجيل والربط الموحّد لموظف/طبيب",
+  "hr.identity.reconcile": "اعتماد تسوية ربط هوية الطاقم",
+  "hr.staff.terminate": "تسجيل إنهاء خدمة موظف/طبيب",
+  "hr.staff.reactivate": "إعادة تفعيل خدمة موظف/طبيب بقرار مخوّل",
+  "user.access.suspend": "تعليق دخول حساب مستخدم أمنيًا",
+  "user.access.unsuspend": "رفع تعليق الدخول الأمني عن حساب مستخدم",
   "staff.account.update": "تعديل حساب موظف (تفعيل/إيقاف/اسم/دور/ربط طبيب/كلمة مرور مؤقتة)",
   "lab_order.prescription_updated": "تحديث مواصفات إرسالية المختبر",
   "ortho.case_update": "تحديث مرحلة أو مثبت أو إقفال حالة تقويم",
@@ -509,6 +521,12 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "staff.owner.setup_token.issue",
   "staff.owner.bind",
   "patient.numbering.studio_handoff",
+  "hr.onboarding.complete",
+  "hr.identity.reconcile",
+  "hr.staff.terminate",
+  "hr.staff.reactivate",
+  "user.access.suspend",
+  "user.access.unsuspend",
 ];
 
 export function isSensitive(action: AuditAction): boolean {

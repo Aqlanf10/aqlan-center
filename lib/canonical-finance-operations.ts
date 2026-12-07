@@ -74,6 +74,10 @@ import {
   getAccountName,
 } from "./accounting";
 import { PARTY_AUDIT_FIELDS, auditChanges, auditSnapshot } from "./audit-diff";
+import {
+  loadDoctorEffectiveCommissionPoliciesWith,
+  type DoctorEffectiveCommissionPolicyView,
+} from "./doctor-commission-policy-view";
 import { CanonicalFinanceRefusal } from "./canonical-finance-http";
 import { NO_STORE } from "./canonical-patient-http";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
@@ -691,7 +695,10 @@ export async function commandCanonicalPayableCreate(
 
 // ─── Parties Directory & Management ─────────────────────────────────────────
 
-export type ProjectedParty = Omit<Party, "commissionPercent"> & { commissionPercent?: number };
+export type ProjectedParty = Omit<Party, "commissionPercent"> & {
+  commissionPercent?: number;
+  effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
+};
 
 /**
  * Explicit allowlist projection for `/api/parties` (Owner Money Rule 6615124926):
@@ -735,14 +742,25 @@ export async function readCanonicalParties(session: VerifiedDurableSession, para
   const rawKind = params.get("kind");
   const kind: PartyKind | undefined = isPartyKind(rawKind) ? rawKind : undefined;
   return runCanonicalReadSnapshot(session, "read:parties.directory", async (query, scope) => {
-    const parties = await listPartiesWith(query, kind);
+    const [parties, commissionPolicies] = await Promise.all([
+      listPartiesWith(query, kind),
+      kind && kind !== "doctor"
+        ? Promise.resolve(new Map<number, DoctorEffectiveCommissionPolicyView>())
+        : loadDoctorEffectiveCommissionPoliciesWith(query),
+    ]);
     const authority = {
       canViewAllCommissions: scope.granted("finance.commissions.view-all") || scope.granted("finance.commissions.manage-rates"),
       canViewOwnCommissions: scope.granted("finance.commissions.view-own"),
       clinicianPartyId: scope.clinicianPartyId,
       canManageParties: scope.granted("finance.parties.manage"),
     };
-    return parties.map((party) => projectCanonicalParty(party, authority));
+    return parties.map((party) => {
+      const projected = projectCanonicalParty(party, authority);
+      if (party.kind === "doctor" && projected.commissionPercent !== undefined) {
+        projected.effectiveCommissionPolicy = commissionPolicies.get(party.id) ?? null;
+      }
+      return projected;
+    });
   }, { errorPrefix: "STAFF_READ", maxBytes: MAX_BYTES });
 }
 
@@ -786,6 +804,25 @@ export async function commandCanonicalPartyCreate(
     });
     return party;
   });
+}
+
+export async function commandCanonicalExternalPartyCreate(
+  session: VerifiedDurableSession,
+  source: Record<string, unknown>,
+  pool = getPool(),
+): Promise<Party> {
+  const ACTION = "finance.parties.manage" as const;
+  await withStaffOperation(pool, session, ACTION, async (client, handle) => {
+    await staffOperationIdentity(client, handle, ACTION);
+  });
+  if (source.kind === "doctor" || source.kind === "employee") {
+    throw conflict(
+      "internal_party_requires_hr_onboarding",
+      "إضافة طبيب أو موظف داخلي تتم عبر المسار الموحّد في الموارد البشرية (/hr?tab=staff&onboarding=1) لمنع تكرار الجهات وفقدان الربط.",
+      { redirectHref: "/hr?tab=staff&onboarding=1" },
+    );
+  }
+  return commandCanonicalPartyCreate(session, source, pool);
 }
 
 export async function commandCanonicalPartyUpdate(

@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "4de4cb6823c6362ce787610f34560660e36dbebbf30ec233ab2afdefbb795b73",
+  "sourceDigest": "0bc0d20843ea9ba6e38d91639c0973f546cabf5b6293e63e2fea8209bd2da648",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 459,
+    "routeMethods": 465,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -126,7 +126,7 @@
       "public": 8,
       "public-app-manifest": 2,
       "shared-authorized-media": 2,
-      "staff-canonical-done": 375,
+      "staff-canonical-done": 381,
       "staff-entry": 5,
       "staff-excluded": 16,
       "staff-owner-only": 28,
@@ -144,7 +144,7 @@
       "staff-page": 70,
       "unknown": 0
     },
-    "legacyReferenceFiles": 277,
+    "legacyReferenceFiles": 281,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -212,9 +212,11 @@
     "app/api/hr/contracts/route.ts",
     "app/api/hr/directory/route.ts",
     "app/api/hr/identity-preview/route.ts",
+    "app/api/hr/identity-reconcile/route.ts",
     "app/api/hr/leaves/[id]/route.ts",
     "app/api/hr/leaves/balances/route.ts",
     "app/api/hr/leaves/route.ts",
+    "app/api/hr/onboarding/route.ts",
     "app/api/hr/payroll/disburse/route.ts",
     "app/api/hr/payroll/history-preview/route.ts",
     "app/api/hr/payroll/periods/route.ts",
@@ -225,6 +227,7 @@
     "app/api/hr/settings/history/route.ts",
     "app/api/hr/settings/route.ts",
     "app/api/hr/staff/[id]/history/route.ts",
+    "app/api/hr/staff/[id]/lifecycle/route.ts",
     "app/api/hr/staff/[id]/route.ts",
     "app/api/hr/staff/[id]/schedule-history/route.ts",
     "app/api/hr/staff/route.ts",
@@ -425,6 +428,7 @@
     "app/api/tasks/[id]/route.ts",
     "app/api/tasks/route.ts",
     "app/api/users/[id]/route.ts",
+    "app/api/users/[id]/suspension/route.ts",
     "app/api/users/route.ts",
     "app/api/visits/[id]/billing-preview/route.ts",
     "app/api/visits/[id]/clinical/route.ts",
@@ -1411,6 +1415,19 @@
       ]
     },
     {
+      "file": "app/api/hr/identity-reconcile/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        }
+      ]
+    },
+    {
       "file": "app/api/hr/leaves/[id]/route.ts",
       "evidence": [
         {
@@ -1458,6 +1475,23 @@
         {
           "symbol": "requireSession",
           "line": 55
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/onboarding/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
         }
       ]
     },
@@ -1616,6 +1650,23 @@
         {
           "symbol": "requireSession",
           "line": 6
+        }
+      ]
+    },
+    {
+      "file": "app/api/hr/staff/[id]/lifecycle/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
+        },
+        {
+          "symbol": "requireSession",
+          "line": 32
         }
       ]
     },
@@ -2498,11 +2549,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 31
         },
         {
           "symbol": "requireSession",
-          "line": 64
+          "line": 87
         }
       ]
     },
@@ -4341,19 +4392,32 @@
       ]
     },
     {
+      "file": "app/api/users/[id]/suspension/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
+        }
+      ]
+    },
+    {
       "file": "app/api/users/route.ts",
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 37
         },
         {
           "symbol": "requireSession",
-          "line": 72
+          "line": 93
         },
         {
           "symbol": "findUserByUsername",
@@ -4361,7 +4425,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 129
+          "line": 150
         }
       ]
     },
@@ -8976,6 +9040,44 @@
       ]
     },
     {
+      "route": "/api/hr/identity-reconcile",
+      "method": "POST",
+      "file": "app/api/hr/identity-reconcile/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "hr.staff.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: authorized person-identity reconciliation plan & atomic apply under hr.staff.manage with stale-preview and conflict rejection.",
+      "data": {
+        "resource": "/api/hr/identity-reconcile",
+        "operation": "POST",
+        "projection": "Stage 3: authorized person-identity reconciliation plan & atomic apply under hr.staff.manage with stale-preview and conflict rejection."
+      },
+      "boundary": "command or external effect",
+      "reason": "Stage 3: authorized person-identity reconciliation plan & atomic apply under hr.staff.manage with stale-preview and conflict rejection.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        }
+      ]
+    },
+    {
       "route": "/api/hr/leaves",
       "method": "GET",
       "file": "app/api/hr/leaves/route.ts",
@@ -9247,6 +9349,90 @@
         {
           "symbol": "requireSession",
           "line": 49
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/onboarding",
+      "method": "GET",
+      "file": "app/api/hr/onboarding/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "hr.staff.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: unified staff & doctor onboarding catalog under hr.staff.manage.",
+      "data": {
+        "resource": "/api/hr/onboarding",
+        "operation": "GET",
+        "projection": "Stage 3: unified staff & doctor onboarding catalog under hr.staff.manage."
+      },
+      "boundary": "read",
+      "reason": "Stage 3: unified staff & doctor onboarding catalog under hr.staff.manage.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/onboarding",
+      "method": "POST",
+      "file": "app/api/hr/onboarding/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "hr.staff.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard).",
+      "data": {
+        "resource": "/api/hr/onboarding",
+        "operation": "POST",
+        "projection": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard)."
+      },
+      "boundary": "command or external effect",
+      "reason": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard).",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 14
+        },
+        {
+          "symbol": "requireSession",
+          "line": 25
         }
       ]
     },
@@ -10154,6 +10340,90 @@
         {
           "symbol": "requireSession",
           "line": 6
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/staff/[id]/lifecycle",
+      "method": "GET",
+      "file": "app/api/hr/staff/[id]/lifecycle/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "hr.staff.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: read active or scheduled service termination state under hr.staff.manage.",
+      "data": {
+        "resource": "/api/hr/staff/[id]/lifecycle",
+        "operation": "GET",
+        "projection": "Stage 3: read active or scheduled service termination state under hr.staff.manage."
+      },
+      "boundary": "read",
+      "reason": "Stage 3: read active or scheduled service termination state under hr.staff.manage.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
+        },
+        {
+          "symbol": "requireSession",
+          "line": 32
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/staff/[id]/lifecycle",
+      "method": "POST",
+      "file": "app/api/hr/staff/[id]/lifecycle/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "hr.staff.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: independent HR service termination (with clinic-timezone effective_at and owner protection) and authorized reactivation.",
+      "data": {
+        "resource": "/api/hr/staff/[id]/lifecycle",
+        "operation": "POST",
+        "projection": "Stage 3: independent HR service termination (with clinic-timezone effective_at and owner protection) and authorized reactivation."
+      },
+      "boundary": "command or external effect",
+      "reason": "Stage 3: independent HR service termination (with clinic-timezone effective_at and owner protection) and authorized reactivation.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
+        },
+        {
+          "symbol": "requireSession",
+          "line": 32
         }
       ]
     },
@@ -14435,11 +14705,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 31
         },
         {
           "symbol": "requireSession",
-          "line": 64
+          "line": 87
         }
       ]
     },
@@ -14477,11 +14747,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 31
         },
         {
           "symbol": "requireSession",
-          "line": 64
+          "line": 87
         }
       ]
     },
@@ -23846,15 +24116,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 37
         },
         {
           "symbol": "requireSession",
-          "line": 72
+          "line": 93
         },
         {
           "symbol": "findUserByUsername",
@@ -23862,7 +24132,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 129
+          "line": 150
         }
       ]
     },
@@ -23896,15 +24166,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 10
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 37
         },
         {
           "symbol": "requireSession",
-          "line": 72
+          "line": 93
         },
         {
           "symbol": "findUserByUsername",
@@ -23912,7 +24182,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 129
+          "line": 150
         }
       ]
     },
@@ -23951,6 +24221,44 @@
         {
           "symbol": "requireSession",
           "line": 26
+        }
+      ]
+    },
+    {
+      "route": "/api/users/[id]/suspension",
+      "method": "POST",
+      "file": "app/api/users/[id]/suspension/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "administration",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "staff.accounts.disable"
+        ],
+        "anyOf": []
+      },
+      "scope": "Stage 3: independent security login suspension & lift with mandatory reason, audit trail, and sovereign owner protection.",
+      "data": {
+        "resource": "/api/users/[id]/suspension",
+        "operation": "POST",
+        "projection": "Stage 3: independent security login suspension & lift with mandatory reason, audit trail, and sovereign owner protection."
+      },
+      "boundary": "command or external effect",
+      "reason": "Stage 3: independent security login suspension & lift with mandatory reason, audit trail, and sovereign owner protection.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 4
+        },
+        {
+          "symbol": "requireSession",
+          "line": 17
         }
       ]
     },

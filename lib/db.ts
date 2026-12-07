@@ -8,6 +8,8 @@ import { readPatientStatementEvidence } from "./patient-statement-evidence";
 import { STUDIO_NUMBERING_HANDOFF_SQL } from "./studio-numbering-handoff-schema";
 import { SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL } from "./supplier-advances-and-opening-import-schema";
 import { OWNER_SETUP_TOKENS_SQL } from "./owner-setup-schema";
+import { HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL } from "./hr-person-identity-lifecycle-schema";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
 import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
@@ -1904,17 +1906,6 @@ export function ensureSchema(): Promise<void> {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions       TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS commission_config TEXT;
 
-      -- المزامنة التلقائية للأطباء غير المربوطين بجهاتهم لضمان احتساب العمولات وعزل السجلات
-      INSERT INTO parties (name, kind, is_active)
-      SELECT u.display_name, 'doctor', true
-        FROM users u
-       WHERE u.role = 'doctor' AND u.party_id IS NULL
-         AND NOT EXISTS (SELECT 1 FROM parties p WHERE p.kind = 'doctor' AND (LOWER(p.name) = LOWER(u.display_name) OR p.name = u.display_name));
-
-      UPDATE users u
-         SET party_id = (SELECT p.id FROM parties p WHERE p.kind = 'doctor' AND (LOWER(p.name) = LOWER(u.display_name) OR p.name = u.display_name) LIMIT 1)
-       WHERE u.role = 'doctor' AND u.party_id IS NULL;
-
       -- المخزون والمستهلكات السنية (المرحلة 9).
       --
       -- لا عمود رصيدٍ هنا عمدًا: الرصيد مجموع الحركات الموقَّع يُشتق بجملة SUM
@@ -2272,6 +2263,7 @@ export function ensureSchema(): Promise<void> {
       await applyRuntimeMigrationFiles(getPool(), HR_TEMPORAL_RUNTIME_MIGRATIONS);
       await applyOrthoAssessmentRuntime(getPool());
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0067", name: "patient_appointment_history_index", filename: "0067_patient_appointment_history_index.sql", sql: PATIENT_APPOINTMENT_HISTORY_SQL, checksum: checksumOf(PATIENT_APPOINTMENT_HISTORY_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0107", name: "hr_person_identity_and_lifecycle", filename: "0107_hr_person_identity_and_lifecycle.sql", sql: HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL, checksum: checksumOf(HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL) }]);
 
 
 
@@ -3390,6 +3382,7 @@ export async function findUserByUsername(username: string, client?: DbClient): P
   );
   if (!rows[0]) return null;
   assertLegacyPermissionEnvelope(rows[0].permissions);
+  if (await isUserBlockedByLifecycleOn(client, rows[0].id)) return null;
   return toUser(rows[0]);
 }
 
@@ -3404,6 +3397,7 @@ export async function findLegacyUserByUsernameReadOnlySnapshot(username: string,
   );
   if (!rows[0]) return null;
   assertLegacyPermissionEnvelope(rows[0].permissions);
+  if (await isUserBlockedByLifecycleOn(client, rows[0].id)) return null;
   return toUser(rows[0]);
 }
 
@@ -3437,7 +3431,7 @@ export async function createFirstAdmin(input: {
 
 export async function createStaffUser(input: {
   username: string; displayName: string; passwordHash: string; role: string;
-  partyId?: number | null; specialty?: string; branch?: string;
+  partyId?: number | null; createNewParty?: boolean; specialty?: string; branch?: string;
   permissions?: DoctorPermissions; commissionConfig?: DoctorCommissionConfig;
 }, ctx: CommissionChangeContext = SYSTEM_COMMISSION_CONTEXT, authorization?: LegacyStaffWriteAuthorization): Promise<StaffUser> {
   assertLegacyPermissionEnvelope(input.permissions ?? null);
@@ -3451,13 +3445,22 @@ export async function createStaffUser(input: {
     async client => {
       const actor = await assertLegacyStaffWrite(client, authorization, null, "create", "public", intent);
       auditContext.actor = actor.username; auditContext.actorRole = actor.role;
-      // Doctor creation is now inside the same guarded transaction: denial or
-      // final-expiry rollback cannot leave an orphan party.
-      if (input.role === "doctor" && !assignedPartyId) {
-        const existing = await client.query<{ id: number }>(
-          `SELECT id FROM parties WHERE kind='doctor' AND is_active AND (LOWER(name)=LOWER($1) OR name=$2) LIMIT 1`, [input.displayName,input.displayName]);
-        if (existing.rows[0]) assignedPartyId=existing.rows[0].id;
-        else assignedPartyId=(await client.query<{id:number}>(`INSERT INTO parties(name,kind,is_active) VALUES($1,'doctor',true) RETURNING id`,[input.displayName])).rows[0]?.id ?? null;
+      // Never auto-link a doctor account to an existing party by displayName/name matching!
+      if (assignedPartyId !== null) {
+        const verified = await client.query<{ id: number }>(
+          "SELECT id FROM parties WHERE id = $1 AND kind = 'doctor' FOR UPDATE",
+          [assignedPartyId],
+        );
+        if (!verified.rows[0]) {
+          throw new Error("INVALID_DOCTOR_PARTY_ID");
+        }
+      } else if (input.role === "doctor" && input.createNewParty !== false) {
+        assignedPartyId = (
+          await client.query<{ id: number }>(
+            "INSERT INTO parties(name, kind, is_active) VALUES($1, 'doctor', true) RETURNING id",
+            [input.displayName],
+          )
+        ).rows[0]?.id ?? null;
       }
       return [assignedPartyId];
     },
@@ -20510,7 +20513,8 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
       : table === "ortho_followup_coverage_revisions" ? " ORDER BY ortho_case_id, version"
       : table === "invoice_archive_events" ? " ORDER BY invoice_id, version"
       : table === "supplier_invoice_revisions" ? " ORDER BY invoice_id, version"
-      : table === "hr_effective_revisions" ? " ORDER BY stream_id, revision" : "";
+      : table === "hr_effective_revisions" ? " ORDER BY stream_id, revision"
+      : table === "hr_identity_events" ? " ORDER BY staff_id, revision" : "";
     const { rows } = await pool.query(`SELECT ${backupSelectColumns(columnRows)} FROM "${table}"${restoreOrder}`);
     yield `\n-- ${table} (${rows.length})\n`;
     for (const row of rows) {

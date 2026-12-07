@@ -6,6 +6,7 @@ import { sessionCredentialVersion } from "./auth";
 import { getPool, insertAuditRow, usesSharedLocalDatabaseConnection } from "./db";
 import { withIsolation } from "./transactions";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 import { staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { inspectStaffRuntimeSchema } from "./staff-runtime-probe.mjs";
 import { readVerifiedDurableSession, revalidateVerifiedDurableSession, type DurableSessionClaims } from "./staff-durable-session";
@@ -82,6 +83,7 @@ async function candidate(pool: DbPool, s: string, username: string): Promise<Can
  const r = rows[0];
  if (typeof r.password_hash !== "string" || !Number.isSafeInteger(r.id) || typeof r.subject_id !== "string"
   || typeof r.realm_id !== "string" || typeof r.binding_epoch !== "string" || typeof r.generation_id !== "string") return null;
+ if (await isUserBlockedByLifecycleOn(pool, r.id, { schema: s })) return null;
  return Object.freeze({ id: r.id, username: r.username, passwordHash: r.password_hash, accountEpoch: r.authorization_epoch,
   subjectId: r.subject_id, realmId: r.realm_id, controlEpoch: r.binding_epoch, generationId: r.generation_id,
   providerPartyId: r.party_id, providerEpoch: r.party_id === null ? null : r.clinical_epoch });

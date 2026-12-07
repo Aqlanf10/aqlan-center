@@ -167,6 +167,7 @@ export const RECEPTION_PERMISSIONS: DoctorPermissions = {
 };
 
 export type CommissionCalculationMode = "percentage" | "by_category" | "fixed";
+export type CommissionBasis = "collected_cash" | "invoiced";
 
 export interface CustomDoctorServiceRate {
   id: string;

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { sessionCredentialVersion, type SessionPayload } from '../../lib/auth';
 import { reviewHrPersonIdentity, applyHrPersonIdentityPlan } from '../../lib/hr-person-identity';
 import { Client } from 'pg';
@@ -72,9 +71,6 @@ it('subtracts full-day approved leave from the next-day tail on the actual schem
 
 it('reads explicit staff-party identity on the canonical candidate schema without requiring a login account', async () => {
   const pool = getPool();
-  // Candidate schema is installed only inside this owned disposable test database.
-  // This is not schema activation in the reader, application startup or Production.
-  await pool.query(readFileSync(new URL('../../docs/proposals/hr-person-identity.sql', import.meta.url), 'utf8'));
   const reviewerId = (await pool.query("INSERT INTO users(username,display_name,password_hash,role) VALUES('roster_reviewer','Synthetic reviewer','synthetic-review-hash','admin') RETURNING id")).rows[0].id;
   const reviewer: SessionPayload = { userId: reviewerId, username: 'roster_reviewer', role: 'admin',
     credentialVersion: sessionCredentialVersion('synthetic-review-hash'), expiresAt: Date.now() + 3600000 };

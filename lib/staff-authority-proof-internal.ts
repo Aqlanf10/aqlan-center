@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { DbClient } from "./db";
 import { sessionCredentialVersion } from "./auth";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 import { inspectStaffRuntimeSchema } from "./staff-runtime-probe.mjs";
 import { revalidateVerifiedDurableSession, type DurableSessionClaims, type VerifiedDurableSession } from "./staff-durable-session";
 import { parseStaffCapabilityDocument } from "./staff-permission-envelope";
@@ -64,6 +65,7 @@ async function proveAccount(client: Pick<DbClient, "query">, userId: number, sch
  const {rows:users}=await client.query<{id:number;username:string;display_name:unknown;role:string;is_active:boolean;authorization_mode:string;authorization_epoch:string;password_hash:string;permissions:unknown;party_id:number|null}>(`SELECT id,username,display_name,role,is_active,authorization_mode,authorization_epoch::text,password_hash,permissions,party_id FROM ${s}.users WHERE id=ANY($1::integer[]) ORDER BY id${rowLock}`,[[c.owner_user_id,userId]]);
  const owner=users.find(u=>u.id===c.owner_user_id),user=users.find(u=>u.id===userId);
  if(!owner || !owner.is_active || owner.role!=="admin" || owner.authorization_mode!=="canonical" || !user || !user.is_active || user.authorization_mode!=="canonical")refuse("ACCOUNT_INVALID");
+ if(await isUserBlockedByLifecycleOn(client,user.id,{schema:s,ownerUserId:c.owner_user_id}))refuse("ACCOUNT_INVALID");
  if(typeof user.username!=="string" || user.username.length<1 || user.username.length>200 || typeof user.password_hash!=="string" || !user.password_hash)refuse("ACCOUNT_INVALID");
  const {rows:bindings}=await client.query<{user_id:number;subject_id:string}>(`SELECT user_id,subject_id::text FROM ${s}.staff_identity_current WHERE user_id=ANY($1::integer[]) ORDER BY user_id${rowLock}`,[[c.owner_user_id,userId]]);
  const subjectId=bindings.find(b=>b.user_id===userId)?.subject_id;

@@ -22,6 +22,14 @@ import {
   updateDisplayAnnouncementOn,
 } from "./db";
 import { parseDoctorCommissionConfig } from "./doctor-permissions";
+import {
+  loadDoctorEffectiveCommissionPoliciesWith,
+  type DoctorEffectiveCommissionPolicyView,
+} from "./doctor-commission-policy-view";
+import {
+  loadOpenUserAccessSuspensionsWith,
+  type UserAccessSuspensionView,
+} from "./staff-lifecycle";
 import { bodyErrorResponse, readJsonBody } from "./http-body";
 import { parseRateBp } from "./materialRate";
 import {
@@ -1121,6 +1129,21 @@ export async function canonicalUsersGet(
             WHERE u.authorization_mode = 'canonical'
             ORDER BY u.is_active DESC, u.created_at, u.id`,
         );
+        const [policies, suspensions, staffLinksRes] = await Promise.all([
+          canSeeCommissionConfig
+            ? loadDoctorEffectiveCommissionPoliciesWith(q)
+            : Promise.resolve(new Map<number, DoctorEffectiveCommissionPolicyView>()),
+          loadOpenUserAccessSuspensionsWith(q),
+          q.query<{ user_id: number; staff_id: number }>(
+            `SELECT user_id, id AS staff_id FROM hr_staff WHERE user_id IS NOT NULL
+             UNION
+             SELECT user_id, staff_id FROM hr_staff_account_links WHERE closed_at IS NULL`,
+          ),
+        ]);
+        const staffByUserId = new Map<number, number>();
+        for (const r of staffLinksRes.rows) {
+          staffByUserId.set(Number(r.user_id), Number(r.staff_id));
+        }
         return rows.map((row) => ({
           id: row.id,
           username: row.username,
@@ -1130,11 +1153,17 @@ export async function canonicalUsersGet(
           createdAt: row.created_at.toISOString(),
           partyId: row.party_id ?? null,
           partyName: row.party_name ?? null,
+          hrStaffId: staffByUserId.get(row.id) ?? null,
+          accessSuspension: (suspensions.get(row.id) ?? null) as UserAccessSuspensionView | null,
           specialty: row.specialty ?? null,
           branch: row.branch ?? null,
           version: computeAccountVersion(row),
           ...(canSeeCommissionConfig
-            ? { commissionConfig: parseDoctorCommissionConfig(row.commission_config) }
+            ? {
+                commissionConfig: parseDoctorCommissionConfig(row.commission_config),
+                effectiveCommissionPolicy:
+                  row.party_id !== null ? policies.get(row.party_id) ?? null : null,
+              }
             : {}),
         }));
       },

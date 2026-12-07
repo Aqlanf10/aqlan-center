@@ -1,5 +1,6 @@
 import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { readExplicitOwner } from "./verified-owner-binding";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 import { createHash } from "node:crypto";
 import type { SessionPayload } from "./auth";
 import * as dbModule from "./db";
@@ -326,7 +327,10 @@ export async function loadUserStaffAccessById(
   const row = result.rows[0];
   if (!row) return null;
   const ownerBinding = await resolveVerifiedOwnerBinding(client);
-  return buildSnapshot(row, ownerBinding);
+  const blocked = await isUserBlockedByLifecycleOn(executor, row.id, {
+    ownerUserId: ownerBinding?.ownerUserId ?? null,
+  });
+  return buildSnapshot(blocked ? { ...row, is_active: false } : row, ownerBinding);
 }
 
 export async function listAllStaffAccessSnapshots(client?: DbClient): Promise<LiveStaffAccessSnapshot[]> {

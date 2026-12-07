@@ -1556,6 +1556,48 @@
   "note": "M2 slice 100: one owning RR snapshot under hr.staff.manage; read-only candidate evaluation bound to sourceDigest."
  },
  {
+  "route": "/api/hr/identity-reconcile",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "hr.staff.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: authorized person-identity reconciliation plan & atomic apply under hr.staff.manage with stale-preview and conflict rejection."
+ },
+ {
+  "route": "/api/hr/onboarding",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "hr.staff.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: unified staff & doctor onboarding catalog under hr.staff.manage."
+ },
+ {
+  "route": "/api/hr/onboarding",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "hr.staff.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard)."
+ },
+ {
   "route": "/api/hr/leaves",
   "method": "GET",
   "legacyRoles": [
@@ -1955,6 +1997,34 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 100: one admitted hr.staff.manage transaction; setting salary/compensation terms requires hr.payroll.manage and response omits pay fields without it (rule 6615124926)."
+ },
+ {
+  "route": "/api/hr/staff/[id]/lifecycle",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "hr.staff.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: read active or scheduled service termination state under hr.staff.manage."
+ },
+ {
+  "route": "/api/hr/staff/[id]/lifecycle",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "hr.staff.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: independent HR service termination (with clinic-timezone effective_at and owner protection) and authorized reactivation."
  },
  {
   "route": "/api/hr/staff/[id]",
@@ -7505,6 +7575,20 @@
     }
    ]
   }
+ },
+ {
+  "route": "/api/users/[id]/suspension",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.accounts.disable"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Stage 3: independent security login suspension & lift with mandatory reason, audit trail, and sovereign owner protection."
  },
  {
   "route": "/api/visits",

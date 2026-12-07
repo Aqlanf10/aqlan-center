@@ -1,4 +1,5 @@
 import type { DbClient } from "./db";
+import { isDoctorPartyServiceTerminatedOn } from "./staff-lifecycle";
 
 export const APPOINTMENT_DOCTOR_UNAVAILABLE_MESSAGE = "الطبيب غير متاح للحجز.";
 
@@ -19,5 +20,7 @@ export async function lockBookableAppointmentDoctor(
     `SELECT id FROM parties WHERE id = $1 AND kind = 'doctor' AND is_active FOR SHARE`,
     [doctorId],
   );
-  return rows.length === 1;
+  if (rows.length !== 1) return false;
+  if (await isDoctorPartyServiceTerminatedOn(client, doctorId)) return false;
+  return true;
 }

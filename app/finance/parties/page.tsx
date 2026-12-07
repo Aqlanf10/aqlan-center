@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PARTY_KIND_LABEL, type PartyKind } from "@/lib/expenses";
+import type { DoctorEffectiveCommissionPolicyView } from "@/lib/doctor-commission-policy-view";
 import { formatMoney } from "@/lib/money";
 import { PARTY_BALANCE_VIEW, partyBalanceIdentities, readPartyNativeBalances, type PartyNativeBalance } from "@/lib/party-native-balances";
 import { PageHeader } from "@/components/PageHeader";
@@ -10,19 +11,23 @@ import { useSession } from "@/components/SessionProvider";
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
 
 /**
- * الجهات: مختبرات وموردون وأطباء.
- *
- * جدول واحد لأن السؤال عنها واحد: كم لهذه الجهة عندنا وكم دفعنا لها. والطبيب هنا
- * لا في جدول منفصل لأن علاقته المالية بالعيادة من نوع علاقة المورّد: مستحقٌّ يتراكم
- * ويُصرف بسند.
+ * الجهات والموردون: مسار إنشاء الموردين والمختبرات، مع استمرار ظهور الأطباء والموظفين
+ * القائمين وكشوف حساباتهم وتسوياتهم وعرض سياسة العمولة السارية للطبيب من المصدر الحاكم نفسه.
  */
 
 interface Party {
-  id: number; name: string; kind: PartyKind; phone: string | null;
-  note: string | null; commissionPercent: number; isActive: boolean;
+  id: number;
+  name: string;
+  kind: PartyKind;
+  phone: string | null;
+  note: string | null;
+  commissionPercent: number;
+  isActive: boolean;
+  effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
 }
 
-const KINDS: PartyKind[] = ["lab", "supplier", "doctor"];
+const CREATE_KINDS: PartyKind[] = ["lab", "supplier"];
+const DISPLAY_KINDS: PartyKind[] = ["lab", "supplier", "doctor", "employee"];
 
 export default function PartiesPage() {
   const session = useSession();
@@ -126,7 +131,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
     <main data-testid="party-native-balances" className="mx-auto max-w-3xl p-4 pb-24">
       <PageHeader
         title="الجهات"
-        subtitle="المختبرات والموردون والأطباء"
+        subtitle="المختبرات والموردون وكشوف الأطباء والموظفين"
         links={financeLinks("/finance/parties")}
       />
 
@@ -145,9 +150,18 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
       </div>
 
       {canMutate ? <form onSubmit={add} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold">جهة جديدة</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">جهة خارجية جديدة (مختبر / مورّد)</h2>
+          <a
+            href="/hr?tab=staff&onboarding=1"
+            data-testid="parties-hr-onboarding-link"
+            className="rounded-xl border border-navy-200 bg-navy-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-navy-100"
+          >
+            + إضافة موظف / طبيب (المسار الموحّد في الموارد البشرية)
+          </a>
+        </div>
         <div className="mb-2 flex gap-1.5">
-          {KINDS.map((kind) => (
+          {CREATE_KINDS.map((kind) => (
             <button key={kind} type="button" onClick={() => setForm((current) => ({ ...current, kind }))}
               className={`flex-1 rounded-xl border px-3 py-2 text-sm font-bold ${
                 form.kind === kind ? "border-brand-blue bg-brand-blue text-white" : "border-slate-200 bg-white text-slate-600"
@@ -163,11 +177,6 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
           <input value={form.phone} onChange={(e) => setForm((c) => ({ ...c, phone: e.target.value }))}
             placeholder="الجوال" aria-label="الجوال" dir="ltr" inputMode="tel"
             className="w-36 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue" />
-          {form.kind === "doctor" ? (
-            <input value={form.commissionPercent} onChange={(e) => setForm((c) => ({ ...c, commissionPercent: e.target.value }))}
-              placeholder="نسبة %" aria-label="نسبة العمولة" dir="ltr" inputMode="decimal"
-              className="w-24 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue" />
-          ) : null}
           <button type="submit" disabled={busy || !form.name.trim()}
             className="rounded-xl bg-brand-orange px-5 py-2 text-sm font-bold text-white disabled:opacity-50">
             أضف
@@ -179,63 +188,88 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
       ) : parties.length === 0 && loadError ? null : parties.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">
-          لا جهات بعد. أضف مختبراتك وأطباءك أولًا.
+          لا جهات بعد. أضف مختبراتك ومورّديك أو سجّل الأطباء عبر الموارد البشرية.
         </p>
       ) : (
-        KINDS.map((kind) => {
+        DISPLAY_KINDS.map((kind) => {
           const list = parties.filter((party) => party.kind === kind);
           if (list.length === 0) return null;
           return (
             <section key={kind} className="mb-4">
               <h2 className="mb-2 text-sm font-bold">{PARTY_KIND_LABEL[kind]}</h2>
               <ul className="space-y-2">
-                {list.map((party) => (
-                  <li key={party.id} data-testid={`party-row-${party.id}`} className={`flex flex-wrap items-center gap-2 rounded-2xl border p-3 ${
-                    party.isActive ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-60"
-                  }`}>
-                    <div className="min-w-[8rem] flex-1">
-                      <a href={`/finance/parties/${party.id}`} className="block truncate text-sm font-extrabold underline decoration-slate-300 underline-offset-4">
-                        {party.name}
-                      </a>
-                      {party.phone ? <p className="text-[11px] text-slate-500" dir="ltr">{party.phone}</p> : null}
-                    </div>
-                    {kind === "doctor" ? (
-                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-                        عمولة {party.commissionPercent}%
-                      </span>
-                    ) : null}
-                    {/* الرصيد بجانب الاسم لا في شاشة أخرى: من يفتح قائمة الجهات
-                        يسأل عن المستحق، لا عن أسمائها. والأطباء مستثنون لأن
-                        مستحقهم يُحسب من نسبتهم على المحصّل في تقرير العمولات. */}
-                    {kind !== "doctor" ? (
-                      !balances?.has(party.id) ? (
-                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">الرصيد غير متاح</span>
-                      ) : balances.get(party.id)!.length === 0 ? (
-                        <span data-testid="party-native-zero" className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">صافي الجهة صفر</span>
-                      ) : balances.get(party.id)!.map(({ currency, dueMinor }) => (
-                        <span key={currency} data-testid="party-native-balance" data-currency={currency}
-                          className={`rounded-full px-2.5 py-1 text-xs font-bold ${dueMinor > 0 ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600"}`}>
-                          {dueMinor > 0 ? "علينا" : "لنا"} {formatMoney(Math.abs(dueMinor), currency)} ({currency})
+                {list.map((party) => {
+                  const policy = party.effectiveCommissionPolicy;
+                  return (
+                    <li key={party.id} data-testid={`party-row-${party.id}`} className={`flex flex-wrap items-center gap-2 rounded-2xl border p-3 ${
+                      party.isActive ? "border-slate-200 bg-white" : "border-slate-200 bg-slate-50 opacity-60"
+                    }`}>
+                      <div className="min-w-[8rem] flex-1">
+                        <a href={`/finance/parties/${party.id}`} className="block truncate text-sm font-extrabold underline decoration-slate-300 underline-offset-4">
+                          {party.name}
+                        </a>
+                        {party.phone ? <p className="text-[11px] text-slate-500" dir="ltr">{party.phone}</p> : null}
+                      </div>
+                      {kind === "doctor" ? (
+                        policy ? (
+                          policy.status === "conflict" ? (
+                            <span
+                              data-testid={`party-commission-policy-${party.id}`}
+                              title={policy.conflictMessageAr ?? undefined}
+                              className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900"
+                            >
+                              ⚠️ تعارض عمولة يحتاج مراجعة
+                            </span>
+                          ) : (
+                            <span
+                              data-testid={`party-commission-policy-${party.id}`}
+                              className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900"
+                            >
+                              {policy.summaryAr}
+                              {policy.effectiveFrom ? ` · منذ ${policy.effectiveFrom}` : ""}
+                            </span>
+                          )
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                            عمولة {party.commissionPercent}%
+                          </span>
+                        )
+                      ) : null}
+                      {kind === "employee" ? (
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
+                          جهة رواتب ومستحقات
                         </span>
-                      ))
-                    ) : null}
-                    {kind === "doctor" ? (
-                      <a href="/finance/commissions" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
-                        عمولاته
-                      </a>
-                    ) : null}
-                    {canMutate ? <button
-                      onClick={() => send(() => fetch(`/api/parties/${party.id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ isActive: !party.isActive }),
-                      }))}
-                      disabled={busy}
-                      className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-500 disabled:opacity-40">
-                      {party.isActive ? "إيقاف" : "تفعيل"}
-                    </button> : null}
-                  </li>
-                ))}
+                      ) : null}
+                      {kind === "lab" || kind === "supplier" ? (
+                        !balances?.has(party.id) ? (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">الرصيد غير متاح</span>
+                        ) : balances.get(party.id)!.length === 0 ? (
+                          <span data-testid="party-native-zero" className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">صافي الجهة صفر</span>
+                        ) : balances.get(party.id)!.map(({ currency, dueMinor }) => (
+                          <span key={currency} data-testid="party-native-balance" data-currency={currency}
+                            className={`rounded-full px-2.5 py-1 text-xs font-bold ${dueMinor > 0 ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600"}`}>
+                            {dueMinor > 0 ? "علينا" : "لنا"} {formatMoney(Math.abs(dueMinor), currency)} ({currency})
+                          </span>
+                        ))
+                      ) : null}
+                      {kind === "doctor" ? (
+                        <a href="/finance/commissions" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
+                          عمولاته
+                        </a>
+                      ) : null}
+                      {canMutate ? <button
+                        onClick={() => send(() => fetch(`/api/parties/${party.id}`, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ isActive: !party.isActive }),
+                        }))}
+                        disabled={busy}
+                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-500 disabled:opacity-40">
+                        {party.isActive ? "إيقاف" : "تفعيل"}
+                      </button> : null}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           );

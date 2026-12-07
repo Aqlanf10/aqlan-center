@@ -3,6 +3,7 @@ import { revalidateLegacySessionEvidence, sessionCredentialVersion, sessionPermi
 import { classifyStaffPermissionEnvelope } from "./staff-permission-envelope";
 import { parseDoctorPermissions } from "./doctor-permissions";
 import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
+import { isUserBlockedByLifecycleOn } from "./staff-lifecycle";
 
 type Query = Pick<DbClient,"query">;
 import { readLegacyStaffSchema, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
@@ -36,6 +37,7 @@ export async function assertLegacyStaffWrite(source:DbClient,authorization:Legac
  const {rows}=await source.query<{id:number;username:string;role:string;is_active:boolean;password_hash:string;permissions:unknown}>(`SELECT id,username,role,is_active,password_hash,permissions FROM ${s}.users WHERE id=ANY($1::integer[]) ORDER BY id FOR UPDATE`,[ids]);
  const actor=rows.find(r=>r.id===signed.userId);
  if(!actor || !actor.is_active || actor.username!==signed.username || actor.role!==signed.role || sessionCredentialVersion(actor.password_hash)!==signed.credentialVersion)refuse("ACTOR_REVOKED");
+ if(await isUserBlockedByLifecycleOn(source,actor.id,{schema:s}))refuse("ACTOR_REVOKED");
  for(const row of rows)assertLegacyPermissionEnvelope(row.permissions);
  if((actor.role==="cashier" || actor.role==="accountant") && signed.permissionVersion!==sessionPermissionVersion(actor.role,parseDoctorPermissions(actor.permissions,actor.role)?.financeAccess))refuse("ACTOR_REVOKED");
  if(authorization.selfPassword){if(action!=="update" || targetId!==actor.id)refuse("SELF_PASSWORD_SCOPE");}

@@ -83,27 +83,111 @@ async function auditWithClient(client: DbClient, action: AuditAction, session: S
     actor: session.username, actorRole: session.role });
 }
 async function ensureStaffParty(client: DbClient, staffId: number, fullName: string, doctorId: number | null): Promise<number> {
-  const staff = (await client.query('SELECT to_jsonb(s)->>\'identity_revision\' AS revision FROM hr_staff s WHERE id=$1',[staffId])).rows[0];
-  const explicit = await explicitStaffFinancialParty(client,staffId,Number(staff?.revision ?? 0));
+  const staff = (await client.query<{
+    revision: string | null;
+    department: string | null;
+    contract_kind: string | null;
+    user_id: number | null;
+  }>("SELECT to_jsonb(s)->>'identity_revision' AS revision, s.department, s.contract_kind, s.user_id FROM hr_staff s WHERE id=$1", [staffId])).rows[0];
+  const explicit = await explicitStaffFinancialParty(client, staffId, Number(staff?.revision ?? 0));
   if (explicit) {
-    if (doctorId && (explicit.kind !== 'doctor' || explicit.partyId !== doctorId)) fail('identity_conflict','تعارض جهة الطبيب مع جهة الشخص الصريحة.');
-    await client.query('SELECT id FROM parties WHERE id=$1 FOR UPDATE',[explicit.partyId]);
+    if (doctorId && (explicit.kind !== "doctor" || explicit.partyId !== doctorId)) {
+      fail("identity_conflict", "تعارض جهة الطبيب مع جهة الشخص الصريحة.");
+    }
+    await client.query("SELECT id FROM parties WHERE id=$1 FOR UPDATE", [explicit.partyId]);
     // The party can be disabled or reclassified by a writer while this lock is
     // awaited. Recheck under the acquired lock before creating any payable.
-    await explicitStaffFinancialParty(client,staffId,Number(staff?.revision ?? 0));
+    await explicitStaffFinancialParty(client, staffId, Number(staff?.revision ?? 0));
     return explicit.partyId;
   }
-  if (doctorId) {
-    const { rows } = await client.query("SELECT id FROM parties WHERE id = $1 AND kind = 'doctor' FOR UPDATE", [doctorId]);
-    if (!rows[0]) fail("doctor_missing", "جهة الطبيب المرتبطة بالعقد غير صالحة.");
+
+  // Legacy (identity_revision = 0) structural witness check: collect every explicit ID witness
+  // (contract doctorId, linked account users.party_id, prior hr_payroll_items -> payables.party_id).
+  // Never match by name, never move historical payables, and refuse if witnesses disagree.
+  const { rows: priorPayableRows } = await client.query<{ party_id: number }>(
+    `SELECT DISTINCT b.party_id
+       FROM hr_payroll_items i
+       JOIN payables b ON b.id = i.payable_id OR b.id = i.commission_payable_id
+      WHERE i.staff_id = $1
+      ORDER BY b.party_id`,
+    [staffId],
+  );
+  const userPartyRows =
+    staff?.user_id
+      ? (
+          await client.query<{ party_id: number }>(
+            "SELECT party_id FROM users WHERE id = $1 AND party_id IS NOT NULL",
+            [staff.user_id],
+          )
+        ).rows
+      : [];
+
+  const witnessIds = [
+    ...new Set([
+      ...(doctorId ? [Number(doctorId)] : []),
+      ...userPartyRows.map((r) => Number(r.party_id)),
+      ...priorPayableRows.map((r) => Number(r.party_id)),
+    ]),
+  ];
+  if (witnessIds.length > 1) {
+    fail(
+      "identity_conflict",
+      "تعارض جهة الشخص بين الحساب أو العقد أو المسير السابق؛ يلزم مراجعة الربط دون إنشاء جهة مكررة أو نقل مستحقات قديمة.",
+    );
+  }
+
+  const requiresDoctorParty =
+    Boolean(doctorId)
+    || staff?.department === "doctors"
+    || (staff?.contract_kind !== null && staff?.contract_kind !== undefined && hasCommission(staff.contract_kind as never));
+
+  if (witnessIds.length === 1) {
+    const targetPartyId = witnessIds[0]!;
+    const { rows } = await client.query<{ id: number; kind: string; is_active: boolean }>(
+      "SELECT id, kind, is_active FROM parties WHERE id = $1 FOR UPDATE",
+      [targetPartyId],
+    );
+    if (!rows[0] || !rows[0].is_active) {
+      fail(
+        doctorId ? "doctor_missing" : "identity_conflict",
+        "الجهة المالية المرتبطة بالملف غير موجودة أو غير نشطة؛ راجع الربط قبل اعتماد المسير.",
+      );
+    }
+    if (requiresDoctorParty && rows[0].kind !== "doctor") {
+      fail("identity_conflict", "الجهة المرتبطة بملف الطبيب ليست من نوع طبيب؛ يلزم مراجعة الربط.");
+    }
+    if (!requiresDoctorParty && !["employee", "doctor"].includes(rows[0].kind)) {
+      fail("identity_conflict", "نوع الجهة المرتبطة بالموظف غير متوافق مع المسير.");
+    }
+    const sharedAcrossStaff = await client.query<{ conflict: boolean }>(
+      `SELECT (
+         EXISTS (SELECT 1 FROM hr_staff_party_links l WHERE l.party_id = $1 AND l.staff_id <> $2 AND l.closed_at IS NULL)
+         OR EXISTS (
+           SELECT 1 FROM hr_payroll_items i
+             JOIN payables b ON b.id = i.payable_id OR b.id = i.commission_payable_id
+            WHERE b.party_id = $1 AND i.staff_id <> $2
+         )
+       ) AS conflict`,
+      [targetPartyId, staffId],
+    );
+    if (sharedAcrossStaff.rows[0]?.conflict) {
+      fail("identity_conflict", "الجهة المالية مرتبطة بملف موظف آخر؛ يلزم مراجعة الربط لمنع خلط المستحقات.");
+    }
     return Number(rows[0].id);
   }
-  // Reuse the structural staff -> payroll item -> payable association, never a name match.
-  const { rows } = await client.query(`SELECT b.party_id FROM hr_payroll_items i JOIN payables b ON b.id = i.payable_id
-    WHERE i.staff_id = $1 ORDER BY i.id LIMIT 1`, [staffId]);
-  if (rows[0]) return Number(rows[0].party_id);
-  const created = await client.query("INSERT INTO parties (name, kind, is_active) VALUES ($1, 'employee', true) RETURNING id", [fullName]);
-  return Number(created.rows[0].id);
+
+  if (requiresDoctorParty) {
+    fail(
+      "party_link_review_required",
+      "لا توجد جهة طبيب مربوطة بالمعرّف لهذا الملف؛ يلزم ربط الجهة الصحيحة عبر الموارد البشرية قبل المسير دون إنشاء جهة مكررة.",
+    );
+  }
+
+  const created = await client.query<{ id: number }>(
+    "INSERT INTO parties (name, kind, is_active) VALUES ($1, 'employee', true) RETURNING id",
+    [fullName],
+  );
+  return Number(created.rows[0]!.id);
 }
 function mapPeriodRow(row: Row): HrPayrollPeriodView {
   return { id: Number(row.id), periodKey: row.period_key, name: row.name, startDate: dateText(row.start_date), endDate: dateText(row.end_date),

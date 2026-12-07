@@ -176,17 +176,25 @@ export async function readDoctorClinicalRoster(doctorPartyId: number, date: stri
 export async function readClinicalRosterSources(client: Pick<import('./db').DbClient, 'query'>, doctorPartyId: number, date: string): Promise<RosterSources | null> {
     const { rows: tables } = await client.query(`SELECT to_regclass('public.hr_staff') IS NOT NULL AND
       to_regclass('public.hr_work_schedules') IS NOT NULL AND to_regclass('public.hr_leave_requests') IS NOT NULL AS ready,
-      to_regclass('public.hr_staff_party_links') IS NOT NULL AS links`);
+      to_regclass('public.hr_staff_party_links') IS NOT NULL AS links,
+      to_regclass('public.hr_service_terminations') IS NOT NULL AS terminations`);
     if (!tables[0]?.ready) {
       return null;
     }
     // Bound reads to candidates for this doctor, but retain ALL matching staff
     // (including inactive ones) so conflicting identities cannot disappear.
-    const staff: RosterStaff[] = (await client.query(`SELECT s.id,s.user_id AS "userId",s.department,s.work_status AS "workStatus",
+    const workStatusExpr = tables[0].terminations
+      ? `CASE WHEN EXISTS (
+           SELECT 1 FROM hr_service_terminations t
+            WHERE t.staff_id = s.id AND t.reactivated_at IS NULL
+              AND (t.effective_at <= clock_timestamp() OR t.effective_date <= $2::date)
+         ) THEN 'ended' ELSE s.work_status END`
+      : `s.work_status`;
+    const staff: RosterStaff[] = (await client.query(`SELECT s.id,s.user_id AS "userId",s.department,${workStatusExpr} AS "workStatus",
       s.hire_date::text AS "hireDate",s.end_date::text AS "endDate" FROM hr_staff s
       LEFT JOIN users u ON u.id=s.user_id WHERE u.party_id=$1
       ${tables[0].links ? 'OR EXISTS (SELECT 1 FROM hr_staff_party_links l WHERE l.staff_id=s.id AND l.party_id=$1 AND l.closed_at IS NULL)' : ''}
-      ORDER BY s.id`, [doctorPartyId])).rows;
+      ORDER BY s.id`, tables[0].terminations ? [doctorPartyId, date] : [doctorPartyId])).rows;
     const staffIds = staff.map(s => s.id), userIds = staff.flatMap(s => s.userId === null ? [] : [s.userId]);
     const sources: RosterSources = {
       staff,
