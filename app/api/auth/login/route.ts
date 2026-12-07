@@ -1,4 +1,5 @@
-import { loadUserStaffAccessById, positiveOverridesForUser } from "@/lib/staff-access-server";
+import { positiveOverridesForUser } from "@/lib/staff-access-server";
+import { isVerifiedStudioOwnerAccount } from "@/lib/owner-setup";
 import { NextResponse } from "next/server";
 import { clearAccountLoginAttempts, consumeStaffLoginAttempt, findUserByUsername } from "@/lib/db";
 import { accountLimitKey, consumeLoginAttemptFor, legacyStaffAccountKey } from "@/lib/loginLimit";
@@ -189,7 +190,9 @@ export async function POST(request: Request) {
     }
 
     const grantedCapabilities = await positiveOverridesForUser(user.id).catch(() => []);
-    const liveAccess = await loadUserStaffAccessById(user.id).catch(() => null);
+    const isOwner = user.role === "admin" && user.isActive
+      ? await isVerifiedStudioOwnerAccount(user.id)
+      : false;
     const expiresAt = Date.now() + SESSION_DURATION_MS;
     const token = createSessionToken({
       userId: user.id,
@@ -219,7 +222,7 @@ export async function POST(request: Request) {
           username: user.username,
           displayName: user.displayName,
           role: user.role,
-          isOwner: liveAccess?.isOwner === true,
+          isOwner,
           permissions: user.permissions ?? null,
         });
 

@@ -1,10 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sessionCredentialVersion, type SessionPayload } from "./auth";
 import { assertCorrectDatabaseProject } from "./database-scope";
-import { insertAuditRow, type DbClient, type DbPool } from "./db";
+import { getPool, insertAuditRow, type DbPool } from "./db";
 import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { normalizeOrigin } from "./origin-policy";
 import { withIsolation, withTransaction } from "./transactions";
+import { readExplicitOwner } from "./verified-owner-binding";
 
 export const OWNER_SETUP_LOCK_KEY = "aqlan.owner.setup.v1";
 export const POSITIVE_PROVENANCE_RE = /^(?:operator|owner-proof|verified):[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
@@ -678,5 +679,15 @@ export async function readOwnerSetupStatusOn(
     };
   } finally {
     client.release();
+  }
+}
+
+export async function isVerifiedStudioOwnerAccount(userId: number): Promise<boolean> {
+  if (!Number.isSafeInteger(userId) || userId <= 0) return false;
+  try {
+    const owner = await readExplicitOwner(getPool());
+    return owner !== null && owner.ownerUserId === userId;
+  } catch {
+    return false;
   }
 }

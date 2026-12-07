@@ -217,6 +217,7 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
     assert.deepEqual(await authority(),previousAuthority);
   }
   const checkAccounts = async (base: string, canonical: boolean) => {
+    const hasVerifiedOwner = canonical || lineage === "53c4be78";
     await login(base,"absent-"+randomUUID(),randomBytes(24).toString("hex"),401);
     await login(base,accounts[0].username,randomBytes(24).toString("hex"),401);
     for (const [i,account] of accounts.entries()) {
@@ -227,8 +228,8 @@ async function runLineage(pool: Pool, lineage: Lineage, files: MigrationFile[]) 
       const view=await me.json();
       assert.equal(view.username,account.username);
       assert.equal(view.role,i===0?"reception":"admin");
-      if (canonical) assert.equal(view.isOwner,i===1);
-      assert.equal((await fetch(base+"/api/settings/patient-numbering",{headers})).status,canonical && i===1?200:403);
+      assert.equal(view.isOwner,hasVerifiedOwner && i===1);
+      assert.equal((await fetch(base+"/api/settings/patient-numbering",{headers})).status,hasVerifiedOwner && i===1?200:403);
     }
   };
   let restartRegistry: Awaited<ReturnType<typeof registry>> = [];
