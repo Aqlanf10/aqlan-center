@@ -221,7 +221,7 @@ beforeAll(async () => {
       rows: [ownerStaff],
     } = await setupPool.query<{ id: number }>(
       `INSERT INTO hr_staff (full_name, job_title, department, work_status, contract_kind, user_id, user_linked_at, identity_revision, created_by)
-       VALUES ('المالك الاصطناعي المختوم', 'مالك العيادة', 'management', 'active', 'unspecified', $1, NOW(), 1, 'syn.b2.owner')
+       VALUES ('المالك الاصطناعي المختوم', 'مالك العيادة', 'other', 'active', 'unspecified', $1, NOW(), 1, 'syn.b2.owner')
        RETURNING id`,
       [ownerUser.id],
     );
@@ -652,15 +652,15 @@ describe("B2 — Ready-State HR Account Creation & Per-Account Binding (PG18)", 
     const {
       rows: [synPatient],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO patients (patient_number, name, phone, gender)
-       VALUES (99001, 'مريض فحص عمولة اصطناعي', '770999001', 'male')
+      `INSERT INTO patients (patient_number, full_name, phone)
+       VALUES ('SYN-B2-0001', 'مريض فحص عمولة اصطناعي', '770999001')
        RETURNING id`,
     );
     const {
       rows: [synShift],
     } = await pool.query<{ id: number }>(
-      `INSERT INTO shifts (opened_by, status)
-       VALUES ('syn.b2.owner', 'open')
+      `INSERT INTO cashier_shifts (opened_by)
+       VALUES ('syn.b2.owner')
        RETURNING id`,
     );
     const {

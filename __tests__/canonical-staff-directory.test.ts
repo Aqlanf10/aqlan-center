@@ -31,7 +31,7 @@ function fixture() {
   integrity: true,
   owner: { id: 1, username: "synthetic-owner", role: "admin", is_active: true, authorization_mode: "canonical", authorization_epoch: "1", password_hash: "synthetic-owner-hash", permissions: document({}), party_id: null as number | null },
   actor: { id: 2, username: "synthetic-actor", role: "reception", is_active: true, authorization_mode: "canonical", authorization_epoch: "1", password_hash: "synthetic-hash", permissions: document(), party_id: null as number | null },
-  bindings: [{ user_id: 1, subject_id: ownerSubject }, { user_id: 2, subject_id: actorSubject }],
+  bindings: [{ user_id: 1, subject_id: ownerSubject, bound_registry_revision: "2" }, { user_id: 2, subject_id: actorSubject, bound_registry_revision: "3" }],
   provider: { id: 20, kind: "doctor", is_active: true, clinical_authority_epoch: "1" },
   directory: [{ id: 1, username: "synthetic-owner", role: "admin", is_active: true, clinician_party_id: null as number | null }, { id: 2, username: "synthetic-actor", role: "reception", is_active: true, clinician_party_id: null as number | null }],
   virtualId: "7/100", isolation: "repeatable read", readOnly: "on", inRecovery: false as boolean | undefined, advisoryLocks: 0 as unknown, unlocked: true,
