@@ -22,6 +22,7 @@ import { revalidateSessionInTransaction } from "./session";
 import { lockPersonIdentityForOperation } from "./hr-person-identity-schema-state";
 import { assertDocumentedStaffForOperation, assertPersonMayApprove, captureRequestIdentity } from "./hr-person-identity-approval";
 import type { HrDepartment } from "./hr-shared";
+import { loadDoctorEffectiveCommissionPoliciesWith } from "./doctor-commission-policy-view";
 import {
   type HrContractTemplateKind,
   type HrContractStatus,
@@ -221,7 +222,7 @@ export async function listContracts(options?: {
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
   const query = `
-    SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
     FROM hr_contracts c
     JOIN hr_staff s ON s.id = c.staff_id
     ${whereClause}
@@ -236,7 +237,7 @@ export async function getContract(id: number | string): Promise<HrContractView |
   const contractId = Number(id);
   const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.id = $1`,
@@ -266,6 +267,12 @@ export async function createContract(
     const datePrefix = new Date().toISOString().slice(0, 7).replace("-", "");
     const contractNumber = `CTR-${datePrefix}-${nextSeq}`;
 
+    const enrichedTerms = await attachCommissionPolicySnapshotIfApplicable(
+      client,
+      input.termsPayload ?? {},
+      input.compensationKind,
+      input.doctorPartyId ?? null,
+    );
     const { rows } = await client.query(
       `INSERT INTO hr_contracts (
         id, staff_id, contract_number, template_kind, title, status, start_date, end_date,
@@ -283,7 +290,7 @@ export async function createContract(
         input.endDate ?? null,
         input.probationEndDate ?? null,
         input.noticePeriodDays ?? 30,
-        JSON.stringify(input.termsPayload ?? {}),
+        JSON.stringify(enrichedTerms),
         input.compensationKind,
         input.baseSalaryMinor ?? null,
         input.salaryCurrency ?? null,
@@ -573,7 +580,7 @@ export async function listContractAddenda(
   const pId = Number(parentContractId);
   const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.parent_contract_id = $1
@@ -583,11 +590,46 @@ export async function listContractAddenda(
   return rows.map(mapContractRow);
 }
 
+async function attachCommissionPolicySnapshotIfApplicable(
+  client: DbClient,
+  termsPayload: Record<string, unknown>,
+  compensationKind: string,
+  doctorPartyId: number | null,
+): Promise<Record<string, unknown>> {
+  if (compensationKind === "salary" || !doctorPartyId || termsPayload.commissionPolicySnapshot) {
+    return termsPayload;
+  }
+  try {
+    const policies = await loadDoctorEffectiveCommissionPoliciesWith(client);
+    const policy = policies.get(doctorPartyId);
+    if (!policy || policy.status === "conflict") return termsPayload;
+    return {
+      ...termsPayload,
+      commissionPolicySnapshot: {
+        ratePercent: policy.generalPercent,
+        modeLabelAr: policy.modeLabelAr,
+        basis: policy.basis,
+        basisLabelAr: policy.basisLabelAr,
+        deductLabCost: policy.deductLabCost,
+        deductMaterialCost: policy.deductMaterialCost,
+        effectiveFrom: policy.effectiveFrom,
+        customServiceCount: policy.customServiceCount,
+        categoryRateCount: policy.categoryRateCount,
+        summaryAr: policy.summaryAr,
+        capturedAt: new Date().toISOString(),
+      },
+    };
+  } catch {
+    return termsPayload;
+  }
+}
+
 function mapContractRow(row: Record<string, unknown>): HrContractView {
   return {
     id: Number(row.id),
     staffId: Number(row.staff_id),
     staffName: (row.staff_name as string) ?? undefined,
+    staffJobTitle: row.staff_job_title ? String(row.staff_job_title) : null,
     staffDepartment: (row.staff_department as HrDepartment | null) ?? undefined,
     contractNumber: String(row.contract_number),
     templateKind: row.template_kind as HrContractTemplateKind,
@@ -2016,6 +2058,7 @@ export function projectContractViewForMoney(
     cleanedTerms = { ...(termsPayload as Record<string, unknown>) };
     delete cleanedTerms.allowances;
     delete cleanedTerms.commissionNotes;
+    delete cleanedTerms.commissionPolicySnapshot;
   }
   return { ...rest, termsPayload: cleanedTerms as HrContractView["termsPayload"] };
 }
@@ -2045,7 +2088,7 @@ export async function listContractsWith(
   }
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   const { rows } = await q.query(
-    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      ${whereClause}
@@ -2062,7 +2105,7 @@ export async function getContractByIdWith(
 ) {
   const contractId = Number(id);
   const { rows } = await q.query(
-    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.id = $1`,
@@ -2079,7 +2122,7 @@ export async function listContractAddendaWith(
 ) {
   const pId = Number(parentContractId);
   const { rows } = await q.query(
-    `SELECT c.*, s.full_name as staff_name, s.department as staff_department
+    `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.parent_contract_id = $1
@@ -2107,6 +2150,12 @@ export async function createContractOn(
   const nextSeq = allocated.toString().padStart(4, "0");
   const datePrefix = new Date().toISOString().slice(0, 7).replace("-", "");
   const contractNumber = `CTR-${datePrefix}-${nextSeq}`;
+  const enrichedTerms = await attachCommissionPolicySnapshotIfApplicable(
+    client,
+    input.termsPayload ?? {},
+    input.compensationKind,
+    input.doctorPartyId ?? null,
+  );
   const { rows } = await client.query(
     `INSERT INTO hr_contracts (
       id, staff_id, contract_number, template_kind, title, status, start_date, end_date,
@@ -2118,7 +2167,7 @@ export async function createContractOn(
     [
       staffId, contractNumber, input.templateKind, input.title.trim(), input.startDate,
       input.endDate ?? null, input.probationEndDate ?? null, input.noticePeriodDays ?? 30,
-      JSON.stringify(input.termsPayload ?? {}), input.compensationKind,
+      JSON.stringify(enrichedTerms), input.compensationKind,
       input.baseSalaryMinor ?? null, input.salaryCurrency ?? null, input.salaryPeriod ?? null,
       input.commissionRatePercent ?? null, input.doctorPartyId ?? null, input.notes ?? null,
       actor.username, allocated,

@@ -366,7 +366,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         ) : null}
       </aside>
 
-      <div className="flex-1 pb-20 lg:pb-0 flex flex-col min-w-0 print:block print:pb-0">
+      <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 flex flex-col min-w-0 print:block print:pb-0">
         {/* بانر الرسائل العاجلة — ألم مريض لا ينتظر دور الشارة */}
         {showUrgentBanner && (
           <div

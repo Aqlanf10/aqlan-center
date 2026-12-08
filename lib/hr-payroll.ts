@@ -844,16 +844,29 @@ export async function getHrReportSummary(): Promise<{
       return { rows: [...groups.values()] };
     }),
     pool.query(`
-      SELECT COUNT(*) FILTER (WHERE status IN ('active', 'approved'))::int as active_contracts,
-             COUNT(*) FILTER (WHERE status IN ('draft', 'under_review'))::int as draft_contracts
+      SELECT COUNT(*) FILTER (
+               WHERE status IN ('active', 'approved')
+                 AND start_date <= $1::date
+                 AND (end_date IS NULL OR end_date >= $1::date)
+             )::int as active_contracts,
+             COUNT(*) FILTER (
+               WHERE status IN ('active', 'approved')
+                 AND start_date > $1::date
+             )::int as future_approved_contracts,
+             COUNT(*) FILTER (WHERE status IN ('draft', 'under_review'))::int as draft_contracts,
+             COUNT(*) FILTER (
+               WHERE status IN ('expired', 'terminated')
+                  OR (status IN ('active', 'approved') AND end_date IS NOT NULL AND end_date < $1::date)
+             )::int as ended_contracts
       FROM hr_contracts
-    `),
+    `, [day]),
     pool.query(`
       SELECT c.id, c.staff_id, s.full_name as staff_name, c.contract_number, c.end_date::text AS end_date,
              (c.end_date - $1::date)::int as days_remaining
       FROM hr_contracts c
       JOIN hr_staff s ON s.id = c.staff_id
       WHERE c.status IN ('active', 'approved')
+        AND c.start_date <= $1::date
         AND c.end_date IS NOT NULL
         AND c.end_date BETWEEN $1::date AND ($1::date + INTERVAL '30 days')
       ORDER BY c.end_date ASC
@@ -907,7 +920,9 @@ export async function getHrReportSummary(): Promise<{
   const cRow = contractsAggRes.rows[0] ?? {};
   const contractsSummary = {
     activeContractsCount: Number(cRow.active_contracts ?? 0),
+    futureApprovedContractsCount: Number(cRow.future_approved_contracts ?? 0),
     draftContractsCount: Number(cRow.draft_contracts ?? 0),
+    endedContractsCount: Number(cRow.ended_contracts ?? 0),
   };
 
   const expiringContracts = expiringRes.rows.map((r) => ({
@@ -1487,44 +1502,95 @@ export async function getHrReportSummaryWith(
   const day = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const staff = await q.query("SELECT id,department,work_status FROM hr_staff");
   const effective = await readOperationalEmployment(q, staff.rows.map((row) => Number(row.id)));
-  const groups = new Map<string, { total: number; active: number; department: string; dept_count: number }>();
+  const groups = new Map<
+    string,
+    { total: number; active: number; suspended: number; ended: number; department: string; dept_count: number }
+  >();
   for (const row of staff.rows) {
-    const group = groups.get(row.department) ?? { total: 0, active: 0, department: row.department, dept_count: 0 };
-    group.total++; group.dept_count++;
-    if (effective.forStaff({ id: Number(row.id), work_status: row.work_status }).status === "active") group.active++;
+    const group = groups.get(row.department) ?? {
+      total: 0,
+      active: 0,
+      suspended: 0,
+      ended: 0,
+      department: row.department,
+      dept_count: 0,
+    };
+    group.total++;
+    group.dept_count++;
+    const st = effective.forStaff({ id: Number(row.id), work_status: row.work_status }).status;
+    if (st === "active") group.active++;
+    else if (st === "suspended") group.suspended++;
+    else if (st === "ended") group.ended++;
     groups.set(row.department, group);
   }
+  const contractsAggRes = await q.query(
+    `SELECT COUNT(*) FILTER (
+              WHERE status IN ('active', 'approved')
+                AND start_date <= $1::date
+                AND (end_date IS NULL OR end_date >= $1::date)
+            )::int as active_contracts,
+            COUNT(*) FILTER (
+              WHERE status IN ('active', 'approved')
+                AND start_date > $1::date
+            )::int as future_approved_contracts,
+            COUNT(*) FILTER (WHERE status IN ('draft', 'under_review'))::int as draft_contracts,
+            COUNT(*) FILTER (
+              WHERE status IN ('expired', 'terminated')
+                 OR (status IN ('active', 'approved') AND end_date IS NOT NULL AND end_date < $1::date)
+            )::int as ended_contracts
+     FROM hr_contracts`,
+    [day],
+  );
   const expiringRes = await q.query(
     `SELECT c.id, c.staff_id, s.full_name as staff_name, c.contract_number, c.end_date::text AS end_date,
             (c.end_date - $1::date)::int as days_remaining
      FROM hr_contracts c JOIN hr_staff s ON s.id = c.staff_id
-     WHERE c.status IN ('active', 'approved') AND c.end_date IS NOT NULL
+     WHERE c.status IN ('active', 'approved')
+       AND c.start_date <= $1::date
+       AND c.end_date IS NOT NULL
        AND c.end_date BETWEEN $1::date AND ($1::date + INTERVAL '30 days')
      ORDER BY c.end_date ASC`,
     [day],
   );
   const attRes = await q.query(
-    `SELECT COUNT(*) FILTER (WHERE status = 'late')::int as late_count,
+    `SELECT COUNT(*) FILTER (WHERE status IN ('present', 'late'))::int as present_count,
+            COUNT(*) FILTER (WHERE status = 'late')::int as late_count,
             COUNT(*) FILTER (WHERE is_incomplete = true)::int as incomplete_count,
             COALESCE(SUM(overtime_minutes), 0)::bigint as total_overtime_mins
      FROM hr_attendance_records WHERE attendance_date = $1::date`,
     [day],
   );
+  const corrRes = await q.query(
+    `SELECT COUNT(*) FILTER (WHERE status = 'pending')::int as pending_corrections
+     FROM hr_attendance_corrections`,
+  );
   const leaveRes = await q.query(
     `SELECT COUNT(*) FILTER (WHERE status = 'approved')::int as approved_count,
             COUNT(*) FILTER (WHERE status = 'pending')::int as pending_count,
+            COUNT(*) FILTER (WHERE status = 'approved' AND $1::date BETWEEN start_date AND end_date)::int as on_leave_today,
             COALESCE(SUM(days_count) FILTER (WHERE status = 'approved' AND EXTRACT(YEAR FROM start_date) = EXTRACT(YEAR FROM $1::date)), 0)::numeric as consumed_days
      FROM hr_leave_requests`,
     [day],
   );
 
-  let totalStaff = 0, activeStaff = 0;
+  let totalStaff = 0, activeStaff = 0, suspendedStaff = 0, endedStaff = 0;
   const deptMap: Record<string, number> = {};
+  const deptActiveMap: Record<string, number> = {};
   for (const r of groups.values()) {
     totalStaff += Number(r.dept_count);
-    if (r.active) activeStaff += Number(r.active);
+    activeStaff += Number(r.active);
+    suspendedStaff += Number(r.suspended);
+    endedStaff += Number(r.ended);
     deptMap[r.department] = Number(r.dept_count);
+    deptActiveMap[r.department] = Number(r.active);
   }
+  const cRow = contractsAggRes.rows[0] ?? {};
+  const contractsSummary = {
+    activeContractsCount: Number(cRow.active_contracts ?? 0),
+    futureApprovedContractsCount: Number(cRow.future_approved_contracts ?? 0),
+    draftContractsCount: Number(cRow.draft_contracts ?? 0),
+    endedContractsCount: Number(cRow.ended_contracts ?? 0),
+  };
   const expiringContracts = expiringRes.rows.map((r) => ({
     id: String(r.id),
     staffId: String(r.staff_id),
@@ -1534,25 +1600,40 @@ export async function getHrReportSummaryWith(
     daysRemaining: Number(r.days_remaining),
   }));
   const attRow = attRes.rows[0] ?? {};
+  const corrRow = corrRes.rows[0] ?? {};
   const attendanceExceptions = {
     date: day,
+    presentTodayCount: Number(attRow.present_count ?? 0),
     latePunchesCount: Number(attRow.late_count ?? 0),
     incompletePunchesCount: Number(attRow.incomplete_count ?? 0),
+    pendingCorrectionsCount: Number(corrRow.pending_corrections ?? 0),
     totalOvertimeHours: Math.round(Number(attRow.total_overtime_mins ?? 0) / 60),
   };
   const lRow = leaveRes.rows[0] ?? {};
   const leaveSummary = {
     totalApprovedLeaves: Number(lRow.approved_count ?? 0),
     pendingRequestsCount: Number(lRow.pending_count ?? 0),
+    onLeaveTodayCount: Number(lRow.on_leave_today ?? 0),
     consumedDaysThisYear: Number(lRow.consumed_days ?? 0),
+  };
+
+  const staffSummary = {
+    totalStaff,
+    activeStaff,
+    suspendedStaff,
+    endedStaff,
+    departmentBreakdown: deptMap,
+    departmentActiveBreakdown: deptActiveMap,
   };
 
   if (!options.includePayrollMoney) {
     return {
-      staffSummary: { totalStaff, activeStaff, departmentBreakdown: deptMap },
+      staffSummary,
+      contractsSummary,
       expiringContracts,
       attendanceExceptions,
       leaveSummary,
+      payrollSummaryByCurrency: null,
     };
   }
 
@@ -1565,14 +1646,33 @@ export async function getHrReportSummaryWith(
     WHERE status IN ('approved', 'closed')
     GROUP BY currency
   `);
-  const payrollSummaryByCurrency = payrollRes.rows.map((r) => ({
-    currency: String(r.currency),
-    totalNetDue: Number(r.total_net),
-    totalDisbursed: Number(r.total_paid),
-    totalRemainingPayable: Number(r.total_remaining),
-  }));
+  const payrollByCurrencyMap = new Map<
+    string,
+    { totalNetDue: number; totalDisbursed: number; totalRemainingPayable: number }
+  >();
+  for (const r of payrollRes.rows) {
+    payrollByCurrencyMap.set(String(r.currency), {
+      totalNetDue: Number(r.total_net),
+      totalDisbursed: Number(r.total_paid),
+      totalRemainingPayable: Number(r.total_remaining),
+    });
+  }
+  const orderedCurrencies = ["YER", "SAR", "USD"];
+  for (const extraCurr of payrollByCurrencyMap.keys()) {
+    if (!orderedCurrencies.includes(extraCurr)) orderedCurrencies.push(extraCurr);
+  }
+  const payrollSummaryByCurrency = orderedCurrencies.map((currency) => {
+    const bucket = payrollByCurrencyMap.get(currency);
+    return {
+      currency,
+      totalNetDue: bucket?.totalNetDue ?? 0,
+      totalDisbursed: bucket?.totalDisbursed ?? 0,
+      totalRemainingPayable: bucket?.totalRemainingPayable ?? 0,
+    };
+  });
   return {
-    staffSummary: { totalStaff, activeStaff, departmentBreakdown: deptMap },
+    staffSummary,
+    contractsSummary,
     expiringContracts,
     attendanceExceptions,
     leaveSummary,

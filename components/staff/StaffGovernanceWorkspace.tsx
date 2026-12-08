@@ -30,6 +30,14 @@ import {
 import { STAFF_MODULES, staffModuleVisible } from "@/lib/staff-modules";
 import { STAFF_STARTING_TEMPLATES, applyStartingTemplate } from "@/lib/staff-starting-templates";
 import { StaffAccountEditor } from "@/components/staff/StaffAccountEditor";
+import {
+  buildStaffConflictDiff,
+  normalizeStaffDirectoryResponse,
+  normalizeStaffTargetResponse,
+  type StaffDirectoryRow,
+  type StaffGovernanceTransportMode,
+  type StaffTargetView,
+} from "@/lib/staff-governance-helpers";
 
 /**
  * صلاحيات الطاقم — استوديو الحوكمة والهوية الموحّدة (M0–M5).
@@ -38,31 +46,8 @@ import { StaffAccountEditor } from "@/components/staff/StaffAccountEditor";
  * وتحقق CAS، وإسقاط جلسات الهدف فقط عند التعديل)، مع واجهة الوحدات التفاعلية والبحث
  * وتبويبات سجل التغييرات وجاهزية الحوكمة وسياسات المالك عند الطلب.
  */
-interface DirectoryRow {
-  id: number;
-  username: string;
-  role: string;
-  isActive: boolean;
-  clinicianPartyId: number | null;
-}
-
-interface TargetView {
-  userId: number;
-  username: string;
-  displayName: string;
-  roleLabel: string;
-  clinicianSpecialty: string | null;
-  isOwner: boolean;
-  isSelf: boolean;
-  revision: number;
-  confirmation: "owner" | "pending";
-  patientScope: StaffRecordScope;
-  appointmentScope: StaffRecordScope;
-  grants: StaffCapability[];
-  delegable: StaffCapability[];
-  editable: boolean;
-  scopeOptions: { patient: StaffRecordScope[]; appointment: StaffRecordScope[] };
-}
+type DirectoryRow = StaffDirectoryRow;
+type TargetView = StaffTargetView;
 
 interface AuditLogItem {
   id: string | number;
@@ -127,14 +112,32 @@ function formatDateAr(iso: string): string {
 
 export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUserId?: number | null }) {
   const session = useSession();
-  const canEdit = session?.isOwner === true || (session?.capabilities ?? []).includes("staff.permissions.edit");
+  const [directoryMode, setDirectoryMode] = useState<StaffGovernanceTransportMode>("canonical");
+  const [actorFlags, setActorFlags] = useState<{
+    canEdit: boolean | null;
+    canAudit: boolean | null;
+    canReadSettings: boolean | null;
+    isOwner: boolean | null;
+  }>({ canEdit: null, canAudit: null, canReadSettings: null, isOwner: null });
+
+  const isOwnerEffective = session?.isOwner === true || actorFlags.isOwner === true;
+  const canEdit =
+    isOwnerEffective
+    || actorFlags.canEdit === true
+    || (session?.capabilities ?? []).includes("staff.permissions.edit");
   const canManage =
     canEdit
     || (session?.capabilities ?? []).some(
       (capability) => capability === "staff.profile.edit" || capability === "staff.accounts.disable",
     );
-  const canAudit = session?.isOwner === true || (session?.capabilities ?? []).includes("audit.view");
-  const canReadSettings = session?.isOwner === true || (session?.capabilities ?? []).includes("settings.view");
+  const canAudit =
+    isOwnerEffective
+    || actorFlags.canAudit === true
+    || (session?.capabilities ?? []).includes("audit.view");
+  const canReadSettings =
+    isOwnerEffective
+    || actorFlags.canReadSettings === true
+    || (session?.capabilities ?? []).includes("settings.view");
 
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [next, setNext] = useState<number | null>(null);
@@ -165,8 +168,18 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
         setMessage(body?.message ?? "تعذّر تحميل دليل الطاقم.");
         return;
       }
-      setRows((previous) => (after ? [...previous, ...body.rows] : body.rows));
-      setNext(body.nextAfterUserId ?? null);
+      const normalized = normalizeStaffDirectoryResponse(body);
+      setDirectoryMode(normalized.mode);
+      if (normalized.mode === "legacy") {
+        setActorFlags({
+          canEdit: normalized.actorCanEdit,
+          canAudit: normalized.actorCanAudit,
+          canReadSettings: normalized.actorCanReadSettings,
+          isOwner: normalized.actorIsOwner,
+        });
+      }
+      setRows((previous) => (after ? [...previous, ...normalized.rows] : normalized.rows));
+      setNext(normalized.nextAfterUserId);
     } catch {
       if (live.current) setMessage("تعذّر الاتصال بالخادم. أعد المحاولة.");
     } finally {
@@ -179,11 +192,17 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
   }, [load]);
 
   const filteredRows = useMemo(() => {
+    const safeRows = Array.isArray(rows) ? rows : [];
     const q = staffSearch.trim().toLowerCase();
-    return rows.filter(row => (
+    return safeRows.filter(row => (
       (!roleFilter || row.role === roleFilter)
       && (!activeFilter || row.isActive === (activeFilter === "active"))
-      && (!q || row.username.toLowerCase().includes(q) || roleLabel(row.role).toLowerCase().includes(q))
+      && (
+        !q
+        || row.username.toLowerCase().includes(q)
+        || (row.displayName?.toLowerCase().includes(q) ?? false)
+        || roleLabel(row.role).toLowerCase().includes(q)
+      )
     ));
   }, [rows, staffSearch, roleFilter, activeFilter]);
 
@@ -397,7 +416,13 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
               </div>
             ) : (
               <div className="space-y-4">
-                <StaffAccountEditor key={`account-${selected}`} userId={selected} onSaved={() => void load(null)} />
+                {directoryMode === "canonical" ? (
+                  <StaffAccountEditor key={`account-${selected}`} userId={selected} onSaved={() => void load(null)} />
+                ) : (
+                  <p role="note" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    وضع التشغيل الحالي يعمل على حسابات النظام التقليدية — يمكنك تعديل الصلاحيات الدقيقة أدناه، أو إدارة بيانات الدخول والربط من شاشة المستخدمين.
+                  </p>
+                )}
                 {canEdit ? <CapabilityEditor key={selected} userId={selected} /> : null}
               </div>
             )}
@@ -422,6 +447,8 @@ function CapabilityEditor({ userId }: { userId: number }) {
   const [preview, setPreview] = useState(false);
   const [capSearch, setCapSearch] = useState("");
   const [showOwnerReserved, setShowOwnerReserved] = useState(false);
+  const [conflictServer, setConflictServer] = useState<TargetView | null>(null);
+  const legacyActorRef = useRef<{ userId?: number | null; isOwner?: boolean; effective?: Record<string, boolean> } | null>(null);
 
   const live = useRef(true);
   useEffect(() => {
@@ -463,63 +490,112 @@ function CapabilityEditor({ userId }: { userId: number }) {
     setAppointmentScope(next.appointmentScope);
     setNotice("");
     setPreview(false);
+    setConflictServer(null);
   }
+
+  const fetchTargetSnapshot = useCallback(async (): Promise<{ ok: true; target: TargetView } | { ok: false; message: string }> => {
+    const response = await fetch(`/api/staff-access/${userId}`, { cache: "no-store" });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      return { ok: false, message: body?.message ?? "تعذّر تحميل الصلاحيات." };
+    }
+    if (body && typeof body === "object" && body.actor && typeof body.actor === "object") {
+      legacyActorRef.current = body.actor;
+    }
+    const normalized = normalizeStaffTargetResponse(body, legacyActorRef.current);
+    if (!normalized) {
+      return { ok: false, message: "تعذّر قراءة بيانات صلاحيات الموظف من الخادم." };
+    }
+    return { ok: true, target: normalized };
+  }, [userId]);
 
   const load = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`/api/staff-access/${userId}`, { cache: "no-store" });
-      const body = await response.json().catch(() => null);
+      const result = await fetchTargetSnapshot();
       if (!live.current) return;
-      if (!response.ok) {
+      if (!result.ok) {
         setView(null);
-        setError(body?.message ?? "تعذّر تحميل الصلاحيات.");
+        setError(result.message);
         return;
       }
-      adopt(body);
+      adopt(result.target);
     } catch {
       if (live.current) setError("تعذّر الاتصال بالخادم. أعد المحاولة.");
     } finally {
       if (live.current) setBusy(false);
     }
-  }, [userId]);
+  }, [fetchTargetSnapshot]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  async function save() {
+  async function save(overrideExpectedRevision?: number) {
     if (!view || busy) return;
     setBusy(true);
     setError("");
     setMessage("");
     setPreview(false);
+    const expectedRev = overrideExpectedRevision ?? view.revision;
     try {
-      const response = await fetch(`/api/staff-access/${userId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          expectedRevision: view.revision,
-          patientScope,
-          appointmentScope,
-          grants: Object.fromEntries(
-            STAFF_CAPABILITIES.filter((capability) => grants.has(capability)).map((capability) => [capability, true]),
-          ),
-        }),
-      });
+      const response =
+        view.transportMode === "legacy"
+          ? await fetch(`/api/staff-access/${userId}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                expectedVersion: expectedRev,
+                patientScope,
+                appointmentScope,
+                desiredCapabilities: Object.fromEntries(
+                  STAFF_CAPABILITIES.map((capability) => [capability, grants.has(capability)]),
+                ),
+                reason: "تحديث صلاحيات من شاشة حوكمة الطاقم",
+              }),
+            })
+          : await fetch(`/api/staff-access/${userId}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                expectedRevision: expectedRev,
+                patientScope,
+                appointmentScope,
+                grants: Object.fromEntries(
+                  STAFF_CAPABILITIES.filter((capability) => grants.has(capability)).map((capability) => [capability, true]),
+                ),
+              }),
+            });
       const body = await response.json().catch(() => null);
       if (!live.current) return;
       if (!response.ok) {
         setError(body?.message ?? "تعذّر حفظ الصلاحيات.");
-        if (response.status === 409) void load();
+        if (response.status === 409) {
+          // QA-23: لا نمسح تعديلات المستخدم عند 409 — نعرض أحدث نسخة خادم والفرق ونترك له قرار إعادة المحاولة أو التجاهل.
+          const inlineCurrent = normalizeStaffTargetResponse(body, legacyActorRef.current);
+          if (inlineCurrent) {
+            setConflictServer(inlineCurrent);
+          } else {
+            const latest = await fetchTargetSnapshot().catch(() => null);
+            if (live.current && latest && latest.ok) {
+              setConflictServer(latest.target);
+            }
+          }
+        }
         return;
       }
       const confirmed = view.confirmation === "pending";
-      adopt(body);
-      setMessage(
-        `${confirmed ? "أُكّدت صلاحيات الحساب الأولية وحُفظت" : "حُفظت الصلاحيات"} (المراجعة ${body.revision}). جلسات الموظف القائمة سقطت، ويدخل من جديد بصلاحياته الحالية.`,
-      );
+      const savedTarget = normalizeStaffTargetResponse(body, legacyActorRef.current);
+      if (savedTarget) {
+        adopt(savedTarget);
+        setMessage(
+          `${confirmed ? "أُكّدت صلاحيات الحساب الأولية وحُفظت" : "حُفظت الصلاحيات"} (المراجعة ${savedTarget.revision}). جلسات الموظف القائمة سقطت، ويدخل من جديد بصلاحياته الحالية.`,
+        );
+      } else {
+        await load();
+        setMessage("حُفظت الصلاحيات بنجاح.");
+      }
     } catch {
       if (live.current) setError("تعذّر التحقق من الحفظ. حدّث البيانات قبل إعادة المحاولة.");
     } finally {
@@ -800,6 +876,92 @@ function CapabilityEditor({ userId }: { userId: number }) {
           {error}
         </p>
       ) : null}
+      {conflictServer ? (() => {
+        const diff = buildStaffConflictDiff(view, conflictServer, {
+          grants,
+          patientScope,
+          appointmentScope,
+        });
+        return (
+          <section
+            data-testid="conflict-diff-panel"
+            aria-label="تعارض في مراجعة الصلاحيات"
+            className="space-y-2 rounded-xl border-2 border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-950"
+          >
+            <h3 className="font-black text-sm">
+              تعارض في النسخة (HTTP 409) — تعدّلت الصلاحيات على الخادم إلى المراجعة {diff.serverRevision}
+            </h3>
+            <p className="leading-relaxed">
+              لم تُمسح تعديلاتك المحلية غير المحفوظة (مقارنةً بالمراجعة التي فتحتها رقم {diff.baseRevision}). راجع الفرق أدناه ثم اختر إعادة المحاولة فوق النسخة الجديدة أو اعتماد نسخة الخادم:
+            </p>
+            <div className="space-y-1 rounded-lg border border-amber-200 bg-white/80 p-2.5">
+              <p className="font-bold text-slate-800">ما تغيّر على الخادم منذ فتحك الشاشة:</p>
+              <p>
+                أُضيف على الخادم:{" "}
+                {diff.serverAddedSinceOpen.length
+                  ? diff.serverAddedSinceOpen.map((c) => STAFF_CAPABILITY_LABELS[c]).join("، ")
+                  : "لا شيء"}
+              </p>
+              <p>
+                سُحب على الخادم:{" "}
+                {diff.serverRemovedSinceOpen.length
+                  ? diff.serverRemovedSinceOpen.map((c) => STAFF_CAPABILITY_LABELS[c]).join("، ")
+                  : "لا شيء"}
+              </p>
+              {diff.serverChangedPatientScope ? (
+                <p>نطاق المرضى على الخادم: {STAFF_SCOPE_LABELS[view.patientScope]} ← {STAFF_SCOPE_LABELS[conflictServer.patientScope]}</p>
+              ) : null}
+              {diff.serverChangedAppointmentScope ? (
+                <p>نطاق المواعيد على الخادم: {STAFF_SCOPE_LABELS[view.appointmentScope]} ← {STAFF_SCOPE_LABELS[conflictServer.appointmentScope]}</p>
+              ) : null}
+            </div>
+            <div className="space-y-1 rounded-lg border border-navy-200 bg-white/90 p-2.5">
+              <p className="font-bold text-navy-900">تعديلاتك المحلية المحفوظة (مقابل نسخة الخادم الحالية):</p>
+              <p data-testid="conflict-local-added">
+                ستُضاف:{" "}
+                {diff.localAddedVsServer.length
+                  ? diff.localAddedVsServer.map((c) => STAFF_CAPABILITY_LABELS[c]).join("، ")
+                  : "لا شيء"}
+              </p>
+              <p data-testid="conflict-local-removed">
+                ستُسحب:{" "}
+                {diff.localRemovedVsServer.length
+                  ? diff.localRemovedVsServer.map((c) => STAFF_CAPABILITY_LABELS[c]).join("، ")
+                  : "لا شيء"}
+              </p>
+              {diff.localPatientScopeDiffers ? (
+                <p>نطاق المرضى: {STAFF_SCOPE_LABELS[conflictServer.patientScope]} ← {STAFF_SCOPE_LABELS[patientScope]}</p>
+              ) : null}
+              {diff.localAppointmentScopeDiffers ? (
+                <p>نطاق المواعيد: {STAFF_SCOPE_LABELS[conflictServer.appointmentScope]} ← {STAFF_SCOPE_LABELS[appointmentScope]}</p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="conflict-retry-button"
+                disabled={busy}
+                onClick={() => void save(conflictServer.revision)}
+                className="min-h-10 rounded-xl bg-navy-900 px-3.5 text-xs font-bold text-white disabled:opacity-50"
+              >
+                إعادة المحاولة فوق المراجعة الجديدة ({conflictServer.revision})
+              </button>
+              <button
+                type="button"
+                data-testid="conflict-adopt-server-button"
+                disabled={busy}
+                onClick={() => {
+                  adopt(conflictServer);
+                  setError("");
+                }}
+                className="min-h-10 rounded-xl border border-amber-400 bg-white px-3.5 text-xs font-bold text-amber-950 disabled:opacity-50"
+              >
+                تجاهل تعديلاتي واعتماد نسخة الخادم
+              </button>
+            </div>
+          </section>
+        );
+      })() : null}
       {message ? (
         <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-900">
           {message}

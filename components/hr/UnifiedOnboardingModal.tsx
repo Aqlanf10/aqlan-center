@@ -22,6 +22,11 @@ import type {
   OnboardingPersonKind,
 } from "@/lib/hr-unified-onboarding";
 
+/** يتطلب العقد راتبًا فقط عند نوع «راتب» أو «راتب ونسبة»، لا في «نسبة» أو «شروط التعاقد غير موثقة». */
+export function contractKindRequiresSalary(kind: HrContractKind): boolean {
+  return kind === "salary" || kind === "salary_commission";
+}
+
 function makeIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `onb-${crypto.randomUUID()}`;
@@ -173,7 +178,7 @@ export function UnifiedOnboardingModal({
         hireDate: hireDate || null,
         contractKind,
       };
-      if (contractKind !== "commission") {
+      if (contractKindRequiresSalary(contractKind)) {
         const minor = parseAmount(salaryAmount.trim(), salaryCurrency);
         if (minor === null || minor <= 0) {
           return {
@@ -566,7 +571,7 @@ export function UnifiedOnboardingModal({
                     </select>
                   </label>
 
-                  {contractKind !== "commission" && (
+                  {contractKindRequiresSalary(contractKind) && (
                     <div className="grid gap-2 sm:col-span-2 sm:grid-cols-4">
                       <label className="grid gap-1 text-xs font-semibold text-navy-800">
                         مبلغ الراتب ({CURRENCY_SHORT[salaryCurrency]})

@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "8d1c558e75cb403c8af7565308ef65a4800a4987cc1c624ac28122e4a000847d",
+  "sourceDigest": "5ab51d34c804d371530fa433425a6d40f6d3832bed9921802a2c5e2b40d2c48b",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -4719,7 +4719,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 40
         }
       ]
     },
@@ -4732,7 +4732,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 61
         }
       ]
     },
@@ -4745,7 +4745,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 77
+          "line": 101
         }
       ]
     },
@@ -4758,7 +4758,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 98
+          "line": 132
         }
       ]
     },
@@ -4771,11 +4771,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 52
         },
         {
           "symbol": "requireSession",
-          "line": 197
+          "line": 215
+        },
+        {
+          "symbol": "requireSession",
+          "line": 229
         }
       ]
     },
@@ -4788,7 +4792,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 122
         }
       ]
     },
@@ -4801,7 +4805,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 48
         }
       ]
     },
@@ -4814,7 +4818,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 109
         }
       ]
     },
@@ -4827,7 +4831,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 39
         }
       ]
     },
@@ -4836,11 +4840,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 54
         }
       ]
     },
@@ -4849,11 +4853,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 4
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 50
         }
       ]
     },
@@ -4905,7 +4909,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 57
         }
       ]
     },
@@ -4918,7 +4922,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 25
+          "line": 44
         }
       ]
     },
@@ -4931,7 +4935,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 58
         }
       ]
     },
@@ -4944,7 +4948,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 64
         }
       ]
     },
@@ -4970,7 +4974,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 43
         }
       ]
     },
@@ -4996,7 +5000,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 32
+          "line": 52
         }
       ]
     },
@@ -5022,7 +5026,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 39
         }
       ]
     },
@@ -5035,7 +5039,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 42
         }
       ]
     },
@@ -26052,6 +26056,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalAppointmentCardPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26066,7 +26072,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 20
+          "line": 40
         }
       ]
     },
@@ -26082,6 +26088,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalCephComparePrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26096,7 +26104,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 35
+          "line": 61
         }
       ]
     },
@@ -26112,6 +26120,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalCephStudyPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26126,7 +26136,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 77
+          "line": 101
         }
       ]
     },
@@ -26142,6 +26152,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalCommissionStatementPrint",
           "requireSession"
         ]
       },
@@ -26155,7 +26167,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 98
+          "line": 132
         }
       ]
     },
@@ -26172,6 +26184,8 @@
         ],
         "pageChecks": [
           "canAccessPatient",
+          "selectRequestStaffEnvelope",
+          "readCanonicalConsentPrint",
           "requireSession"
         ]
       },
@@ -26185,11 +26199,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 51
+          "line": 52
         },
         {
           "symbol": "requireSession",
-          "line": 197
+          "line": 215
+        },
+        {
+          "symbol": "requireSession",
+          "line": 229
         }
       ]
     },
@@ -26205,6 +26223,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalDossierPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26219,7 +26239,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 93
+          "line": 122
         }
       ]
     },
@@ -26235,6 +26255,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalFamilyStatementPrint",
           "requireSession"
         ]
       },
@@ -26248,7 +26270,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 48
         }
       ]
     },
@@ -26264,6 +26286,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalHrContractPrint",
           "requireSession",
           "canManageStaff"
         ]
@@ -26278,7 +26302,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 23
+          "line": 109
         }
       ]
     },
@@ -26294,6 +26318,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalHrPayrollPrint",
           "requireSession",
           "canManageStaff"
         ]
@@ -26308,7 +26334,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 39
         }
       ]
     },
@@ -26324,6 +26350,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalHrStaffPrint",
           "requireSession",
           "canManageStaff"
         ]
@@ -26334,11 +26362,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "requireSession",
-          "line": 28
+          "line": 54
         }
       ]
     },
@@ -26354,6 +26382,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalHrTasksPrint",
           "requireSession",
           "canUseTasks",
           "canAssignTasks"
@@ -26365,11 +26395,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 3
+          "line": 4
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 50
         }
       ]
     },
@@ -26478,6 +26508,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalPatientCardPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26492,7 +26524,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 57
         }
       ]
     },
@@ -26508,8 +26540,11 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalDebtRepaymentPrint",
           "requireSession",
-          "canHandleMoney"
+          "canHandleMoney",
+          "readCanonicalPlanPrint"
         ]
       },
       "scope": "money handling; plan ID",
@@ -26522,7 +26557,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 25
+          "line": 44
         }
       ]
     },
@@ -26538,6 +26573,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalPostOpPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26552,7 +26589,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 58
         }
       ]
     },
@@ -26568,6 +26605,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalPrescriptionPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26582,7 +26621,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 40
+          "line": 64
         }
       ]
     },
@@ -26630,6 +26669,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalReferralPrint",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26644,7 +26685,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 24
+          "line": 43
         }
       ]
     },
@@ -26692,6 +26733,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalShiftPrint",
           "requireSession",
           "canViewMoney"
         ]
@@ -26706,7 +26749,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 32
+          "line": 52
         }
       ]
     },
@@ -26755,6 +26798,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalVoucherPrint",
           "requireSession",
           "canReadExpenseVoucher"
         ]
@@ -26769,7 +26814,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 19
+          "line": 39
         }
       ]
     },
@@ -26785,6 +26830,8 @@
           "app/print/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
+          "readCanonicalWalkoutPrint",
           "requireSession",
           "canSeeWalkout"
         ]
@@ -26799,7 +26846,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 22
+          "line": 42
         }
       ]
     },

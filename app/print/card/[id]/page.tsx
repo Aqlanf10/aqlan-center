@@ -6,6 +6,7 @@ import { getAppointmentTypeLabel } from "@/lib/schedule";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 
 export const dynamic = "force-dynamic";
@@ -17,25 +18,39 @@ export const dynamic = "force-dynamic";
  * وتعليمات الحضور وأرقام التواصل مع المركز.
  */
 export default async function AppointmentCardPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
-  const [appointment, settings] = await Promise.all([
-    getAppointment(id),
-    getSettingsSafe(),
-  ]);
+  let appointment: NonNullable<Awaited<ReturnType<typeof getAppointment>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let patient: Awaited<ReturnType<typeof getPatient>>;
 
-  if (!appointment) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, appointment.patientId).catch(() => false))) notFound();
-
-
-  const patient = await getPatient(appointment.patientId);
+  if (selected.kind === "canonical") {
+    const { readCanonicalAppointmentCardPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalAppointmentCardPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    appointment = canonical.appointment;
+    patient = canonical.patient;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    const [foundAppt, foundSettings] = await Promise.all([
+      getAppointment(id),
+      getSettingsSafe(),
+    ]);
+    if (!foundAppt) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, foundAppt.patientId).catch(() => false))) notFound();
+    appointment = foundAppt;
+    settings = foundSettings;
+    patient = await getPatient(appointment.patientId);
+  }
 
   const typeLabel = getAppointmentTypeLabel(appointment.appointmentType);
 

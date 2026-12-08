@@ -8,6 +8,7 @@ import { friendlyDateLong, friendlyTime } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 
 export const dynamic = "force-dynamic";
@@ -31,23 +32,41 @@ export const dynamic = "force-dynamic";
  * تحمل الاثنين — فالرابط المطبوع يجعلها مفتاحًا كاملًا لمن يجدها.
  */
 export default async function PatientCardPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const [patient, settings] = await Promise.all([getPatient(id), getSettingsSafe()]);
-  // ومريضٌ لا وجود له ٤٠٤، لا بطاقةً باسمٍ فارغ على ترويسة المركز.
-  if (!patient) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, id).catch(() => false))) notFound();
+  let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let appointments: Awaited<ReturnType<typeof patientAppointmentsFrom>>;
+  let showAppointments = true;
 
-
-  const next = upcomingAppointments(await patientAppointmentsFrom(id, today), today);
+  if (selected.kind === "canonical") {
+    const { readCanonicalPatientCardPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalPatientCardPrint(selected.handle, id, today).catch(() => null);
+    if (!canonical) notFound();
+    patient = canonical.patient;
+    settings = canonical.settings;
+    appointments = canonical.appointments;
+    showAppointments = canonical.showAppointments;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    const [foundPatient, foundSettings] = await Promise.all([getPatient(id), getSettingsSafe()]);
+    // ومريضٌ لا وجود له ٤٠٤، لا بطاقةً باسمٍ فارغ على ترويسة المركز.
+    if (!foundPatient) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, id).catch(() => false))) notFound();
+    patient = foundPatient;
+    settings = foundSettings;
+    appointments = await patientAppointmentsFrom(id, today);
+  }
+  const next = upcomingAppointments(appointments, today);
 
   return (
     <>
@@ -78,7 +97,11 @@ export default async function PatientCardPage({ params }: { params: Promise<{ id
 
         <div className="rule-light" />
         <p style={{ fontWeight: 800, fontSize: "10pt", margin: "2mm 0 1mm" }}>مواعيدك القادمة</p>
-        {next.length ? (
+        {!showAppointments ? (
+          <p data-testid="patient-card-appointments-masked" style={{ fontSize: "9pt", fontWeight: 700, margin: "1mm 0" }}>
+            غير متاح ضمن صلاحيات الحساب.
+          </p>
+        ) : next.length ? (
           next.map((appointment) => (
             <div className="line" key={appointment.id}>
               <span>{friendlyDateLong(appointment.scheduledDate)}</span>

@@ -2787,15 +2787,22 @@ export async function addVisit(input: {
  * حالةٌ مشروعة لا غياب بيانات. والفرق بينها وبين «زيارة غير موجودة» يُحسم بـ
  * `found`، فلا يُخلط المجهول بالمعدوم.
  */
-export async function getVisitOwner(
+export async function getVisitOwnerWith(
+  q: Pick<DbClient, "query">,
   visitId: number,
 ): Promise<{ found: boolean; patientId: number | null }> {
-  await ensureSchema();
-  const { rows } = await getPool().query<{ patient_id: number | null }>(
+  const { rows } = await q.query<{ patient_id: number | null }>(
     `SELECT patient_id FROM visits WHERE id = $1`, [visitId],
   );
   if (!rows[0]) return { found: false, patientId: null };
   return { found: true, patientId: rows[0].patient_id ?? null };
+}
+
+export async function getVisitOwner(
+  visitId: number,
+): Promise<{ found: boolean; patientId: number | null }> {
+  await ensureSchema();
+  return getVisitOwnerWith(getPool(), visitId);
 }
 
 /**
@@ -24994,6 +25001,11 @@ export async function patientStatementSnapshotOn(client:DbClient,patientId:numbe
 export async function listPatientPlans(patientId:number,today:string):Promise<TreatmentPlan[]> {
   return readPlans(PATIENT_PLANS_WHERE,[patientId],today);
 }
+export async function getPlanWith(q: Pick<DbClient, "query">, id: number, today: string): Promise<TreatmentPlan | null> {
+  const { rows } = await q.query<PlanRow>(`${PLAN_SELECT} WHERE t.id=$1`, [id]);
+  return (await hydratePlans(rows, today, q as DbClient))[0] ?? null;
+}
+
 export async function getPlan(id:number,today:string):Promise<TreatmentPlan|null> {
   return (await readPlans("WHERE t.id=$1",[id],today))[0]??null;
 }
@@ -30630,12 +30642,11 @@ export async function savePrescriptionOn(
   return record;
 }
 
-export async function getPrescription(id: number): Promise<PrescriptionRecord | null> {
-  await ensureSchema();
-  // Older reviewed Rx releases stored a dedicated prescribing-name snapshot.
-  // The current schema need not have that additive column: read its value only
-  // when present, without a schema change or a fallback to the account/party.
-  const { rows } = await getPool().query<PrescriptionRow & { prescribing_doctor_name: string | null }>(
+export async function getPrescriptionWith(
+  q: Pick<DbClient, "query">,
+  id: number,
+): Promise<PrescriptionRecord | null> {
+  const { rows } = await q.query<PrescriptionRow & { prescribing_doctor_name: string | null }>(
     `SELECT ${PRESCRIPTION_COLUMNS},
        CASE WHEN jsonb_typeof(to_jsonb(rx)->'prescribing_doctor_name') = 'string'
             THEN to_jsonb(rx)->>'prescribing_doctor_name' END AS prescribing_doctor_name
@@ -30644,6 +30655,11 @@ export async function getPrescription(id: number): Promise<PrescriptionRecord | 
   );
   const row = rows[0];
   return row ? { ...toPrescription(row), prescribingDoctorName: row.prescribing_doctor_name?.trim() || null } : null;
+}
+
+export async function getPrescription(id: number): Promise<PrescriptionRecord | null> {
+  await ensureSchema();
+  return getPrescriptionWith(getPool(), id);
 }
 
 /** وصفات المريض — الفاعلة ثم المبطلة، الأحدث أولًا. */
@@ -31179,6 +31195,36 @@ export async function listCephReferenceSets(): Promise<CephReferenceSetRow[]> {
 }
 
 /** مجموعة واحدة بمفتاحها — للدراسة التي تحمل مفتاحها. */
+export async function getCephReferenceSetWith(
+  q: Pick<DbClient, "query">,
+  key: string,
+): Promise<CephReferenceSetRow | null> {
+  const { rows: sets } = await q.query<{
+    id: number; key: string; name: string; population: string | null;
+    age_min: number | null; age_max: number | null; sex: string | null; version: string;
+  }>(
+    `SELECT id, key, name, population, age_min, age_max, sex, version
+     FROM ceph_reference_sets WHERE active = TRUE AND key = $1 LIMIT 1`,
+    [key],
+  );
+  const s = sets[0];
+  if (!s) return null;
+  const { rows: vals } = await q.query<{ code: string; mean: number; sd: number }>(
+    `SELECT code, mean, sd FROM ceph_reference_values WHERE set_id = $1`,
+    [s.id],
+  );
+  return {
+    key: s.key,
+    name: s.name,
+    population: s.population,
+    ageMin: s.age_min,
+    ageMax: s.age_max,
+    sex: (s.sex as "male" | "female" | null) ?? null,
+    version: s.version,
+    values: Object.fromEntries(vals.map((v) => [v.code, { mean: v.mean, sd: v.sd }])),
+  };
+}
+
 export async function getCephReferenceSet(key: string): Promise<CephReferenceSetRow | null> {
   const sets = await listCephReferenceSets();
   return sets.find((s) => s.key === key) ?? null;

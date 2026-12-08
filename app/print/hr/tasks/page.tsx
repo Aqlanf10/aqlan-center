@@ -1,6 +1,8 @@
+import { notFound } from "next/navigation";
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { canUseTasks, listTasks } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { getSettingsSafe } from "@/lib/db";
 import { friendlyDateLong } from "@/lib/reminders";
 import { PrintFooter, PrintHeader } from "@/components/PrintHeader";
@@ -21,21 +23,42 @@ export default async function HrTasksPrintPage({
 }: {
   searchParams: Promise<{ status?: string | string[]; overdue?: string | string[]; scope?: string | string[] }>;
 }) {
-  const session = await requireSession();
-  if (!session || !canUseTasks(session.role)) {
-    return <p className="p-6 text-sm">كشف المهام للمخوّلين به فقط.</p>;
-  }
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+
   const params = await searchParams;
   const statusParam = typeof params.status === "string" ? params.status : undefined;
   const overdueOnly = params.overdue === "1";
-  const scope = params.scope === "mine" ? "mine" : canAssignTasks(session.role) ? "team" : "mine";
+  const statusFilter = statusParam && STATUS_ORDER.includes(statusParam as TaskStatus) ? (statusParam as TaskStatus) : null;
 
-  const payload = await listTasks(session, {
-    status: statusParam && STATUS_ORDER.includes(statusParam as TaskStatus) ? (statusParam as TaskStatus) : null,
-    overdueOnly,
-    scope,
-  });
-  const settings = await getSettingsSafe();
+  let scope: "mine" | "team";
+  let payload: { tasks: Awaited<ReturnType<typeof listTasks>>["tasks"]; counts: Record<TaskStatus, number>; overdueCount: number };
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalHrTasksPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalHrTasksPrint(selected.handle, {
+      status: statusFilter,
+      overdueOnly,
+      requestedScope: params.scope === "mine" ? "mine" : params.scope === "team" ? "team" : null,
+    }).catch(() => null);
+    if (!canonical) notFound();
+    scope = canonical.scope;
+    payload = { tasks: canonical.tasks, counts: canonical.counts, overdueCount: canonical.overdueCount };
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session || !canUseTasks(session.role)) {
+      return <p className="p-6 text-sm">كشف المهام للمخوّلين به فقط.</p>;
+    }
+    scope = params.scope === "mine" ? "mine" : canAssignTasks(session.role) ? "team" : "mine";
+    payload = await listTasks(session, {
+      status: statusFilter,
+      overdueOnly,
+      scope,
+    });
+    settings = await getSettingsSafe();
+  }
 
   return (
     <div className="print-sheet hr-tasks-sheet" dir="rtl">

@@ -525,7 +525,7 @@ export default function FlowBoard() {
   }, [justFinished, nextDate, nextTime, nextDuration, nextPhone, CLINIC_NAME, clinicPhone]);
 
   return (
-    <main className="mx-auto max-w-5xl p-4 pb-24">
+    <main className="mx-auto max-w-5xl p-4 pb-[calc(7rem+env(safe-area-inset-bottom))] lg:pb-12">
       {/*
         العنوان سطرًا والروابط سطرًا تحته.
         كانت الروابط بجانب العنوان، فلمّا صارت أربعة انكسر اسم المركز إلى أربعة أسطر
@@ -760,32 +760,34 @@ export default function FlowBoard() {
         )}
       </section>
 
-      <form onSubmit={addPatient} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
+      <form onSubmit={addPatient} className="mb-6 scroll-mb-28 rounded-2xl border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-bold">وصل مريض</h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           <input
             value={name}
             onChange={(event) => { setName(event.target.value); setChosen(null); }}
             placeholder="اسم المريض"
             aria-label="اسم المريض"
             autoComplete="off"
-            className="min-w-[180px] flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
+            className="min-h-11 w-full min-w-0 sm:min-w-[180px] sm:flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
           />
-          <input
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="الهاتف (اختياري)"
-            aria-label="هاتف المريض"
-            inputMode="tel"
-            className="w-40 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
-          />
-          <button
-            type="submit"
-            disabled={busy || !name.trim()}
-            className="rounded-xl bg-brand-orange px-5 py-2 text-sm font-bold text-white disabled:opacity-50"
-          >
-            وصل
-          </button>
+          <div className="flex gap-2 sm:contents">
+            <input
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              placeholder="الهاتف (اختياري)"
+              aria-label="هاتف المريض"
+              inputMode="tel"
+              className="min-h-11 min-w-0 flex-1 sm:w-40 sm:flex-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue"
+            />
+            <button
+              type="submit"
+              disabled={busy || !name.trim()}
+              className="min-h-11 shrink-0 rounded-xl bg-brand-orange px-5 py-2 text-sm font-bold text-white disabled:opacity-50"
+            >
+              وصل
+            </button>
+          </div>
         </div>
 
         {chosen ? (
