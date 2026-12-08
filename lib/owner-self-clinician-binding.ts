@@ -710,14 +710,6 @@ export async function commitOwnerSelfClinicianBindingOn(
   },
 ): Promise<OwnerSelfClinicianBindingResult> {
   const s = staffIdentitySchemaName(options.schema ?? "public");
-  const parsed = parseOwnerSelfClinicianBindingInput(rawInput);
-  const runKey = `ownself:${parsed.idempotencyKey}`.slice(0, 128);
-  const intentDigest = sha256Hex({
-    op: "owner.self_clinician_binding.v1",
-    party: parsed.party,
-    staff: parsed.staff,
-    reason: parsed.reason,
-  });
 
   return withIsolation(pool, "READ COMMITTED", async (client) => {
     await client.query("SAVEPOINT owner_self_clinician_tx_check");
@@ -730,8 +722,6 @@ export async function commitOwnerSelfClinicianBindingOn(
     ]);
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('owner-self-clinician-binding-v1', 0))");
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('hr-person-identity-v1', 0))");
-
-    await ensureIdentityTablesAvailable(client, s);
 
     const mode = (await readStaffEntryMode(client, s)) === "canonical" ? "canonical" : "legacy";
     let ownerUserId: number;
@@ -762,6 +752,18 @@ export async function commitOwnerSelfClinicianBindingOn(
       ownerUserId = legacyOwner.userId;
       ownerUsername = legacyOwner.username;
     }
+
+    await ensureIdentityTablesAvailable(client, s);
+
+    // Parse & validate request body ONLY after proving caller is the Protected Owner (TD-04 auth-before-validation)
+    const parsed = parseOwnerSelfClinicianBindingInput(rawInput);
+    const runKey = `ownself:${parsed.idempotencyKey}`.slice(0, 128);
+    const intentDigest = sha256Hex({
+      op: "owner.self_clinician_binding.v1",
+      party: parsed.party,
+      staff: parsed.staff,
+      reason: parsed.reason,
+    });
 
     // 1. Idempotency replay check (precedes CAS check so identical retries replay cleanly)
     const { rows: [priorRun] } = await client.query<{
@@ -1404,6 +1406,32 @@ export async function handleOwnerSelfClinicianBindingPost(request: Request): Pro
     return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
   }
 
+  let legacySession: SessionPayload | null = null;
+  if (selected.kind !== "canonical") {
+    if ((await currentStaffEntryMode()) === "canonical") {
+      return jsonResponse(
+        {
+          code: "canonical_session_required",
+          message: "يتطلب هذا المسار جلسة الهوية الموحّدة المختومة للمالك المحمي.",
+        },
+        403,
+      );
+    }
+    legacySession = await requireSession();
+    if (!legacySession) {
+      return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
+    }
+    if (legacySession.role !== "admin") {
+      return jsonResponse(
+        {
+          code: "forbidden_not_protected_owner",
+          message: "هذا المسار محصور حصريًا بحساب المالك المحمي الموثّق.",
+        },
+        403,
+      );
+    }
+  }
+
   let body: unknown;
   try {
     body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
@@ -1431,20 +1459,7 @@ export async function handleOwnerSelfClinicianBindingPost(request: Request): Pro
     }
   }
 
-  if ((await currentStaffEntryMode()) === "canonical") {
-    return jsonResponse(
-      {
-        code: "canonical_session_required",
-        message: "يتطلب هذا المسار جلسة الهوية الموحّدة المختومة للمالك المحمي.",
-      },
-      403,
-    );
-  }
-
-  const session = await requireSession();
-  if (!session) {
-    return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  }
+  const session = legacySession!;
 
   try {
     const result = await commitOwnerSelfClinicianBindingOn(getPool(), body, {

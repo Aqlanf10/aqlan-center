@@ -89,12 +89,17 @@ function contractIdOf(value:number|string):number{
 }
 const lifecycleOf=(row:Record<string,any>)=>({status:row.status as HrContractStatus,approvedBy:row.approved_by,approvedAt:row.approved_at});
 async function lockContractStaff(client:DbClient,contractId:number){
-  const discovered=(await client.query<{staff_id:number;trashed:boolean}>(`SELECT staff_id, NOT (${sqlExcludeTrashedHrContract("id")}) AS trashed FROM hr_contracts WHERE id=$1`,[contractId])).rows[0];
+  const discovered=(await client.query<{staff_id:number}>("SELECT staff_id FROM hr_contracts WHERE id=$1",[contractId])).rows[0];
   if(!discovered)throw new HrContractMutationError("العقد غير موجود.",404);
-  if(discovered.trashed)throw new HrContractMutationError("العقد موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا قبل التعديل أو الاعتماد.",409);
-  const staff=await client.query<{id:number;trashed:boolean}>(`SELECT id, NOT (${sqlExcludeTrashedHrStaff("id")}) AS trashed FROM hr_staff WHERE id=$1 FOR UPDATE`,[discovered.staff_id]);
+  const staff=await client.query("SELECT id FROM hr_staff WHERE id=$1 FOR UPDATE",[discovered.staff_id]);
   if(!staff.rows[0])throw new HrContractMutationError("الموظف غير موجود.",404);
-  if(staff.rows[0].trashed)throw new HrContractMutationError("ملف الموظف موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا.",409);
+  const trashCheck=(await client.query<{contract_trashed:boolean;staff_trashed:boolean}>(
+    `SELECT NOT (${sqlExcludeTrashedHrContract("$1::bigint")}) AS contract_trashed,
+            NOT (${sqlExcludeTrashedHrStaff("$2::bigint")}) AS staff_trashed`,
+    [contractId,discovered.staff_id],
+  )).rows[0];
+  if(trashCheck?.contract_trashed)throw new HrContractMutationError("العقد موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا قبل التعديل أو الاعتماد.",409);
+  if(trashCheck?.staff_trashed)throw new HrContractMutationError("ملف الموظف موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا.",409);
   return discovered.staff_id;
 }
 function verifyContractStaff(row:Record<string,any>|undefined,staffId:number){

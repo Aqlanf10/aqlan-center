@@ -36,7 +36,7 @@ export function OwnerTrashModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/hr/trash", { cache: "no-store" });
+      const res = await fetch("/api/owner/hr-trash", { cache: "no-store" });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         throw new Error(data?.message ?? "تعذّر تحميل سلة محذوفات المالك.");
@@ -59,7 +59,7 @@ export function OwnerTrashModal({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch("/api/hr/trash", {
+      const res = await fetch("/api/owner/hr-trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -87,7 +87,7 @@ export function OwnerTrashModal({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch("/api/hr/trash", {
+      const res = await fetch("/api/owner/hr-trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -121,7 +121,7 @@ export function OwnerTrashModal({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch("/api/hr/trash", {
+      const res = await fetch("/api/owner/hr-trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

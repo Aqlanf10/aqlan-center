@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "b553e8f96f018cb326aa521d41f8f995afff93e29f18fc687d3126b7ab8af41e",
+  "sourceDigest": "bb9d2df702c6e6b15da150864e0cd29b77b1f1bf91f1a9a0c4df9a3fa92d37f8",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -231,7 +231,6 @@
     "app/api/hr/staff/[id]/route.ts",
     "app/api/hr/staff/[id]/schedule-history/route.ts",
     "app/api/hr/staff/route.ts",
-    "app/api/hr/trash/route.ts",
     "app/api/insurance/approvals/[id]/void/route.ts",
     "app/api/insurance/approvals/route.ts",
     "app/api/insurance/companies/[id]/route.ts",
@@ -285,6 +284,7 @@
     "app/api/ortho/billing-decisions/route.ts",
     "app/api/ortho/followups/route.ts",
     "app/api/ortho/route.ts",
+    "app/api/owner/hr-trash/route.ts",
     "app/api/owner/self-clinician-binding/route.ts",
     "app/api/parties/[id]/route.ts",
     "app/api/parties/route.ts",
@@ -1728,23 +1728,6 @@
       ]
     },
     {
-      "file": "app/api/hr/trash/route.ts",
-      "evidence": [
-        {
-          "symbol": "requireSession",
-          "line": 7
-        },
-        {
-          "symbol": "requireSession",
-          "line": 27
-        },
-        {
-          "symbol": "requireSession",
-          "line": 47
-        }
-      ]
-    },
-    {
       "file": "app/api/insurance/approvals/[id]/void/route.ts",
       "evidence": [
         {
@@ -2547,6 +2530,23 @@
         {
           "symbol": "requireSession",
           "line": 131
+        }
+      ]
+    },
+    {
+      "file": "app/api/owner/hr-trash/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
         }
       ]
     },
@@ -10560,90 +10560,6 @@
       ]
     },
     {
-      "route": "/api/hr/trash",
-      "method": "GET",
-      "file": "app/api/hr/trash/route.ts",
-      "httpAccess": [
-        "admin"
-      ],
-      "classification": "staff-owner-only",
-      "workflow": "hr-tasks",
-      "guard": {
-        "legacyRoles": [
-          "admin"
-        ],
-        "canonical": "owner-only",
-        "requires": [
-          "settings.security.change"
-        ],
-        "anyOf": []
-      },
-      "scope": "protected owner; installation-wide operation",
-      "data": {
-        "resource": "/api/hr/trash",
-        "operation": "GET",
-        "projection": "protected owner 30-day HR soft-trash ledger, restoration window status and eligible draft candidates"
-      },
-      "boundary": "read",
-      "reason": "QA-14: Read-only 30-day HR soft-trash ledger and candidate drafts for the verified protected owner (no automatic purge; non-owner admins refused 403).",
-      "directHelperEvidence": [
-        {
-          "symbol": "requireSession",
-          "line": 7
-        },
-        {
-          "symbol": "requireSession",
-          "line": 27
-        },
-        {
-          "symbol": "requireSession",
-          "line": 47
-        }
-      ]
-    },
-    {
-      "route": "/api/hr/trash",
-      "method": "POST",
-      "file": "app/api/hr/trash/route.ts",
-      "httpAccess": [
-        "admin"
-      ],
-      "classification": "staff-owner-only",
-      "workflow": "hr-tasks",
-      "guard": {
-        "legacyRoles": [
-          "admin"
-        ],
-        "canonical": "owner-only",
-        "requires": [
-          "settings.security.change"
-        ],
-        "anyOf": []
-      },
-      "scope": "protected owner; installation-wide operation",
-      "data": {
-        "resource": "/api/hr/trash",
-        "operation": "POST",
-        "projection": "protected owner HR trash impact preview, 30-day soft-trash move or exact-ID restoration without auto-purge"
-      },
-      "boundary": "command or external effect",
-      "reason": "QA-14: Verified protected owner HR trash impact preview, audited 30-day soft-trash move for draft/uncommitted records (directing approved/financial records to archive), and exact-ID restoration.",
-      "directHelperEvidence": [
-        {
-          "symbol": "requireSession",
-          "line": 7
-        },
-        {
-          "symbol": "requireSession",
-          "line": 27
-        },
-        {
-          "symbol": "requireSession",
-          "line": 47
-        }
-      ]
-    },
-    {
       "route": "/api/insurance/approvals",
       "method": "GET",
       "file": "app/api/insurance/approvals/route.ts",
@@ -14782,6 +14698,90 @@
         },
         {
           "symbol": "findUserByUsername",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "route": "/api/owner/hr-trash",
+      "method": "GET",
+      "file": "app/api/owner/hr-trash/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/owner/hr-trash",
+        "operation": "GET",
+        "projection": "protected owner 30-day HR soft-trash ledger, restoration window status and eligible draft candidates"
+      },
+      "boundary": "read",
+      "reason": "QA-14: Read-only 30-day HR soft-trash ledger and candidate drafts for the verified protected owner (no automatic purge; non-owner admins refused 403).",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "route": "/api/owner/hr-trash",
+      "method": "POST",
+      "file": "app/api/owner/hr-trash/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/owner/hr-trash",
+        "operation": "POST",
+        "projection": "protected owner HR trash impact preview, 30-day soft-trash move or exact-ID restoration without auto-purge"
+      },
+      "boundary": "command or external effect",
+      "reason": "QA-14: Verified protected owner HR trash impact preview, audited 30-day soft-trash move for draft/uncommitted records (directing approved/financial records to archive), and exact-ID restoration.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
           "line": 47
         }
       ]

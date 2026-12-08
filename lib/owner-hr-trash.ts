@@ -709,17 +709,17 @@ export async function previewOwnerHrTrashMoveOn(
   },
 ): Promise<OwnerHrTrashImpactPreview> {
   const s = staffIdentitySchemaName(options.schema ?? "public");
-  const entityKind = parseEntityKind(input.entityKind);
-  const entityId = posInt(input.entityId);
-  if (!entityId) {
-    throw new OwnerHrTrashError("invalid_entity_id", 400, "معرّف السجل المطلوب معاينته غير صالح.");
-  }
 
   return withIsolation(pool, "READ COMMITTED", async (client) => {
     await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
       staffLifecycleLockKey(s),
     ]);
     const owner = await verifyProtectedOwnerOn(client, options, s);
+    const entityKind = parseEntityKind(input.entityKind);
+    const entityId = posInt(input.entityId);
+    if (!entityId) {
+      throw new OwnerHrTrashError("invalid_entity_id", 400, "معرّف السجل المطلوب معاينته غير صالح.");
+    }
     const ledger = await readLedgerOn(client, s, false);
     return evaluateTrashImpactOn(client, s, owner.ownerUserId, ledger, entityKind, entityId, false);
   });
@@ -744,20 +744,6 @@ export async function moveHrEntityToOwnerTrashOn(
   readonly summaryAr: string;
 }> {
   const s = staffIdentitySchemaName(options.schema ?? "public");
-  const entityKind = parseEntityKind(input.entityKind);
-  const entityId = posInt(input.entityId);
-  if (!entityId) {
-    throw new OwnerHrTrashError("invalid_entity_id", 400, "معرّف السجل المطلوب نقله إلى السلة غير صالح.");
-  }
-  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
-  if (reason.length < 3 || reason.length > 500) {
-    throw new OwnerHrTrashError(
-      "invalid_reason",
-      400,
-      "أدخل سببًا توثيقيًا لنقل السجل إلى سلة المحذوفات (3 إلى 500 حرف).",
-    );
-  }
-
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const expiresIso = new Date(now.getTime() + OWNER_HR_TRASH_RETENTION_DAYS * MS_PER_DAY).toISOString();
@@ -770,6 +756,19 @@ export async function moveHrEntityToOwnerTrashOn(
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('owner-hr-trash-v1', 0))");
 
     const owner = await verifyProtectedOwnerOn(client, options, s);
+    const entityKind = parseEntityKind(input.entityKind);
+    const entityId = posInt(input.entityId);
+    if (!entityId) {
+      throw new OwnerHrTrashError("invalid_entity_id", 400, "معرّف السجل المطلوب نقله إلى السلة غير صالح.");
+    }
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (reason.length < 3 || reason.length > 500) {
+      throw new OwnerHrTrashError(
+        "invalid_reason",
+        400,
+        "أدخل سببًا توثيقيًا لنقل السجل إلى سلة المحذوفات (3 إلى 500 حرف).",
+      );
+    }
     const ledger = await readLedgerOn(client, s, true);
     const impact = await evaluateTrashImpactOn(
       client,
@@ -905,18 +904,6 @@ export async function restoreHrEntityFromOwnerTrashOn(
   readonly summaryAr: string;
 }> {
   const s = staffIdentitySchemaName(options.schema ?? "public");
-  const trashId = typeof input.trashId === "string" ? input.trashId.trim() : "";
-  if (!trashId || trashId.length > 100) {
-    throw new OwnerHrTrashError("invalid_trash_id", 400, "معرّف عنصر سلة المحذوفات غير صالح.");
-  }
-  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
-  if (reason.length < 3 || reason.length > 500) {
-    throw new OwnerHrTrashError(
-      "invalid_reason",
-      400,
-      "أدخل سببًا توثيقيًا لاستعادة السجل من سلة المحذوفات (3 إلى 500 حرف).",
-    );
-  }
   const allowExpiredOverride = input.allowExpiredOverride === true;
   const now = options.now ?? new Date();
   const nowMs = now.getTime();
@@ -930,6 +917,18 @@ export async function restoreHrEntityFromOwnerTrashOn(
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('owner-hr-trash-v1', 0))");
 
     const owner = await verifyProtectedOwnerOn(client, options, s);
+    const trashId = typeof input.trashId === "string" ? input.trashId.trim() : "";
+    if (!trashId || trashId.length > 100) {
+      throw new OwnerHrTrashError("invalid_trash_id", 400, "معرّف عنصر سلة المحذوفات غير صالح.");
+    }
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (reason.length < 3 || reason.length > 500) {
+      throw new OwnerHrTrashError(
+        "invalid_reason",
+        400,
+        "أدخل سببًا توثيقيًا لاستعادة السجل من سلة المحذوفات (3 إلى 500 حرف).",
+      );
+    }
     const ledger = await readLedgerOn(client, s, true);
 
     const target = ledger.items.find((i) => i.trashId === trashId && i.parentTrashId === null);
@@ -1094,6 +1093,64 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
     return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
   }
 
+  await ensureSchema();
+
+  // Enforce Protected Owner authorization BEFORE parsing or validating the request body (TD-04)
+  let legacySession: SessionPayload | null = null;
+  if (selected.kind === "canonical") {
+    try {
+      await withIsolation(getPool(), "READ COMMITTED", async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
+          staffLifecycleLockKey("public"),
+        ]);
+        await verifyProtectedOwnerOn(client, { canonicalSession: selected.handle }, "public");
+      });
+    } catch (error) {
+      if (error instanceof OwnerHrTrashError) {
+        return jsonResponse({ code: error.code, message: error.message }, error.status);
+      }
+      const refusal = staffAdmissionRefusal(error);
+      if (refusal) return jsonResponse({ code: refusal.code, message: refusal.message }, refusal.status);
+      return jsonResponse({ message: "تعذّر التحقق من صلاحية المالك المحمي." }, 500);
+    }
+  } else {
+    if ((await currentStaffEntryMode()) === "canonical") {
+      return jsonResponse(
+        {
+          code: "canonical_session_required",
+          message: "سلة محذوفات المالك تتطلب جلسة الهوية الموحّدة المختومة.",
+        },
+        403,
+      );
+    }
+    legacySession = await requireSession();
+    if (!legacySession) {
+      return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
+    }
+    if (legacySession.role !== "admin") {
+      return jsonResponse(
+        {
+          code: "forbidden_not_protected_owner",
+          message: "سلة المحذوفات والاستعادة محصورة حصريًا بالمالك المحمي.",
+        },
+        403,
+      );
+    }
+    try {
+      await withIsolation(getPool(), "READ COMMITTED", async (client) => {
+        await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
+          staffLifecycleLockKey("public"),
+        ]);
+        await verifyProtectedOwnerOn(client, { legacySession }, "public");
+      });
+    } catch (error) {
+      if (error instanceof OwnerHrTrashError) {
+        return jsonResponse({ code: error.code, message: error.message }, error.status);
+      }
+      return jsonResponse({ message: "تعذّر التحقق من صلاحية المالك المحمي." }, 500);
+    }
+  }
+
   let body: unknown;
   try {
     body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES);
@@ -1108,8 +1165,6 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
   }
   const source = body as Record<string, unknown>;
   const operation = source.operation;
-
-  await ensureSchema();
 
   const runOperation = async (opts: {
     legacySession?: SessionPayload | null;
@@ -1161,23 +1216,8 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
     }
   }
 
-  if ((await currentStaffEntryMode()) === "canonical") {
-    return jsonResponse(
-      {
-        code: "canonical_session_required",
-        message: "سلة محذوفات المالك تتطلب جلسة الهوية الموحّدة المختومة.",
-      },
-      403,
-    );
-  }
-
-  const session = await requireSession();
-  if (!session) {
-    return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
-  }
-
   try {
-    const result = await runOperation({ legacySession: session });
+    const result = await runOperation({ legacySession });
     return jsonResponse(result);
   } catch (error) {
     if (error instanceof OwnerHrTrashError) {

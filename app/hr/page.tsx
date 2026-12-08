@@ -182,7 +182,7 @@ function HrPageView() {
         {tab === "tasks" && <HrTasksPanel session={session} />}
         {tab === "staff" && admin && <HrStaffPanel key={`${owner}:${staffId}:${trashRefreshEpoch}`} />}
         {tab === "identity" && admin && <HrIdentityPreviewPanel key={`${owner}:${trashRefreshEpoch}`} />}
-        {tab === "contracts" && admin && <HrContractsPanel key={`${owner}:${staffId}:${contractId}:${trashRefreshEpoch}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} />}
+        {tab === "contracts" && admin && <HrContractsPanel key={`${owner}:${staffId}:${contractId}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} refreshTrigger={trashRefreshEpoch} />}
         {tab === "attendance" && <HrAttendancePanel key={`${owner}:${staffId}`} isAdmin={admin} />}
         {tab === "leaves" && <HrLeavesPanel key={`${owner}:${staffId}`} isAdmin={admin} />}
         {tab === "payroll" && admin && <div key={owner} className="space-y-4"><HrPayrollHistoryPanel /><HrPayrollPanel /></div>}

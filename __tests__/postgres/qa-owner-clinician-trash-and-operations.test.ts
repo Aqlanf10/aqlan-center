@@ -190,11 +190,10 @@ beforeAll(async () => {
               grants: {
                 "staff.view": true,
                 "staff.accounts.create": true,
+                "hr.directory.view": true,
                 "hr.staff.manage": true,
                 "hr.payroll.manage": true,
-                "hr.directory.view": true,
-                "patients.view": true,
-                "clinical.visits.view": true,
+                "clinical.plans.view": true,
               },
             }),
           ),
@@ -214,10 +213,10 @@ beforeAll(async () => {
               patientScope: "own",
               appointmentScope: "own",
               grants: {
-                "patients.view": true,
-                "clinical.visits.view": true,
+                "clinical.plans.view": true,
                 "clinical.visits.document": true,
                 "clinical.xrays.view": true,
+                "finance.invoices.view": true,
                 "finance.commissions.view-own": true,
               },
             }),
@@ -236,8 +235,8 @@ beforeAll(async () => {
             patientScope: "all",
             appointmentScope: "all",
             grants: {
-              "patients.view": true,
-              "clinical.visits.view": true,
+              "clinical.plans.view": true,
+              "clinical.visits.document": true,
             },
           }),
         ),
@@ -254,8 +253,8 @@ beforeAll(async () => {
             patientScope: "all",
             appointmentScope: "all",
             grants: {
-              "patients.view": true,
-              "clinical.visits.view": true,
+              "appointments.create": true,
+              "finance.invoices.view": true,
               "finance.patient-ledger.view": true,
               "finance.payments.view": true,
             },
@@ -274,11 +273,11 @@ beforeAll(async () => {
             patientScope: "all",
             appointmentScope: "none",
             grants: {
-              "patients.view": true,
               "finance.patient-ledger.view": true,
               "finance.payments.view": true,
               "finance.shifts.view": true,
               "finance.commissions.view-all": true,
+              "hr.directory.view": true,
               "hr.staff.manage": true,
               "hr.payroll.manage": true,
             },
@@ -297,8 +296,7 @@ beforeAll(async () => {
             patientScope: "all",
             appointmentScope: "none",
             grants: {
-              "patients.view": true,
-              "clinical.visits.view": true,
+              "finance.invoices.view": true,
               "finance.patient-ledger.view": true,
               "finance.payments.view": true,
               "finance.shifts.view": true,
@@ -369,7 +367,7 @@ beforeAll(async () => {
     );
 
     // Seed non-zero synthetic financial & clinical fixtures for QA-06, QA-18, QA-19, QA-22:
-    // Patient + Visit + Invoice (85,000 YER) + Payment (35,000 YER -> 50,000 YER remaining) + Lab Order (5,000 YER) + Cash Shift
+    // Patient + Visit + Invoice (85,000 YER) + Payment (35,000 YER -> 50,000 YER remaining) + Lab Order (5,000 YER) + Cashier Shift
     const patientId = (
       await setupPool.query<{ id: number }>(
         `INSERT INTO patients (patient_number, full_name, phone, gender)
@@ -377,38 +375,38 @@ beforeAll(async () => {
       )
     ).rows[0]!.id;
 
-    const visitId = (
-      await setupPool.query<{ id: number }>(
-        `INSERT INTO visits (patient_id, doctor_id, visit_date, chief_complaint, diagnosis, status)
-         VALUES ($1, $2, '2026-11-15', 'فحص تقويم اصطناعي', 'صنف أول', 'completed') RETURNING id`,
-        [patientId, doctorPartyId],
-      )
-    ).rows[0]!.id;
-
     const shiftId = (
       await setupPool.query<{ id: number }>(
-        `INSERT INTO cash_shifts (opened_by, opening_cash_minor, currency, status)
-         VALUES ('syn.cashier', 10000, 'YER', 'open') RETURNING id`,
+        `INSERT INTO cashier_shifts (opened_by, opening_yer, status)
+         VALUES ('syn.cashier', 10000, 'open') RETURNING id`,
       )
     ).rows[0]!.id;
 
     const invoiceId = (
       await setupPool.query<{ id: number }>(
-        `INSERT INTO invoices (invoice_number, patient_id, visit_id, doctor_id, currency, subtotal_minor, discount_minor, total_minor, paid_minor, status, issued_by)
-         VALUES ('INV-SYN-9001', $1, $2, $3, 'YER', 85000, 0, 85000, 35000, 'partial', 'syn.reception') RETURNING id`,
-        [patientId, visitId, doctorPartyId],
+        `INSERT INTO invoices (invoice_number, patient_id, total_minor, discount_minor, base_currency, created_by, created_at)
+         VALUES ('INV-SYN-9001', $1, 85000, 0, 'YER', 'syn.reception', '2026-11-15 09:00+03'::timestamptz) RETURNING id`,
+        [patientId],
       )
     ).rows[0]!.id;
 
     await setupPool.query(
-      `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price_minor, line_total_minor, doctor_id)
+      `INSERT INTO invoice_items (invoice_id, description, quantity, unit_price_minor, total_minor, doctor_id)
        VALUES ($1, 'جلسة تقويم مع جهاز معمل اصطناعي', 1, 85000, 85000, $2)`,
       [invoiceId, doctorPartyId],
     );
 
+    const visitId = (
+      await setupPool.query<{ id: number }>(
+        `INSERT INTO visits (patient_name, patient_phone, patient_id, doctor_id, status, invoice_id, chief_complaint, diagnosis, arrived_at, signed_at, signed_by)
+         VALUES ('مريض اختبار الخصوصية والمالية', '770123456', $1, $2, 'done', $3, 'فحص تقويم اصطناعي', 'صنف أول', '2026-11-15 09:00+03'::timestamptz, '2026-11-15 09:30+03'::timestamptz, 'syn.doctor') RETURNING id`,
+        [patientId, doctorPartyId, invoiceId],
+      )
+    ).rows[0]!.id;
+
     await setupPool.query(
-      `INSERT INTO payments (receipt_number, patient_id, invoice_id, shift_id, amount_minor, currency, method, received_by)
-       VALUES ('RCP-SYN-9001', $1, $2, $3, 35000, 'YER', 'cash', 'syn.cashier')`,
+      `INSERT INTO payments (receipt_number, patient_id, invoice_id, shift_id, kind, amount_minor, currency, exchange_rate, base_amount_minor, base_currency, method, created_by, created_at)
+       VALUES ('RCP-SYN-9001', $1, $2, $3, 'payment', 35000, 'YER', 1, 35000, 'YER', 'cash', 'syn.cashier', '2026-11-15 10:00+03'::timestamptz)`,
       [patientId, invoiceId, shiftId],
     );
 
@@ -421,9 +419,9 @@ beforeAll(async () => {
     ).rows[0]!.id;
 
     await setupPool.query(
-      `INSERT INTO lab_orders (order_number, patient_id, visit_id, doctor_id, lab_party_id, lab_name, work_type, cost_minor, currency, status, created_by)
-       VALUES ('LAB-SYN-9001', $1, $2, $3, $4, 'SYN-LAB-ORTHO', 'مثبت تقويم اصطناعي', 5000, 'YER', 'received', 'syn.doctor')`,
-      [patientId, visitId, doctorPartyId, labPartyId],
+      `INSERT INTO lab_orders (patient_id, party_id, lab_name, work_type, sent_date, due_date, status, visit_id, doctor_id, cost_minor, cost_currency)
+       VALUES ($1, $2, 'SYN-LAB-ORTHO', 'مثبت تقويم اصطناعي', DATE '2026-11-15', DATE '2026-11-22', 'delivered', $3, $4, 5000, 'YER')`,
+      [patientId, labPartyId, visitId, doctorPartyId],
     );
 
     // Seal canonical identity substrate -> ready
@@ -943,10 +941,10 @@ describe("QA-06, QA-18, QA-19, QA-22: 7-Role Non-Zero Financial & Clinical Priva
     await expect(readCanonicalShiftPrint(fx.doctorSession, fx.shiftId)).rejects.toThrow();
 
     // 4. Assistant (clinical visit helper, zero financial access):
-    const assistantWalkout = await readCanonicalWalkoutPrint(fx.assistantSession, fx.visitId);
-    expect(assistantWalkout?.canSeePayments).toBe(false);
-    expect(assistantWalkout?.canSeeLedger).toBe(false);
-    expect(assistantWalkout?.walkout.payments).toEqual([]);
+    const assistantDossier = await readCanonicalDossierPrint(fx.assistantSession, fx.patientId);
+    expect(assistantDossier?.showFinance).toBe(false);
+    expect(assistantDossier?.ledgerData).toBeNull();
+    await expect(readCanonicalWalkoutPrint(fx.assistantSession, fx.visitId)).rejects.toThrow();
     await expect(readCanonicalShiftPrint(fx.assistantSession, fx.shiftId)).rejects.toThrow();
 
     // 5. Reception (sees individual patient ledger & receipt on walkout, DENIED clinic-wide shift closing totals & doctor commission statements!):

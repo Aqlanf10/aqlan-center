@@ -70,13 +70,14 @@ interface AddendumItem {
   createdAt: string;
 }
 
-export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave }: {
+export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave, refreshTrigger }: {
   session: SessionInfo | null;
   pendingSave: PendingContractSave | undefined;
   saveAdmission: ContractSaveAdmissionView;
   mountSaveAdmission: (view: ContractSaveAdmissionView) => ContractSaveAdmissionLease;
   onReserveSave: (request: PendingContractSave, lease: ContractSaveAdmissionLease) => boolean;
   onSettleSave: (owner: string, expectedToken: string, request?: PendingContractSave) => boolean;
+  refreshTrigger?: number;
 }) {
   const navigation = useHrNavigation();
   const [selectedStaff, setSelectedStaff] = useHrStaffSelection();
@@ -186,7 +187,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     } finally {
       if (alive.current && sequence === readSequence.current) setLoading(false);
     }
-  }, [statusFilter, kindFilter, selectedStaff]);
+  }, [statusFilter, kindFilter, selectedStaff, refreshTrigger]);
   useLayoutEffect(() => { setContracts([]); setLoading(true); return () => { readSequence.current++; }; }, [loadContracts]);
 
   const loadStaff = useCallback(async () => {

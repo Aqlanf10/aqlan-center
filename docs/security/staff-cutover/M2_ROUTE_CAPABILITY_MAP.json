@@ -1598,7 +1598,7 @@
   "note": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard)."
  },
  {
-  "route": "/api/hr/trash",
+  "route": "/api/owner/hr-trash",
   "method": "GET",
   "legacyRoles": [
    "admin"
@@ -1612,7 +1612,7 @@
   "note": "QA-14: Read-only 30-day HR soft-trash ledger and candidate drafts for the verified protected owner (no automatic purge; non-owner admins refused 403)."
  },
  {
-  "route": "/api/hr/trash",
+  "route": "/api/owner/hr-trash",
   "method": "POST",
   "legacyRoles": [
    "admin"
