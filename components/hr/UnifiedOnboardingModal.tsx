@@ -391,6 +391,20 @@ export function UnifiedOnboardingModal({
               </div>
             )}
 
+            {catalog?.canCreateAdminAccounts && (
+              <div
+                role="note"
+                data-testid="owner-self-binding-notice"
+                className="rounded-xl border border-blue-200 bg-blue-50/80 p-3 text-xs leading-6 text-navy-950"
+              >
+                <strong>حساب المالك المحمي (الطبيب المالك):</strong> حساب المالك معزول أمنيًا عن مسار تسجيل الطاقم العام حفاظًا على الملكية. لربط حسابك الشخصي كطبيب معالج وملف موارد بشرية دون المساس بصلاحيات المالك، افتح{" "}
+                <a href="/settings/owner-setup" className="font-black text-brand-blue underline hover:text-navy-900">
+                  ربط المالك بملف الطبيب والموارد البشرية
+                </a>
+                .
+              </div>
+            )}
+
             {/* Person Kind Switch */}
             <div className="grid grid-cols-2 gap-2">
               <button

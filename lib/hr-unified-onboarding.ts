@@ -19,6 +19,7 @@ import {
   type HrSalaryPeriod,
 } from "./hr-shared";
 import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
+import { sqlExcludeTrashedHrStaff } from "./owner-hr-trash-sql";
 import { CURRENCIES, type Currency } from "./money";
 import { isRole, type Role } from "./roles";
 import {
@@ -608,6 +609,7 @@ export async function loadHrOnboardingCatalogOn(
     `SELECT id, full_name, job_title, department, work_status, contract_kind, user_id,
             COALESCE((to_jsonb(st)->>'identity_revision')::int, 0) AS identity_revision
        FROM ${s}.hr_staff st
+      WHERE ${sqlExcludeTrashedHrStaff("st.id", s)}
       ORDER BY id`,
   );
 

@@ -19,6 +19,7 @@ import { IdentityPreviewError } from "./hr-identity-preview";
 
 import { createHash } from "node:crypto";
 import { getPool, insertAuditRow, recordAudit, type DbClient } from "./db";
+import { sqlExcludeTrashedHrStaff } from "./owner-hr-trash-sql";
 import { withIsolation, withTransaction } from "./transactions";
 import { CLINIC_TIME_ZONE } from "./db";
 import { governingContractToday, hasSalary } from "./hr-pay-terms";
@@ -96,7 +97,7 @@ export async function listStaff(options: {
   search?: string | null;
   includePayTerms: boolean;
 }): Promise<HrStaffView[]> {
-  const conditions: string[] = [];
+  const conditions: string[] = [sqlExcludeTrashedHrStaff("hr_staff.id")];
   const params: unknown[] = [];
   if (options.department) {
     params.push(options.department);
@@ -125,7 +126,7 @@ export async function listStaffDirectory(): Promise<
   { id: number; fullName: string; jobTitle: string; department: HrDepartment; hasAccount: boolean }[]
 > {
   return withIsolation(getPool(), 'REPEATABLE READ', async client => {
-    const result = await client.query(`SELECT id, full_name, job_title, department, work_status, (user_id IS NOT NULL) AS has_account FROM hr_staff ORDER BY full_name`);
+    const result = await client.query(`SELECT id, full_name, job_title, department, work_status, (user_id IS NOT NULL) AS has_account FROM hr_staff WHERE ${sqlExcludeTrashedHrStaff("hr_staff.id")} ORDER BY full_name`);
     const effective = await readOperationalEmployment(client, result.rows.map(row => Number(row.id)));
     return result.rows.filter(row => effective.forStaff(staffRowMapper(row)).status === 'active').map(row => ({
       id: Number(row.id), fullName: String(row.full_name), jobTitle: String(row.job_title ?? ''),
@@ -152,7 +153,7 @@ export async function getStaffDetail(id: number): Promise<{
   linkedUser: { id: number; username: string; displayName: string; role: string; isActive: boolean } | null;
 } | null> {
   return withIsolation(getPool(), 'REPEATABLE READ', async client => {
-  const result = await client.query(`SELECT * FROM hr_staff WHERE id = $1`, [id]);
+  const result = await client.query(`SELECT * FROM hr_staff WHERE id = $1 AND ${sqlExcludeTrashedHrStaff("hr_staff.id")}`, [id]);
   if (result.rowCount === 0) return null;
   const changes = await client.query(
     `SELECT id, actor, actor_role, action, field, old_value, new_value, reason, created_at
@@ -1359,7 +1360,7 @@ export async function listStaffWith(
     includePayTerms: boolean;
   },
 ): Promise<Array<ReturnType<typeof projectStaffViewForMoney>>> {
-  const conditions: string[] = [];
+  const conditions: string[] = [sqlExcludeTrashedHrStaff("hr_staff.id")];
   const params: unknown[] = [];
   if (options.department) {
     params.push(options.department);
@@ -1389,7 +1390,7 @@ export async function listStaffDirectoryWith(q: QueryRunner): Promise<
   { id: number; fullName: string; jobTitle: string; department: HrDepartment; hasAccount: boolean }[]
 > {
   const result = await q.query(
-    `SELECT id, full_name, job_title, department, work_status, (user_id IS NOT NULL) AS has_account FROM hr_staff ORDER BY full_name`,
+    `SELECT id, full_name, job_title, department, work_status, (user_id IS NOT NULL) AS has_account FROM hr_staff WHERE ${sqlExcludeTrashedHrStaff("hr_staff.id")} ORDER BY full_name`,
   );
   const effective = await readOperationalEmployment(q, result.rows.map((row) => Number(row.id)));
   return result.rows
@@ -1412,7 +1413,7 @@ export async function getStaffDetailWith(
   changes: HrStaffChangeView[];
   linkedUser: { id: number; username: string; displayName: string; role: string; isActive: boolean } | null;
 } | null> {
-  const result = await q.query(`SELECT * FROM hr_staff WHERE id = $1`, [id]);
+  const result = await q.query(`SELECT * FROM hr_staff WHERE id = $1 AND ${sqlExcludeTrashedHrStaff("hr_staff.id")}`, [id]);
   if (result.rowCount === 0) return null;
   const changes = await q.query(
     `SELECT id, actor, actor_role, action, field, old_value, new_value, reason, created_at

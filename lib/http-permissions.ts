@@ -69,6 +69,8 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/hr/identity-preview": { GET: ADMIN, POST: ADMIN },
   "/api/hr/identity-reconcile": { POST: ADMIN },
   "/api/hr/onboarding": { GET: ADMIN, POST: ADMIN },
+  "/api/hr/trash": { GET: ADMIN, POST: ADMIN },
+  "/api/owner/self-clinician-binding": { GET: ADMIN, POST: ADMIN },
   "/api/hr/staff": { GET: ADMIN, POST: ADMIN },
   "/api/hr/staff/[id]": { GET: ADMIN, PATCH: ADMIN },
   "/api/hr/staff/[id]/lifecycle": { GET: ADMIN, POST: ADMIN },

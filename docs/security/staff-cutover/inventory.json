@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "8dc76561d73a12fdf190aa29c8a0ce6ce970ff3bb11bbab779d22c4d0f8845eb",
+  "sourceDigest": "b553e8f96f018cb326aa521d41f8f995afff93e29f18fc687d3126b7ab8af41e",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 465,
+    "routeMethods": 469,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -129,7 +129,7 @@
       "staff-canonical-done": 381,
       "staff-entry": 5,
       "staff-excluded": 16,
-      "staff-owner-only": 28,
+      "staff-owner-only": 32,
       "staff-self": 2,
       "unknown": 0,
       "webhook": 4
@@ -144,7 +144,7 @@
       "staff-page": 70,
       "unknown": 0
     },
-    "legacyReferenceFiles": 281,
+    "legacyReferenceFiles": 283,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -231,6 +231,7 @@
     "app/api/hr/staff/[id]/route.ts",
     "app/api/hr/staff/[id]/schedule-history/route.ts",
     "app/api/hr/staff/route.ts",
+    "app/api/hr/trash/route.ts",
     "app/api/insurance/approvals/[id]/void/route.ts",
     "app/api/insurance/approvals/route.ts",
     "app/api/insurance/companies/[id]/route.ts",
@@ -284,6 +285,7 @@
     "app/api/ortho/billing-decisions/route.ts",
     "app/api/ortho/followups/route.ts",
     "app/api/ortho/route.ts",
+    "app/api/owner/self-clinician-binding/route.ts",
     "app/api/parties/[id]/route.ts",
     "app/api/parties/route.ts",
     "app/api/party-openings/route.ts",
@@ -1726,6 +1728,23 @@
       ]
     },
     {
+      "file": "app/api/hr/trash/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
       "file": "app/api/insurance/approvals/[id]/void/route.ts",
       "evidence": [
         {
@@ -2528,6 +2547,23 @@
         {
           "symbol": "requireSession",
           "line": 131
+        }
+      ]
+    },
+    {
+      "file": "app/api/owner/self-clinician-binding/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
         }
       ]
     },
@@ -10524,6 +10560,90 @@
       ]
     },
     {
+      "route": "/api/hr/trash",
+      "method": "GET",
+      "file": "app/api/hr/trash/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/hr/trash",
+        "operation": "GET",
+        "projection": "protected owner 30-day HR soft-trash ledger, restoration window status and eligible draft candidates"
+      },
+      "boundary": "read",
+      "reason": "QA-14: Read-only 30-day HR soft-trash ledger and candidate drafts for the verified protected owner (no automatic purge; non-owner admins refused 403).",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "route": "/api/hr/trash",
+      "method": "POST",
+      "file": "app/api/hr/trash/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "hr-tasks",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "settings.security.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/hr/trash",
+        "operation": "POST",
+        "projection": "protected owner HR trash impact preview, 30-day soft-trash move or exact-ID restoration without auto-purge"
+      },
+      "boundary": "command or external effect",
+      "reason": "QA-14: Verified protected owner HR trash impact preview, audited 30-day soft-trash move for draft/uncommitted records (directing approved/financial records to archive), and exact-ID restoration.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
       "route": "/api/insurance/approvals",
       "method": "GET",
       "file": "app/api/insurance/approvals/route.ts",
@@ -14662,6 +14782,90 @@
         },
         {
           "symbol": "findUserByUsername",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "route": "/api/owner/self-clinician-binding",
+      "method": "GET",
+      "file": "app/api/owner/self-clinician-binding/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "staff.clinician-link.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/owner/self-clinician-binding",
+        "operation": "GET",
+        "projection": "protected owner clinician party and single HR profile binding status and CAS revision"
+      },
+      "boundary": "read",
+      "reason": "QA-15 / NEW-02: Read current clinician party and single HR staff binding state and CAS revision exclusively for the verified protected owner.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "route": "/api/owner/self-clinician-binding",
+      "method": "POST",
+      "file": "app/api/owner/self-clinician-binding/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "staff.clinician-link.change"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/owner/self-clinician-binding",
+        "operation": "POST",
+        "projection": "atomic protected owner self-clinician and HR profile binding by explicit ID without default commission or privilege mutation"
+      },
+      "boundary": "command or external effect",
+      "reason": "QA-15 / NEW-02: Atomic CAS + idempotent protected owner self-clinician party and single HR profile binding by explicit ID without relaxing /api/hr/onboarding protected_owner_immutable or inventing default commission/salary.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 7
+        },
+        {
+          "symbol": "requireSession",
+          "line": 27
+        },
+        {
+          "symbol": "requireSession",
           "line": 47
         }
       ]

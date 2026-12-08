@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, KeyRound, ShieldAlert, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useSessionActions } from "@/components/SessionProvider";
+import { OwnerSelfClinicianBindingCard } from "@/components/settings/OwnerSelfClinicianBindingCard";
 
 interface OwnerSetupStatusPayload {
   entryMode: "legacy" | "canonical";
@@ -174,29 +175,39 @@ export default function OwnerSetupPage() {
           </section>
 
           {status.currentUserIsOwner ? (
-            <section className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5">
-              <div className="flex items-center gap-2 text-emerald-950">
-                <ShieldCheck className="h-5 w-5 text-emerald-700" />
-                <h2 className="text-sm font-black">حسابك مربوط بصفته «المالك» بالفعل</h2>
-              </div>
-              <p className="text-xs leading-relaxed text-emerald-900">
-                يمكنك الآن إدارة ترقيم ملفات المرضى والأرشفة وصلاحيات الطاقم مباشرة.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                <Link
-                  href="/settings/patient-numbering"
-                  className="inline-flex min-h-11 items-center rounded-xl bg-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-navy-800"
-                >
-                  فتح ترقيم ملفات المرضى والأرشفة
-                </Link>
-                <Link
-                  href="/settings/users"
-                  className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                >
-                  الطاقم والصلاحيات
-                </Link>
-              </div>
-            </section>
+            <>
+              <section className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5">
+                <div className="flex items-center gap-2 text-emerald-950">
+                  <ShieldCheck className="h-5 w-5 text-emerald-700" />
+                  <h2 className="text-sm font-black">حسابك مربوط بصفته «المالك» بالفعل</h2>
+                </div>
+                <p className="text-xs leading-relaxed text-emerald-900">
+                  يمكنك الآن إدارة ترقيم ملفات المرضى والأرشفة وصلاحيات الطاقم وربط ملفك المهني كطبيب معالج مباشرة.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Link
+                    href="/settings/patient-numbering"
+                    className="inline-flex min-h-11 items-center rounded-xl bg-navy-900 px-4 py-2 text-xs font-bold text-white hover:bg-navy-800"
+                  >
+                    فتح ترقيم ملفات المرضى والأرشفة
+                  </Link>
+                  <Link
+                    href="/settings/users"
+                    className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    الطاقم والصلاحيات
+                  </Link>
+                  <Link
+                    href="/hr"
+                    className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    الموارد البشرية وسلة محذوفات المالك
+                  </Link>
+                </div>
+              </section>
+
+              <OwnerSelfClinicianBindingCard />
+            </>
           ) : status.ownerBound ? (
             <section className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-5" role="note">
               <div className="flex items-center gap-2 text-amber-950">

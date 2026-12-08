@@ -6,6 +6,7 @@ import { lockPersonIdentityForOperation } from "./hr-person-identity-schema-stat
 import { IdentityPreviewError } from "./hr-identity-preview";
 import { withIsolation } from "./transactions";
 import { normalizeHrPolicy } from "./hr-settings-policy";
+import { sqlExcludeTrashedHrContract, sqlExcludeTrashedHrStaff } from "./owner-hr-trash-sql";
 import { payrollBlockerLabel } from "./hr-payroll-review";
 import { commissionTimeKey } from "./commission-time";
 /** HR payroll uses the existing commission engine, payables and append-only expenses. */
@@ -1500,7 +1501,9 @@ export async function getHrReportSummaryWith(
   options: { includePayrollMoney: boolean },
 ) {
   const day = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const staff = await q.query("SELECT id,department,work_status FROM hr_staff");
+  const staff = await q.query(
+    `SELECT id,department,work_status FROM hr_staff WHERE ${sqlExcludeTrashedHrStaff("hr_staff.id")}`,
+  );
   const effective = await readOperationalEmployment(q, staff.rows.map((row) => Number(row.id)));
   const groups = new Map<
     string,
@@ -1538,7 +1541,8 @@ export async function getHrReportSummaryWith(
               WHERE status IN ('expired', 'terminated')
                  OR (status IN ('active', 'approved') AND end_date IS NOT NULL AND end_date < $1::date)
             )::int as ended_contracts
-     FROM hr_contracts`,
+     FROM hr_contracts c
+     WHERE ${sqlExcludeTrashedHrContract("c.id")}`,
     [day],
   );
   const expiringRes = await q.query(

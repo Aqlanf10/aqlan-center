@@ -23,6 +23,7 @@ import { lockPersonIdentityForOperation } from "./hr-person-identity-schema-stat
 import { assertDocumentedStaffForOperation, assertPersonMayApprove, captureRequestIdentity } from "./hr-person-identity-approval";
 import type { HrDepartment } from "./hr-shared";
 import { loadDoctorEffectiveCommissionPoliciesWith } from "./doctor-commission-policy-view";
+import { sqlExcludeTrashedHrContract, sqlExcludeTrashedHrStaff } from "./owner-hr-trash-sql";
 import {
   type HrContractTemplateKind,
   type HrContractStatus,
@@ -88,10 +89,12 @@ function contractIdOf(value:number|string):number{
 }
 const lifecycleOf=(row:Record<string,any>)=>({status:row.status as HrContractStatus,approvedBy:row.approved_by,approvedAt:row.approved_at});
 async function lockContractStaff(client:DbClient,contractId:number){
-  const discovered=(await client.query<{staff_id:number}>("SELECT staff_id FROM hr_contracts WHERE id=$1",[contractId])).rows[0];
+  const discovered=(await client.query<{staff_id:number;trashed:boolean}>(`SELECT staff_id, NOT (${sqlExcludeTrashedHrContract("id")}) AS trashed FROM hr_contracts WHERE id=$1`,[contractId])).rows[0];
   if(!discovered)throw new HrContractMutationError("العقد غير موجود.",404);
-  const staff=await client.query("SELECT id FROM hr_staff WHERE id=$1 FOR UPDATE",[discovered.staff_id]);
+  if(discovered.trashed)throw new HrContractMutationError("العقد موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا قبل التعديل أو الاعتماد.",409);
+  const staff=await client.query<{id:number;trashed:boolean}>(`SELECT id, NOT (${sqlExcludeTrashedHrStaff("id")}) AS trashed FROM hr_staff WHERE id=$1 FOR UPDATE`,[discovered.staff_id]);
   if(!staff.rows[0])throw new HrContractMutationError("الموظف غير موجود.",404);
+  if(staff.rows[0].trashed)throw new HrContractMutationError("ملف الموظف موجود حاليًا في سلة محذوفات المالك؛ تجب استعادته أولًا.",409);
   return discovered.staff_id;
 }
 function verifyContractStaff(row:Record<string,any>|undefined,staffId:number){
@@ -203,7 +206,10 @@ export async function listContracts(options?: {
   templateKind?: HrContractTemplateKind;
 }): Promise<HrContractView[]> {
   const pool = getPool();
-  const conditions: string[] = [];
+  const conditions: string[] = [
+    sqlExcludeTrashedHrContract("c.id"),
+    sqlExcludeTrashedHrStaff("s.id"),
+  ];
   const params: unknown[] = [];
 
   if (options?.staffId) {
@@ -240,7 +246,9 @@ export async function getContract(id: number | string): Promise<HrContractView |
     `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
-     WHERE c.id = $1`,
+     WHERE c.id = $1
+       AND ${sqlExcludeTrashedHrContract("c.id")}
+       AND ${sqlExcludeTrashedHrStaff("s.id")}`,
     [contractId],
   );
   if (!rows[0]) return null;
@@ -2072,7 +2080,10 @@ export async function listContractsWith(
   } | undefined,
   canSeePayroll = true,
 ) {
-  const conditions: string[] = [];
+  const conditions: string[] = [
+    sqlExcludeTrashedHrContract("c.id"),
+    sqlExcludeTrashedHrStaff("s.id"),
+  ];
   const params: unknown[] = [];
   if (options?.staffId) {
     params.push(Number(options.staffId));
@@ -2108,7 +2119,9 @@ export async function getContractByIdWith(
     `SELECT c.*, s.full_name as staff_name, s.job_title as staff_job_title, s.department as staff_department
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
-     WHERE c.id = $1`,
+     WHERE c.id = $1
+       AND ${sqlExcludeTrashedHrContract("c.id")}
+       AND ${sqlExcludeTrashedHrStaff("s.id")}`,
     [contractId],
   );
   if (!rows[0]) return null;

@@ -807,7 +807,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
       {/* ═══════════════════════════════════════════════════════════════════════════
           2. QUICK TIGHTENING & CLINICAL SESSION FORM (⚡ سجّل شدّة وجلسة جديدة)
           ═══════════════════════════════════════════════════════════════════════════ */}
-      <form onSubmit={handleAddSession} className="bg-white border border-navy-200 rounded-xl p-5 space-y-4 shadow-sm">
+      <form onSubmit={handleAddSession} data-testid="orthocore-session-tightening-form" className="bg-white border-2 border-navy-200 rounded-2xl p-5 sm:p-6 space-y-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="w-7 h-7 rounded-lg bg-accent-100 text-accent-700 flex items-center justify-center">
@@ -1061,28 +1061,28 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
         </div>
 
         {/* Row 2: Smart Categorized Upper & Lower Wire Pickers with Next-Wire Suggestion */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3.5 rounded-xl bg-navy-50/70 border border-navy-100">
-          <div className="space-y-1.5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 rounded-2xl bg-navy-50/70 border border-navy-100">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-bold text-navy-900">{tr(lang, 'السلك العلوي (Upper Wire)', 'Upper Archwire')}</label>
               {nextUpperSuggestion && nextUpperSuggestion !== archwireUpper && (
                 <button
                   type="button"
                   onClick={() => setArchwireUpper(nextUpperSuggestion)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent-100 hover:bg-accent-200 text-accent-900 text-[11px] font-mono font-semibold"
+                  className="inline-flex min-h-8 items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-100 hover:bg-accent-200 text-accent-900 text-xs font-mono font-semibold"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Sparkles className="w-3.5 h-3.5" />
                   <span>{tr(lang, 'التالي:', 'Next:')} {nextUpperSuggestion}</span>
                 </button>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={ARCHWIRE_CATALOG.some((w) => w.code === archwireUpper) || archwireUpper.includes('لا يوجد') || archwireUpper === 'تمت الإزالة' ? archwireUpper : '__custom__'}
                 onChange={(e) => {
                   if (e.target.value !== '__custom__') setArchwireUpper(e.target.value);
                 }}
-                className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-navy-200 rounded-lg bg-white"
+                className="min-h-11 flex-1 px-3 py-2 text-sm font-mono border border-navy-200 rounded-xl bg-white"
               >
                 {renderWireOptions()}
                 <option value="__custom__">{tr(lang, 'سلك مخصص...', 'Custom wire...')}</option>
@@ -1092,32 +1092,32 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
                 value={archwireUpper}
                 onChange={(e) => setArchwireUpper(e.target.value)}
                 placeholder="0.016×0.022 NiTi"
-                className="w-40 px-2.5 py-1.5 text-xs font-mono border border-navy-200 rounded-lg bg-white"
+                className="min-h-11 sm:w-44 px-3 py-2 text-sm font-mono border border-navy-200 rounded-xl bg-white"
               />
             </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-bold text-navy-900">{tr(lang, 'السلك السفلي (Lower Wire)', 'Lower Archwire')}</label>
               {nextLowerSuggestion && nextLowerSuggestion !== archwireLower && (
                 <button
                   type="button"
                   onClick={() => setArchwireLower(nextLowerSuggestion)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent-100 hover:bg-accent-200 text-accent-900 text-[11px] font-mono font-semibold"
+                  className="inline-flex min-h-8 items-center gap-1 px-2.5 py-1 rounded-lg bg-accent-100 hover:bg-accent-200 text-accent-900 text-xs font-mono font-semibold"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Sparkles className="w-3.5 h-3.5" />
                   <span>{tr(lang, 'التالي:', 'Next:')} {nextLowerSuggestion}</span>
                 </button>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <select
                 value={ARCHWIRE_CATALOG.some((w) => w.code === archwireLower) || archwireLower.includes('لا يوجد') || archwireLower === 'تمت الإزالة' ? archwireLower : '__custom__'}
                 onChange={(e) => {
                   if (e.target.value !== '__custom__') setArchwireLower(e.target.value);
                 }}
-                className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-navy-200 rounded-lg bg-white"
+                className="min-h-11 flex-1 px-3 py-2 text-sm font-mono border border-navy-200 rounded-xl bg-white"
               >
                 {renderWireOptions()}
                 <option value="__custom__">{tr(lang, 'سلك مخصص...', 'Custom wire...')}</option>
@@ -1127,7 +1127,7 @@ export const SessionsTab: React.FC<SessionsTabProps> = ({
                 value={archwireLower}
                 onChange={(e) => setArchwireLower(e.target.value)}
                 placeholder="0.016 NiTi"
-                className="w-40 px-2.5 py-1.5 text-xs font-mono border border-navy-200 rounded-lg bg-white"
+                className="min-h-11 sm:w-44 px-3 py-2 text-sm font-mono border border-navy-200 rounded-xl bg-white"
               />
             </div>
           </div>

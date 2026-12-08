@@ -1,7 +1,7 @@
 # وثيقة تسليم ومواصفة قبول: ربط المالك المحمي (الطبيب المالك) بملف موارد بشرية وجهة طبيب (`QA-15` / `NEW-02`)
 
-- **المرجع الأساسي للفرع:** `integration/studio-baseline-full-governance-20261204` @ `45ff94d44149c7389643267afec9b5f417a2162a` (PR #54)
-- **الحالة الحالية:** **متوقف — يتطلب قرارًا ومسارًا مخصّصًا في حزمة B2 لدى Antigravity دون إضعاف `protected_owner_immutable`.**
+- **المرجع الأساسي للفرع:** `integration/studio-baseline-full-governance-20261204` (PR #54)
+- **الحالة الحالية:** **مكتمل ومنفّذ في `lib/owner-self-clinician-binding.ts` و`app/api/owner/self-clinician-binding/route.ts` و`app/settings/owner-setup/page.tsx` مع الإبقاء الكامل على `protected_owner_immutable` في `/api/hr/onboarding`.**
 
 ---
 

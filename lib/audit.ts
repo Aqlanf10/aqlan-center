@@ -172,6 +172,9 @@ export type AuditAction =
   | "staff.capabilities.update"
   | "staff.owner.setup_token.issue"
   | "staff.owner.bind"
+  | "owner.self_clinician_binding"
+  | "owner.trash.move"
+  | "owner.trash.restore"
   | "patient.numbering.studio_handoff"
   | "hr.onboarding.complete"
   | "hr.identity.reconcile"
@@ -470,6 +473,9 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "staff.capabilities.update": "تعديل صلاحيات موظف",
   "staff.owner.setup_token.issue": "إصدار رمز إعداد حساب المالك",
   "staff.owner.bind": "اعتماد وربط حساب المالك",
+  "owner.self_clinician_binding": "ربط حساب المالك المحمي بجهة طبيب وملف موارد بشرية",
+  "owner.trash.move": "نقل سجل إلى سلة محذوفات المالك (مهلة 30 يومًا)",
+  "owner.trash.restore": "استعادة سجل من سلة محذوفات المالك بمعرّفه الأصلي",
   "patient.numbering.studio_handoff": "اعتماد تسليم ترقيم Studio إلى قاعدة الإصدار",
   "hr.onboarding.complete": "إتمام التسجيل والربط الموحّد لموظف/طبيب",
   "hr.identity.reconcile": "اعتماد تسوية ربط هوية الطاقم",
@@ -523,6 +529,9 @@ export const SENSITIVE_ACTIONS: AuditAction[] = [
   "staff.capabilities.update",
   "staff.owner.setup_token.issue",
   "staff.owner.bind",
+  "owner.self_clinician_binding",
+  "owner.trash.move",
+  "owner.trash.restore",
   "patient.numbering.studio_handoff",
   "hr.onboarding.complete",
   "hr.identity.reconcile",

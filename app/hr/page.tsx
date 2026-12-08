@@ -19,6 +19,7 @@ import { HrReportsPanel } from "@/components/hr/ReportsPanel";
 import { HrHistoryDraftProvider } from "@/components/hr/HistoryDraftProvider";
 import { HrSettingsPanel } from "@/components/hr/SettingsPanel";
 import { HrPayrollHistoryPanel } from "@/components/hr/PayrollHistoryPanel";
+import { OwnerTrashModal } from "@/components/hr/OwnerTrashModal";
 import { isAdmin } from "@/lib/roles";
 import {
   BarChart3,
@@ -28,6 +29,7 @@ import {
   FileText,
   ScanFace,
   Settings,
+  Trash2,
   Users,
   Wallet,
 } from "lucide-react";
@@ -67,6 +69,8 @@ function HrPageView() {
   // Private contract intent belongs to this HR page and signed owner, above
   // tab mounting. It is never written to browser storage or automatically retried.
   const [contractSaves, setContractSaves] = useState<Record<string, PendingContractSave | undefined>>({});
+  const [ownerTrashOpen, setOwnerTrashOpen] = useState(false);
+  const [trashRefreshEpoch, setTrashRefreshEpoch] = useState(0);
   const contractSavesRef = useRef(contractSaves);
   const [saveAdmissionGate] = useState(createContractSaveAdmissionGate);
   const saveAdmission = useMemo(() => Object.freeze({ owner, admin, contractsVisible: tab === "contracts" }), [owner, admin, tab]);
@@ -115,10 +119,23 @@ function HrPageView() {
       selectContract: id => router.push(href({ contractId: id || null }), { scroll: false }),
       closeProfile: () => router.push(href({ staffId: null, contractId: null }), { scroll: false }) }}>
     <div className="mx-auto w-full max-w-7xl px-3 pb-20 pt-4 sm:px-6">
-      <PageHeader
-        title="الموارد البشرية والمهام"
-        subtitle="وحدة تشغيلية مترابطة لإدارة الطاقم الطبي والإداري، العقود، الدوام، الإجازات، مسير الرواتب ونسب الأطباء."
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader
+          title="الموارد البشرية والمهام"
+          subtitle="وحدة تشغيلية مترابطة لإدارة الطاقم الطبي والإداري، العقود، الدوام، الإجازات، مسير الرواتب ونسب الأطباء."
+        />
+        {session?.isOwner ? (
+          <button
+            type="button"
+            data-testid="owner-hr-trash-button"
+            onClick={() => setOwnerTrashOpen(true)}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-black text-amber-950 shadow-2xs transition hover:bg-amber-100"
+          >
+            <Trash2 className="h-3.5 w-3.5 text-amber-800" />
+            سلة محذوفات المالك (30 يومًا)
+          </button>
+        ) : null}
+      </div>
 
       {/* Tabs Navigation */}
       <div className="mb-6 overflow-hidden rounded-xl border border-navy-100 bg-slate-100/80 p-1.5">
@@ -163,16 +180,22 @@ function HrPageView() {
       <main className="min-h-[500px]">
         <HrHistoryDraftProvider view={tab}>
         {tab === "tasks" && <HrTasksPanel session={session} />}
-        {tab === "staff" && admin && <HrStaffPanel key={`${owner}:${staffId}`} />}
-        {tab === "identity" && admin && <HrIdentityPreviewPanel key={owner} />}
-        {tab === "contracts" && admin && <HrContractsPanel key={`${owner}:${staffId}:${contractId}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} />}
+        {tab === "staff" && admin && <HrStaffPanel key={`${owner}:${staffId}:${trashRefreshEpoch}`} />}
+        {tab === "identity" && admin && <HrIdentityPreviewPanel key={`${owner}:${trashRefreshEpoch}`} />}
+        {tab === "contracts" && admin && <HrContractsPanel key={`${owner}:${staffId}:${contractId}:${trashRefreshEpoch}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} />}
         {tab === "attendance" && <HrAttendancePanel key={`${owner}:${staffId}`} isAdmin={admin} />}
         {tab === "leaves" && <HrLeavesPanel key={`${owner}:${staffId}`} isAdmin={admin} />}
         {tab === "payroll" && admin && <div key={owner} className="space-y-4"><HrPayrollHistoryPanel /><HrPayrollPanel /></div>}
-        {tab === "reports" && admin && <HrReportsPanel key={owner} />}
+        {tab === "reports" && admin && <HrReportsPanel key={`${owner}:${trashRefreshEpoch}`} />}
         {tab === "settings" && admin && <HrSettingsPanel key={owner} />}
         </HrHistoryDraftProvider>
       </main>
+      {ownerTrashOpen && session?.isOwner ? (
+        <OwnerTrashModal
+          onClose={() => setOwnerTrashOpen(false)}
+          onChanged={() => setTrashRefreshEpoch((n) => n + 1)}
+        />
+      ) : null}
     </div>
     </HrNavigationContext.Provider>
   );

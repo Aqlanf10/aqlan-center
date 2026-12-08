@@ -91,6 +91,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
 
   const inFlight = useRef<Promise<void> | null>(null);
   const mounted = useRef(false);
+  const lastNavigationContextRef = useRef<string>(`${patient.id}:${initialTab}:${blindEntryMode ? '1' : '0'}`);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -100,6 +101,9 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
+    const nextNavKey = `${patient.id}:${initialTab}:${blindEntryMode ? '1' : '0'}`;
+    if (lastNavigationContextRef.current === nextNavKey) return;
+    lastNavigationContextRef.current = nextNavKey;
     if (blindEntryMode) {
       setActiveTab('sessions');
     } else if (initialTab) {
@@ -227,7 +231,9 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const handleManualSave = async () => {
     if (timerRef.current) globalThis.clearTimeout(timerRef.current);
     timerRef.current = null;
-    if (!pendingReqIdRef.current) return;
+    if (!pendingReqIdRef.current) {
+      ensurePendingReqId();
+    }
     setSavingState('saving');
     await persistLatest().catch(() => { /* The draft remains available for review. */ });
   };
@@ -433,7 +439,15 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />
             )}
             {activeTab === 'questionnaire' && visibleTabs.some((t) => t.id === 'questionnaire') && (
-              <QuestionnaireTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
+              <QuestionnaireTab
+                patient={draft}
+                lang={lang}
+                role={user.role}
+                actorName={actorName}
+                savingState={savingState}
+                onSaveSection={handleManualSave}
+                onChange={handleUpdate}
+              />
             )}
             {activeTab === 'exam' && visibleTabs.some((t) => t.id === 'exam') && (
               <ExamTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />

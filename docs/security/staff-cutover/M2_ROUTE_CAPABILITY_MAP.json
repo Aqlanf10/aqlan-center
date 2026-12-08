@@ -1598,6 +1598,62 @@
   "note": "Stage 3: unified staff & doctor onboarding preview and single-transaction idempotent commit under hr.staff.manage (respecting B2 account creation guard)."
  },
  {
+  "route": "/api/hr/trash",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "QA-14: Read-only 30-day HR soft-trash ledger and candidate drafts for the verified protected owner (no automatic purge; non-owner admins refused 403)."
+ },
+ {
+  "route": "/api/hr/trash",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "QA-14: Verified protected owner HR trash impact preview, audited 30-day soft-trash move for draft/uncommitted records (directing approved/financial records to archive), and exact-ID restoration."
+ },
+ {
+  "route": "/api/owner/self-clinician-binding",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.clinician-link.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "QA-15 / NEW-02: Read current clinician party and single HR staff binding state and CAS revision exclusively for the verified protected owner."
+ },
+ {
+  "route": "/api/owner/self-clinician-binding",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "staff.clinician-link.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "QA-15 / NEW-02: Atomic CAS + idempotent protected owner self-clinician party and single HR profile binding by explicit ID without relaxing /api/hr/onboarding protected_owner_immutable or inventing default commission/salary."
+ },
+ {
   "route": "/api/hr/leaves",
   "method": "GET",
   "legacyRoles": [

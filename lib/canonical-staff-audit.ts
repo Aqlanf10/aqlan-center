@@ -22,7 +22,7 @@ export function readCanonicalStaffAudit(handle: VerifiedDurableSession, userId: 
                details->'patientScope' AS patient_scope, details->'appointmentScope' AS appointment_scope,
                details->'revision' AS revision, details->'fields' AS fields
           FROM audit_log
-         WHERE entity='user' AND action IN ('staff.capabilities.update','staff.account.update','staff.account.create')
+         WHERE entity='user' AND action IN ('staff.capabilities.update','staff.account.update','staff.account.create','owner.self_clinician_binding')
            AND ($1::text IS NULL OR entity_id=$1::text)
          ORDER BY created_at DESC, audit_log.id DESC LIMIT $2`, [userId === null ? null : String(userId), limit]);
     return {
@@ -33,7 +33,9 @@ export function readCanonicalStaffAudit(handle: VerifiedDurableSession, userId: 
             ? "تعديل صلاحيات الموظف"
             : row.action === "staff.account.create"
               ? "إنشاء حساب الموظف (B2)"
-              : "تعديل حساب الموظف",
+              : row.action === "owner.self_clinician_binding"
+                ? "ربط حساب المالك المحمي بجهة طبيب وملف موارد بشرية"
+                : "تعديل حساب الموظف",
         createdAt: row.created_at.toISOString(),
         added: grantList(row.added), removed: grantList(row.removed),
         patientScope: scopeChange(row.patient_scope), appointmentScope: scopeChange(row.appointment_scope),
