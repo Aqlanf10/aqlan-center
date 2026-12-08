@@ -43,6 +43,10 @@ interface PatientWorkspaceProps {
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   blindEntryMode?: boolean;
   onBack: () => void;
+  unified?: boolean;
+  savedCephStudies?: React.ReactNode;
+  savedCaseDetails?: React.ReactNode;
+  onNavigationGuardChange?: (guard: () => boolean) => () => void;
   onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<PatientCase>;
 }
 
@@ -58,6 +62,10 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   blindEntryMode = false,
   onBack,
   onSavePatient,
+  unified = false,
+  savedCephStudies,
+  savedCaseDetails,
+  onNavigationGuardChange,
 }) => {
   const [draft, setDraft] = useState<PatientCase>(patient);
   const [activeTab, setActiveTab] = useState<TabId>(blindEntryMode ? 'sessions' : initialTab);
@@ -110,6 +118,17 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
       setActiveTab(initialTab);
     }
   }, [initialTab, patient.id, blindEntryMode]);
+
+  useEffect(() => {
+    if (!onNavigationGuardChange) return;
+    const pending = () => Boolean(pendingReqIdRef.current || inFlight.current);
+    const unregister = onNavigationGuardChange(() => !pending() || window.confirm("في تعديل تقويم غير محفوظ. هل تريد مغادرة الحالة؟"));
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (pending()) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => { unregister(); window.removeEventListener("beforeunload", beforeUnload); };
+  }, [onNavigationGuardChange]);
 
   const persistLatest = async (): Promise<void> => {
     while (inFlight.current) await inFlight.current;
@@ -242,6 +261,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const actorName = lang === 'ar' ? user.fullNameAr : user.fullNameEn;
 
   const tabs: Array<{ id: TabId; permKey: OrthoPermissionKey; ar: string; en: string; hiddenForReception?: boolean }> = [
+    ...(unified ? [{ id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true } as const] : []),
     { id: 'overview', permKey: 'ortho.tab.overview', ar: 'البيانات', en: 'Overview' },
     { id: 'questionnaire', permKey: 'ortho.tab.questionnaire', ar: 'الاستبيان', en: 'Questionnaire' },
     { id: 'exam', permKey: 'ortho.tab.exam', ar: 'الفحص', en: 'Clinical Exam', hiddenForReception: true },
@@ -249,7 +269,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     { id: 'analysis', permKey: 'ortho.tab.analysis', ar: 'القياسات والتحليلات', en: 'Measurements', hiddenForReception: true },
     { id: 'diagnosis', permKey: 'ortho.tab.diagnosis', ar: 'المشكلات والتشخيص', en: 'Problems & Diagnosis', hiddenForReception: true },
     { id: 'plan', permKey: 'ortho.tab.plan', ar: 'خطة العلاج والأجهزة', en: 'Plan & Appliances', hiddenForReception: true },
-    { id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true },
+    ...(!unified ? [{ id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true } as const] : []),
     { id: 'retention', permKey: 'ortho.tab.retention', ar: 'التثبيت', en: 'Retention', hiddenForReception: true },
     { id: 'reports', permKey: 'ortho.tab.reports', ar: 'التقارير والطباعة', en: 'Reports & Slides', hiddenForReception: true },
   ];
@@ -264,7 +284,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         return hasPerm(t.permKey, defaultVisible);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [orthoPerms, blindEntryMode, user.role],
+    [orthoPerms, blindEntryMode, user.role, unified],
   );
 
   useEffect(() => {
@@ -415,6 +435,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={activeTab === t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === t.id
@@ -436,7 +457,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         ) : (
           <div>
             {activeTab === 'overview' && visibleTabs.some((t) => t.id === 'overview') && (
-              <OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />
+              <div className="space-y-3"><OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />{!blindEntryMode && hasPerm('ortho.tab.overview', false) ? savedCaseDetails : null}</div>
             )}
             {activeTab === 'questionnaire' && visibleTabs.some((t) => t.id === 'questionnaire') && (
               <QuestionnaireTab
@@ -456,6 +477,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <MediaTab patient={draft} settings={settings} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
             )}
             {activeTab === 'analysis' && visibleTabs.some((t) => t.id === 'analysis') && (
+              <div className="space-y-3">
               <AnalysisTab
                 patient={draft}
                 lang={lang}
@@ -465,6 +487,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 orthoPerms={orthoPerms}
                 onChange={handleUpdate}
               />
+              {!blindEntryMode && hasPerm('ortho.tab.analysis', false) ? savedCephStudies : null}
+              </div>
             )}
             {activeTab === 'diagnosis' && visibleTabs.some((t) => t.id === 'diagnosis') && (
               <DiagnosisTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
@@ -473,6 +497,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <PlanTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
             )}
             {activeTab === 'sessions' && visibleTabs.some((t) => t.id === 'sessions') && (
+              <div className={unified ? "w-full min-w-0 [&_form]:w-full" : undefined} data-testid={unified ? "unified-ortho-sessions" : undefined}>
               <SessionsTab
                 patient={draft}
                 settings={settings}
@@ -485,6 +510,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 onChange={handleUpdate}
                 onCommit={handleCommitImmediate}
               />
+              </div>
             )}
             {activeTab === 'retention' && visibleTabs.some((t) => t.id === 'retention') && (
               <RetentionTab patient={draft} lang={lang} onChange={handleUpdate} />

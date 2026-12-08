@@ -28,6 +28,8 @@ import { PatientPlans } from "@/components/PatientPlans";
 import { DentalChart } from "@/components/DentalChart";
 import { PatientDocuments } from "@/components/PatientDocuments";
 import { PatientOrtho } from "@/components/PatientOrtho";
+import { PatientCeph } from "@/components/PatientCeph";
+import { isUnifiedOrthoPreview } from "@/lib/ortho-unit-preview";
 import { SPECIALTY_LABEL } from "@/lib/appointment-services";
 import { PatientEndo } from "@/components/PatientEndo";
 import { AssessmentBanner } from "@/components/AssessmentBanner";
@@ -151,13 +153,28 @@ export default function PatientFilePage({ params, searchParams }: {
   );
 }
 
+function isCephSearch(search: string) {
+  const params = new URLSearchParams(search);
+  return params.get("tab") === "ceph" || params.get("sub") === "ceph";
+}
+
+function HistoricalCephSummary({ patientId }: { patientId: number }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="rounded-xl border bg-white p-3" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer">دراسات المريض السابقة للقراءة فقط</summary>
+      {expanded ? <PatientCeph patientId={patientId} embedded readOnly /> : null}
+    </details>
+  );
+}
+
 function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
   id: string;
   initialSearch: string;
   checkoutVisitRequest: CheckoutVisitRequest;
 }) {
   const session = useSession();
-  if (session?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} />;
+  if (session?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} initialSearch={initialSearch} />;
   const effectiveSearch = initialSearch || (typeof window !== "undefined" ? window.location.search : "");
   if (session?.role === "reception") {
     const loc = readPatientLocation(effectiveSearch);
@@ -271,23 +288,18 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
   const [mergeMessage, setMergeMessage] = useState<string | null>(null);
 
   const [location, setLocation] = useState<PatientLocation>(() => readPatientLocation(initialSearch));
-  const [cephTabRequested, setCephTabRequested] = useState(() => new URLSearchParams(initialSearch).get("tab") === "ceph");
+  const [cephTabRequested, setCephTabRequested] = useState(() => isCephSearch(initialSearch));
+  const unifiedOrtho = isUnifiedOrthoPreview(initialSearch);
   const [orthoStudioOpen, setOrthoStudioOpen] = useState(() => new URLSearchParams(initialSearch).get("orthoStudio") === "1");
-  const [OrthoStudioComponent, setOrthoStudioComponent] = useState<React.ComponentType<{
-    patientId: number;
-    context?: typeof clinicalContext.context;
-    onContextChange?: (context: NonNullable<typeof clinicalContext.context>) => unknown;
-    onOpenAccount?: () => unknown;
-    onClinicalChange?: () => void;
-  }> | null>(null);
+  const [OrthoStudioComponent, setOrthoStudioComponent] = useState<typeof import("@/components/OrthoCoreStudioHost").OrthoCoreStudioHost | null>(null);
   useEffect(() => {
-    if (!orthoStudioOpen) return;
+    if (!orthoStudioOpen && !unifiedOrtho) return;
     let cancelled = false;
     void import("@/components/OrthoCoreStudioHost").then((mod) => {
       if (!cancelled) setOrthoStudioComponent(() => mod.OrthoCoreStudioHost);
     });
     return () => { cancelled = true; };
-  }, [orthoStudioOpen]);
+  }, [orthoStudioOpen, unifiedOrtho]);
   const contextAuthority = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
   const clinicalContext = useClinicalNavigationContext(Number(id), location.context, !!location.contextError, contextAuthority, clinicalNavigationVerificationMode(session, location.tab));
   const [contextNavigationError, setContextNavigationError] = useState<string | null>(null);
@@ -351,7 +363,7 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
       onChange: (next) => {
         ++contextRequest.current;
         setLocation(next);
-        setCephTabRequested(new URLSearchParams(window.location.search).get("tab") === "ceph");
+        setCephTabRequested(isCephSearch(window.location.search));
       },
     });
     navigation.current = controller;
@@ -717,7 +729,7 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
         ) : null;
 
   return (
-    <main className="mx-auto max-w-5xl p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:pb-24 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_button]:scroll-mb-28" data-testid="patient-workspace" data-compact={compactWorkspace ? "true" : "false"}>
+    <main className={`mx-auto ${unifiedOrtho && tab === "treatment" && treatmentSubTab === "ortho" ? "max-w-[96rem] w-full min-w-0" : "max-w-5xl"} p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:pb-24 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_button]:scroll-mb-28`} data-testid="patient-workspace" data-compact={compactWorkspace ? "true" : "false"}>
       {/* (CHAIR-1) قمرة المريض: سياق الملف بالحالة والمراحل و«إدخال إلى الكرسي» — تركيبٌ لا محرّك. */}
       <PatientCockpit
         patientId={patient.id}
@@ -1336,6 +1348,19 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
               <AssessmentBanner cases={summary?.assessmentCases ?? []} specialty="orthodontics"
                 hint="بعد تقييم الطبيب، افتح حالة التقويم بالنطاق المطابق. ربط السجل السريري لا يثبت التغطية المالية؛ راجع حالة الفاتورة وبند العلاج قبل التوقيع." />
               <LegacyCaseBanner cases={summary?.legacyCases ?? []} specialty="orthodontics" />
+              {unifiedOrtho ? (
+                <div className="w-full min-w-0" data-testid="unified-ortho-unit">
+                  {location.contextError || !clinicalContext.ready ? (
+                    <p role={clinicalContext.error ? "alert" : "status"}>{clinicalContext.error ?? "جارٍ التحقق من حالة التقويم…"}</p>
+                  ) : OrthoStudioComponent ? (
+                    <OrthoStudioComponent unified patientId={patient.id}
+                      context={cephTabRequested ? { ...clinicalContext.context, patientId: patient.id, pillar: "diagnostics" } : clinicalContext.context}
+                      onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined}
+                      onClinicalChange={refreshWorkflow} onNavigationGuardChange={trackOrthoGuard}
+                      savedCephStudies={<HistoricalCephSummary patientId={patient.id} />} />
+                  ) : <p role="status">جارٍ تحميل وحدة التقويم…</p>}
+                </div>
+              ) : <>
               <PatientOrtho onOpenTreatmentEntry={canStartTreatmentEntry ? openTreatmentEntry : undefined} onOpenAccount={summary?.canSeeFinancial ? openExistingAccount : undefined} patientId={patient.id} context={clinicalContext.context ?? (cephTabRequested ? { patientId: patient.id, pillar: "diagnostics" } : undefined)} onContextChange={(context) => openClinicalContext(context, "ortho")} onClinicalChange={refreshWorkflow} onNavigationGuardChange={trackOrthoGuard} />
               <div className="mt-4 rounded-2xl border border-navy-200 bg-white p-3 shadow-card print:hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1362,6 +1387,7 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
                   </div>
                 ) : null}
               </div>
+              </>}
             </section>
           )}
 

@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isUnifiedOrthoPreview, unifiedOrthoIntent } from "@/lib/ortho-unit-preview";
 import { CanonicalInvoiceLabOrders } from "@/components/LabWorkDraftFields";
 import { CanonicalNextSession } from "./CanonicalNextSession";
 import { CanonicalCephStudies } from "./CanonicalCephStudies";
@@ -71,7 +72,7 @@ function CanonicalEndoSection({ patientId, canWrite, canEditPlans, openVisitId }
  */
 const OrthoCoreStudioHostLazy = dynamic(
   () => import("@/components/OrthoCoreStudioHost").then((m) => m.OrthoCoreStudioHost),
-  { ssr: false, loading: () => <p className="text-sm text-slate-500">جارٍ تحميل استوديو التقويم المتقدم…</p> },
+  { ssr: false, loading: () => <p className="text-sm text-slate-500">جارٍ تحميل وحدة التقويم…</p> },
 );
 
 function OnDemandSection({ title, testId, children }: { title: string; testId: string; children: ReactNode }) {
@@ -84,7 +85,7 @@ function OnDemandSection({ title, testId, children }: { title: string; testId: s
   );
 }
 
-export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
+export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { patientId: string; initialSearch?: string }) {
   const session = useSession();
   const canEdit = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.edit");
   const [file, setFile] = useState<PatientFileView | null>(null);
@@ -94,6 +95,17 @@ export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
   const [fileVersion, setFileVersion] = useState(0);
   const canManageNumber = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.number.manage");
   const canDocument = session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.visits.document");
+  const unifiedOrtho = isUnifiedOrthoPreview(initialSearch);
+  const orthoIntent = unifiedOrthoIntent(initialSearch, Number(patientId));
+  const [orthoOpen, setOrthoOpen] = useState(orthoIntent.open);
+  const orthoGuard = useRef<(() => boolean) | null>(null);
+  const registerOrthoGuard = useRef((guard: () => boolean) => {
+    orthoGuard.current = guard;
+    return () => { if (orthoGuard.current === guard) orthoGuard.current = null; };
+  }).current;
+  const canViewOrtho = session?.isOwner === true || (session?.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all"));
+  const canViewOldCeph = session?.isOwner === true || (session?.capabilities?.includes("clinical.xrays.view") && (session.patientScope === "own" || session.patientScope === "all"));
+
 
   useEffect(() => {
     let cancelled = false;
@@ -125,7 +137,7 @@ export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
   const age = patient.birthDate ? ageFromBirthDate(patient.birthDate, today) : ageFromBirthYear(patient.birthYear, today);
   return (
-    <main className="mx-auto max-w-3xl space-y-4" data-testid="canonical-patient-profile">
+    <main className={`mx-auto min-w-0 space-y-4 ${unifiedOrtho && orthoOpen && canViewOrtho ? "w-full max-w-[96rem]" : "max-w-3xl"}`} data-testid="canonical-patient-profile">
       <header className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -228,8 +240,21 @@ export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
         </OnDemandSection> : null}
       {/* M2 slice 72: family members inside the patient scope; balances only with the ledger grant (server-enforced). */}
       <PatientFamilyPanel patientId={patient.id} patientName={patient.fullName} patientPhone={patient.phone ?? null} />
-      {session?.isOwner === true || (session?.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? (
+      {unifiedOrtho && canViewOrtho ? (
+        <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4" aria-label="العلاج">
+          <h2 className="mb-2 text-sm font-bold text-navy-900">العلاج</h2>
+          <button type="button" aria-expanded={orthoOpen} aria-controls="unified-ortho-content"
+            onClick={() => { if (!orthoOpen || !orthoGuard.current || orthoGuard.current()) setOrthoOpen(!orthoOpen); }}
+            className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm font-bold text-navy-900">وحدة التقويم</button>
+          {orthoOpen ? <div id="unified-ortho-content" data-testid="unified-ortho-unit" className="mt-3 w-full min-w-0">
+            {orthoIntent.invalid ? <p role="alert">تعذّر التحقق من حالة التقويم المطلوبة. لم تُفتح حالة بديلة.</p> :
+              <OrthoCoreStudioHostLazy key={orthoIntent.context?.orthoCaseId ?? "default"} unified patientId={patient.id} context={orthoIntent.context}
+                onNavigationGuardChange={registerOrthoGuard}
+                savedCaseDetails={<CanonicalOrthoCases patientId={patientId} ownerKey={session.username} />}
+                savedCephStudies={canViewOldCeph ? <CanonicalCephStudies patientId={patientId} ownerKey={session.username} canAnalyze={false} /> : undefined} />}
+          </div> : null}
+        </section>
+      ) : !unifiedOrtho && canViewOrtho ? (
           <>
             <CanonicalOrthoCases key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}:${patientId}`} patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.ortho.edit")} canReadCoverage={session.isOwner === true || session.capabilities?.includes("finance.agreements.manage") === true} />
             <OnDemandSection title="فتح استوديو OrthoCore المتقدم" testId="canonical-orthocore-studio">
@@ -237,8 +262,8 @@ export function CanonicalPatientProfile({ patientId }: { patientId: string }) {
             </OnDemandSection>
           </>
         ) : null}
-      {session?.isOwner === true || (session?.capabilities?.includes("clinical.xrays.view") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze")} canCreate={session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload")} /> : null}
+      {canViewOldCeph && (!unifiedOrtho || !canViewOrtho)
+        ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze"))} canCreate={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload"))} /> : null}
       {session?.isOwner === true || (session?.capabilities?.includes("clinical.plans.view") && (session.patientScope === "own" || session.patientScope === "all"))
         ? <CanonicalClinicalPlans key={`${session.username}:${session.patientScope}:${patientId}`} patientId={patientId} /> : null}
       {projection.care ? <ClinicalPanels key={clinicalVersion} patientId={patientId}

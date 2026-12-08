@@ -195,3 +195,30 @@ it("records one adjustment and report in the same case, resolves its responsible
     await context.close();
   }
 }, 90_000);
+
+it.each([390, 1280])("opens a single wide unified workspace on the existing adjustment form at %ipx", async width => {
+  const { patientId, caseId } = await syntheticCase("SYN-UNIFIED-ORTHO-" + width);
+  const context = await journey.browser.newContext({ viewport: { width, height: 900 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "owner");
+    await page.goto(`${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=treatment&sub=ortho&orthoCaseId=${caseId}`);
+    const unit = page.getByTestId("unified-ortho-unit");
+    const form = unit.getByTestId("orthocore-session-tightening-form");
+    await form.waitFor();
+    expect(await unit.getByRole("button", { name: "الشدّات والجلسات", exact: true }).getAttribute("aria-pressed")).toBe("true");
+    expect(await page.getByTestId("canonical-orthocore-studio").count()).toBe(0);
+    const fit = await form.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= -1 && bounds.right <= window.innerWidth + 1 && bounds.width >= window.innerWidth * (window.innerWidth < 600 ? 0.65 : 0.50);
+    });
+    expect(fit).toBe(true);
+    const count = await journey.db.query("SELECT COUNT(*)::int AS n FROM ortho_cases WHERE patient_id=$1", [patientId]);
+    expect(count.rows[0].n).toBe(1);
+    await page.goto(`${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=ceph&orthoCaseId=${caseId}`);
+    const analysis = page.getByTestId("unified-ortho-unit").getByRole("button", { name: "القياسات والتحليلات", exact: true });
+    await expect.poll(() => analysis.getAttribute("aria-pressed")).toBe("true");
+    expect(await page.getByTestId("canonical-ceph-create").count()).toBe(0);
+    expect(await page.getByTestId("orthocore-session-tightening-form").count()).toBe(0);
+  } finally { await context.close(); }
+}, 90_000);
