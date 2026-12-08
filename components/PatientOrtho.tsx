@@ -1594,8 +1594,8 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
   }) : null;
 
   return (
-    <form onSubmit={submit} data-testid="ortho-adjustment-form" className="w-full rounded-2xl border-2 border-brand-orange/80 bg-orange-50/40 p-5 sm:p-6 shadow-sm space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 pb-3">
+    <form onSubmit={submit} data-testid="ortho-adjustment-form" className="w-full rounded-2xl border-2 border-brand-orange/80 bg-orange-50/40 p-4 sm:p-6 shadow-sm space-y-2.5 sm:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 pb-2.5 sm:pb-3">
         <p className="text-sm font-black text-navy-950">تسجيل شدّة وتعديل جديد</p>
         <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-navy-700 border border-orange-200">
           ضمن وحدة التقويم الموحّدة
@@ -1604,31 +1604,31 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
       <UncertainWrite draft={form.draft} />
 
       {usesArchwires(caseRow.appliance) ? (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          <label className="block rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-            <span className="mb-1.5 block text-xs font-black text-navy-900">
+        <div className="grid grid-cols-1 gap-2.5 sm:gap-3.5 md:grid-cols-2">
+          <label className="block rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3.5 shadow-2xs">
+            <span className="mb-1 sm:mb-1.5 block text-xs font-black text-navy-900">
               السلك العلوي {caseRow.upperWire ? `(الحالي ${caseRow.upperWire})` : ""}
             </span>
             <select disabled={removeUpperWire} value={upperWire} onChange={(event) => setUpperWire(event.target.value)}
               aria-label="السلك العلوي" dir="ltr"
-              className="min-h-11 w-full rounded-xl border border-slate-300 bg-slate-50/60 px-3 py-2 text-sm font-mono focus:bg-white">
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono focus:bg-white">
               <option value="">— بلا تغيير —</option>
               {options.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
-            <span className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك العلوي" checked={removeUpperWire}
+            <span className="mt-1.5 sm:mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك العلوي" checked={removeUpperWire}
               onChange={(event) => setRemoveUpperWire(event.target.checked)} /> إزالة السلك العلوي صراحةً</span>
           </label>
-          <label className="block rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-            <span className="mb-1.5 block text-xs font-black text-navy-900">
+          <label className="block rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3.5 shadow-2xs">
+            <span className="mb-1 sm:mb-1.5 block text-xs font-black text-navy-900">
               السلك السفلي {caseRow.lowerWire ? `(الحالي ${caseRow.lowerWire})` : ""}
             </span>
             <select disabled={removeLowerWire} value={lowerWire} onChange={(event) => setLowerWire(event.target.value)}
               aria-label="السلك السفلي" dir="ltr"
-              className="min-h-11 w-full rounded-xl border border-slate-300 bg-slate-50/60 px-3 py-2 text-sm font-mono focus:bg-white">
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono focus:bg-white">
               <option value="">— بلا تغيير —</option>
               {options.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
-            <span className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك السفلي" checked={removeLowerWire}
+            <span className="mt-1.5 sm:mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك السفلي" checked={removeLowerWire}
               onChange={(event) => setRemoveLowerWire(event.target.checked)} /> إزالة السلك السفلي صراحةً</span>
           </label>
         </div>
@@ -1636,21 +1636,21 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
 
       {baselineElasticNote ? (
         <p role="status" data-testid="adjustment-baseline-elastics"
-          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           وصف المطاطات المحفوظ في خط الأساس: {baselineElasticNote}.
           اختر الصنف لهذه الجلسة، أو «بلا مطاطات» إذا لم تعد تُستخدم. لا يُستنتج الصنف من الوصف.
         </p>
       ) : null}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2.5 sm:gap-3.5 md:grid-cols-2">
         <label className="block">
-          <span className="mb-1.5 block text-xs font-bold text-slate-700">المطاطات</span>
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">المطاطات</span>
           <select value={elastics} onChange={(event) => {
             const value = event.target.value as ElasticClass | "";
             setElastics(value);
             if (value === "none") setElasticNote("");
           }}
             aria-label="صنف المطاطات" required
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2 text-xs sm:text-sm">
             {baselineElasticNote ? <option value="">— اختر الصنف دون تغيير الوصف المحفوظ —</option> : null}
             {(Object.keys(ELASTIC_LABEL) as ElasticClass[]).map((value) => (
               <option key={value} value={value}>{ELASTIC_LABEL[value]}</option>
@@ -1659,19 +1659,19 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
         </label>
         {elastics !== "none" || elasticNote ? (
           <label className="block">
-            <span className="mb-1.5 block text-xs font-bold text-slate-700">وصف المطاطات</span>
+            <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">وصف المطاطات</span>
             <input value={elasticNote} onChange={(event) => setElasticNote(event.target.value)}
               aria-label="وصف المطاطات" placeholder="3/16 خفيفة — ليلًا"
-              className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm" />
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2 text-xs sm:text-sm" />
           </label>
         ) : null}
       </div>
 
       <label className="block">
-        <span className="mb-1.5 block text-xs font-bold text-slate-700">ما نُفّذ</span>
+        <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">ما نُفّذ</span>
         <input value={done} onChange={(event) => setDone(event.target.value)}
           aria-label="ما نُفّذ في الشدّة" placeholder="تبديل السلك وربط الأربطة وتثبيت المطاطات"
-          className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm" />
+          className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2.5 text-xs sm:text-sm" />
       </label>
 
       {/* صور الجلسة */}
@@ -1758,18 +1758,18 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-bold text-slate-700">تاريخ الشدّة</span>
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+        <label className="block min-w-0">
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">تاريخ الشدّة</span>
           <input type="date" value={doneOn} onChange={(event) => setDoneOn(event.target.value)}
             aria-label="تاريخ الشدّة"
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" />
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm" />
         </label>
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-bold text-slate-700">القادمة بعد (أسابيع)</span>
+        <label className="block min-w-0">
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">القادمة بعد (أسابيع)</span>
           <input value={nextWeeks} onChange={(event) => setNextWeeks(event.target.value)}
             aria-label="أسابيع حتى الشدّة القادمة" inputMode="numeric" dir="ltr"
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-mono" />
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono" />
         </label>
       </div>
 
@@ -1780,7 +1780,7 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
       </p>
 
       <button type="submit" disabled={saving || form.draft.uncertain}
-        className="min-h-12 w-full rounded-xl bg-brand-orange py-3 text-sm font-black text-white shadow-xs hover:bg-amber-600 disabled:opacity-50">
+        className="sm:min-h-12 w-full rounded-xl bg-brand-orange py-2.5 sm:py-3 text-xs sm:text-sm font-black text-white shadow-xs hover:bg-amber-600 disabled:opacity-50">
         {saving ? "جارٍ الحفظ والرفع…" : "احفظ الشدّة والصور"}
       </button>
     </form>
