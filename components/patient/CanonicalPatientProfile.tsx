@@ -240,7 +240,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
         </OnDemandSection> : null}
       {/* M2 slice 72: family members inside the patient scope; balances only with the ledger grant (server-enforced). */}
       <PatientFamilyPanel patientId={patient.id} patientName={patient.fullName} patientPhone={patient.phone ?? null} />
-      {unifiedOrtho && canViewOrtho ? (
+      {unifiedOrtho && session && canViewOrtho ? (
         <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4" aria-label="العلاج">
           <h2 className="mb-2 text-sm font-bold text-navy-900">العلاج</h2>
           <button type="button" aria-expanded={orthoOpen} aria-controls="unified-ortho-content"
@@ -254,7 +254,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
                 savedCephStudies={canViewOldCeph ? <CanonicalCephStudies patientId={patientId} ownerKey={session.username} canAnalyze={false} /> : undefined} />}
           </div> : null}
         </section>
-      ) : !unifiedOrtho && canViewOrtho ? (
+      ) : !unifiedOrtho && session && canViewOrtho ? (
           <>
             <CanonicalOrthoCases key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}:${patientId}`} patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.ortho.edit")} canReadCoverage={session.isOwner === true || session.capabilities?.includes("finance.agreements.manage") === true} />
             <OnDemandSection title="فتح استوديو OrthoCore المتقدم" testId="canonical-orthocore-studio">
@@ -262,7 +262,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
             </OnDemandSection>
           </>
         ) : null}
-      {canViewOldCeph && (!unifiedOrtho || !canViewOrtho)
+      {session && canViewOldCeph && (!unifiedOrtho || !canViewOrtho)
         ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze"))} canCreate={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload"))} /> : null}
       {session?.isOwner === true || (session?.capabilities?.includes("clinical.plans.view") && (session.patientScope === "own" || session.patientScope === "all"))
         ? <CanonicalClinicalPlans key={`${session.username}:${session.patientScope}:${patientId}`} patientId={patientId} /> : null}
