@@ -178,16 +178,19 @@ export async function canonicalHrStaffPost(request: Request): Promise<NextRespon
           contractKind = "commission";
           payTerms = null;
         } else {
-          if (!isHrContractKind(source.contractKind)) {
-            throw new CanonicalHrRefusal("invalid_contract_kind", 400, "اختر نوع التعاقد: نسبة أو راتب أو راتب ونسبة.");
+          if (source.contractKind !== "unspecified" && !isHrContractKind(source.contractKind)) {
+            throw new CanonicalHrRefusal("invalid_contract_kind", 400, "اختر نوع التعاقد أو حدّد أن شروطه غير موثّقة.");
           }
           contractKind = source.contractKind;
           if (payValidation !== null) {
             if (contractKind === "commission") {
               throw new CanonicalHrRefusal("commission_with_salary", 400, "تعاقد «نسبة» بلا راتب: احذف مبلغ الراتب أو اختر راتبًا/راتبًا ونسبة.");
             }
+            if (contractKind === "unspecified") {
+              throw new CanonicalHrRefusal("unspecified_with_salary", 400, "شروط التعاقد غير الموثّقة لا تتضمن راتبًا.");
+            }
             payTerms = payValidation;
-          } else if (contractKind !== "commission") {
+          } else if (contractKind === "salary" || contractKind === "salary_commission") {
             throw new CanonicalHrRefusal("missing_salary_terms", 400, "لراتبٍ أو راتبٍ ونسبة: اكتب المبلغ وعملته ودوريته وتاريخ سريانه.");
           }
         }

@@ -208,8 +208,8 @@ export function OwnerTrashModal({
               <h3 className="font-black text-navy-950">
                 1) معاينة الأثر قبل نقل مسودة عقد أو ملف غير مرتبط ماليًا إلى السلة
               </h3>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <label className="grid gap-1 font-bold text-slate-700">
+              <div className="grid min-w-0 gap-2.5 sm:grid-cols-3">
+                <label className="grid min-w-0 gap-1 font-bold text-slate-700">
                   نوع السجل
                   <select
                     value={entityKind}
@@ -218,23 +218,23 @@ export function OwnerTrashModal({
                       setSelectedEntityId("");
                       setPreview(null);
                     }}
-                    className="min-h-10 rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-normal"
+                    className="min-h-10 min-w-0 w-full max-w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-normal"
                   >
                     <option value="hr_contract">مسودة عقد موارد بشرية</option>
                     <option value="hr_staff">ملف موظف أدخل بالخطأ (قبل التعاقد/الربط)</option>
                   </select>
                 </label>
 
-                <label className="grid gap-1 font-bold text-slate-700 sm:col-span-2">
+                <label className="grid min-w-0 gap-1 font-bold text-slate-700 sm:col-span-2">
                   اختر السجل بالمعرّف لمعاينة أثره
-                  <div className="flex gap-2">
+                  <div className="grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_auto]">
                     <select
                       value={selectedEntityId}
                       onChange={(e) => {
                         setSelectedEntityId(e.target.value);
                         setPreview(null);
                       }}
-                      className="min-h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-normal"
+                      className="min-h-10 min-w-0 w-full max-w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-normal"
                     >
                       <option value="">— اختر السجل بالمعرّف —</option>
                       {entityKind === "hr_contract"

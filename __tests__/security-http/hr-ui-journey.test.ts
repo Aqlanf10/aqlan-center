@@ -110,6 +110,29 @@ describe("(HR) browser journey — staff files and tasks", () => {
     } finally { await page.close(); }
   }, 240_000);
 
+  it("creates a legacy staff profile with undocumented terms and does not submit salary fields", async () => {
+    const page = await context.newPage();
+    try {
+      await page.goto(`${baseUrl}/hr`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+      await page.getByRole("tab", { name: "الطاقم" }).click();
+      await page.getByRole("button", { name: "ملف موظف جديد", exact: true }).click();
+      const modal = page.getByRole("dialog", { name: "ملف موظف جديد", exact: true });
+      await modal.getByLabel("الاسم الكامل").fill("حارس اصطناعي دون أجر موثّق");
+      await modal.getByRole("radio", { name: "شروط التعاقد غير موثقة", exact: true }).check();
+      expect(await modal.getByLabel("المبلغ (ر.ي)", { exact: true }).count()).toBe(0);
+      const saved = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === "/api/hr/staff" && response.request().method() === "POST"
+      );
+      await modal.getByRole("button", { name: "حفظ", exact: true }).click();
+      const response = await saved;
+      expect(response.status()).toBe(201);
+      const payload = response.request().postDataJSON() as Record<string, unknown>;
+      expect(payload.contractKind).toBe("unspecified");
+      expect(Object.keys(payload).filter((key) => key.startsWith("salary"))).toEqual([]);
+      await expect.poll(() => page.getByRole("table").innerText()).toContain("حارس اصطناعي دون أجر موثّق");
+    } finally { await page.close(); }
+  }, 120_000);
+
   it("edits an existing employee's work status through the UI and it really saves (مراجعة دوت №7)", async () => {
     const page = await context.newPage();
     try {
