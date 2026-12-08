@@ -1633,7 +1633,6 @@ export async function getHrReportSummaryWith(
       expiringContracts,
       attendanceExceptions,
       leaveSummary,
-      payrollSummaryByCurrency: null,
     };
   }
 

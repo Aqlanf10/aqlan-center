@@ -383,17 +383,14 @@ afterAll(async () => {
   await db.resetPoolForTesting();
   process.env.DATABASE_URL = ORIGINAL_DB_URL;
   process.env.TEST_DATABASE_URL = ORIGINAL_DB_URL;
-  const admin = await adminClient(ORIGINAL_DB_URL);
+  const admin = adminClient("postgres");
+  await admin.connect();
   try {
-    await admin.query(
-      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
-      [ISOLATED_DB_NAME],
-    );
-    await admin.query(`DROP DATABASE IF EXISTS ${ISOLATED_DB_NAME}`);
+    await admin.query(`DROP DATABASE IF EXISTS ${ISOLATED_DB_NAME} WITH (FORCE)`);
   } finally {
     await admin.end();
   }
-});
+}, 60_000);
 
 describe("QA-02..QA-12 + NEW-01 on real PostgreSQL 18 sealed canonical runtime", () => {
   it("enforces contract print pay & commission snapshot masking without hr.payroll.manage, preserves 40% snapshot immutability, and filters draft addenda", async () => {
@@ -494,7 +491,7 @@ describe("QA-02..QA-12 + NEW-01 on real PostgreSQL 18 sealed canonical runtime",
     expect(reportMasked.contractsSummary.activeContractsCount).toBe(1);
     expect(reportMasked.contractsSummary.futureApprovedContractsCount).toBe(2);
     expect(reportMasked.contractsSummary.draftContractsCount).toBe(1);
-    expect(reportMasked.payrollSummaryByCurrency).toBeNull();
+    expect(reportMasked).not.toHaveProperty("payrollSummaryByCurrency");
 
     const unrecordedResult = await commitHrUnifiedOnboarding(
       db.getPool(),
@@ -522,6 +519,7 @@ describe("QA-02..QA-12 + NEW-01 on real PostgreSQL 18 sealed canonical runtime",
       {
         idempotencyKey: "qa02-pg18-unrecorded-1",
         confirmedPlan: true,
+        canonicalSession: fx.hrWithPayrollSession,
       },
     );
     expect(unrecordedResult.staffId).toBeGreaterThan(0);

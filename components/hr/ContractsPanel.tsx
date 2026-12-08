@@ -127,6 +127,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   const [formProbationDate, setFormProbationDate] = useState("");
   const [formCurrency, setFormCurrency] = useState("");
   const [formSalaryPeriod,setFormSalaryPeriod] = useState("");
+  const [selectedRoleTemplate, setSelectedRoleTemplate] = useState<"fixed" | "doctor_pct" | "doctor_salary" | "hybrid" | "probation">("fixed");
   const [doctorParties,setDoctorParties] = useState<Array<{
     id: number;
     name: string;
@@ -237,10 +238,15 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
 
   const applyTemplate = (template: "fixed" | "doctor_pct" | "doctor_salary" | "hybrid" | "probation") => {
     const preset = HR_CONTRACT_ROLE_TEMPLATES[template];
+    setSelectedRoleTemplate(template);
     setFormKind(preset.kind);
     setFormTitle(preset.title);
-    // Populate editable role-specific Arabic clauses only when the clauses field is empty;
-    // never invent salary figures, probation dates, or working hours.
+    // Classification only: preserve explicitly entered terms; never invent pay,
+    // probation dates, working hours, or contractual clauses automatically.
+  };
+
+  const insertRoleTemplateClauses = () => {
+    const preset = HR_CONTRACT_ROLE_TEMPLATES[selectedRoleTemplate];
     setFormClauses((prev) => (prev.trim() ? prev : preset.clauses.join("\n")));
   };
 
@@ -883,7 +889,17 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-navy-700">شروط وبنود العقد</label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-navy-700">شروط وبنود العقد</label>
+                <button
+                  type="button"
+                  disabled={saveLocked}
+                  onClick={insertRoleTemplateClauses}
+                  className="rounded-lg border border-navy-200 bg-navy-50/60 px-2.5 py-0.5 text-[11px] font-semibold text-navy-700 hover:bg-navy-100 disabled:opacity-50"
+                >
+                  إدراج مسودة البنود الاسترشادية للوظيفة
+                </button>
+              </div>
               <textarea disabled={saveLocked}
                 aria-label="شروط وبنود العقد"
                 rows={4}
