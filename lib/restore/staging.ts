@@ -4,7 +4,7 @@ import path from "node:path";
 import { Client } from "pg";
 import { loadMigrationFiles, migrate, migrationStatus } from "../migrations";
 import { parseDatabaseHost } from "../db-tls";
-import { restoreClientConfigFor } from "./client-config";
+import { restoreClientConfigFor, type RestoreClientTls } from "./client-config";
 import { readTarGzEntries } from "./archive";
 import { validateBackupArchive, type ValidationOk } from "./validate";
 import { prepareBackupSql } from "./sql.mjs";
@@ -34,6 +34,9 @@ import { loginPhotoRestoreProblem } from "./login-photo";
 
 export interface StagedRestoreOptions {
   archivePath: string;
+  maxTarBytes?: number;
+  /** Dedicated trust anchor for the recovery endpoint only; never the app database. */
+  targetTls?: RestoreClientTls;
   targetUrl: string;
   stagingDir: string;
   /** يرفض الهدف غير الفارغ افتراضًا — لا استعادة فوق بيانات بلا علم صريح. */
@@ -150,7 +153,7 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
   // ── الخطوة ١: قراءة الأرشيف كاملًا وتحقيقه — قبل أي لمس للهدف.
   let archive;
   try {
-    archive = await readTarGzEntries(options.archivePath);
+    archive = await readTarGzEntries(options.archivePath, options.maxTarBytes);
   } catch (error) {
     result.errors.push(`تعذّرت قراءة الأرشيف — الملف تالف أو مقطوع أو ليس gzip سليمًا: ${error instanceof Error ? error.message : String(error)}`);
     return result;
@@ -162,7 +165,7 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     return result; // لا استعادة قاعدة أصلًا (P1.12)
   }
 
-  const client = new Client(restoreClientConfigFor(options.targetUrl));
+  const client = new Client(restoreClientConfigFor(options.targetUrl, options.targetTls));
   try {
     await client.connect();
 

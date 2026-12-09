@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "e83fe0fd439d0951fec9af42d253f99f8789991cd7c7038a69200afc1223bf67",
+  "sourceDigest": "534dd9e51f6ab8ba8e0e7f499d9227ca7975343f8b9b69d436a62b520b542582",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 471,
+    "routeMethods": 473,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -129,7 +129,7 @@
       "staff-canonical-done": 381,
       "staff-entry": 5,
       "staff-excluded": 16,
-      "staff-owner-only": 34,
+      "staff-owner-only": 36,
       "staff-self": 2,
       "unknown": 0,
       "webhook": 4
@@ -393,6 +393,7 @@
     "app/api/settings/appointment-services/route.ts",
     "app/api/settings/backup/archive/[backupId]/route.ts",
     "app/api/settings/backup/config/route.ts",
+    "app/api/settings/backup/device-restore/route.ts",
     "app/api/settings/backup/restore/route.ts",
     "app/api/settings/backup/route.ts",
     "app/api/settings/backup/run/route.ts",
@@ -22065,6 +22066,68 @@
       },
       "boundary": "command or external effect",
       "reason": "Backup/restore stays owner-only and is gated by the restore protocol (M4).",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/settings/backup/device-restore",
+      "method": "GET",
+      "file": "app/api/settings/backup/device-restore/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "backup",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "clinic.backup.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/backup/device-restore",
+        "operation": "GET",
+        "projection": {
+          "groups": {
+            "status": "Availability, progress, and aggregate counts for the same owner; no filesystem paths, target credentials, or patient data."
+          }
+        }
+      },
+      "boundary": "read",
+      "reason": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
+      "directHelperEvidence": []
+    },
+    {
+      "route": "/api/settings/backup/device-restore",
+      "method": "POST",
+      "file": "app/api/settings/backup/device-restore/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-owner-only",
+      "workflow": "backup",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "clinic.backup.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/backup/device-restore",
+        "operation": "POST",
+        "projection": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled."
+      },
+      "boundary": "command or external effect",
+      "reason": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
       "directHelperEvidence": []
     },
     {
