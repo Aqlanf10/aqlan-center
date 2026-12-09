@@ -378,6 +378,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   const [hireDate, setHireDate] = useState(existing?.hireDate ?? "");
   const [endDate, setEndDate] = useState(existing?.endDate ?? "");
   const [contractKind, setContractKind] = useState<HrContractKind>(existing?.contractKind ?? "commission");
+  const requiresSalary = contractKind === "salary" || contractKind === "salary_commission";
   // الإدخال بوحدات المبلغ البشرية (1,500,000 ريال) لا وحداتٍ صغرى — التحويل بأدوات
   // المال المعتمدة حسب العملة (اليمني وحدة، والسعودي والدولار هللة/سنت).
   const [amount, setAmount] = useState(existing?.payTerms ? toInputAmount(existing.payTerms.amountMinor, (isApprovedCurrency(existing.payTerms.currency) ? existing.payTerms.currency : "YER")) : "");
@@ -413,16 +414,14 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
       fullName: fullName.trim(), jobTitle: jobTitle.trim(), department,
       hireDate: hireDate || null,
       endDate: endDate || null,
-      ...(payLocked ? {} : { contractKind }),
+      ...(payLocked || (existing && contractKind === "unspecified") ? {} : { contractKind }),
       phone: phone.trim() || null, note: note.trim() || null,
     };
     // حالة العمل تُرسل دائمًا: ما اختاره المستخدم هو ما يُحفظ (وفي الإنشاء والتعديل).
     body.workStatus = workStatus;
     if (payLocked) {
       // Metadata edits must not resubmit the obsolete secondary wage snapshot.
-    } else if (contractKind === "commission") {
-      // لا مفاتيح راتب: الخادم يمسح شروط الراتب في نفس التحديث عند التحويل إلى نسبة.
-    } else {
+    } else if (requiresSalary) {
       // راتب/راتب ونسبة: الشروط الأربعة إلزامية — بالوحدات البشرية هنا وتتحول
       // إلى وحداتٍ صغرى بأدوات المال حسب العملة (لا قسمة ثابتة).
       const parsedAmount = parseAmount(amount.trim(), currency);
@@ -548,7 +547,9 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
             <legend className="px-1 text-sm font-bold text-navy-900">نوع التعاقد وشروط الأجر</legend>
             <div className="grid gap-3">
               <div className="flex flex-wrap gap-3 text-sm">
-                {(Object.keys(HR_CONTRACT_KIND_LABEL) as HrContractKind[]).map((kind) => (
+                {(Object.keys(HR_CONTRACT_KIND_LABEL) as HrContractKind[])
+                  .filter((kind) => kind !== "unspecified" || !existing || existing.contractKind === "unspecified")
+                  .map((kind) => (
                   <label key={kind} className="flex items-center gap-1.5 font-semibold text-navy-800">
                     <input type="radio" name="contractKind" checked={contractKind === kind}
                       onChange={() => setContractKind(kind)} />
@@ -558,9 +559,9 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
               </div>
               <p className="rounded-lg bg-info-50 p-2 text-xs text-info-900">
                 تعاقد «النسبة» يُقرأ من ملف الطبيب في الجهات الحالي ولا يُعدَّل من هنا — إضافة ملفٍ لا تغيّر نسبته،
-                والتحويل إلى «نسبة» يمسح شروط الراتب المحفوظة في نفس الحفظ. أما الراتب فيُحفظ بعملته ودوريته وتاريخ سريانه.
+                والتحويل إلى «نسبة» يمسح شروط الراتب المحفوظة في نفس الحفظ. شروط التعاقد غير الموثّقة لا تسجّل راتبًا، والراتب الموثّق يُحفظ بعملته ودوريته وتاريخ سريانه.
               </p>
-              {contractKind !== "commission" && (
+              {requiresSalary && (
                 <div className="grid gap-3 sm:grid-cols-4">
                   <label className="grid gap-1 text-sm font-semibold text-navy-800 sm:col-span-1">
                     المبلغ ({CURRENCY_SHORT[currency]})
