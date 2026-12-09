@@ -597,6 +597,8 @@ export async function listContractAddenda(
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.parent_contract_id = $1
+       AND ${sqlExcludeTrashedHrContract("c.id")}
+       AND ${sqlExcludeTrashedHrStaff("s.id")}
      ORDER BY c.version_number ASC`,
     [pId],
   );
@@ -2144,6 +2146,8 @@ export async function listContractAddendaWith(
      FROM hr_contracts c
      JOIN hr_staff s ON s.id = c.staff_id
      WHERE c.parent_contract_id = $1
+       AND ${sqlExcludeTrashedHrContract("c.id")}
+       AND ${sqlExcludeTrashedHrStaff("s.id")}
      ORDER BY c.version_number ASC`,
     [pId],
   );

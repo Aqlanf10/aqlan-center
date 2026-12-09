@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHrNavigation, useHrStaffSelection } from "./HrNavigation";
 import { Modal } from "@/components/Modal";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import type { SessionInfo } from "@/components/SessionProvider";
 import { newIdempotencyKey } from "@/lib/idempotency-key";
 import { confirmTopLevelOrInline } from "@/lib/hr-inline-dialog";
@@ -672,6 +673,13 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                         >
                           {c.status === "draft" || c.status === "under_review" ? "معاينة مسودة" : "طباعة"}
                         </a>
+                        <OwnerRecordActionMenu
+                          entityKind="hr_contract"
+                          entityId={Number(c.id)}
+                          entityLabel={`${c.contractNumber} — ${c.title}`}
+                          onCompleted={() => void loadContracts()}
+                          onTriggerAlternative={() => void openDetails(c)}
+                        />
                       </div>
                     </td>
                   </tr>
@@ -959,6 +967,23 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                 >
                   تغيير الحالة
                 </button>
+                <OwnerRecordActionMenu
+                  entityKind="hr_contract"
+                  entityId={Number(contractDetails.contract.id)}
+                  entityLabel={`${contractDetails.contract.contractNumber} — ${contractDetails.contract.title}`}
+                  triggerLabel="إجراء المالك"
+                  onCompleted={() => {
+                    closeDetails();
+                    void loadContracts();
+                  }}
+                  onTriggerAlternative={() => {
+                    const next = hrContractNextStatuses(contractDetails.contract)[0];
+                    if (next) {
+                      setTargetStatus(next);
+                      setStatusModalOpen(true);
+                    }
+                  }}
+                />
               </div>
             </div>
 
@@ -1029,7 +1054,15 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                     <div key={ad.id} className="rounded-xl border border-navy-100 bg-white p-3 text-xs">
                       <div className="flex items-center justify-between font-semibold text-navy-800">
                         <span>{ad.title} ({ad.contractNumber})</span>
-                        <span className="text-navy-500 font-normal">سريان: {ad.startDate}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-navy-500 font-normal">سريان: {ad.startDate}</span>
+                          <OwnerRecordActionMenu
+                            entityKind="hr_contract"
+                            entityId={Number(ad.id)}
+                            entityLabel={`${ad.contractNumber} — ${ad.title}`}
+                            onCompleted={() => void readDetails(String(contractDetails.contract.id))}
+                          />
+                        </div>
                       </div>
                       <div className="mt-1 whitespace-pre-wrap text-navy-600">{ad.termsPayload.clauses?.join("\n")}</div>
                     </div>

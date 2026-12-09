@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { StaffGovernanceWorkspace } from "@/components/staff/StaffGovernanceWorkspace";
 import { ROLES, ROLE_LABEL, type Role } from "@/lib/roles";
 import {
@@ -1022,6 +1023,11 @@ export default function UsersAndDoctorsPage() {
                     {!user.isOwner && (
                       <UserSecuritySuspensionControl user={user} onUpdated={load} />
                     )}
+                    <OwnerRecordActionMenu
+                      entityKind="user"
+                      entityId={user.id}
+                      entityLabel={`${user.displayName} (@${user.username})`}
+                    />
                   </div>
                 </div>
               </div>

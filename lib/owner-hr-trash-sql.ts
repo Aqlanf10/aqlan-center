@@ -1,32 +1,63 @@
+import type { OwnerSoftTrashableKind } from "./owner-trash-policy";
+
 export const OWNER_HR_TRASH_SETTING_KEY = "owner_hr_trash_bin_v1";
 export const OWNER_HR_TRASH_RETENTION_DAYS = 30;
 
-export function sqlExcludeTrashedHrStaff(
-  staffIdExpr = "hr_staff.id",
-  schema = "public",
+export function sqlExcludeTrashedEntity(
+  entityKind: OwnerSoftTrashableKind,
+  entityIdExpr: string,
+  schema?: string,
 ): string {
+  const hrSettingsTable = schema ? `${schema}.hr_settings` : "hr_settings";
   return `NOT EXISTS (
     SELECT 1
-      FROM ${schema}.hr_settings hst,
+      FROM ${hrSettingsTable} hst,
            jsonb_array_elements(COALESCE(hst.value->'items', '[]'::jsonb)) item
      WHERE hst.key = '${OWNER_HR_TRASH_SETTING_KEY}'
        AND item->>'restoredAt' IS NULL
-       AND item->>'entityKind' = 'hr_staff'
-       AND (item->>'entityId')::int = ${staffIdExpr}
+       AND item->>'entityKind' = '${entityKind}'
+       AND (item->>'entityId')::int = ${entityIdExpr}
   )`;
+}
+
+export function sqlExcludeTrashedHrStaff(
+  staffIdExpr = "hr_staff.id",
+  schema?: string,
+): string {
+  return sqlExcludeTrashedEntity("hr_staff", staffIdExpr, schema);
 }
 
 export function sqlExcludeTrashedHrContract(
   contractIdExpr = "c.id",
-  schema = "public",
+  schema?: string,
 ): string {
-  return `NOT EXISTS (
-    SELECT 1
-      FROM ${schema}.hr_settings hst,
-           jsonb_array_elements(COALESCE(hst.value->'items', '[]'::jsonb)) item
-     WHERE hst.key = '${OWNER_HR_TRASH_SETTING_KEY}'
-       AND item->>'restoredAt' IS NULL
-       AND item->>'entityKind' = 'hr_contract'
-       AND (item->>'entityId')::int = ${contractIdExpr}
-  )`;
+  return sqlExcludeTrashedEntity("hr_contract", contractIdExpr, schema);
+}
+
+export function sqlExcludeTrashedPatient(
+  patientIdExpr = "patients.id",
+  schema?: string,
+): string {
+  return sqlExcludeTrashedEntity("patient", patientIdExpr, schema);
+}
+
+export function sqlExcludeTrashedAppointment(
+  appointmentIdExpr = "a.id",
+  schema?: string,
+): string {
+  return sqlExcludeTrashedEntity("appointment", appointmentIdExpr, schema);
+}
+
+export function sqlExcludeTrashedVisit(
+  visitIdExpr = "visits.id",
+  schema?: string,
+): string {
+  return sqlExcludeTrashedEntity("visit", visitIdExpr, schema);
+}
+
+export function sqlExcludeTrashedLabOrder(
+  labOrderIdExpr = "l.id",
+  schema?: string,
+): string {
+  return sqlExcludeTrashedEntity("lab_order", labOrderIdExpr, schema);
 }

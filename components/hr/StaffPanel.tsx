@@ -12,6 +12,7 @@ import { hrHref } from "@/lib/hr-navigation";
 import { useHrReadEpoch } from "./useHrReadEpoch";
 import { operationalStatus, operationalStatusLabel } from "@/lib/hr-operational-employment-shared";
 import { Modal } from "@/components/Modal";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { HistoryEditor, HrHistoryLauncher } from "./HistoryEditor";
 import {
   HR_CONTRACT_KIND_LABEL, HR_DEPARTMENT_LABEL, HR_SALARY_PERIOD_LABEL, HR_WORK_STATUS_LABEL,
@@ -285,15 +286,24 @@ export function HrStaffPanel() {
                   </td>
                   <td className="p-3 text-xs text-navy-600">{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
                   <td className="p-3 text-xs">
-                    <button
-                      type="button"
-                      data-testid={`staff-lifecycle-btn-${member.id}`}
-                      onClick={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
-                      className="inline-flex items-center gap-1 rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-semibold text-navy-800 hover:bg-navy-50"
-                    >
-                      <PowerOff className="h-3 w-3" />
-                      إنهاء / تفعيل الخدمة
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`staff-lifecycle-btn-${member.id}`}
+                        onClick={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-semibold text-navy-800 hover:bg-navy-50"
+                      >
+                        <PowerOff className="h-3 w-3" />
+                        إنهاء / تفعيل الخدمة
+                      </button>
+                      <OwnerRecordActionMenu
+                        entityKind="hr_staff"
+                        entityId={member.id}
+                        entityLabel={member.fullName}
+                        onCompleted={() => void load()}
+                        onTriggerAlternative={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
+                      />
+                    </div>
                   </td>
                 </tr>
               ))}

@@ -14,6 +14,7 @@ import { isAdmin } from "@/lib/roles";
 import { ConsentModal } from "./ConsentModal";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 
 /**
  * الأشعة والمستندات.
@@ -444,6 +445,15 @@ function PatientDocumentsForPatient({
                     أخفِ
                   </button>
                 ) : null}
+                {!document.removedAt && (
+                  <OwnerRecordActionMenu
+                    entityKind="patient_document"
+                    entityId={document.id}
+                    entityLabel={document.title}
+                    alternativeButtonLabel="أرشفة / إخفاء المرفق"
+                    onTriggerAlternative={() => void hide(document)}
+                  />
+                )}
               </div>
             </li>
           ))}

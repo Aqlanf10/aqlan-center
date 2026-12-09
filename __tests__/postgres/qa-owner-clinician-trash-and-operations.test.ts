@@ -1038,3 +1038,255 @@ describe("QA-06, QA-18, QA-19, QA-22: 7-Role Non-Zero Financial & Clinical Priva
     });
   });
 });
+
+describe("Cross-Module Owner Trash, Restore Conflicts, Stale Preview, Idempotency & Accounting Integrity (PG18)", () => {
+  it("enforces cross-module soft-trash, exact-ID restore, stale preview 409, concurrent idempotency, restore conflicts, and independent payment/expense/invoice controls on real PG18", async () => {
+    const pool = db.getPool();
+
+    const { rows: [cleanPatient] } = await pool.query<{ id: number; patient_number: string }>(
+      `INSERT INTO patients (patient_number, full_name, phone)
+       VALUES ('SYN-PG18-CLEAN-01', 'SYN مريض نظيف PG18 طويل الاسم للتحقق', '770123999')
+       RETURNING id, patient_number`,
+    );
+    const { rows: [cleanAppt] } = await pool.query<{ id: number }>(
+      `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, doctor_id, chair_no, status)
+       VALUES ($1, '2027-02-20', '10:00', 30, $2, 1, 'booked')
+       RETURNING id`,
+      [fx.patientId, fx.doctorPartyId],
+    );
+    const { rows: [cleanVisit] } = await pool.query<{ id: number }>(
+      `INSERT INTO visits (patient_id, patient_name, arrived_at, status, doctor_id)
+       VALUES ($1, 'SYN مريض زيارات PG18', NOW(), 'waiting', $2)
+       RETURNING id`,
+      [cleanPatient!.id, fx.doctorPartyId],
+    );
+    const { rows: [neededLab] } = await pool.query<{ id: number }>(
+      `INSERT INTO lab_orders (patient_id, lab_name, work_type, details, sent_date, due_date, status, is_posted)
+       VALUES ($1, 'SYN معمل PG18', 'تقويم شفّاف', 'عمل لم يُرسل بعد', CURRENT_DATE, CURRENT_DATE + 7, 'needed', FALSE)
+       RETURNING id`,
+      [cleanPatient!.id],
+    );
+
+    // 1. Clean lab order trash & restore (before trashing parent clean patient)
+    const labPreview = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "lab_order", entityId: neededLab!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(labPreview.eligible).toBe(true);
+    const movedLab = await moveHrEntityToOwnerTrashOn(
+      pool,
+      {
+        entityKind: "lab_order",
+        entityId: neededLab!.id,
+        reason: "نقل طلب مختبر غير مرسل PG18",
+        expectedPreviewDigest: labPreview.previewDigest,
+        idempotencyKey: `pg18-lab-${Date.now()}`,
+      },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect((await db.listLabOrders()).some((l) => l.id === neededLab!.id)).toBe(false);
+    await restoreHrEntityFromOwnerTrashOn(
+      pool,
+      { trashId: movedLab.item.trashId, reason: "استعادة طلب المختبر PG18" },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect((await db.listLabOrders()).some((l) => l.id === neededLab!.id)).toBe(true);
+
+    // Cancel non-clinical records on cleanPatient so cleanPatient becomes completely history-free? Wait: it has cleanVisit + neededLab!
+    // Insert a second truly empty cleanPatient2 with ZERO clinical/financial/lab links
+    const { rows: [trulyEmptyPat] } = await pool.query<{ id: number; patient_number: string }>(
+      `INSERT INTO patients (patient_number, full_name, phone)
+       VALUES ('SYN-PG18-EMPTY-02', 'SYN مريض فارغ تمامًا PG18', '770123888')
+       RETURNING id, patient_number`,
+    );
+
+    // Historical patient (fx.patientId) blocked; empty patient (trulyEmptyPat) eligible!
+    const histPreview = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "patient", entityId: fx.patientId },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(histPreview.eligible).toBe(false);
+    expect(histPreview.recommendedAlternative).toBe("protected_immutable");
+
+    const patPreview = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "patient", entityId: trulyEmptyPat!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(patPreview.eligible).toBe(true);
+
+    // Concurrent duplicate move with same idempotencyKey -> single trash item & single audit row
+    const patKey = `pg18-pat-idem-${Date.now()}`;
+    const [m1, m2] = await Promise.all([
+      moveHrEntityToOwnerTrashOn(
+        pool,
+        {
+          entityKind: "patient",
+          entityId: trulyEmptyPat!.id,
+          reason: "اختبار التزامن للمريض النظيف",
+          expectedPreviewDigest: patPreview.previewDigest,
+          idempotencyKey: patKey,
+        },
+        { canonicalSession: fx.ownerSession },
+      ),
+      moveHrEntityToOwnerTrashOn(
+        pool,
+        {
+          entityKind: "patient",
+          entityId: trulyEmptyPat!.id,
+          reason: "اختبار التزامن للمريض النظيف",
+          expectedPreviewDigest: patPreview.previewDigest,
+          idempotencyKey: patKey,
+        },
+        { canonicalSession: fx.ownerSession },
+      ),
+    ]);
+    expect(m1.item.trashId).toBe(m2.item.trashId);
+    expect(await db.getPatient(trulyEmptyPat!.id)).toBeNull();
+    const { rows: [auditCnt] } = await pool.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt FROM audit_log WHERE action = 'owner.trash.move' AND entity = 'patient' AND entity_id = $1`,
+      [String(trulyEmptyPat!.id)],
+    );
+    expect(auditCnt?.cnt).toBe(1);
+
+    // Restore exact original ID & patient_number
+    const patRestored = await restoreHrEntityFromOwnerTrashOn(
+      pool,
+      { trashId: m1.item.trashId, reason: "استعادة المريض PG18 بالمعرف الأصلي" },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(patRestored.restoredEntityId).toBe(trulyEmptyPat!.id);
+    expect((await db.getPatient(trulyEmptyPat!.id))?.patientNumber).toBe(trulyEmptyPat!.patient_number);
+
+    // 2. Stale preview digest 409 when patient updated between preview and move
+    const p2 = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "patient", entityId: trulyEmptyPat!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    await pool.query(`UPDATE patients SET full_name = 'SYN مريض معدل PG18' WHERE id = $1`, [trulyEmptyPat!.id]);
+    await expect(
+      moveHrEntityToOwnerTrashOn(
+        pool,
+        {
+          entityKind: "patient",
+          entityId: trulyEmptyPat!.id,
+          reason: "محاولة نقل بعد التعديل",
+          expectedPreviewDigest: p2.previewDigest,
+          idempotencyKey: `stale-pg18-${Date.now()}`,
+        },
+        { canonicalSession: fx.ownerSession },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "stale_preview" });
+
+    // 3. Appointment slot restore conflict on PG18
+    const apptPrev = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "appointment", entityId: cleanAppt!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    const trashedAppt = await moveHrEntityToOwnerTrashOn(
+      pool,
+      {
+        entityKind: "appointment",
+        entityId: cleanAppt!.id,
+        reason: "نقل موعد PG18",
+        expectedPreviewDigest: apptPrev.previewDigest,
+      },
+      { canonicalSession: fx.ownerSession },
+    );
+    await pool.query(
+      `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, doctor_id, chair_no, status)
+       VALUES ($1, '2027-02-20', '10:00', 30, $2, 1, 'booked')`,
+      [trulyEmptyPat!.id, fx.doctorPartyId],
+    );
+    await expect(
+      restoreHrEntityFromOwnerTrashOn(
+        pool,
+        { trashId: trashedAppt.item.trashId, reason: "تعارض موعد" },
+        { canonicalSession: fx.ownerSession },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "restore_conflict" });
+
+    // 4. Clean visit trash + active visit restore conflict on PG18
+    const vPrev = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "visit", entityId: cleanVisit!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    const trashedVisit = await moveHrEntityToOwnerTrashOn(
+      pool,
+      {
+        entityKind: "visit",
+        entityId: cleanVisit!.id,
+        reason: "نقل زيارة انتظار PG18",
+        expectedPreviewDigest: vPrev.previewDigest,
+      },
+      { canonicalSession: fx.ownerSession },
+    );
+    await db.addVisit({
+      patientName: "SYN زيارة بديلة PG18",
+      patientPhone: "770123999",
+      note: null,
+      patientId: cleanPatient!.id,
+      doctorId: fx.doctorPartyId,
+    });
+    await expect(
+      restoreHrEntityFromOwnerTrashOn(
+        pool,
+        { trashId: trashedVisit.item.trashId, reason: "تعارض زيارة نشطة" },
+        { canonicalSession: fx.ownerSession },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "restore_conflict" });
+
+    // 5. Financial append-only verification (payment vs expense + invoice): original preserved, counter-entries balance
+    const { rows: [payRow] } = await pool.query<{ id: number }>(
+      `SELECT id FROM payments WHERE patient_id = $1 AND kind = 'payment' LIMIT 1`,
+      [fx.patientId],
+    );
+    expect(payRow).toBeDefined();
+    const payTrashPrev = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "payment", entityId: payRow!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(payTrashPrev.eligible).toBe(false);
+    expect(payTrashPrev.recommendedAlternative).toBe("reverse_counter_entry");
+
+    const expCreated = await db.recordExpense({
+      category: "supplies" as never,
+      partyId: null,
+      payeeText: "SYN مورد PG18",
+      amountMinor: 1500,
+      currency: "YER",
+      baseCurrency: "YER",
+      exchangeRate: 1,
+      payableId: null,
+      note: "SYN اختبار سند صرف PG18",
+      createdBy: "syn.owner",
+    });
+    const expPrev = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "expense", entityId: expCreated.expense!.id },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(expPrev.eligible).toBe(false);
+    expect(expPrev.recommendedAlternative).toBe("void_counter_voucher");
+
+    const expVoided = await db.voidExpense(expCreated.expense!.id, {
+      actor: "syn.owner",
+      actorRole: "admin",
+      reason: "إبطال بقيد عكسي PG18",
+    });
+    expect(expVoided.ok).toBe(true);
+    // Original expense row still exists (append-only trigger preserved!)
+    const { rows: expBoth } = await pool.query<{ amount_minor: string }>(
+      `SELECT amount_minor FROM expenses WHERE id IN ($1, $2)`,
+      [expCreated.expense!.id, expVoided.voidedId],
+    );
+    expect(expBoth.length).toBe(2);
+    expect(expBoth.reduce((acc, r) => acc + Number(r.amount_minor), 0)).toBe(0);
+  });
+});

@@ -1626,6 +1626,34 @@
   "note": "QA-14: Verified protected owner HR trash impact preview, audited 30-day soft-trash move for draft/uncommitted records (directing approved/financial records to archive), and exact-ID restoration."
  },
  {
+  "route": "/api/owner/trash",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Cross-module Protected Owner 30-day soft-trash ledger, module/kind policy catalog, and live candidates without auto-purge (non-owner admins refused 403)."
+ },
+ {
+  "route": "/api/owner/trash",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "settings.security.change"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Cross-module Protected Owner live impact preview (SHA-256 digest), idempotent stale-preview-checked 30-day soft-trash move, and conflict-checked exact-ID restoration."
+ },
+ {
   "route": "/api/owner/self-clinician-binding",
   "method": "GET",
   "legacyRoles": [

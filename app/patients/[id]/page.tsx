@@ -33,6 +33,7 @@ import { PatientEndo } from "@/components/PatientEndo";
 import { AssessmentBanner } from "@/components/AssessmentBanner";
 import { readWorkflowCases } from "@/lib/patient-workflow-cases";
 import { LegacyCaseBanner } from "@/components/LegacyCaseBanner";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { PatientLabOrders } from "@/components/PatientLabOrders";
 import { PatientReferrals } from "@/components/PatientReferrals";
 import { PatientCases } from "@/components/PatientCases";
@@ -949,6 +950,13 @@ function PatientFileWorkspace({ id, initialSearch, checkoutVisitRequest }: {
             </button>
 
             {/* القائمة المنسدلة: المزيد */}
+            <OwnerRecordActionMenu
+              entityKind="patient"
+              entityId={patient.id}
+              entityLabel={`${patient.patientNumber} — ${patient.fullName}`}
+              triggerLabel="سلة المالك"
+              onCompleted={() => router.push("/patients")}
+            />
             <details ref={moreMenuRef} className="relative" open={moreOpen} onKeyDown={onMoreMenuKeyDown} data-testid="patient-more-actions">
               <summary onClick={onMoreSummaryClick} aria-expanded={moreOpen} aria-controls="patient-more-actions-panel"
                 className="cursor-pointer list-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50">
