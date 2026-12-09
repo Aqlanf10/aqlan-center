@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { sessionCredentialVersion, type SessionPayload } from "./auth";
 import { NO_STORE } from "./canonical-patient-http";
+import { CLINIC_ZONE_FALLBACK } from "./clinicZone";
 import { ensureSchema, getPool, insertAuditRow, type DbClient, type DbPool } from "./db";
 import { bodyErrorResponse, readJsonBody } from "./http-body";
 import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
@@ -1072,9 +1073,9 @@ async function verifyRestorePreconditionsOn(
       visit_day: Date | string;
       status: string;
     }>(
-      `SELECT id, patient_id, (arrived_at AT TIME ZONE 'Asia/Aden')::date AS visit_day, status
+      `SELECT id, patient_id, (arrived_at AT TIME ZONE $2)::date AS visit_day, status
          FROM ${s}.visits WHERE id = $1 FOR UPDATE`,
-      [target.entityId],
+      [target.entityId, CLINIC_ZONE_FALLBACK],
     );
     if (!visit) {
       throw new OwnerHrTrashError("visit_not_found", 404, "تعذّر العثور على صف الزيارة الأصلية لاستعادتها.");
@@ -1093,11 +1094,11 @@ async function verifyRestorePreconditionsOn(
           `SELECT id
              FROM ${s}.visits v2
             WHERE v2.patient_id = $1
-              AND (v2.arrived_at AT TIME ZONE 'Asia/Aden')::date = $2::date
+              AND (v2.arrived_at AT TIME ZONE $4)::date = $2::date
               AND v2.id <> $3
               AND v2.status IN ('waiting', 'called', 'in_chair')
               AND ${sqlExcludeTrashedEntity("visit", "v2.id", s)}`,
-          [visit.patient_id, dateStr, target.entityId],
+          [visit.patient_id, dateStr, target.entityId, CLINIC_ZONE_FALLBACK],
         );
         if (activeVisits.length > 0) {
           throw new OwnerHrTrashError(
