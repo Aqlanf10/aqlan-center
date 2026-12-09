@@ -1,10 +1,14 @@
+import { CanonicalShiftRefusal, commandCanonicalShiftClose, commandCanonicalShiftOpen, readCanonicalShifts } from "@/lib/canonical-shifts";
+import { canonicalErrorResponse, NO_STORE } from "@/lib/canonical-route";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShift, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
+import { asPaymentLikes, CLINIC_TIME_ZONE, closeShift, findUserByUsername, getOpenShift, listShiftExpenses, listShiftPayments, listShifts, openShiftWith, auditShiftOpeningWith, getPool, recordAudit, shiftDrawerBreakdown } from "@/lib/db";
 import { expenseTotals } from "@/lib/expenses";
 import { CURRENCIES, formatMoney, parseAmount, shiftTotals, type Currency } from "@/lib/money";
-import { requireSession } from "@/lib/session";
+import { withTransaction } from "@/lib/transactions";
+import { requireSession, revalidateSessionInTransaction } from "@/lib/session";
 import { readReceiptProvenance } from "@/lib/receipt-provenance-db";
 import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
@@ -12,6 +16,31 @@ export const dynamic = "force-dynamic";
 
 const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+
+/** A canonical failure never falls through to a legacy role/session. The domain
+ * command owns admission, its transaction, the actual shift write and its audit. */
+async function canonicalShiftWrite(request: Request, action: "open" | "close") {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "legacy" || selected.kind === "none") return null;
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  let body: unknown;
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
+    const response = bodyErrorResponse(error) ?? NextResponse.json({ code: "invalid_shift", message: "طلب غير صالح." }, { status: 400 });
+    response.headers.set("Cache-Control", NO_STORE["Cache-Control"]);
+    return response;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return NextResponse.json({ code: "invalid_shift", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+  try {
+    const result = action === "open"
+      ? await commandCanonicalShiftOpen(selected.handle, body as Record<string, unknown>)
+      : await commandCanonicalShiftClose(selected.handle, body as Record<string, unknown>);
+    return NextResponse.json(result, { status: action === "open" ? 201 : 200, headers: NO_STORE });
+  } catch (error) {
+    if (error instanceof CanonicalShiftRefusal) return NextResponse.json({ code: error.code, message: error.message,
+      ...(error.difference ? { difference: error.difference, expected: error.expected } : {}) }, { status: error.status, headers: NO_STORE });
+    return canonicalErrorResponse(error);
+  }
+}
 
 /** يقرأ ثلاثة مبالغ — واحدًا لكل عملة — ويرفض ما لا يُقرأ رقمًا. */
 function readAmounts(source: Record<string, unknown>, key: string): Record<Currency, number> | null {
@@ -28,6 +57,12 @@ function readAmounts(source: Record<string, unknown>, key: string): Record<Curre
 }
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try { return NextResponse.json(await readCanonicalShifts(selected.handle), { headers: NO_STORE }); }
+    catch (error) { return canonicalErrorResponse(error); }
+  }
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);
@@ -81,6 +116,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalShiftWrite(request, "open");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "finance.shifts.operate"))) {
@@ -96,28 +133,28 @@ export async function POST(request: Request) {
   if (!opening) return NextResponse.json({ message: "مبلغ افتتاحي غير صحيح." }, { status: 400 });
 
   try {
-    const shift = await openShift({ openedBy: session.username, opening });
+    const shift = await withTransaction(getPool(), async client => {
+      const current = await revalidateSessionInTransaction(session, client);
+      if (!current) throw new Error("shift_session_changed");
+      const opened = await openShiftWith(client, { openedBy: current.username, opening });
+      if (opened) await auditShiftOpeningWith(client, opened, current.role);
+      return opened;
+    });
     if (!shift) {
       return NextResponse.json(
         { message: "هناك وردية مفتوحة بالفعل. أغلقها أولًا." },
         { status: 409 },
       );
     }
-    await recordAudit({
-      action: "shift.open", entity: "shift", entityId: shift.id,
-      details: { الافتتاحي: shift.opening },
-      actor: session.username, actorRole: session.role,
-    });
-    return NextResponse.json(
-      session.role === "reception" ? { id: shift.id } : shift,
-      { status: 201, headers: { "Cache-Control": "private, no-store" } },
-    );
+    return NextResponse.json(session.role === "reception" ? { id: shift.id } : shift, { status: 201, headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return NextResponse.json({ message: "تعذّر فتح الوردية." }, { status: 500 });
   }
 }
 
 export async function PATCH(request: Request) {
+  const canonical = await canonicalShiftWrite(request, "close");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "finance.shifts.operate"))) {
@@ -157,6 +194,10 @@ export async function PATCH(request: Request) {
         );
       }
       /* (P1-3) الجرد أعمى: الفرق يُكشف بعد إدخال المعدود لا قبله، ولا يُقفَل بلا سبب. */
+      if (session.role === "reception") return NextResponse.json(
+        { code: "difference_reason_required", message: "راجع العدّ واكتب سبب الفرق لإقفال الوردية." },
+        { status: 409, headers: NO_STORE },
+      );
       const parts = CURRENCIES
         .filter((currency) => result.difference![currency] !== 0)
         .map((currency) => {

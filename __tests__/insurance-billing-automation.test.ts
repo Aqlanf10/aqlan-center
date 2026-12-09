@@ -678,11 +678,11 @@ describe("Insurance & Billing Automation + Company Settings — Mandatory Accept
       [planId, doctorId],
     );
 
-    const approved = await approveAgreement({
+    const approvalRequest = {
       planId: planId!,
       expectedTotalMinor: 40_000,
-      currency: "YER",
-      source: { kind: "new" },
+      currency: "YER" as const,
+      source: { kind: "new" as const },
       reason: "اعتماد خطة علاج مع موافقة تأمين موثقة",
       idempotencyKey: "plan-approval-with-ins-01",
       session: adminSession,
@@ -692,7 +692,13 @@ describe("Insurance & Billing Automation + Company Settings — Mandatory Accept
         approvalDate: TODAY,
         approvedMinor: 30_000,
       },
-    });
+    };
+    const approved = await approveAgreement(approvalRequest);
+    const replayed = await approveAgreement(approvalRequest);
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.agreement.invoice_id).toBe(approved.agreement.invoice_id);
+    expect(replayed.insuranceApproval?.id).toBe(approved.insuranceApproval?.id);
+    expect(replayed.insuranceApproval?.approvedMinor).toBe(30_000);
     expect(approved.agreement.invoice_id).not.toBeNull();
     expect("insuranceApproval" in approved && approved.insuranceApproval?.approvedMinor).toBe(30_000);
 

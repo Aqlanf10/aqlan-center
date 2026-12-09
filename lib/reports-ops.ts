@@ -1,4 +1,4 @@
-import { CLINIC_TIME_ZONE, ensureSchema, getPool } from "./db";
+import { CLINIC_TIME_ZONE, ensureSchema, getPool, type DbClient } from "./db";
 
 /**
  * (Slice 7) مصادر تقارير سير العمل الجديدة في مركز التقارير — قراءةٌ فقط من الجداول القائمة
@@ -55,7 +55,13 @@ export async function loadInternalReferrals(filters: {
   from: string; to: string; doctorId: number | null; patientId: number | null;
 }): Promise<{ rows: InternalReferralReportRow[]; totals: InternalReferralTotals; historyCapped: boolean }> {
   await ensureSchema();
-  const pool = getPool();
+  return loadInternalReferralsWith(getPool(), filters);
+}
+
+export async function loadInternalReferralsWith(
+  pool: Pick<DbClient, "query">,
+  filters: { from: string; to: string; doctorId: number | null; patientId: number | null },
+): Promise<{ rows: InternalReferralReportRow[]; totals: InternalReferralTotals; historyCapped: boolean }> {
   const params = [CLINIC_TIME_ZONE, filters.from, filters.to, filters.doctorId, filters.patientId];
   const select = `
     SELECT r.id, r.patient_id, p.full_name, p.patient_number, r.doctor_name, r.doctor_party_id,
@@ -150,7 +156,13 @@ export async function loadChairFlow(filters: {
   from: string; to: string; patientId: number | null;
 }): Promise<ChairFlowData> {
   await ensureSchema();
-  const pool = getPool();
+  return loadChairFlowWith(getPool(), filters);
+}
+
+export async function loadChairFlowWith(
+  pool: Pick<DbClient, "query">,
+  filters: { from: string; to: string; patientId: number | null },
+): Promise<ChairFlowData> {
   const { rows: [counts] } = await pool.query<{ arrived: string; cleared: string }>(
     `SELECT COUNT(*)::text AS arrived, COUNT(cleared_at)::text AS cleared
        FROM visits

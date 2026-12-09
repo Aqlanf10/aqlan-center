@@ -1,4 +1,5 @@
 import { IdentityPreviewError } from "@/lib/hr-identity-preview";
+import { canonicalHrLeavesGet, canonicalHrLeavesPost } from "@/lib/canonical-hr-workforce";
 import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -21,6 +22,8 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
+  const canonical = await canonicalHrLeavesGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 
@@ -47,6 +50,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalHrLeavesPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 

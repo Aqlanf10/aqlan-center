@@ -72,10 +72,13 @@ describe("document association integrity", () => {
       expect(await response.json()).toMatchObject({ patientId: patient });
     }
     expect(storage.writes).toBe(writes + 3);
-    await pool.query("UPDATE visits SET signed_at=NOW() WHERE id=$1", [anotherVisit]);
-    try {
-      expect((await db.recordDocument(documentInput({ visitId: anotherVisit }))).visitId).toBe(anotherVisit);
-    } finally { await pool.query("UPDATE visits SET signed_at=NULL WHERE id=$1", [anotherVisit]); }
+    const { rows: [signedVisit] } = await pool.query(
+      "INSERT INTO visits (patient_id,patient_name,status,signed_at,signed_by) VALUES ($1,'Synthetic signed visit','done',NOW(),'fixture') RETURNING id,signed_at,signed_by",
+      [patient],
+    );
+    expect((await db.recordDocument(documentInput({ visitId: signedVisit.id }))).visitId).toBe(signedVisit.id);
+    expect((await pool.query("SELECT id,signed_at,signed_by FROM visits WHERE id=$1", [signedVisit.id])).rows)
+      .toEqual([signedVisit]);
   });
 
   it("fails closed for an absent patient and malformed direct-caller IDs", async () => {

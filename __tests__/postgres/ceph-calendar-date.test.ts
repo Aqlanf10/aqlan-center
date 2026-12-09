@@ -109,6 +109,26 @@ async function readStudy(id: number, patientId: number) {
   return { study: study!.analysis, listed: listed!, comparison: comparison! };
 }
 
+it("keeps an empty approved measurement snapshot empty while drafts use live geometry", async () => {
+  const { id } = await createStudy("2026-01-01");
+  await db!.getPool().query(
+    `INSERT INTO ceph_landmarks(analysis_id,code,x,y,source,confirmed_by)
+     VALUES($1,'S',100,50,'manual','synthetic'),($1,'N',200,50,'manual','synthetic'),
+           ($1,'A',150,100,'manual','synthetic')`, [id],
+  );
+  const draft = await db!.getCephAnalysisForCompare(id);
+  expect(draft?.measurements.some(item => item.code === "SNA")).toBe(true);
+
+  await db!.getPool().query(
+    "UPDATE ceph_analyses SET status='completed', completed_at=NOW(), completed_by='synthetic' WHERE id=$1", [id],
+  );
+  expect((await db!.getCephAnalysisForCompare(id))?.measurements).toEqual([]);
+  await db!.getPool().query("INSERT INTO ceph_measurements(analysis_id,code,value) VALUES($1,'SNA',12.3)", [id]);
+  expect((await db!.getCephAnalysisForCompare(id))?.measurements).toEqual([
+    expect.objectContaining({ code: "SNA", value: 12.3 }),
+  ]);
+});
+
 describe.each([
   { zone: "UTC", januaryOffset: 0 },
   { zone: "Asia/Aden", januaryOffset: -180 },

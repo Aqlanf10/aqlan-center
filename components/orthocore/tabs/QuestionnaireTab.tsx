@@ -16,6 +16,8 @@ interface QuestionnaireTabProps {
   lang: Language;
   role: UserRole;
   actorName: string;
+  savingState?: 'idle' | 'saving' | 'saved' | 'error';
+  onSaveSection?: () => Promise<void>;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
 
@@ -36,8 +38,17 @@ const TRI_OPTIONS: Array<{ v: TriStateStatus; ar: string; en: string }> = [
   { v: 'unrecorded', ar: 'غير مسجل', en: 'Unrecorded' },
 ];
 
-export const QuestionnaireTab: React.FC<QuestionnaireTabProps> = ({ patient, lang, role, actorName, onChange }) => {
+export const QuestionnaireTab: React.FC<QuestionnaireTabProps> = ({
+  patient,
+  lang,
+  role,
+  actorName,
+  savingState,
+  onSaveSection,
+  onChange,
+}) => {
   const [copied, setCopied] = useState(false);
+  const [sectionSavedFlash, setSectionSavedFlash] = useState(false);
   const [newLabelAr, setNewLabelAr] = useState('');
   const [newLabelEn, setNewLabelEn] = useState('');
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -193,6 +204,28 @@ export const QuestionnaireTab: React.FC<QuestionnaireTabProps> = ({ patient, lan
                 <Sparkles className="w-3.5 h-3.5 text-teal-700" />
                 <span>{tr(lang, 'الباقي سليم / لا يوجد', 'Fill Remaining: None')}</span>
               </button>
+              {onSaveSection && (
+                <button
+                  type="button"
+                  data-testid="questionnaire-save-section-btn"
+                  disabled={savingState === 'saving'}
+                  onClick={async () => {
+                    await onSaveSection();
+                    setSectionSavedFlash(true);
+                    setTimeout(() => setSectionSavedFlash(false), 2500);
+                  }}
+                  className="inline-flex min-h-9 items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-navy-900 hover:bg-navy-800 disabled:opacity-50 text-white rounded-lg"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {savingState === 'saving'
+                      ? tr(lang, 'جارٍ حفظ القسم…', 'Saving section…')
+                      : sectionSavedFlash || savingState === 'saved'
+                      ? tr(lang, 'تم حفظ القسم', 'Section Saved')
+                      : tr(lang, 'حفظ القسم', 'Save Section')}
+                  </span>
+                </button>
+              )}
               {role === 'doctor' && (
                 <button
                   type="button"
@@ -316,16 +349,34 @@ export const QuestionnaireTab: React.FC<QuestionnaireTabProps> = ({ patient, lan
                   : '';
 
               return (
-                <div key={qItem.key} className="p-3.5 border border-slate-200 rounded-lg space-y-2.5">
+                <div key={qItem.key} role="group" aria-label={lang === 'ar' ? qItem.ar : qItem.en} className="p-3.5 border border-slate-200 rounded-lg space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-800">{lang === 'ar' ? qItem.ar : qItem.en}</span>
-                    <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+                    <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg">
                       {TRI_OPTIONS.map((opt) => (
                         <button
                           key={opt.v}
                           type="button"
-                          onClick={() => updateCore(qItem.key, { status: opt.v })}
-                          className={`px-2 py-1 text-[11px] rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          aria-pressed={entry.status === opt.v}
+                          onClick={() => {
+                            if (opt.v === 'none') {
+                              const negativeOpt = presets.find((o) => o.status === 'none');
+                              const nextNegativeVal =
+                                entry.status === 'recorded' || !entry.value
+                                  ? negativeOpt
+                                    ? lang === 'ar'
+                                      ? negativeOpt.valueAr
+                                      : negativeOpt.valueEn
+                                    : ''
+                                  : entry.value;
+                              updateCore(qItem.key, { status: 'none', value: nextNegativeVal });
+                            } else if (opt.v === 'unrecorded') {
+                              updateCore(qItem.key, { status: 'unrecorded', value: '' });
+                            } else {
+                              updateCore(qItem.key, { status: opt.v });
+                            }
+                          }}
+                          className={`min-h-8 px-2.5 py-1 text-[11px] rounded-md transition-colors whitespace-nowrap shrink-0 ${
                             entry.status === opt.v
                               ? opt.v === 'unrecorded'
                                 ? 'bg-amber-100 text-amber-900 font-medium'

@@ -8,8 +8,11 @@ import { restoreClientConfigFor } from "./client-config";
 import { readTarGzEntries } from "./archive";
 import { validateBackupArchive, type ValidationOk } from "./validate";
 import { prepareBackupSql } from "./sql.mjs";
+import { finalizeRestoredStaffIdentityInTransaction } from "../staff-authority-lifecycle.mjs";
+import { randomUUID } from "node:crypto";
+import { STAFF_AUTHORITY_RELATIONS, staffLifecycleLockKey } from "../legacy-staff-schema.mjs";
+import { RestoreHoldError, installRestoreHold } from "./restore-hold";
 import { loginPhotoRestoreProblem } from "./login-photo";
-import { reconcileRestoredPatientNumbering } from "../patient-numbering-authority";
 
 /**
  * الاستعادة بإعداد Staging/Cutover (P1.15) — لا حالة نصف مستعادة أبدًا.
@@ -39,6 +42,8 @@ export interface StagedRestoreOptions {
 
 export interface StagedRestoreResult {
   ok: boolean;
+  /** Canonical source (manifest identity provenance): the target stays held until its own seal. */
+  restoreHold: boolean;
   targetIdentity: { host: string; port: string; database: string; user: string } | null;
   validationErrors: string[];
   documentsRestored: number;
@@ -128,6 +133,7 @@ async function nonDeferrableCyclicForeignKeys(client: Client): Promise<ForeignKe
 export async function stagedRestore(options: StagedRestoreOptions): Promise<StagedRestoreResult> {
   const result: StagedRestoreResult = {
     ok: false,
+    restoreHold: false,
     targetIdentity: parseDatabaseHost(options.targetUrl),
     validationErrors: [],
     documentsRestored: 0,
@@ -160,8 +166,27 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
   try {
     await client.connect();
 
+    // ── الخطوة ٢أ: مصدرٌ موحّد الهوية (بروتوكول الاستعادة R1): الحجز الدائم قبل أي مخطط أو بيانات.
+    // الهدف يجب أن يكون فارغًا تمامًا وبلا أي أثر هوية، ولا خيار لتجاوز ذلك هنا.
+    const canonicalSource = Boolean(validated.manifest.identityProvenance);
+    const holdId = canonicalSource ? randomUUID() : undefined;
+    if (canonicalSource) {
+      const manifestBytes = archive.entries.get("manifest.json")!.data;
+      try {
+        await installRestoreHold(client, { holdId: holdId!, manifestDigest: createHash("sha256").update(manifestBytes).digest("hex") });
+      } catch (error) {
+        result.errors.push(error instanceof RestoreHoldError
+          ? (error.code === "restore_target_has_identity"
+            ? "الهدف يحمل هوية موحّدة (جاهزة أو معزولة). استعادة مصدر موحّد إليه مرفوضة؛ استعد إلى قاعدة فارغة جديدة."
+            : "الهدف ليس فارغًا. استعادة مصدر موحّد تحتاج قاعدة فارغة جديدة، ولا يُتجاوز ذلك.")
+          : `تعذّر تثبيت حجز الاستعادة؛ لم يُستعد شيء: ${error instanceof Error ? error.message : String(error)}`);
+        return result;
+      }
+      result.restoreHold = true;
+    }
+
     // ── الخطوة ٢: الهدف فارغ؟ (رفض غير الفارغ افتراضًا)
-    const tables = await targetTableCount(client);
+    const tables = canonicalSource ? 0 : await targetTableCount(client);
     if (tables > 0 && !options.allowNonEmptyTarget) {
       result.errors.push(
         `الهدف ليس فارغًا (${tables} جدولًا). الاستعادة فوق بيانات قائمة مرفوضة `
@@ -176,7 +201,7 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     const migrationFiles = await loadMigrationFiles();
     const migrationPool = clientAsPool(client);
     try {
-      const migrationRun = await migrate(migrationPool, { apply: true, files: migrationFiles });
+      const migrationRun = await migrate(migrationPool, { apply: true, files: migrationFiles, ...(holdId ? { holdId } : {}) });
       result.migrationsApplied = migrationRun.appliedVersions;
 
     // ── الخطوة ٤: بيانات SQL — مع استبعاد صفوف تسجيل الهجرات نفسها:
@@ -190,6 +215,8 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
       await client.query("SET standard_conforming_strings = on");
       await client.query("BEGIN");
       try {
+        // R2: the replay is an authority-changing writer of this target: lifecycle fence first.
+        if (canonicalSource) await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [staffLifecycleLockKey("public")]);
         const cyclicKeys = await nonDeferrableCyclicForeignKeys(client);
         for (const key of cyclicKeys) {
           await client.query(
@@ -199,6 +226,24 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
         }
         await client.query("SET CONSTRAINTS ALL DEFERRED");
         await client.query(dataSql);
+        // Historical archives have no writer identity. Keep issuance held until recovery can prove provenance.
+        await client.query("SELECT aqlan_hold_restored_numbering(NULL)");
+        if (canonicalSource) {
+          // B1: no source authority row may arrive (the backup excludes them).
+          const { rows: imported } = await client.query(
+            `SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[]) AND c.relname <> 'staff_restore_hold'`,
+            [[...STAFF_AUTHORITY_RELATIONS]]);
+          if (imported.length > 0) throw new Error("restore_source_identity_present");
+          // B2 bound to the owner's decision: an imported permission document is historical
+          // data, never a grant. Every one becomes pending until the owner confirms it.
+          await client.query(
+            `UPDATE users SET permissions = jsonb_set(permissions::jsonb, '{confirmation}', '"pending"')::text
+              WHERE permissions IS NOT NULL AND jsonb_typeof(permissions::jsonb) = 'object' AND permissions::jsonb ? 'schemaVersion'`);
+        }
+        // Preserve historical realm/subjects, but never reopen a rolled-back
+        // command history under the original execution epoch.
+        await finalizeRestoredStaffIdentityInTransaction(client);
         // Force every deferred foreign key check before restoring its original declaration.
         await client.query("SET CONSTRAINTS ALL IMMEDIATE");
         for (const key of cyclicKeys) {
@@ -215,7 +260,6 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
         );
         const photoProblem = loginPhotoRestoreProblem(photoSettings[0]?.value ?? "", validated.documents);
         if (photoProblem) throw new Error(photoProblem);
-        await reconcileRestoredPatientNumbering(client);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
@@ -261,8 +305,8 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
     }
 
     result.ok = true;
-    result.readyForCutover = true;
-    result.cutoverSteps = cutoverStepsFor(options, result);
+    result.readyForCutover = false;
+    result.cutoverSteps = ["ترقيم الملفات محجوز حتى نقل شاهد الإصدار من المصدر الأصلي.", ...cutoverStepsFor(options, result)];
     return result;
   } finally {
     await client.end().catch(() => {});

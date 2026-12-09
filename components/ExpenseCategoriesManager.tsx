@@ -6,6 +6,7 @@ import { financeLinks } from "@/components/financeLinks";
 import { Icon } from "@/components/Icon";
 import { useSetting } from "@/components/SettingsProvider";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { formatMoney, MINOR_UNITS, type Currency } from "@/lib/money";
 import { exportExpenseBudgetToExcel } from "@/lib/expenseBudgetExport";
 import { ExpenseBudgetReportModal } from "@/components/ExpenseBudgetReportModal";
@@ -1063,6 +1064,12 @@ export function ExpenseCategoriesManager({
                           >
                             <Icon name="trash" className="h-4 w-4" />
                           </button>
+                          <OwnerRecordActionMenu
+                            entityKind="expense_category"
+                            entityId={rawCat.id}
+                            entityLabel={rawCat.name}
+                            onTriggerAlternative={() => void handleDeleteCategory(rawCat)}
+                          />
                         </div>}
                       </td>
                     </tr>

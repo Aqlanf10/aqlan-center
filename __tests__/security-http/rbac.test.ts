@@ -90,9 +90,12 @@ describe("حدود الأدوار الوظيفية", () => {
     expect(response.status).toBe(403);
   });
 
-  it("الاستقبال لا يقرأ كشف الدفعات الإجمالي للعيادة بلا منحة صريحة (#610)", async () => {
+  it("الاستقبال يُرفض عند طلب قائمة مقبوضات العيادة ويحتفظ بمسار إصدار السند", async () => {
     const response = await authedGet("/api/payments", h.sessions.reception);
     expect(response.status).toBe(403);
+    expect(await response.json()).not.toHaveProperty("payments");
+    const issue = await authedMutation("/api/payments", h.sessions.reception, "POST", JSON.stringify({}));
+    expect(issue.status).toBe(400);
   });
 
   it("(P2-1) المحاسب يقرأ الدفعات — ولا يُصدر سندًا", async () => {

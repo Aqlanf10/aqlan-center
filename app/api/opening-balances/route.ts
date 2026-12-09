@@ -7,6 +7,12 @@ import { clinicDateString } from "@/lib/schedule";
 import { canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { openingBalanceAccess } from "@/lib/opening-access";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import {
+  commandCanonicalOpeningBalanceDelete,
+  commandCanonicalOpeningBalanceSet,
+  readCanonicalOpeningBalances,
+} from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +33,18 @@ const forbidden = () =>
   NextResponse.json({ message: "الأرصدة الافتتاحية للمدير وحده." }, { status: 403 });
 
 export async function GET(request: Request) {
+  const searchParams = new URL(request.url).searchParams;
+  const fallback = searchParams.get("preview") === "1"
+    ? "تعذّرت معاينة تصحيح الرصيد الافتتاحي."
+    : searchParams.get("history")
+      ? "تعذّر تحميل سجل الرصيد الافتتاحي."
+      : "تعذّر تحميل الأرصدة الافتتاحية.";
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalOpeningBalances(handle, searchParams),
+    fallback,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canViewFinancialReports(session.role)) return forbidden();
@@ -77,6 +95,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalOpeningBalanceSet(handle, body),
+    "تعذّر حفظ الرصيد الافتتاحي.",
+    201,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const settings = await getSettings().catch(() => null);
@@ -163,6 +188,12 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => commandCanonicalOpeningBalanceDelete(handle, new URL(request.url).searchParams),
+    "تعذّر حذف الرصيد الافتتاحي.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) return forbidden();

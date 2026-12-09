@@ -11,6 +11,64 @@ import { requireSession } from "@/lib/session";
 import { duplicateWarning } from "@/lib/duplicates";
 import { isRestrictedRole } from "@/lib/role-routes";
 import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
+import { readCanonicalPatientSearch, readCanonicalPatientBrowse } from "@/lib/canonical-patient-reads";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
+import { commandCanonicalPatientCreate } from "@/lib/canonical-patient-writes";
+import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
+async function canonicalGet(request: Request, handle: VerifiedDurableSession) {
+  const params = new URL(request.url).searchParams;
+  const term = params.get("q") ?? "";
+  try {
+    if (term.trim()) {
+      const { rows } = await readCanonicalPatientSearch(handle, { kind: "search", term });
+      return NextResponse.json(rows, { headers: NO_STORE });
+    }
+    const page = Math.max(0, Math.floor(Number(params.get("page") ?? 0)) || 0);
+    const body = await readCanonicalPatientBrowse(handle, {
+      kind: "browse", page, filter: parseListFilter(params.get("filter")), sort: parseListSort(params.get("sort")),
+      flag: (params.get("flag") ?? "").trim().slice(0, 30) || null, today: clinicDateString(new Date(), CLINIC_TIME_ZONE),
+    });
+    return NextResponse.json(body, { headers: NO_STORE });
+  } catch (error) {
+    return canonicalPatientReadFailure(error, "تعذّر البحث. أعد المحاولة.");
+  }
+}
+
+async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
+  let body: unknown;
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
+    const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+  }
+  const source = (body ?? {}) as Record<string, unknown>;
+  const validation = validatePatient(source, clinicDateString(new Date(), CLINIC_TIME_ZONE));
+  if (!validation.ok) {
+    return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400, headers: NO_STORE });
+  }
+  const rawOpening = source.openingBalance;
+  if (rawOpening && typeof rawOpening === "object" && String((rawOpening as Record<string, unknown>).amount ?? "").trim()) {
+    return NextResponse.json({ code: "opening_balance_not_canonical", field: "openingBalance",
+      message: "تسجيل الرصيد السابق لم يُنقل بعد إلى الهوية الموحّدة. أنشئ الملف دون الرصيد، ويُسجَّل الرصيد حين تُنقل شاشة الحساب." },
+      { status: 409, headers: NO_STORE });
+  }
+  try {
+    const result = await commandCanonicalPatientCreate(handle, validation.value, source.confirmDuplicate === true);
+    if (result.kind === "duplicates") {
+      return NextResponse.json({ message: result.message, duplicates: result.duplicates, disclosed: result.disclosed }, { status: 409, headers: NO_STORE });
+    }
+    return NextResponse.json(result.patient, { status: 201, headers: NO_STORE });
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+    if (held) return held;
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
+    return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500, headers: NO_STORE });
+  }
+}
+
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +78,10 @@ const denied = () =>
 const PAGE_SIZE = 25;
 
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "canonical") return canonicalGet(request, selected.handle);
+  if (selected.kind === "denied") return denied();
+
   const session = await requireSession();
   if (!session) return denied();
   const params = new URL(request.url).searchParams;
@@ -86,6 +148,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "canonical") return canonicalPost(request, selected.handle);
+  if (selected.kind === "denied") return denied();
+
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);
@@ -167,7 +233,9 @@ export async function POST(request: Request) {
       publicCreated,
       { status: 201, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
     );
-  } catch {
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500 });
   }
 }

@@ -96,7 +96,12 @@ async function allow(page: Page, method: string, path: string, count = 1) {
 async function writes(page: Page) { return (await snapshot(page)).requests.filter((one) => one.method !== "GET"); }
 async function latestWrite(page: Page, path: string) {
   await expect.poll(async () => (await writes(page)).filter((one) => one.path === path).length).toBeGreaterThan(0);
-  return (await writes(page)).filter((one) => one.path === path).at(-1)!;
+  const write = (await writes(page)).filter((one) => one.path === path).at(-1)!;
+  if (path === "/api/appointments") expect(write.submitted).toMatchObject({
+    patientId, returnBookingSource: { kind: "ortho_adjustment", id: 934101 },
+    returnBookingFingerprint: "1".repeat(64),
+  });
+  return write;
 }
 async function fields(page: Page) {
   return panel(page).locator("input:not([type=file]),textarea,select").evaluateAll((elements) => elements.map((element) => ({

@@ -153,16 +153,18 @@ describe("existing appointment scheduling policy remains unchanged", () => {
     }, actor)).toMatchObject({ ok: true });
   });
 
-  it("allows explicitly clearing an inactive former doctor on reschedule", async () => {
+  it("refuses clearing an inactive former doctor without a verified responsibility transfer", async () => {
     const doctor = await party("doctor");
     const request = await input();
     const booked = await bookAppointment({ ...request, doctorId: doctor.id, serviceId: providerService }, actor);
     if (!booked.ok) throw new Error("Fixture booking failed");
     await getPool().query("UPDATE parties SET is_active = false WHERE id = $1", [doctor.id]);
+    const before = await snapshot(booked.appointment.id);
     expect(await rescheduleAppointment({
       appointmentId: booked.appointment.id, date: request.date, time: "11:00",
       doctorId: null, reason: "Synthetic reschedule",
-    }, actor)).toMatchObject({ ok: true, appointment: { doctorId: null } });
+    }, actor)).toMatchObject({ ok: false, status: 400, code: "return_booking_context_required" });
+    expect(await snapshot(booked.appointment.id)).toEqual(before);
   });
 
   it("preserves outside-clinic-hours as a warning rather than a rejection", async () => {

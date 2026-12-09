@@ -14,9 +14,21 @@ const { ensureSchema, getPool, resetPoolForTesting, openShift, recordPayment, co
 const { readReceiptProvenance, RECEIPT_PROVENANCE_CONTEXT_LIMIT, RECEIPT_PROVENANCE_REQUEST_LIMIT } =
   await import("../../lib/receipt-provenance-db");
 
-const BASE = "b18f762486d8f7b1a84bb855cb454b7a48f28217";
+// Retain the original witness as historical evidence, not as acceptance of
+// the integrated candidate. The latter shares the two bounded SELECT helpers
+// with the canonical caller-owned snapshot and is pinned/tested independently.
+const STUDIO_BASELINE = {
+  sha: "53c4be78563dede5f57568d3f3acf26039f201c2",
+  readerSha256: "4dd0c716013b25df510d36570e27181e4d680a9dd4daa7da2d68809367db187b",
+};
+const HISTORICAL_ACCEPTANCE = {
+  repository: "Aqlanf10/aqlan-center-mini",
+  baseSha: "b18f762486d8f7b1a84bb855cb454b7a48f28217",
+  acceptedManifestSha256: "1477b771268f3ba7a3ac1547ff93d2965b2e32f18cb097169e3c4a6ca22344c9",
+  acceptedDiffSha256: "06f3a940c7a55bde0b51fee503c6050ee13e115b31622211ff683ac6fc2e0b46",
+};
 const SOURCE_HASHES = {
-  "lib/receipt-provenance-db.ts": "4dd0c716013b25df510d36570e27181e4d680a9dd4daa7da2d68809367db187b",
+  "lib/receipt-provenance-db.ts": "88d5a290b4297d803240c1e060cad8e9a3b7dd3bac1a5e6d078d0612dc1f5c10",
   "lib/receipt-provenance.ts": "3edae9e481561b4ec0198e0d2457820f66faf15d8bafc44688f71bb72b579a7b",
 };
 const UNRELATED_ROWS = 8_000;
@@ -85,7 +97,7 @@ function assertChain(result: Record<string, ReceiptProvenance>, fixture: Chain, 
 }
 
 beforeAll(async () => {
-  // Source fingerprints bind evidence to the immutable accepted production reader.
+  // Pin the actual integrated candidate sources measured by this witness.
   for (const [path, digest] of Object.entries(SOURCE_HASHES)) expect(sha256(readFileSync(path))).toBe(digest);
   await dropPublicSchema(process.env.DATABASE_URL!);
   await ensureSchema();
@@ -174,9 +186,8 @@ describe("actual receipt provenance SELECT plans at bounded scale", () => {
     const sourceFiles = [...Object.keys(SOURCE_HASHES), "__tests__/postgres/receipt-provenance-performance.test.ts",
       "__tests__/postgres/_receipt-query-evidence.ts", "__tests__/receipt-query-evidence.test.ts"];
     const evidence = { schema: "receipt-query-plan-v1", synthetic: true, allCasesPassed: true,
-      repository: "Aqlanf10/aqlan-center-mini", baseSha: BASE,
-      acceptedManifestSha256: "1477b771268f3ba7a3ac1547ff93d2965b2e32f18cb097169e3c4a6ca22344c9",
-      acceptedDiffSha256: "06f3a940c7a55bde0b51fee503c6050ee13e115b31622211ff683ac6fc2e0b46",
+      repository: "Aqlanf10/aqlan-center", baseSha: STUDIO_BASELINE.sha,
+      studioBaseline: STUDIO_BASELINE, historicalAcceptance: HISTORICAL_ACCEPTANCE,
       run: safeRunProvenance(process.env), serverVersionNum: serverVersion,
       sources: sourceFiles.map(path => ({ path, sha256: sha256(readFileSync(path)) })), fixtureCounts,
       fixtureStatistics: "ANALYZE payments; ANALYZE audit_log; before capture", plannerSettingsForced: false,

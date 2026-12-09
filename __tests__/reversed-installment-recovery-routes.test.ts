@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   session: vi.fn(), recovery: vi.fn(), ordinary: vi.fn(), direct: vi.fn(), installment: vi.fn(),
   settings: vi.fn(), audit: vi.fn(), plan: vi.fn(), funded: vi.fn(), payment: vi.fn(),
-  readRecovery: vi.fn(), ledger: vi.fn(), plans: vi.fn(), access: vi.fn(),
+  readRecovery: vi.fn(), ledger: vi.fn(), plans: vi.fn(), access: vi.fn(), collectGrant: vi.fn(), liveAccess: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({ requireSession: mock.session }));
 vi.mock("@/lib/db", () => ({
@@ -18,6 +18,7 @@ vi.mock("@/lib/db", () => ({
   openingMinorsOf: () => ({ YER: 0, SAR: 0, USD: 0 }),
 }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: mock.access }));
+vi.mock("@/lib/staff-access-server", () => ({ hasLiveCapability: mock.collectGrant, resolveLiveStaffAccess: mock.liveAccess }));
 vi.mock("@/lib/legacy-balance-arrangements-db", () => ({
   listLegacyBalanceArrangements: vi.fn().mockResolvedValue([]),
   listLegacyOpeningPositions: vi.fn().mockResolvedValue([]),
@@ -42,7 +43,12 @@ beforeEach(() => {
   mock.ledger.mockResolvedValue({ invoices: [], payments: [], openings: [] });
   mock.plans.mockResolvedValue([]);
   mock.readRecovery.mockResolvedValue({ recoveries: [], reviews: [{ invoiceId: 17, planId: 7, reason: "missing_creation_provenance" }] });
-  mock.access.mockResolvedValue(false);
+  mock.access.mockImplementation(async (_session, patientId) => patientId === 7);
+  mock.collectGrant.mockImplementation(async (session, capability) =>
+    capability === "finance.payments.collect" && ["reception", "admin"].includes(session.role));
+  mock.liveAccess.mockImplementation(async session => session.role === "reception"
+    ? { patientScope: "own", effective: { "finance.patient_balance.view": true } }
+    : null);
 });
 
 describe("explicit recovery payment route", () => {
@@ -51,6 +57,12 @@ describe("explicit recovery payment route", () => {
     const response = await postPayment(request());
     expect(response.status).toBe(session ? 403 : 401);
     expect(mock.recovery).not.toHaveBeenCalled(); expect(mock.settings).not.toHaveBeenCalled();
+  });
+  it("does not open the collection writer when the patient is outside the admitted scope", async () => {
+    mock.access.mockResolvedValue(false);
+    expect((await postPayment(request())).status).toBe(403);
+    expect(mock.recovery).not.toHaveBeenCalled();
+    expect(mock.ordinary).not.toHaveBeenCalled();
   });
   it("normalizes the explicit request and returns the canonical receipt without current FX or a duplicate audit", async () => {
     expect((await postPayment(request())).status).toBe(201);

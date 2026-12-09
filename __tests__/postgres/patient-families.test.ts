@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ProtectedPatientNumberHistoryError } from "../../lib/clinic-reset";
 import { assertRealPostgresUrl, dropPublicSchema, stubPostgresEnv } from "./_setup";
 
 /**
@@ -314,8 +315,25 @@ describe("PAT-4 families — merge, delete and reset keep working", () => {
     expect(await familyIdOfPatient(member)).toBe(created.family.id);
   });
 
-  it("clinic reset wipes the families table", async () => {
-    expect(Number((await q<{ n: string }>(`SELECT count(*)::text AS n FROM patient_families`))[0].n)).toBeGreaterThan(0);
+  it("refuses reset without altering families when patient numbers have been issued", async () => {
+    const id = await patient("Synthetic numbered family member");
+    const family = await createPatientFamily({ name: "Synthetic protected family", note: null, guarantor: { kind: "none" }, members: [{ patientId: id, role: "son" }] }, actor);
+    expect(family.ok).toBe(true);
+    if (!family.ok) throw new Error("Synthetic family was not created");
+    const before = await getPatientFamilyRecord(family.family.id);
+    const backup = vi.fn(async () => ({ ok: true as const, backupId: null }));
+    await expect(resetClinicData({ actor: "owner", actorRole: "admin" }, backup)).rejects.toBeInstanceOf(ProtectedPatientNumberHistoryError);
+    expect(backup).not.toHaveBeenCalled();
+    expect(await getPatientFamilyRecord(family.family.id)).toEqual(before);
+    expect(await familyIdOfPatient(id)).toBe(family.family.id);
+  });
+
+  it("clinic reset wipes unlinked synthetic families in a fresh database with no issued patient numbers", async () => {
+    await resetPoolForTesting();
+    await dropPublicSchema(process.env.DATABASE_URL!);
+    await ensureSchema();
+    await q("INSERT INTO patient_families(name, created_by) VALUES ('Synthetic unlinked family', 'fixture')");
+    expect(Number((await q<{ n: string }>(`SELECT count(*)::text AS n FROM patient_families`))[0].n)).toBe(1);
     const result = await resetClinicData({ actor: "owner", actorRole: "admin" }, async () => ({ ok: true, backupId: null }));
     expect(result.ok).toBe(true);
     expect(Number((await q<{ n: string }>(`SELECT count(*)::text AS n FROM patient_families`))[0].n)).toBe(0);

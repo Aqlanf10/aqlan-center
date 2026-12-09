@@ -97,12 +97,15 @@ describe("applyReportView — one view for screen, print and export", () => {
 });
 
 describe("report allowlist stays in step with the engine", () => {
-  it("every buildReport case is in the allowlist and vice versa", () => {
+  it("every buildReport case is in the allowlist and vice versa", async () => {
     const source = readFileSync("lib/reports.ts", "utf8");
     const start = source.indexOf("export async function buildReport(");
     const end = source.indexOf('default: throw new ReportInputError("نوع تقرير غير معروف.")', start);
     const cases = [...source.slice(start, end).matchAll(/case "([a-z-]+)":/g)].map((match) => match[1]);
-    expect(new Set(cases)).toEqual(new Set(UNIFIED_REPORT_IDS));
+    // Studio disbursement reports share one dispatcher before the individual cases.
+    const { DISBURSEMENT_REPORT_IDS } = await import("../lib/report-access");
+    expect(source.slice(start, end)).toContain("if (isDisbursementReport(report))");
+    expect(new Set([...cases, ...DISBURSEMENT_REPORT_IDS])).toEqual(new Set(UNIFIED_REPORT_IDS));
   });
 });
 

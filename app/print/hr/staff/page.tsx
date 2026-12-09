@@ -1,7 +1,9 @@
+import { notFound } from "next/navigation";
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { operationalStatus, operationalStatusLabel } from "@/lib/hr-operational-employment-shared";
 import { canManageStaff, listStaff } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { getSettingsSafe } from "@/lib/db";
 import { dbTodayISO } from "@/lib/reports";
 import { friendlyDateLong } from "@/lib/reminders";
@@ -25,24 +27,44 @@ export default async function HrStaffPrintPage({
 }: {
   searchParams: Promise<{ department?: string | string[]; status?: string | string[] }>;
 }) {
-  const session = await requireSession();
-  if (!session || !canManageStaff(session.role)) {
-    return <p className="p-6 text-sm">كشف الطاقم بشروط الأجر للمدير وحده.</p>;
-  }
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+
   const params = await searchParams;
   const departmentParam = typeof params.department === "string" ? params.department : undefined;
   const statusParam = typeof params.status === "string" ? params.status : undefined;
 
-  const staff = await listStaff({
-    department: departmentParam && departmentParam !== "" ? (departmentParam as never) : null,
-    status: statusParam && statusParam !== "" ? (statusParam as never) : null,
-    includePayTerms: true,
-  });
-  const settings = await getSettingsSafe();
+  let staff: Awaited<ReturnType<typeof listStaff>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let reportAsOf: string;
+  let includePayTerms = true;
 
-  // Same documented source/day as the private staff reader. This is a display
-  // total of monthly terms, never payroll accrual or a decision about deductions.
-  const reportAsOf = staff[0]?.currentPay?.asOf ?? await dbTodayISO();
+  if (selected.kind === "canonical") {
+    const { readCanonicalHrStaffPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalHrStaffPrint(selected.handle, {
+      department: departmentParam && departmentParam !== "" ? (departmentParam as never) : null,
+      status: statusParam && statusParam !== "" ? (statusParam as never) : null,
+    }).catch(() => null);
+    if (!canonical) notFound();
+    staff = canonical.staff as Awaited<ReturnType<typeof listStaff>>;
+    settings = canonical.settings;
+    reportAsOf = canonical.reportAsOf;
+    includePayTerms = canonical.includePayTerms;
+  } else {
+    const session = await requireSession();
+    if (!session || !canManageStaff(session.role)) {
+      return <p className="p-6 text-sm">كشف الطاقم بشروط الأجر للمدير وحده.</p>;
+    }
+    staff = await listStaff({
+      department: departmentParam && departmentParam !== "" ? (departmentParam as never) : null,
+      status: statusParam && statusParam !== "" ? (statusParam as never) : null,
+      includePayTerms: true,
+    });
+    settings = await getSettingsSafe();
+    // Same documented source/day as the private staff reader. This is a display
+    // total of monthly terms, never payroll accrual or a decision about deductions.
+    reportAsOf = staff[0]?.currentPay?.asOf ?? await dbTodayISO();
+  }
   const salaryTotalsByCurrency = new Map<string, number>();
   for (const member of staff) {
     const pay = member.currentPay, terms = pay?.terms;
@@ -92,15 +114,17 @@ export default async function HrStaffPrintPage({
               <td>{operationalStatusLabel(member)}</td>
               <td className="num">{member.hireDate ?? "—"}</td>
               <td className="num">{member.endDate ?? "—"}</td>
-              <td>{terms ? HR_CONTRACT_KIND_LABEL[terms.kind] : "غير محسوم"}
-                <div>{pay?.source === "contract" ? `العقد ${pay.contract?.contractNumber} — إصدار ${pay.contract?.versionNumber}` : pay?.source === "staff_profile" ? "شروط الملف الابتدائية" : "مصدر الأجر يحتاج مراجعة"}</div>
+              <td>{!includePayTerms ? "غير متاح" : terms ? HR_CONTRACT_KIND_LABEL[terms.kind] : "غير محسوم"}
+                {includePayTerms ? (
+                  <div>{pay?.source === "contract" ? `العقد ${pay.contract?.contractNumber} — إصدار ${pay.contract?.versionNumber}` : pay?.source === "staff_profile" ? "شروط الملف الابتدائية" : "مصدر الأجر يحتاج مراجعة"}</div>
+                ) : null}
               </td>
-              <td className="num">{terms?.salaryMinor != null && terms.currency ? formatAmount(terms.salaryMinor, terms.currency) : "—"}
-                {Boolean(pay?.blockers.length) && <div dir="rtl">{pay!.blockers.map(code => PAY_BLOCKER_LABEL[code]).join("؛ ")}</div>}
+              <td className="num">{!includePayTerms ? "غير متاح" : terms?.salaryMinor != null && terms.currency ? formatAmount(terms.salaryMinor, terms.currency) : "—"}
+                {includePayTerms && Boolean(pay?.blockers.length) && <div dir="rtl">{pay!.blockers.map(code => PAY_BLOCKER_LABEL[code]).join("؛ ")}</div>}
               </td>
-              <td className="num">{terms?.currency ? `${terms.currency} (${CURRENCY_SHORT[terms.currency]})` : "—"}</td>
-              <td>{terms?.salaryPeriod ? HR_SALARY_PERIOD_LABEL[terms.salaryPeriod] : "—"}</td>
-              <td className="num">{pay?.effectiveOn ?? "—"}</td>
+              <td className="num">{!includePayTerms ? "غير متاح" : terms?.currency ? `${terms.currency} (${CURRENCY_SHORT[terms.currency]})` : "—"}</td>
+              <td>{!includePayTerms ? "غير متاح" : terms?.salaryPeriod ? HR_SALARY_PERIOD_LABEL[terms.salaryPeriod] : "—"}</td>
+              <td className="num">{!includePayTerms ? "غير متاح" : pay?.effectiveOn ?? "—"}</td>
               <td>{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
             </tr>
           ); })}
@@ -122,6 +146,9 @@ export default async function HrStaffPrintPage({
           </ul>
           <p className="hr-note">إجمالي الشروط الشهرية الموثقة للعرض، وليس استحقاق مسير. لا يدخل مصدر أجر محجوب للمراجعة أو تاريخ عمل مجهول أو ملف منتهٍ؛ الإيقاف لا يُفسر كخصم.</p>
         </section>
+      )}
+      {!includePayTerms && (
+        <p data-testid="hr-staff-pay-masked" className="hr-note">تفاصيل شروط الأجر والرواتب محجوبة لعدم توفّر صلاحية إدارة الرواتب في حساب الطابع.</p>
       )}
       <p className="hr-note">نسب العقود لا تُجمع مع الراتب هنا. الاستحقاق الفعلي يتبع سياسة محرك العمولات ومسار المسير المعتمد. يوم العيادة ومصدر شروط الأجر: {reportAsOf}</p>
 

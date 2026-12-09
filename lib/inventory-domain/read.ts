@@ -1,12 +1,17 @@
-import { ensureSchema, getPool, getInventoryItemDetail } from "../db";
+import { ensureSchema, getPool, getInventoryItemDetail, getInventoryItemDetailWith, type DbClient } from "../db";
 import type { CostedMovement } from "../inventoryCost";
 import { inventoryValuation, type Valuation } from "./valuation";
 
 /** New inventory read boundary; old supplier/payable links remain unchanged. */
 export async function inventoryDetailWithLinks(id: number) {
-  const detail = await getInventoryItemDetail(id);
+  await ensureSchema();
+  return inventoryDetailWithLinksOn(getPool(), id);
+}
+
+export async function inventoryDetailWithLinksOn(q: Pick<DbClient, "query">, id: number) {
+  const detail = await getInventoryItemDetailWith(q, id);
   if (!detail) return null;
-  const { rows } = await getPool().query<{ id: number; party_id: number | null; payable_id: number | null }>(
+  const { rows } = await q.query<{ id: number; party_id: number | null; payable_id: number | null }>(
     "SELECT id, party_id, payable_id FROM inventory_movements WHERE item_id = $1", [id],
   );
   const links = new Map(rows.map(row => [row.id, row]));
@@ -21,7 +26,11 @@ export interface ValuedInventoryItem extends Valuation {
 }
 export async function readInventoryValuation() {
   await ensureSchema();
-  const { rows } = await getPool().query<{
+  return readInventoryValuationWith(getPool());
+}
+
+export async function readInventoryValuationWith(q: Pick<DbClient, "query">) {
+  const { rows } = await q.query<{
     id: number; name: string; category: string; unit: string; kind: CostedMovement["kind"];
     qty: string; unit_cost_minor: string | null; is_return: boolean | null;
   }>(`SELECT i.id, i.name, i.category, i.unit, m.kind, m.qty, m.unit_cost_minor, m.is_return

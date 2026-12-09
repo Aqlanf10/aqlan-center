@@ -187,7 +187,7 @@ describe("(CASE-1) one orthodontic session per visit", () => {
   it("without a visit the API keeps its old behaviour (each call is a new adjustment)", async () => {
     const input = {
       caseId: legacyCase, visitId: null, doneOn: TODAY, phase: null, upperWire: null, lowerWire: null,
-      elastics: "none" as const, elasticNote: null, done: null, nextWeeks: 4, note: null, recordedBy: "dr",
+      elastics: "none" as const, elasticNote: null, done: "Explicit synthetic review without change", nextWeeks: 4, note: null, recordedBy: "dr",
     };
     const a = await recordAdjustment(input);
     const b = await recordAdjustment(input);

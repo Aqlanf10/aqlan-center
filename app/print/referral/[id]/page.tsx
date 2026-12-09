@@ -10,6 +10,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -21,19 +22,37 @@ export const dynamic = "force-dynamic";
  * أي شيء. ويُطبع من السجل كما حُفظ، لا من مسودة.
  */
 export default async function ReferralPrintPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) notFound();
-  // وثيقة سريرية: الطبيب أو المدير — ومن يفتحها يملك المريض.
-  if (!isAdmin(session.role) && session.role !== "doctor") notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const id = Number((await params).id);
   if (!Number.isInteger(id) || id <= 0) notFound();
-  const referral = await getReferral(id);
-  if (!referral) notFound();
-  if (!(await canAccessPatient(session, referral.patientId).catch(() => false))) notFound();
 
-  const [patient, settings] = await Promise.all([getPatient(referral.patientId), getSettingsSafe()]);
-  if (!patient) notFound();
+  let referral: NonNullable<Awaited<ReturnType<typeof getReferral>>>;
+  let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalReferralPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalReferralPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    referral = canonical.referral;
+    patient = canonical.patient;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    // وثيقة سريرية: الطبيب أو المدير — ومن يفتحها يملك المريض.
+    if (!isAdmin(session.role) && session.role !== "doctor") notFound();
+    const foundReferral = await getReferral(id);
+    if (!foundReferral) notFound();
+    if (!(await canAccessPatient(session, foundReferral.patientId).catch(() => false))) notFound();
+    const [foundPatient, foundSettings] = await Promise.all([getPatient(foundReferral.patientId), getSettingsSafe()]);
+    if (!foundPatient) notFound();
+    referral = foundReferral;
+    patient = foundPatient;
+    settings = foundSettings;
+  }
 
   const date = clinicDateString(new Date(referral.createdAt), CLINIC_TIME_ZONE);
   const age = ageFromBirthDate(patient.birthDate, date) ?? ageFromBirthYear(patient.birthYear, date);

@@ -1,3 +1,4 @@
+import { isCiPlaceholderDatabase } from "@/lib/database-scope";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { findUserByUsername, getSettingsSafe, personNameTokens, recordAudit } from "@/lib/db";
@@ -42,7 +43,7 @@ function isDatabaseOnline(): boolean {
 
   if (
     url.includes("127.0.0.1:5432/aqlan_center_ci") ||
-    url.includes("ci:ci@") ||
+    isCiPlaceholderDatabase(url) ||
     url.includes("ci-placeholder") ||
     url.includes("ep-ci-placeholder") ||
     (process.env.CI === "true" && url.includes("127.0.0.1"))

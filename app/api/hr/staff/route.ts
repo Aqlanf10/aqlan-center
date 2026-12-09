@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrStaffGet, canonicalHrStaffPost } from "@/lib/canonical-hr-workforce";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { createStaff, isHrContractKind, isHrDepartment, isHrWorkStatus, listStaff, validatePayTermsInput, type CreateStaffInput } from "@/lib/hr";
@@ -15,6 +16,8 @@ const forbidden = () =>
 
 /** قائمة الطاقم — للمدير وحده: بها شروط الأجر فلا تخرج عنه. */
 export async function GET(request: Request) {
+  const canonical = await canonicalHrStaffGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();
@@ -37,6 +40,8 @@ export async function GET(request: Request) {
 
 /** إنشاء ملف موظف — بلا حساب دخولٍ تلقائي ولا جهة طبيب: الربط اختياري لاحقًا. */
 export async function POST(request: Request) {
+  const canonical = await canonicalHrStaffPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "hr.staff.manage"))) return forbidden();
@@ -71,8 +76,8 @@ export async function POST(request: Request) {
   if (endDate !== null && endDate < (hireDate ?? "")) {
     return NextResponse.json({ message: "تاريخ انتهاء الخدمة لا يسبق تاريخ الالتحاق." }, { status: 400 });
   }
-  if (!isHrContractKind(source.contractKind)) {
-    return NextResponse.json({ message: "اختر نوع التعاقد: نسبة أو راتب أو راتب ونسبة." }, { status: 400 });
+  if (source.contractKind !== "unspecified" && !isHrContractKind(source.contractKind)) {
+    return NextResponse.json({ message: "اختر نوع التعاقد أو حدّد أن شروطه غير موثّقة." }, { status: 400 });
   }
   const contractKind = source.contractKind;
   let payTerms = null;
@@ -81,14 +86,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: payValidation }, { status: 400 });
   }
   if (payValidation !== null) {
-    if (contractKind === "commission") {
+    if (contractKind === "commission" || contractKind === "unspecified") {
       return NextResponse.json(
-        { message: "تعاقد «نسبة» بلا راتب: احذف مبلغ الراتب أو اختر راتبًا/راتبًا ونسبة." },
+        { message: "نوع التعاقد المحدد بلا راتب: احذف شروط الراتب أو اختر راتبًا/راتبًا ونسبة." },
         { status: 400 },
       );
     }
     payTerms = payValidation;
-  } else if (contractKind !== "commission") {
+  } else if (contractKind === "salary" || contractKind === "salary_commission") {
     return NextResponse.json(
       { message: "لراتبٍ أو راتبٍ ونسبة: اكتب المبلغ وعملته ودوريته وتاريخ سريانه." },
       { status: 400 },

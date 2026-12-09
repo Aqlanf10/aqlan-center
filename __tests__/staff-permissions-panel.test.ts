@@ -53,7 +53,7 @@ import {
   STAFF_CAPABILITY_SPECS,
   computeRoleBaseline,
   type StaffModuleCapability,
-} from "@/lib/staff-modules";
+} from "@/lib/studio-staff-modules";
 import {
   canPerformLiveOwnerOperation,
   loadUserStaffAccessById,

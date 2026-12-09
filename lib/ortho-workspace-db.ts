@@ -7,6 +7,7 @@ import {
   normalizeCapturePhase,
   resolveActiveVisitIdForPatient,
   setAdjustmentLock,
+  type SqlQueryable,
 } from "./ortho-adjustment-photos-db";
 import { readCaseFinancialReference } from "./ortho-financial-reference-db";
 import { validateAndRecomputeCephAnalysis } from "./orthocore/orthoMath";
@@ -273,8 +274,9 @@ async function fetchConnectedClinicSnapshot(
   patient: NonNullable<Awaited<ReturnType<typeof dbMod.getPatient>>>,
   caseId: number,
   today: string,
+  client?: SqlQueryable,
 ): Promise<ConnectedClinicSnapshot> {
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
 
   const [apptRes, medVersions, teethRes, adjMetaRes, locksRes, adjPhotosRes, cephRes] = await Promise.all([
     pool.query<{ scheduled_date: string }>(
@@ -287,7 +289,7 @@ async function fetchConnectedClinicSnapshot(
        LIMIT 1`,
       [patient.id, today],
     ),
-    dbMod.listMedicalHistory(patient.id).catch(() => []),
+    (client ? dbMod.listMedicalHistoryWith(client as never, patient.id) : dbMod.listMedicalHistory(patient.id)).catch(() => []),
     pool.query<{ tooth_code: number; condition: string; note: string | null }>(
       `SELECT DISTINCT ON (tooth_code) tooth_code, condition, note
        FROM tooth_conditions
@@ -803,21 +805,27 @@ function buildBaselinePatientCase(
   };
 }
 
-export async function getHydratedOrthoWorkspace(caseId: number) {
-  await ensureOrthoWorkspaceSchema();
+export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const orthoCase = await dbMod.getOrthoCase(caseId, today);
+  const orthoCase = client
+    ? await dbMod.getOrthoCaseWith(client as never, caseId, today)
+    : await dbMod.getOrthoCase(caseId, today);
   if (!orthoCase) return null;
-  const patient = await dbMod.getPatient(orthoCase.patientId);
+  const patient = client
+    ? await dbMod.getPatientWith(client as never, orthoCase.patientId)
+    : await dbMod.getPatient(orthoCase.patientId);
   if (!patient) return null;
   const [allDocs, snapshot] = await Promise.all([
-    dbMod.listPatientDocuments(orthoCase.patientId),
-    fetchConnectedClinicSnapshot(patient, caseId, today),
+    client
+      ? dbMod.listPatientDocumentsWith(client as never, orthoCase.patientId, false)
+      : dbMod.listPatientDocuments(orthoCase.patientId),
+    fetchConnectedClinicSnapshot(patient, caseId, today, client),
   ]);
   // Strict per-case document isolation: never leak documents bound to another ortho_case_id!
   const docs = allDocs.filter((d) => d.orthoCaseId == null || d.orthoCaseId === caseId);
 
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
     workspace_json: (Partial<PatientCase> & { __lastClientRequestId?: string }) | null;
     version: number | null;
@@ -990,19 +998,21 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
  * Deterministic cross-table integrity & conflict audit between ortho_case_workspaces
  * and authoritative clinic tables (ortho_cases, ortho_adjustments, appointments, finance).
  */
-export async function detectWorkspaceDataConflicts(caseId: number): Promise<{
+export async function detectWorkspaceDataConflicts(caseId: number, client?: SqlQueryable): Promise<{
   caseId: number;
   version: number;
   hasConflicts: boolean;
   conflicts: Array<{ field: string; authoritativeSource: string; workspaceValue: string; authoritativeValue: string }>;
 }> {
-  await ensureOrthoWorkspaceSchema();
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const orthoCase = await dbMod.getOrthoCase(caseId, today);
+  const orthoCase = client
+    ? await dbMod.getOrthoCaseWith(client as never, caseId, today)
+    : await dbMod.getOrthoCase(caseId, today);
   if (!orthoCase) {
     return { caseId, version: 0, hasConflicts: false, conflicts: [] };
   }
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const [wsRes, apptRes, finRef] = await Promise.all([
     pool.query<{ workspace_json: Partial<PatientCase> | null; version: number | null }>(
       `SELECT workspace_json, COALESCE(version, 1) AS version FROM ortho_case_workspaces WHERE case_id = $1`,
@@ -1015,7 +1025,7 @@ export async function detectWorkspaceDataConflicts(caseId: number): Promise<{
        ORDER BY scheduled_date ASC, scheduled_time ASC LIMIT 1`,
       [orthoCase.patientId, today],
     ),
-    readCaseFinancialReference(pool, orthoCase.patientId, caseId),
+    readCaseFinancialReference(pool as never, orthoCase.patientId, caseId),
   ]);
 
   const saved = wsRes.rows[0]?.workspace_json;
@@ -1077,27 +1087,30 @@ export interface WorkspaceSaveValidationError {
   message: string;
 }
 
-export async function saveOrthoWorkspace(input: {
-  caseId: number;
-  workspace: PatientCase;
-  actor: string;
-  actorRole: string;
-  expectedVersion?: number;
-  clientRequestId?: string | null;
-  command?: WorkspaceWriteCommand;
-  isOwner?: boolean;
-  permissions?: Partial<Record<OrthoPermissionKey, boolean>>;
-  blindEntryMode?: boolean;
-}): Promise<{ ok: true; workspace: PatientCase; version: number; idempotentReplay?: boolean } | WorkspaceSaveValidationError> {
-  await ensureOrthoWorkspaceSchema();
+export async function saveOrthoWorkspace(
+  input: {
+    caseId: number;
+    workspace: PatientCase;
+    actor: string;
+    actorRole: string;
+    expectedVersion?: number;
+    clientRequestId?: string | null;
+    command?: WorkspaceWriteCommand;
+    isOwner?: boolean;
+    permissions?: Partial<Record<OrthoPermissionKey, boolean>>;
+    blindEntryMode?: boolean;
+  },
+  client?: dbMod.DbClient,
+): Promise<{ ok: true; workspace: PatientCase; version: number; idempotentReplay?: boolean } | WorkspaceSaveValidationError> {
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const existingHydrated = await getHydratedOrthoWorkspace(input.caseId);
+  const existingHydrated = await getHydratedOrthoWorkspace(input.caseId, client);
   if (!existingHydrated) {
     return { ok: false, status: 404, message: "حالة التقويم غير موجودة." };
   }
   const { orthoCase, workspace: prevWorkspace } = existingHydrated;
 
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const existingRowRes = await pool.query<{
     version: number;
     diagnosis_approved: boolean;
@@ -1572,9 +1585,9 @@ export async function saveOrthoWorkspace(input: {
       const resolvedVisitId =
         sess.visitId && Number.isInteger(sess.visitId) && sess.visitId > 0
           ? sess.visitId
-          : await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn);
+          : await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn, pool);
 
-      const created = await dbMod.recordAdjustment({
+      const adjustment = {
         caseId: input.caseId,
         visitId: resolvedVisitId,
         doneOn,
@@ -1588,7 +1601,10 @@ export async function saveOrthoWorkspace(input: {
         note: noteText,
         recordedBy: input.actor,
         actorRole: input.actorRole,
-      });
+      };
+      const created = client
+        ? await dbMod.recordAdjustmentOn(client, adjustment)
+        : await dbMod.recordAdjustment(adjustment);
       const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
       if (created.ok) {
         await pool.query(
@@ -1600,7 +1616,7 @@ export async function saveOrthoWorkspace(input: {
           [created.id, performingDoctor, isSessionDraft, sess.clientRequestKey ?? null],
         );
         if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
-          await setAdjustmentLock({ adjustmentId: created.id, locked: true, actor: input.actor });
+          await setAdjustmentLock({ adjustmentId: created.id, locked: true, actor: input.actor }, pool);
         }
         syncedSessions.push({
           ...sess,
@@ -1672,7 +1688,7 @@ export async function saveOrthoWorkspace(input: {
         const resolvedVisitId =
           sess.visitId && Number.isInteger(sess.visitId) && sess.visitId > 0
             ? sess.visitId
-            : (prevSess?.visitId ?? (await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn)));
+            : (prevSess?.visitId ?? (await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn, pool)));
 
         const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
         await pool.query(
@@ -1709,7 +1725,7 @@ export async function saveOrthoWorkspace(input: {
         );
 
         if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
-          await setAdjustmentLock({ adjustmentId: adjId, locked: true, actor: input.actor });
+          await setAdjustmentLock({ adjustmentId: adjId, locked: true, actor: input.actor }, pool);
         }
 
         syncedSessions.push({
@@ -1912,12 +1928,16 @@ export async function saveOrthoWorkspace(input: {
   return { ok: true, workspace: nextWorkspace, version: persistedVersion, idempotentReplay: false };
 }
 
-export async function countActorAiUsageWindow(actorUsername: string, windowMinutes = 60): Promise<{
+export async function countActorAiUsageWindow(
+  actorUsername: string,
+  windowMinutes = 60,
+  client?: SqlQueryable,
+): Promise<{
   requestCount: number;
   totalTokens: number;
 }> {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{ req_count: string | number; token_sum: string | number }>(
     `SELECT COUNT(*)::int AS req_count,
             COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) + COALESCE(estimated_tokens, 0)), 0)::int AS token_sum
@@ -1949,9 +1969,9 @@ export async function logAqlanAiUsage(entry: {
   estimatedCostUsd?: number;
   status?: string;
   summary?: string;
-}) {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+}, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const id = `ai-${crypto.randomUUID()}`;
   const promptTokens = Math.max(0, Math.round(entry.promptTokens ?? 0));
   const completionTokens = Math.max(0, Math.round(entry.completionTokens ?? 0));
@@ -1985,9 +2005,9 @@ export async function logAqlanAiUsage(entry: {
   );
 }
 
-export async function listAqlanAiUsageLogs(limit = 50) {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+export async function listAqlanAiUsageLogs(limit = 50, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
     id: string;
     timestamp: string | Date;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
+import { CanonicalShell } from "./CanonicalShell";
 import { useSessionActions } from "./SessionProvider";
 import { canHandleMoney, canUseAiChat, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
 import { Icon, Logo, type IconName } from "./Icon";
@@ -67,6 +68,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   const clinicName = useClinicName();
   const { session, logout } = useSessionActions();
 
+  const canonical = session?.canonical === true;
   const restricted = isGatedRole(session?.role);
   const nav = NAV.filter((item) => {
     // (P2-1) الكاشير والمحاسب: القائمة هي قائمة السماح نفسها التي يحرسها الباب.
@@ -174,7 +176,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   // مستمع اختصارات لوحة المفاتيح السريعة العالمية
   useEffect(() => {
     // (P2-1) الكاشير والمحاسب بلا مواعيد ولا ملفات مرضى — فلا اختصارات إليها.
-    if (bare || !session || restricted) return;
+    if (bare || !session || restricted || canonical) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -207,22 +209,22 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [bare, session, restricted]);
+  }, [bare, session, canonical, restricted]);
 
   useEffect(() => {
     // (P2-1) عدّادات الطلبات والمختبر والرسائل خارج حدود الكاشير والمحاسب.
-    if (bare || !session || restricted) return;
+    if (bare || !session || restricted || canonical) return;
     void loadBadges();
     const timer = setInterval(() => { void loadBadges(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, session, restricted, loadBadges]);
+  }, [bare, session, canonical, restricted, loadBadges]);
 
   // فحص يومي تلقائي لتوازن الميزانية والقيود المحاسبية وتنبيه المدير فور أي خلل.
   const adminRole = isAdmin(session?.role);
   const loadTrialBalanceAlert = useCallback(async () => {
     if (!adminRole) return;
     try {
-      const res = await fetch("/api/accounting/trial-balance-check?ensureDaily=1", { cache: "no-store" });
+      const res = await fetch("/api/accounting/trial-balance-check", { cache: "no-store" });
       if (!res.ok) return;
       const payload = (await res.json()) as {
         clinicDay?: string;
@@ -255,11 +257,11 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const onTrialBalanceRoute = pathname.startsWith("/finance/accounting") || pathname.startsWith("/executive");
   useEffect(() => {
-    if (bare || !session || !adminRole || !onTrialBalanceRoute) return;
+    if (bare || !session || canonical || !adminRole || !onTrialBalanceRoute) return;
     void loadTrialBalanceAlert();
     const timer = setInterval(() => { void loadTrialBalanceAlert(); }, 60_000);
     return () => clearInterval(timer);
-  }, [bare, session, adminRole, onTrialBalanceRoute, loadTrialBalanceAlert]);
+  }, [bare, session, canonical, adminRole, onTrialBalanceRoute, loadTrialBalanceAlert]);
 
   // عودة سلاح البانر: نزول العاجلة إلى الصفر يعني أن أحدهم فتحها وقرأها.
   useEffect(() => {
@@ -276,6 +278,8 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   if (!session) {
     return <LoginPage />;
   }
+
+  if (canonical) return <CanonicalShell>{children}</CanonicalShell>;
 
   const signOut = async () => {
     await logout();
@@ -336,8 +340,17 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-bold text-navy-900">{session.displayName || session.username}</p>
-                <p className="text-[10px] font-semibold text-slate-600">
-                  {ROLE_LABEL[session.role as Role] ?? session.role}
+                <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                  {session.isOwner ? (
+                    <span
+                      data-testid="owner-role-badge"
+                      className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900"
+                    >
+                      المالك
+                    </span>
+                  ) : (
+                    <span>{ROLE_LABEL[session.role as Role] ?? session.role}</span>
+                  )}
                 </p>
               </div>
               <Link href="/account" prefetch={false} aria-label="حسابي — تغيير كلمة المرور"
@@ -353,7 +366,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         ) : null}
       </aside>
 
-      <div className="flex-1 pb-20 lg:pb-0 flex flex-col min-w-0 print:block print:pb-0">
+      <div className="flex-1 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0 flex flex-col min-w-0 print:block print:pb-0">
         {/* بانر الرسائل العاجلة — ألم مريض لا ينتظر دور الشارة */}
         {showUrgentBanner && (
           <div

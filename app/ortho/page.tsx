@@ -14,6 +14,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { OrthoPendingDecisions } from "@/components/OrthoPendingDecisions";
 import { QuickAppointmentModal } from "@/components/QuickAppointmentModal";
 import { useClinicToday } from "@/components/SettingsProvider";
+import { useSession } from "@/components/SessionProvider";
+import { CanonicalOrthoPendingDecisions } from "@/components/CanonicalOrthoPendingDecisions";
+import { CanonicalOrthoFollowups } from "@/components/CanonicalOrthoFollowups";
 
 /**
  * مركز متابعة التقويم — قائمة يومية للاستقبال.
@@ -44,6 +47,13 @@ const TONE_CLASS: Record<string, string> = {
 };
 
 export default function OrthoFollowupPage() {
+  const session = useSession();
+  if (!session) return null;
+  const canReadDecisions = session.isOwner === true || session.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all");
+  return session.canonical ? <>{canReadDecisions ? <CanonicalOrthoPendingDecisions key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}`} /> : null}<CanonicalOrthoFollowups /></> : <LegacyOrthoFollowupPage />;
+}
+
+function LegacyOrthoFollowupPage() {
   const fallbackToday = useClinicToday();
   const [feed, setFeed] = useState<BoardFeed | null>(null);
   const today = feed?.today ?? fallbackToday;

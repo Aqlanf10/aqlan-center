@@ -23,6 +23,7 @@ import {
 import { friendlyDateLong } from "@/lib/reminders";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { pageVisibleToRole } from "@/lib/role-routes";
 
 export interface ShiftData {
@@ -786,6 +787,17 @@ export function CashShiftTab({
                   >
                     طباعة
                   </a>
+                  <OwnerRecordActionMenu
+                    entityKind="payment"
+                    entityId={payment.id}
+                    entityLabel={payment.receiptNumber}
+                    alternativeButtonLabel="فتح نموذج التصحيح/الإبطال أعلاه"
+                    onTriggerAlternative={
+                      isAdmin && payment.kind === "payment"
+                        ? undefined
+                        : undefined
+                    }
+                  />
                 </div>
                 {/* (RC-2) سندٌ بمبلغٍ خطأ يُصحَّح من الصندوق نفسه — والنموذج يأخذ سطرًا كاملًا في البطاقة. */}
                 <ReceiptProvenance paymentId={payment.id} currency={payment.currency}
@@ -849,6 +861,13 @@ export function CashShiftTab({
                       🗑
                     </button>
                   ) : null}
+                  <OwnerRecordActionMenu
+                    entityKind="expense"
+                    entityId={expense.id}
+                    entityLabel={expense.voucherNumber}
+                    alternativeButtonLabel="إبطال بسند عكسي"
+                    onTriggerAlternative={() => void onRemoveExpense(expense.id, expense.voucherNumber)}
+                  />
                 </div>
               </div>
             ))}

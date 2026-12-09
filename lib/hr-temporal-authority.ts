@@ -27,3 +27,22 @@ export function hrTemporalAuthority(admitted: SessionPayload, signal?: AbortSign
 export function requireHrTemporalAuthority(authority: HrTemporalAuthority): void {
   if (!authority || !issued.has(authority)) historyFail('untrusted_authority', 'لم تُقدّم صلاحية خادم موثوقة.', 403);
 }
+export function canonicalHrTemporalAuthority(
+  verifyActor: (client: DbClient) => Promise<Pick<SessionPayload, 'userId' | 'username' | 'role'>>,
+  signal?: AbortSignal,
+): HrTemporalAuthority {
+  const assertCurrent = () => {
+    if (signal?.aborted) historyFail('request_cancelled', 'أُلغي الطلب؛ لا توجد نتيجة حفظ مؤكدة. تحقق من السجل قبل تغيير الطلب.', 409);
+  };
+  const authority: HrTemporalAuthority = Object.freeze({
+    assertCurrent,
+    verify: async (client: DbClient) => {
+      assertCurrent();
+      const live = await verifyActor(client);
+      assertCurrent();
+      return { userId: live.userId, username: live.username, role: live.role as SessionPayload['role'], expiresAt: Number.MAX_SAFE_INTEGER };
+    },
+  });
+  issued.add(authority);
+  return authority;
+}

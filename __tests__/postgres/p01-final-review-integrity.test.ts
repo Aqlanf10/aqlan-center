@@ -97,12 +97,11 @@ beforeAll(async () => {
     seedDoctor("طبيب الرد السعودي فوق تحصيل"),
     seedDoctor("طبيب الرد الدولاري"),
   ]);
-  [patA, patB, patC, patD] = await Promise.all([
-    seedPatient("P01-FR-A", "مريض الفاتورة الملغاة"),
-    seedPatient("P01-FR-B", "مريض الرد السعودي الحر"),
-    seedPatient("P01-FR-C", "مريض الرد السعودي فوق تحصيل"),
-    seedPatient("P01-FR-D", "مريض الرد الدولاري"),
-  ]);
+  // Keep fixture creation separate from the numbering concurrency contract.
+  patA = await seedPatient("P01-FR-A", "مريض الفاتورة الملغاة");
+  patB = await seedPatient("P01-FR-B", "مريض الرد السعودي الحر");
+  patC = await seedPatient("P01-FR-C", "مريض الرد السعودي فوق تحصيل");
+  patD = await seedPatient("P01-FR-D", "مريض الرد الدولاري");
 
   /* أ: فاتورة YER مفتوحة + فاتورة SAR تُدفع كاملة ثم تُلغى لاحقًا. */
   await seedInvoice("P01-FR-INV-A-YER", patA, "YER", 100000, docA);

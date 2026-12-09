@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import { spawn, type ChildProcess } from "node:child_process";
 import { cpSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,17 +28,17 @@ import { financeAccessFor } from "../../lib/finance-permissions";
 
 const PORT = Number(process.env.SECURITY_HTTP_PORT ?? 3217);
 const BASE = `http://127.0.0.1:${PORT}`;
-const SESSION_SECRET = "security-http-test-secret-0123456789abcdef";
+const SESSION_SECRET = httpTestCredential("session");
 const DB_NAME = "aqlan_sec_http";
 const STATE_FILE = join(process.cwd(), ".sec-http-state.json");
 
 export const TEST_USERS = {
-  admin: { username: "secadmin", password: "SecAdmin#Pass1", displayName: "مدير الأمن" },
-  doctorA: { username: "secdoctora", password: "SecDocA#Pass1", displayName: "طبيب أ" },
-  doctorB: { username: "secdoctorb", password: "SecDocB#Pass1", displayName: "طبيب ب" },
-  reception: { username: "secreception", password: "SecRec#Pass11", displayName: "استقبال" },
-  accountant: { username: "secaccountant", password: "SecAcc#Pass1", displayName: "محاسب" },
-  cashier: { username: "seccashier", password: "SecCash#Pass1", displayName: "كاشير" },
+  admin: { username: "secadmin", password: httpTestCredential("admin"), displayName: "مدير الأمن" },
+  doctorA: { username: "secdoctora", password: httpTestCredential("doctorA"), displayName: "طبيب أ" },
+  doctorB: { username: "secdoctorb", password: httpTestCredential("doctorB"), displayName: "طبيب ب" },
+  reception: { username: "secreception", password: httpTestCredential("reception"), displayName: "استقبال" },
+  accountant: { username: "secaccountant", password: httpTestCredential("accountant"), displayName: "محاسب" },
+  cashier: { username: "seccashier", password: httpTestCredential("cashier"), displayName: "كاشير" },
 } as const;
 
 export const TEST_PATIENTS = {
@@ -215,25 +216,6 @@ async function waitForHttp(url: string, timeoutMs: number, logs: string[]): Prom
   }
 }
 
-/**
- * رابط القاعدة كما يراه خادم الاختبار: كلمة المرور تُرمّز ترميز URL كاملًا —
- * فبعض كواشف بيئة CI في التطبيق تبحث عن الأنماط الحرفية (مثل ci:ci@) لتمييز
- * روابط placeholder، وقاعدتنا حقيقية معزولة لا placeholder.
- */
-function dbUrlForServer(dbUrl: string): string {
-  try {
-    const url = new URL(dbUrl);
-    if (url.password) {
-      url.password = Array.from(url.password)
-        .map((ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, "0")}`)
-        .join("");
-    }
-    return url.toString();
-  } catch {
-    return dbUrl;
-  }
-}
-
 export default async function globalSetup(): Promise<() => Promise<void>> {
   // (P2-FIX-1) توكيع التوكنات الصريحة في هذا العملية يحتاج السر في process.env —
   // sessionCredentialVersion/sign تقرؤه وقت النداء.
@@ -262,7 +244,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     staffTokens: seeded.staffTokens,
     port: PORT,
     baseUrl: BASE,
-  }), "utf8");
+  }), { mode: 0o600, encoding: "utf8" });
 
   // جذر التخزين خارج tmpdir عمدًا: فاحص الدوام (P1) يرفض مناطق tmp في
   // الإنتاج — والاختبار يطابق سلوك الإنتاج لا يتجاوزه.
@@ -276,14 +258,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       PORT: String(PORT),
       HOSTNAME: "127.0.0.1",
       // الخادم يتصل بالمعزولة — لا باختبار PG ولا بإنتاج أبدًا
-      DATABASE_URL: dbUrlForServer(dbUrl),
-      TEST_DATABASE_URL: dbUrlForServer(dbUrl),
+      DATABASE_URL: dbUrl,
+      TEST_DATABASE_URL: dbUrl,
       SESSION_SECRET,
       DOCUMENTS_DIR: join(storageDir, "documents"),
       DURABLE_STORAGE_ROOT: storageDir,
       CLINIC_TIME_ZONE: "Asia/Aden",
       // هذا الخادم متصل بقاعدة حقيقية معزولة — كاشف «CI placeholder» في
-      // مسارات AI (CI=true مع 127.0.0.1 أو ci:ci@) كان يجعله يعتبرها
+      // مسارات AI (CI=true مع 127.0.0.1) كان يجعله يعتبرها
       // offline فيتخطى فحوص الملكية؛ القاعدة هنا فعلية فنعلمها بذلك.
       CI: "false",
       // بلا TRUSTED_HOSTS: مطابقة الأصل تسقط على مطابقة Host نفسه — المختبر

@@ -18,7 +18,7 @@ stubPostgresEnv();
 process.env.DATABASE_URL = await createIsolatedDatabase("aqlan_statement_historical_test");
 
 vi.mock("@/lib/session", async (importOriginal) => ({ ...(await importOriginal<object>()),
-  requireSession: async () => ({ role: "admin", username: "synthetic-print", userId: 1 }) }));
+  requireSession: async () => session }));
 vi.mock("@/components/PrintHeader", () => ({ PrintHeader: ({ title }: { title: string }) => createElement("h1", null, title), PrintFooter: () => null }));
 vi.mock("@/components/PrintButton", () => ({ PrintButton: () => null }));
 const gates = vi.hoisted(() => ({ portalPatientId: 0 }));

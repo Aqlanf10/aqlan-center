@@ -344,9 +344,27 @@ async function checkoutAndNext(patientId: number, visitId: number, nextId: numbe
   const date = new Date(Date.now() + (28 + scheduleOffset++ * 7) * 86_400_000);
   while (date.getUTCDay() !== 0) date.setUTCDate(date.getUTCDate() + 1);
   const scheduledDate = date.toISOString().slice(0, 10);
+  const contextPath = `/api/patients/${patientId}/return-booking-context?kind=planned_visit&sourceId=${nextId}`;
+  const missing = await authedGet(contextPath, h.sessions.reception);
+  expect(missing.status).toBe(409);
+  const missingBody = await missing.json() as { code: string; contexts: { settingsTarget: { kind: "clinical" | "ortho"; id: number } }[] };
+  expect(missingBody.code).toBe("responsibility_missing");
+  expect(missingBody.contexts).toHaveLength(1);
+  const target = missingBody.contexts[0].settingsTarget;
+  const settingsPath = `/api/patients/${patientId}/responsibility`;
+  const settings = await read<{ sourceFingerprint: string }>("admin", `${settingsPath}?kind=${target.kind}&sourceId=${target.id}`);
+  await mutate("admin", "PATCH", settingsPath, { kind: target.kind, sourceId: target.id,
+    expectedSourceFingerprint: settings.sourceFingerprint, doctorId, reason: "تحديد مسؤول اصطناعي للرحلة" });
+  const responsibility = await read<{ source: { kind: "planned_visit"; id: number }; fingerprint: string; doctorId: number }>(
+    "reception", contextPath,
+  );
+  expect(responsibility).toMatchObject({ source: { kind: "planned_visit", id: nextId }, doctorId });
+  expect(responsibility.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+  const schedule = { date: scheduledDate, time: "17:00",
+    returnBookingSource: responsibility.source, returnBookingFingerprint: responsibility.fingerprint };
   const booking = await mutate<{ appointmentId: number }>("reception", "POST", `/api/planned-visits/${nextId}/schedule`,
-    { date: scheduledDate, time: "17:00" }, 201);
-  await mutate("reception", "POST", `/api/planned-visits/${nextId}/schedule`, { date: scheduledDate, time: "17:00" }, 409);
+    schedule, 201);
+  await mutate("reception", "POST", `/api/planned-visits/${nextId}/schedule`, schedule, 409);
   expect(await q(`SELECT id, patient_id, status, scheduled_date::text AS scheduled_date FROM appointments WHERE id = $1`, [booking.appointmentId]))
     .toEqual([{ id: booking.appointmentId, patient_id: patientId, status: "booked", scheduled_date: scheduledDate }]);
   expect((await q(`SELECT status, appointment_id, visit_id FROM planned_visits WHERE id = $1`, [nextId]))[0])

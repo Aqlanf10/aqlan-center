@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { matchesNumbered0100, applySeriesMigration, verifyStudioStaffCatalog, hasStudioPrivacyCatalog, studioPrivacyReceipts } from "./experimental-migration-lineage";
 import { guardOrthoRevisionMigration, validateOrthoRevisionRegistry } from "./ortho-revision-migration-guard";
 import { BASELINE_VERSION, loadMigrationFiles, type MigrationFile } from "./migration-files";
 import type { DbClient, DbPool } from "./db";
+import { staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import { runBaselineSchemaProbe, describeBaselineDiff, type BaselineSchemaDiff } from "./baseline-probe";
 
 export { BASELINE_VERSION, checksumOf, defaultMigrationsDir, loadMigrationFiles, type MigrationFile } from "./migration-files";
@@ -91,14 +93,26 @@ export const MIGRATION_ADVISORY_LOCK_KEY = parseInt(
   16,
 );
 
-/** Compatibility only with the byte-exact previously released 0095. Never replay or
- * relabel the historical migration, and never accept an unrecognized file digest.
- * db:status/preflight intentionally still disclose the different historical digest. */
-export function isKnownLegacy0095(file: MigrationFile, row: Pick<AppliedMigrationRow, "version" | "name" | "checksum" | "adopted">): boolean {
-  return file.version === "0095" && row.version === file.version && row.name === file.name &&
-    file.name === "ortho_privacy_permissions" && file.filename === "0095_ortho_privacy_permissions.sql" && !row.adopted &&
-    file.checksum === "20c54b375f7e41aaf2f22a2c4038de01c70da9b597b767bfe09e2cf7c7c18667" &&
-    row.checksum === "eca0ea806e0d69ae68b6796afa0f93e597e5cc936b6bb32d0aa58a54eaa7e86e";
+/**
+ * Both immutable Studio 0095 artifacts installed the same privacy catalog,
+ * including a historical users.is_owner column. The earlier artifact also
+ * populated a flag. Validate a known receipt and its catalog without reading
+ * that flag or replaying the original data update.
+ */
+async function matchesAppliedMigration(client: DbClient, row: AppliedMigrationRow, file: MigrationFile): Promise<boolean> {
+  if (row.version !== file.version || (row.adopted && row.version !== BASELINE_VERSION)) return false;
+  if (row.name === file.name && row.checksum === file.checksum) {
+    if (row.version === "0100" && row.name === "staff_capability_grants") await verifyStudioStaffCatalog(client);
+    return true;
+  }
+  if (row.version === "0100") return matchesNumbered0100(client, row, file);
+  if (row.adopted || row.version !== "0095" || file.version !== "0095"
+    || row.name !== "ortho_privacy_permissions" || file.name !== row.name
+    || file.filename !== "0095_ortho_privacy_permissions.sql"
+    || !studioPrivacyReceipts.includes(row.checksum)
+    || file.checksum !== "46efbd89ab5c9c084ababa076ec38211b932f24d572b6ac448e67f9188e4a0a3") return false;
+
+  return hasStudioPrivacyCatalog(client);
 }
 
 /** Register additive runtime extensions under the very same lock and per-file
@@ -116,7 +130,7 @@ export async function applyRuntimeMigrationFiles(pool: DbPool, files: MigrationF
       for (const file of files) {
         if (createHash('sha256').update(file.sql).digest('hex') !== file.checksum) throw new Error(`RUNTIME_MIGRATION_SOURCE_MISMATCH: ${file.version}`);
         const row = applied.find(item => item.version === file.version);
-        if (row && (row.name !== file.name || (row.checksum !== file.checksum && !isKnownLegacy0095(file, row)) || row.adopted)) {
+        if (row && (row.adopted || !await matchesAppliedMigration(client, row, file))) {
           throw new Error(`RUNTIME_MIGRATION_REGISTRY_MISMATCH: ${file.version}`);
         }
       }
@@ -162,6 +176,12 @@ export const CRITICAL_SCHEMA_TABLES = [
 /** أعمدة ما بعد خط الأساس: وجودها دليل أن هجرتها طُبِّقت فعلًا. absence = انحراف فقط
  *  إذا كانت الهجرة المسجَّلة مطبَّقة؛ أما وهي ناقصة (pending) فغيابها متوقَّع لا انحراف. */
 export const CRITICAL_SCHEMA_COLUMNS: Array<{ table: string; column: string; sinceVersion: string }> = [
+  ...[
+    ["lab_work_intents", "revision"], ["lab_work_members", "created_revision"],
+    ["lab_prescription_source_memberships", "member_id"],
+    ["lab_work_commands", "request_hash"], ["lab_work_intent_schema", "version"],
+    ["visit_procedures", "lab_work_member_id"], ["lab_orders", "lab_work_intent_id"],
+  ].map(([table, column]) => ({ table, column, sinceVersion: "0074" })),
   ...[
     ["invoice_corrections","original_currency"],
     ["invoice_settlement_reclassifications","correction_id"],["invoice_settlement_reclassifications","source_invoice_ids"],
@@ -258,11 +278,19 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
   let emptyDatabase = false;
   let probe = { ok: true, missing: [] as string[] };
   let baselineDiff: BaselineSchemaDiff | null = null;
+  const checksumMismatches: MigrationStatus["checksumMismatches"] = [];
+  const fileVersions = new Map(migrationFiles.map((file) => [file.version, file]));
   try {
     applied = await listAppliedMigrations(client);
     emptyDatabase = await databaseIsEmpty(client);
     const appliedVersionSet = new Set(applied.map((row) => row.version));
     probe = await criticalSchemaProbe(client, appliedVersionSet);
+    for (const row of applied) {
+      const file = fileVersions.get(row.version);
+      if (file && !await matchesAppliedMigration(client, row, file)) {
+        checksumMismatches.push({ version: row.version, appliedChecksum: row.checksum, fileChecksum: file.checksum });
+      }
+    }
 
     // (P1-FIX-1) المجسّ القوي في وضع المرشّح للاعتماد فقط: قاعدة غير فارغة ولم
     // يُسجَّل الأساس بعد — هذا سيناريو «قاعدة إنتاج قائمة» حيث يعرض db:status
@@ -276,21 +304,8 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
   }
 
   const appliedVersions = new Set(applied.map((row) => row.version));
-  const fileVersions = new Map(migrationFiles.map((file) => [file.version, file]));
-
   const pending = migrationFiles.filter((file) => !appliedVersions.has(file.version));
   const unknownApplied = applied.filter((row) => !fileVersions.has(row.version));
-  const checksumMismatches = [];
-  for (const row of applied) {
-    const file = fileVersions.get(row.version);
-    if (file && file.checksum !== row.checksum) {
-      checksumMismatches.push({
-        version: row.version,
-        appliedChecksum: row.checksum,
-        fileChecksum: file.checksum,
-      });
-    }
-  }
 
   const consistent =
     pending.length === 0
@@ -324,25 +339,77 @@ export async function migrationStatus(pool: DbPool, files?: MigrationFile[]): Pr
  */
 export async function migrate(
   pool: DbPool,
-  options: { apply?: boolean; files?: MigrationFile[] } = {},
+  options: { apply?: boolean; files?: MigrationFile[]; holdId?: string } = {},
 ): Promise<MigrationRunResult> {
   const apply = options.apply === true;
   const files = options.files ?? (await loadMigrationFiles());
   const client = await pool.connect();
+  let fenceHeld = false;
+  let migrationHeld = false;
+  let destroy = false;
   try {
-    // (P1-FIX-2) القفل على هذا الاتصال تحديدًا — كل عمل الrun يجري عليه،
-    // ويفكّ في finally حتى مع الخطأ أو التراجع. قفل الجلسة يُفك تلقائيًّا أيضًا
-    // لو مات الاتصال — لا تعليق دائم للمهاجرين.
-    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_ADVISORY_LOCK_KEY]);
-    try {
-      return await migrateHoldingLock(client, files, apply);
-    } finally {
-      await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_ADVISORY_LOCK_KEY]).catch(() => {
-        /* الاتصال سيُغلق بعد لحظة في كل الأحوال — فكّ القفل هناك تلقائيًّا. */
-      });
+    // D1 §4.3: Ready canonical database with no restore hold proceeds without fence (M4 upgrade path).
+    // Otherwise acquire session-level shared lifecycle fence, recheck staff_restore_hold, and enforce holdId.
+    const { rows: [rels] } = await client.query<{ has_hold: boolean; has_state: boolean }>(
+      `SELECT to_regclass('public.staff_restore_hold') IS NOT NULL AS has_hold,
+              to_regclass('public.staff_identity_state') IS NOT NULL AS has_state`,
+    );
+    let readyCanonicalNoHold = false;
+    if (!rels?.has_hold && rels?.has_state) {
+      const { rows: [st] } = await client.query<{ ready: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM public.staff_identity_state WHERE singleton AND status = 'ready') AS ready",
+      );
+      readyCanonicalNoHold = Boolean(st?.ready);
     }
+
+    if (!readyCanonicalNoHold) {
+      await client.query("SET lock_timeout = '30s'");
+      await client.query("SELECT pg_advisory_lock_shared(hashtextextended($1, 0))", [
+        staffLifecycleLockKey("public"),
+      ]);
+      fenceHeld = true;
+
+      const { rows: [holdRel] } = await client.query<{ present: boolean }>(
+        "SELECT to_regclass('public.staff_restore_hold') IS NOT NULL AS present",
+      );
+      if (holdRel?.present) {
+        const { rows: [holdRow] } = await client.query<{ hold_id: string }>(
+          "SELECT hold_id::text AS hold_id FROM public.staff_restore_hold WHERE singleton",
+        );
+        if (!options.holdId || holdRow?.hold_id !== options.holdId) {
+          throw new Error("MIGRATION_TARGET_HELD");
+        }
+      }
+    }
+
+    await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_ADVISORY_LOCK_KEY]);
+    migrationHeld = true;
+    return await migrateHoldingLock(client, files, apply);
+  } catch (err) {
+    destroy = true;
+    throw err;
   } finally {
-    client.release();
+    if (migrationHeld) {
+      const u1 = await client
+        .query<{ ok: boolean }>("SELECT pg_advisory_unlock($1) AS ok", [MIGRATION_ADVISORY_LOCK_KEY])
+        .catch(() => ({ rows: [{ ok: false }] }));
+      if (!u1.rows[0]?.ok) destroy = true;
+    }
+    if (fenceHeld) {
+      const u2 = await client
+        .query<{ ok: boolean }>(
+          "SELECT pg_advisory_unlock_shared(hashtextextended($1, 0)) AS ok",
+          [staffLifecycleLockKey("public")],
+        )
+        .catch(() => ({ rows: [{ ok: false }] }));
+      if (!u2.rows[0]?.ok) destroy = true;
+      if (!destroy) {
+        await client.query("RESET lock_timeout").catch(() => {
+          destroy = true;
+        });
+      }
+    }
+    client.release(destroy);
   }
 }
 
@@ -404,7 +471,7 @@ async function migrateHoldingLock(
     if (applied.some((row) => row.version === file.version)) {
       // مطبَّقة سابقًا: تحقق البصمة — أي تعديل لملفٍ مرَّ تطبيقه يوقف كل شيء.
       const row = applied.find((entry) => entry.version === file.version);
-      if (row && row.checksum !== file.checksum && !isKnownLegacy0095(file, row)) {
+      if (row && !await matchesAppliedMigration(client, row, file)) {
         throw new Error(
           `بصمة الهجرة ${file.version} لا تطابق المسجَّلة — الملف عُدِّل بعد التطبيق. `
           + "استعد الملف الأصلي أو اكتب هجرة جديدة؛ لا يُعدَّل ما طُبِّق أبدًا.",
@@ -451,7 +518,12 @@ async function applyMigrationInTransaction(
       validateOrthoRevisionRegistry(file, (await listAppliedMigrations(client)).find(row => row.version === file.version));
       await guardOrthoRevisionMigration(client, file);
     }
-    await client.query(file.sql);
+    if (file.version === "0103") {
+      const previous = (await listAppliedMigrations(client)).find(row => row.version === "0100");
+      await applySeriesMigration(client, file, previous);
+    } else {
+      await client.query(file.sql);
+    }
     await client.query(
       `INSERT INTO schema_migrations (version, name, checksum, adopted)
        VALUES ($1, $2, $3, $4)

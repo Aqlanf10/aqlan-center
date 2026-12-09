@@ -160,6 +160,11 @@ export default function LoginPage() {
         return;
       }
 
+      if (payload?.canonical === true) {
+        window.location.assign("/");
+        return;
+      }
+
       // A 200 response alone is not a usable login result.
       if (typeof payload?.username !== "string" || !payload.username.trim()
         || typeof payload?.role !== "string" || !payload.role.trim()) {
@@ -188,6 +193,7 @@ export default function LoginPage() {
           username: payload.username,
           displayName: payload.displayName,
           role: payload.role,
+          ...(payload.isOwner === true ? { isOwner: true } : {}),
           ...(payload.permissions !== undefined ? { permissions: payload.permissions } : {}),
         });
       }

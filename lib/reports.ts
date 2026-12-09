@@ -26,8 +26,8 @@ import { loadDisbursementReport } from "./report-disbursements";
  * يختلط ببيانات طلبٍ آخر بلا أثر في السجلات.
  */
 
-import { payableAmountSql, payableSettledTotalSql, PLAN_FUNDED_BY_AGREEMENT_SQL, getPool, ensureSchema, getSettings, listParties, listServices, commissionReport, listOpenPastAppointments, listMissedAppointments, listLapsedPatients, materialRateAsOf, materialRateTimeline, listOrthoDuplicateAdjustments, commissionDetailReport, computeDebtRows, CLINIC_TIME_ZONE, type CommissionRow } from "./db";
-import { CHAIR_EVENT_ROW_CAP, REFERRAL_HISTORY_ROW_CAP, loadChairFlow, loadInternalReferrals } from "./reports-ops";
+import { payableAmountSql, payableSettledTotalSql, PLAN_FUNDED_BY_AGREEMENT_SQL, getPool, ensureSchema, getSettings, getSettingsWith, listParties, listPartiesWith, listServices, listServicesWith, commissionReport, listOpenPastAppointments, listOpenPastAppointmentsWith, listMissedAppointments, listMissedAppointmentsWith, listLapsedPatients, listLapsedPatientsWith, materialRateAsOf, materialRateTimeline, listOrthoDuplicateAdjustments, listOrthoDuplicateAdjustmentsWith, commissionDetailReport, commissionDetailReportWith, computeDebtRows, CLINIC_TIME_ZONE, type CommissionRow } from "./db";
+import { CHAIR_EVENT_ROW_CAP, REFERRAL_HISTORY_ROW_CAP, loadChairFlowWith, loadInternalReferralsWith } from "./reports-ops";
 import { REFERRAL_SPECIALTY_LABEL, WORKFLOW_STATE_LABEL, type ReferralSpecialty, type WorkflowState } from "./referrals";
 import { CATEGORY_LABEL } from "./services-catalog";
 import { CURRENCIES, formatMoney, isCurrency, requireCurrency, settlementTargetCurrency, settlePaymentMinor, FinancialCurrencyIntegrityError, type Currency, type DocumentCurrencyRef, CLINIC_BASE_CURRENCY } from "./money";
@@ -41,7 +41,7 @@ import { attributeByKey, attributeCollections, collectedParts, type AttributionI
 
 /** خط نسب المواد الزمني لكل تخصص — كما يقرؤه محرّك العمولات. */
 type MaterialRateTimeline = Awaited<ReturnType<typeof materialRateTimeline>>;
-import { loadCapacityContext } from "./capacity-context";
+import { loadCapacityContextWith } from "./capacity-context";
 import {
   activityBySpecialty, emptyRecord as emptySpecialtyRecord, labCostBySpecialty,
   parseSpecialtyDoctorKey, proceduresBySpecialtyDoctor, specialtyDoctorKey,
@@ -176,7 +176,11 @@ const num = (value: string | number | null | undefined): number => Number(value 
  */
 export async function dbTodayISO(): Promise<string> {
   await ensureSchema();
-  const { rows } = await getPool().query<{ today: string }>(
+  return dbTodayISOWith(getPool());
+}
+
+export async function dbTodayISOWith(q: Pick<DbClient, "query">): Promise<string> {
+  const { rows } = await q.query<{ today: string }>(
     `SELECT (NOW() AT TIME ZONE $1)::date::text AS today`,
     [CLINIC_TIME_ZONE],
   );
@@ -871,6 +875,29 @@ export async function executiveFinancialReadModels(
   receivableByCurrency: ExecutiveReceivableRow[];
 }> {
   const movements = await loadMovements({asOf:to});
+  return buildExecutiveFinancialReadModels(movements, from, to);
+}
+
+export async function executiveFinancialReadModelsWith(
+  q: Pick<DbClient, "query">,
+  from: string,
+  to: string,
+): Promise<{
+  billingByCurrency: ExecutiveBillingRow[];
+  receivableByCurrency: ExecutiveReceivableRow[];
+}> {
+  const movements = await loadMovementsInSnapshot({ asOf: to }, q as DbClient);
+  return buildExecutiveFinancialReadModels(movements, from, to);
+}
+
+function buildExecutiveFinancialReadModels(
+  movements: PatientMovement[],
+  from: string,
+  to: string,
+): {
+  billingByCurrency: ExecutiveBillingRow[];
+  receivableByCurrency: ExecutiveReceivableRow[];
+} {
   const gross = emptyCurrencyRecord();
   const discount = emptyCurrencyRecord();
   const net = emptyCurrencyRecord();
@@ -1115,6 +1142,7 @@ function toCurrencyAware(
 interface ExpenseEntry { date: string; minor: number; category: string; payee: string | null }
 
 interface ReportContext {
+  q?: Pick<DbClient, "query">;
   filters: ReportFilters;
   base: Currency;
   doctors: Map<number, string>;
@@ -1130,12 +1158,15 @@ interface ReportContext {
   specialty?: { procedures: SpecialtyProcedure[]; labCosts: SpecialtyLabCost[]; materialTimeline: MaterialRateTimeline };
 }
 
+interface DbReportContext extends ReportContext {
+  q: Pick<DbClient, "query">;
+}
+
 /**
  * (RPT-SPEC) إجراءات الزيارات **الموقّعة** وتكاليف المختبر **المُرسَل** في المدى، وخط نسب المواد الزمني.
  * مرشّح المريض يسري عليها كما يسري على المالية.
  */
-async function loadSpecialtyExtras(filters: ReportFilters): Promise<NonNullable<ReportContext["specialty"]>> {
-  const pool = getPool();
+async function loadSpecialtyExtras(filters: ReportFilters, pool: Pick<DbClient, "query"> = getPool()): Promise<NonNullable<ReportContext["specialty"]>> {
   const procedures = await pool.query<{
     date: string; visit_id: number; patient_id: number | null; doctor_id: number | null; category: string | null; quantity: number;
   }>(
@@ -1170,7 +1201,7 @@ async function loadSpecialtyExtras(filters: ReportFilters): Promise<NonNullable<
         AND ($3::int IS NULL OR lo.patient_id = $3::int)`,
     [filters.from, filters.to, filters.patientId ?? null],
   );
-  const materialTimeline = await materialRateTimeline();
+  const materialTimeline = await materialRateTimeline(pool);
   return {
     procedures: procedures.rows.map((row) => ({
       date: row.date, visitId: row.visit_id, patientId: row.patient_id, doctorId: row.doctor_id,
@@ -1190,15 +1221,16 @@ async function loadContext(
   filters: ReportFilters,
   needMovements: boolean,
   expenseComparison: { from: string; to: string } | null = null,
-): Promise<ReportContext> {
-  const doctorParties = await listParties("doctor");
+  runner?: Pick<DbClient, "query">,
+): Promise<DbReportContext> {
+  if (!runner) await ensureSchema();
+  const pool = runner ?? getPool();
+  const doctorParties = runner ? await listPartiesWith(runner, "doctor") : await listParties("doctor");
   // (TD-05) الأساس دستوري من الكود — التقارير كلها تعرض مكافئاتها به.
   const base = CLINIC_BASE_CURRENCY;
   const doctors = new Map(doctorParties.map((party) => [party.id, party.name]));
   const commissions = new Map(doctorParties.map((party) => [party.id, party.commissionPercent]));
 
-  const pool = getPool();
-  await ensureSchema();
   const expensesRes = await pool.query<{ date: string; base: string; category: string; payee: string | null }>(
     `SELECT (created_at AT TIME ZONE $1)::date::text AS date,
             base_amount_minor::text AS base, category, payee_text AS payee
@@ -1212,19 +1244,21 @@ async function loadContext(
   }));
 
   const movements = needMovements
-    ? await loadMovements({ patientId: filters.patientId, patientStatus: filters.patientStatus,asOf:filters.to })
+    ? (runner
+      ? await loadMovementsInSnapshot({ patientId: filters.patientId, patientStatus: filters.patientStatus, asOf: filters.to }, runner as DbClient)
+      : await loadMovements({ patientId: filters.patientId, patientStatus: filters.patientStatus, asOf: filters.to }))
     : [];
-  const visits = needMovements ? await loadVisits(filters) : [];
+  const visits = needMovements ? await loadVisits(filters, pool) : [];
 
-  return { filters, base, doctors, commissions, expenses, movements, visits };
+  return { q: pool, filters, base, doctors, commissions, expenses, movements, visits };
 }
 
 /**
  * (تقارير R1) سجل الزيارات حتى نهاية المدى (والمقارنة قد ترجع قبله) — بتاريخ العيادة
  * المحلي، مع «أول زيارة للمريض» من السجل كله لا من المدى.
  */
-async function loadVisits(filters: ReportFilters): Promise<ReportVisit[]> {
-  const { rows } = await getPool().query<{
+async function loadVisits(filters: ReportFilters, q: Pick<DbClient, "query"> = getPool()): Promise<ReportVisit[]> {
+  const { rows } = await q.query<{
     id: number; patient_id: number | null; patient_name: string; patient_number: string | null;
     phone: string | null; date: string; arrived_at: Date; called_at: Date | null; seated_at: Date | null;
     finished_at: Date | null; status: string; doctor_id: number | null; invoice_id: number | null;
@@ -1277,16 +1311,28 @@ async function loadVisits(filters: ReportFilters): Promise<ReportVisit[]> {
 
 /** يبني التقرير كاملًا وفق نوعه وفلاتره. */
 export async function buildReport(report: string, filters: ReportFilters): Promise<ReportResult> {
-  // These reports use a dedicated snapshot, not the shared report context.
-  switch (report) {
-    case "daily-outflow":
-    case "expense-payees":
-      validateDisbursementDays(report, filters.from, filters.to);
-      return withFinancialReadSnapshot(getPool(), runner =>
-        loadDisbursementReport(report, filters, CLINIC_TIME_ZONE, runner), usesSharedLocalDatabaseConnection());
-  }
+  return buildReportInternal(report, filters);
+}
 
-  // نتحقق من المدى قبل تحميل السياق حتى عند استدعاء الباني مباشرةً.
+export async function buildReportWith(
+  q: Pick<DbClient, "query">,
+  report: string,
+  filters: ReportFilters,
+): Promise<ReportResult> {
+  return buildReportInternal(report, filters, q);
+}
+
+async function buildReportInternal(
+  report: string,
+  filters: ReportFilters,
+  runner?: Pick<DbClient, "query">,
+): Promise<ReportResult> {
+  if (isDisbursementReport(report)) {
+    validateDisbursementDays(report, filters.from, filters.to);
+    if (runner) return loadDisbursementReport(report, filters, CLINIC_TIME_ZONE, runner);
+    return withFinancialReadSnapshot(getPool(), q =>
+      loadDisbursementReport(report, filters, CLINIC_TIME_ZONE, q), usesSharedLocalDatabaseConnection());
+  }
   const range = validateReportMonthRange(report, filters.debtMode, filters.from, filters.to);
   if (range) {
     filters = { ...filters, from: range.from, to: range.to };
@@ -1304,20 +1350,22 @@ export async function buildReport(report: string, filters: ReportFilters): Promi
   const expenseComparison = report === "monthly"
     ? comparisonRange(filters.from, filters.to, filters.compare)
     : null;
-  const ctx = await loadContext(filters, needsMovements, expenseComparison);
+  const ctx = await loadContext(filters, needsMovements, expenseComparison, runner);
   /* (P0-1) «مستحق الطبيب» في تقرير الطبيب يأتي من محرّك العمولات الواحد (التحصيل
      الفعلي، خصم المختبر، النسبة السارية وقت التحصيل) — لا من صيغةٍ ثانية كانت تضرب
      قيمة الفاتورة كاملةً في نسبة اليوم فتناقض شاشة العمولات. */
   if (report === "doctor" || report === "doctor-commission") {
-    ctx.commissionRows = await commissionReport(filters.from, filters.to);
+    ctx.commissionRows = runner
+      ? await commissionReport(filters.from, filters.to, undefined, runner as DbClient)
+      : await commissionReport(filters.from, filters.to);
   }
-  if (report === "specialty") ctx.specialty = await loadSpecialtyExtras(filters);
+  if (report === "specialty") ctx.specialty = await loadSpecialtyExtras(filters, ctx.q);
 
   if (report === "visits") {
-    // Only source evidence shares this snapshot; existing report context was loaded above.
-    ctx.visitSources = await withFinancialReadSnapshot(getPool(), runner =>
-      readVisitFinancialContexts(runner,visitsInRange(ctx,filters.from,filters.to).map(visit=>({visitId:visit.id,expectedPatientId:visit.patientId}))),
-      usesSharedLocalDatabaseConnection());
+    const visitRefs = visitsInRange(ctx, filters.from, filters.to).map(visit => ({ visitId: visit.id, expectedPatientId: visit.patientId }));
+    ctx.visitSources = runner
+      ? await readVisitFinancialContexts(runner as DbClient, visitRefs)
+      : await withFinancialReadSnapshot(getPool(), r => readVisitFinancialContexts(r, visitRefs), usesSharedLocalDatabaseConnection());
   }
   switch (report) {
     case "daily": return dailyReport(ctx);
@@ -3503,9 +3551,9 @@ export const PRE_SYSTEM_NOTE_PATTERN =
  *    على الحساب (لا فاتورة ولا خطة) — نمط الإدخال عند نقل الملف.
  * لا يُعدَّل شيء: القرار في طريقة التصحيح للمالك. كل الفترات، وبعملة كل سند.
  */
-async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult> {
+async function preSystemReceiptsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     payment_id: number; patient_id: number; full_name: string; patient_number: string;
     receipt_number: string; clinic_date: string; shift_id: number; shift_opened: string;
     method: string; currency: string; gross_minor: string; refunded_minor: string; net_minor: string;
@@ -3547,7 +3595,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
     [CLINIC_TIME_ZONE, PRE_SYSTEM_NOTE_PATTERN],
   );
 
-  const { rows: openingRows } = await getPool().query<{
+  const { rows: openingRows } = await ctx.q.query<{
     patient_id: number; full_name: string; patient_number: string; currency: string;
     amount_minor: string; as_of_date: string; created_at: Date; created_by: string | null; note: string | null;
   }>(
@@ -3559,7 +3607,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
       ORDER BY p.full_name, o.currency`,
     [filters.patientId, filters.currency],
   );
-  const { rows: openingHistoryRows } = await getPool().query<{
+  const { rows: openingHistoryRows } = await ctx.q.query<{
     patient_id: number; full_name: string; patient_number: string; currency: string;
     action: string; before_amount_minor: string | null; after_amount_minor: string | null;
     before_as_of_date: string | null; after_as_of_date: string | null;
@@ -3580,7 +3628,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
     patient_id: number; full_name: string; patient_number: string; currency: string; case_id: number;
     case_start: string; case_created: Date; case_note: string | null; financial_mode: string | null;
     evidence: string;
-  }[] } : await getPool().query<{
+  }[] } : await ctx.q.query<{
     patient_id: number; full_name: string; patient_number: string; currency: string; case_id: number;
     case_start: string; case_created: Date; case_note: string | null; financial_mode: string | null;
     evidence: string;
@@ -3606,7 +3654,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
     patient_id: number; full_name: string; patient_number: string; currency: string;
     invoice_id: number; invoice_number: string; invoice_created: Date; item_id: number;
     description: string; line_minor: string; kind: string;
-  }[] } : await getPool().query<{
+  }[] } : await ctx.q.query<{
     patient_id: number; full_name: string; patient_number: string; currency: string;
     invoice_id: number; invoice_number: string; invoice_created: Date; item_id: number;
     description: string; line_minor: string; kind: string;
@@ -3679,7 +3727,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
   // A later shift can therefore have a negative historical impact (its recorded
   // collection includes a refund of money that was never collected in-system).
   if (flaggedPaymentIds.length > 0) {
-    const { rows: refunds } = await getPool().query<{
+    const { rows: refunds } = await ctx.q.query<{
       shift_id: number; shift_opened: string; currency: string; refunded_minor: string;
       patient_ids: number[];
     }>(
@@ -3706,7 +3754,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
   const shiftIds = [...new Set([...byShift.values()].map((shift) => shift.shiftId))];
   const shiftTotals = new Map<string, number>();
   if (shiftIds.length > 0) {
-    const { rows: sums } = await getPool().query<{ shift_id: number; currency: string; total_minor: string }>(
+    const { rows: sums } = await ctx.q.query<{ shift_id: number; currency: string; total_minor: string }>(
       `SELECT shift_id, currency,
               SUM(CASE WHEN kind = 'refund' THEN -amount_minor ELSE amount_minor END)::text AS total_minor
          FROM payments WHERE shift_id = ANY($1::int[])
@@ -3745,7 +3793,7 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
   }
   const receiptParts = new Map<string, { historical: number; laterOther: number }>();
   if (affectedIds.length > 0) {
-    const { rows: movements } = await getPool().query<{
+    const { rows: movements } = await ctx.q.query<{
       id: number; patient_id: number; invoice_id: number | null; invoice_patient_id: number | null;
       invoice_currency: string | null; plan_id: number | null; plan_patient_id: number | null;
       plan_currency: string | null; opening_currency: string | null; kind: string;
@@ -3987,9 +4035,9 @@ async function preSystemReceiptsReport(ctx: ReportContext): Promise<ReportResult
  * يُعرض هنا سطرًا سطرًا ليراجعه المالك ويصحّحه بزر «تصحيح» الفاتورة (FIN-2) — لا تعديل تلقائي.
  * كل الفترات (المشكلة تاريخية)، وبعملة كل فاتورة، ولا جمع بين العملات.
  */
-async function planDoubleBillingReport(ctx: ReportContext): Promise<ReportResult> {
+async function planDoubleBillingReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const pool = getPool();
+  const pool = ctx.q;
   const { rows } = await pool.query<{
     patient_id: number; full_name: string; patient_number: string; plan_id: number; plan_title: string;
     invoice_id: number; invoice_number: string; clinic_date: string; description: string;
@@ -4137,9 +4185,9 @@ async function planDoubleBillingReport(ctx: ReportContext): Promise<ReportResult
  * لـ(حالة، زيارة) واحدة. يُعرض كل زوجٍ بأرقام صفوفه ليسوّيه المالك — ولا فهرس فريد قبل أن يصير العدد صفرًا.
  * كل الفترات، ويحترم مرشّح المريض. لا حذف ولا دمج تلقائي.
  */
-async function orthoDuplicateAdjustmentsReport(ctx: ReportContext): Promise<ReportResult> {
+async function orthoDuplicateAdjustmentsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const duplicates = await listOrthoDuplicateAdjustments(filters.patientId ?? null);
+  const duplicates = await listOrthoDuplicateAdjustmentsWith(ctx.q, filters.patientId ?? null);
   const patients = new Set(duplicates.map((row) => row.patientId));
   const extra = duplicates.reduce((sum, row) => sum + row.count - 1, 0);
   return {
@@ -4475,9 +4523,9 @@ const APPOINTMENT_STATUS_LABEL: Record<string, string> = {
   no_show: "لم يحضر",
 };
 
-async function appointmentsReport(ctx: ReportContext): Promise<ReportResult> {
+async function appointmentsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
     date: string; time: string; duration_minutes: number; status: string;
     doctor_name: string | null; service_name: string | null; specialty: string | null;
@@ -4556,9 +4604,9 @@ async function appointmentsReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── خطط العلاج ───────────────────────────────────────────────────────────────
 
-async function treatmentPlansReport(ctx: ReportContext): Promise<ReportResult> {
+async function treatmentPlansReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
     title: string; status: string; start_date: string; specialty: string | null;
     doctor_name: string | null; base_currency: string; total_minor: string;
@@ -4642,9 +4690,9 @@ async function treatmentPlansReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المختبر ─────────────────────────────────────────────────────────────────
 
-async function labReport(ctx: ReportContext): Promise<ReportResult> {
+async function labReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; patient_id: number; patient_name: string; patient_number: string;
     work_type: string; status: string; sent_date: string; due_date: string;
     lab_name: string; doctor_name: string | null; cost_minor: string | null;
@@ -4692,7 +4740,7 @@ async function labReport(ctx: ReportContext): Promise<ReportResult> {
     kpis: [
       countKpi("lab-orders", "أعمال المختبر", normalized.length),
       countKpi("lab-late", "متأخرة حتى نهاية الفترة", normalized.filter((row) => row.daysLate > 0).length, "warn"),
-      countKpi("lab-open-overdue", "كل المتأخر المفتوح (أيًّا كان الإرسال)", await openLabOverdueCount(filters.to, filters.doctorId), "bad"),
+      countKpi("lab-open-overdue", "كل المتأخر المفتوح (أيًّا كان الإرسال)", await openLabOverdueCount(ctx.q, filters.to, filters.doctorId), "bad"),
       countKpi("lab-remakes", "إعادة تصنيع", normalized.filter((row) => row.status === "remake" || row.remake_original_id !== null).length, "warn"),
       countKpi("lab-delivered", "رُكبت للمريض", normalized.filter((row) => row.status === "delivered").length, "good"),
       ...moneyKpis("lab-cost", "تكلفة المختبر", costByCurrency, "calm"),
@@ -4733,9 +4781,9 @@ async function labReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المخزون ─────────────────────────────────────────────────────────────────
 
-async function inventoryReport(ctx: ReportContext): Promise<ReportResult> {
+async function inventoryReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; name: string; unit: string; category: string; min_level: string;
     balance: string; period_in: string; period_out: string; period_adjust: string;
     movements_count: string; nearest_expiry: string | null;
@@ -4814,9 +4862,9 @@ async function inventoryReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── الموردون والمختبرات الدائنة ─────────────────────────────────────────────
 
-async function suppliersReport(ctx: ReportContext): Promise<ReportResult> {
+async function suppliersReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; party_id: number; party_name: string; party_kind: string;
     description: string; due_date: string | null; currency: string; amount_minor: string;
     settled_minor: string; created_date: string;
@@ -4892,13 +4940,11 @@ async function suppliersReport(ctx: ReportContext): Promise<ReportResult> {
 
 // ─── المتابعة والاستدعاء ─────────────────────────────────────────────────────
 
-async function recallReport(ctx: ReportContext): Promise<ReportResult> {
+async function recallReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const [openPast, missed, lapsed] = await Promise.all([
-    listOpenPastAppointments(),
-    listMissedAppointments(),
-    listLapsedPatients(6),
-  ]);
+  const openPast = await listOpenPastAppointmentsWith(ctx.q, filters.doctorId ?? null);
+  const missed = await listMissedAppointmentsWith(ctx.q, filters.doctorId ?? null);
+  const lapsed = await listLapsedPatientsWith(ctx.q, 6, filters.doctorId ?? null);
 
   const patientAllowed = (patientId: number) => !filters.patientId || filters.patientId === patientId;
   const rows: ReportRow[] = [
@@ -5019,8 +5065,8 @@ function withHref(kpis: KpiItem[], href: string): KpiItem[] {
 }
 
 /** عدد أعمال المختبر المفتوحة المتأخرة حتى يومٍ ما — لتقرير المختبر وملخّص العيادة معًا. */
-async function openLabOverdueCount(asOf: string, doctorId: number | null): Promise<number> {
-  const { rows } = await getPool().query<{ n: string }>(
+async function openLabOverdueCount(q: Pick<DbClient, "query">, asOf: string, doctorId: number | null): Promise<number> {
+  const { rows } = await q.query<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM lab_orders l
       WHERE l.status NOT IN ('received', 'delivered', 'cancelled')
         AND l.due_date < $1::date
@@ -5032,7 +5078,7 @@ async function openLabOverdueCount(asOf: string, doctorId: number | null): Promi
 
 // ─── 1. ملخّص العيادة ───────────────────────────────────────────────────────
 
-async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult> {
+async function practiceOverviewReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   /* كل رقمٍ هنا من المُنشئ نفسه الذي يخدم تقريره التفصيلي — فالبطاقة وتقريرها لا يختلفان. */
@@ -5042,7 +5088,7 @@ async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult>
     appointmentsReport(ctx),
     treatmentPlansReport(ctx),
     recallReport(ctx),
-    openLabOverdueCount(to, filters.doctorId),
+    openLabOverdueCount(ctx.q, to, filters.doctorId),
   ]);
 
   const count = (result: ReportResult, key: string) => kpiOf(result, key)?.count ?? 0;
@@ -5084,7 +5130,7 @@ async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult>
   }
 
   // الاتجاه اليومي داخل الفترة (بحدٍّ أعلى ٩٢ يومًا) — من الأحداث نفسها لا من «آخر زيارة».
-  const { rows: daily } = await getPool().query<{
+  const { rows: daily } = await ctx.q.query<{
     day: string; new_patients: string; visits: string; appointments: string; attended: string; no_show: string; cancelled: string;
   }>(
     `WITH days AS (
@@ -5146,10 +5192,10 @@ async function practiceOverviewReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 2. استغلال الأطباء ─────────────────────────────────────────────────────
 
-async function providerUtilizationReport(ctx: ReportContext): Promise<ReportResult> {
+async function providerUtilizationReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
-  const { rows: appointmentRows } = await getPool().query<{
+  const { rows: appointmentRows } = await ctx.q.query<{
     doctor_id: number; total: string; attended: string; no_show: string; cancelled: string;
     booked_minutes: string; patients: string;
   }>(
@@ -5281,13 +5327,13 @@ function minutesOfShift(start: string, end: string): number {
   return Number.isFinite(span) && span > 0 ? span : 0;
 }
 
-async function chairUtilizationReport(ctx: ReportContext): Promise<ReportResult> {
+async function chairUtilizationReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
-  const capacity = await loadCapacityContext();
+  const capacity = await loadCapacityContextWith(ctx.q);
   const dailyMinutes = capacity.shifts.reduce((sum, shift) => sum + minutesOfShift(shift.start, shift.end), 0);
 
-  const pool = getPool();
+  const pool = ctx.q;
   const [operatingDays, booked, occupied] = await Promise.all([
     pool.query<{ days: string }>(
       `SELECT COUNT(*)::text AS days FROM (
@@ -5388,10 +5434,10 @@ async function chairUtilizationReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 4. أداء المواعيد ───────────────────────────────────────────────────────
 
-async function appointmentPerformanceReport(ctx: ReportContext): Promise<ReportResult> {
+async function appointmentPerformanceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     status: string; doctor_name: string | null; service_name: string | null; weekday: number; hour: number;
   }>(
     `SELECT a.status, d.name AS doctor_name, COALESCE(s.name_ar, a.appointment_type) AS service_name,
@@ -5504,9 +5550,9 @@ interface PlanIntelligenceRow {
   doctorName: string; specialty: string;
 }
 
-async function loadPlanIntelligence(ctx: ReportContext): Promise<PlanIntelligenceRow[]> {
+async function loadPlanIntelligence(ctx: DbReportContext): Promise<PlanIntelligenceRow[]> {
   const { filters } = ctx;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     id: number; status: string; consent_at: Date | null; base_currency: string; total_minor: string;
     executed_minor: string; doctor_name: string | null; specialty: string | null;
   }>(
@@ -5540,7 +5586,7 @@ async function loadPlanIntelligence(ctx: ReportContext): Promise<PlanIntelligenc
   }).filter((row) => filters.currency === "all" || row.currency === filters.currency);
 }
 
-async function planIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function planIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const plans = await loadPlanIntelligence(ctx);
   const unscheduled = await unscheduledTreatmentRows(ctx);
@@ -5630,10 +5676,10 @@ async function planIntelligenceReport(ctx: ReportContext): Promise<ReportResult>
 
 // ─── 5ب. علاج غير مجدول (قائمة عمل) ─────────────────────────────────────────
 
-async function unscheduledTreatmentRows(ctx: ReportContext): Promise<ReportRow[]> {
+async function unscheduledTreatmentRows(ctx: DbReportContext): Promise<ReportRow[]> {
   const { filters } = ctx;
   const today = await dbTodayISO();
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     plan_id: number; patient_id: number; patient_name: string; patient_number: string; phone: string | null;
     title: string; doctor_name: string | null; specialty: string | null; start_date: string; consent_at: Date | null;
     base_currency: string; pending_items: string; pending_minor: string; last_visit: string | null;
@@ -5675,7 +5721,7 @@ async function unscheduledTreatmentRows(ctx: ReportContext): Promise<ReportRow[]
   }));
 }
 
-async function unscheduledTreatmentReport(ctx: ReportContext): Promise<ReportResult> {
+async function unscheduledTreatmentReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const rows = await unscheduledTreatmentRows(ctx);
   const pending = emptyCurrencyRecord();
@@ -5719,10 +5765,10 @@ async function unscheduledTreatmentReport(ctx: ReportContext): Promise<ReportRes
 
 // ─── 6. ذكاء المختبر ───────────────────────────────────────────────────────
 
-async function labIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function labIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     lab: string; doctor_name: string | null; status: string; sent_date: string; due_date: string;
     received_date: string | null; remake: boolean; cost_minor: string | null; cost_currency: string | null;
   }>(
@@ -5837,10 +5883,10 @@ async function labIntelligenceReport(ctx: ReportContext): Promise<ReportResult> 
 
 // ─── 7. ذكاء المرضى الجدد ──────────────────────────────────────────────────
 
-async function newPatientIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function newPatientIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     cohort: string; patients: string; visited: string; planned: string; consented: string; started: string;
   }>(
     `SELECT to_char((p.created_at AT TIME ZONE $1)::date, 'YYYY-MM') AS cohort,
@@ -5913,12 +5959,12 @@ async function newPatientIntelligenceReport(ctx: ReportContext): Promise<ReportR
 
 // ─── 8. ذكاء المتابعة والاستدعاء ───────────────────────────────────────────
 
-async function recallIntelligenceReport(ctx: ReportContext): Promise<ReportResult> {
+async function recallIntelligenceReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const { from, to } = filters;
   const recall = await recallReport(ctx);
   // مسارٌ مثبت من الأحداث: موعد «لم يحضر» في الفترة ← موعد جديد أُنشئ بعده ← زيارة بعده.
-  const { rows } = await getPool().query<{
+  const { rows } = await ctx.q.query<{
     appointment_id: number; patient_id: number; patient_name: string; patient_number: string; phone: string | null;
     scheduled_date: string; doctor_name: string | null; rebooked_on: string | null; returned_on: string | null;
   }>(
@@ -5988,7 +6034,7 @@ async function recallIntelligenceReport(ctx: ReportContext): Promise<ReportResul
 
 // ─── 9. الاتجاهات ───────────────────────────────────────────────────────────
 
-async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
+async function practiceTrendsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
   const from = startOfMonth(filters.from);
   // حدٌّ أعلى ٢٤ شهرًا — لا تحميل لتاريخ المركز كله.
@@ -6017,7 +6063,7 @@ async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
     at("المركز", "المركز", monthOf(visit.date)).visits += 1;
     if (visit.doctorId !== null) at("الطبيب", doctors.get(visit.doctorId) ?? `#${visit.doctorId}`, monthOf(visit.date)).visits += 1;
   }
-  const serviceNames = new Map((await listServices()).map((service) => [service.id, service.name]));
+  const serviceNames = new Map((await listServicesWith(ctx.q)).map((service) => [service.id, service.name]));
   for (const patient of ctx.movements) {
     if (patient.createdDate && patient.createdDate >= from && patient.createdDate <= to) at("المركز", "المركز", monthOf(patient.createdDate)).newPatients += 1;
     for (const invoice of patient.invoices) {
@@ -6042,7 +6088,7 @@ async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
     }
   }
   const [appointments, labs] = await Promise.all([
-    getPool().query<{ month: string; total: string; no_show: string }>(
+    ctx.q.query<{ month: string; total: string; no_show: string }>(
       `SELECT to_char(a.scheduled_date, 'YYYY-MM') AS month, COUNT(*)::text AS total,
               COUNT(*) FILTER (WHERE a.status = 'no_show')::text AS no_show
          FROM appointments a
@@ -6050,7 +6096,7 @@ async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
         GROUP BY month`,
       [from, to, filters.doctorId],
     ),
-    getPool().query<{ month: string; lab: string; cases: string }>(
+    ctx.q.query<{ month: string; lab: string; cases: string }>(
       `SELECT to_char(l.sent_date, 'YYYY-MM') AS month, COALESCE(pa.name, l.lab_name) AS lab, COUNT(*)::text AS cases
          FROM lab_orders l LEFT JOIN parties pa ON pa.id = l.party_id
         WHERE l.sent_date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR l.doctor_id = $3::int)
@@ -6148,13 +6194,15 @@ async function practiceTrendsReport(ctx: ReportContext): Promise<ReportResult> {
 // ─── خيارات الفلاتر ─────────────────────────────────────────────────────────
 
 export async function reportOptions(): Promise<ReportOptions> {
-  const [doctors, services, settings] = await Promise.all([
-    listParties("doctor"),
-    listServices(),
-    getSettings(),
-  ]);
   await ensureSchema();
-  const receiversRes = await getPool().query<{ receiver: string | null }>(
+  return reportOptionsWith(getPool());
+}
+
+export async function reportOptionsWith(q: Pick<DbClient, "query">): Promise<ReportOptions> {
+  const doctors = await listPartiesWith(q, "doctor");
+  const services = await listServicesWith(q);
+  const settings = await getSettingsWith(q);
+  const receiversRes = await q.query<{ receiver: string | null }>(
     `SELECT DISTINCT created_by AS receiver FROM payments WHERE created_by IS NOT NULL ORDER BY created_by`,
   );
   return {
@@ -6327,9 +6375,9 @@ export function parseFilters(params: URLSearchParams, today?: string): ReportFil
  * تفصيل العمولات سطرًا سطرًا — من محرّك العمولات الواحد نفسه (`commissionDetailReport`) لا من صيغةٍ ثانية:
  * مجموع السطور = كشف العمولة. مرشّحات الطبيب والتخصص والعملة تسري.
  */
-async function commissionDetailCenterReport(ctx: ReportContext): Promise<ReportResult> {
+async function commissionDetailCenterReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const detail = await commissionDetailReport(filters.from, filters.to, {
+  const detail = await commissionDetailReportWith(ctx.q as DbClient, filters.from, filters.to, {
     doctorId: filters.doctorId,
     currency: filters.currency === "all" ? null : (filters.currency as Currency),
     category: filters.specialty,
@@ -6421,9 +6469,9 @@ export function commissionStatementHref(filters: Pick<ReportFilters, "doctorId" 
 }
 
 /** الإحالات الداخلية: إحالات الفترة وكل مفتوحةٍ منها أيًّا كان تاريخها — التراكم ظاهرٌ دائمًا. */
-async function internalReferralsReport(ctx: ReportContext): Promise<ReportResult> {
+async function internalReferralsReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const { rows, totals, historyCapped } = await loadInternalReferrals(filters);
+  const { rows, totals, historyCapped } = await loadInternalReferralsWith(ctx.q, filters);
   /* المجاميع من الاستعلام التجميعي بلا سقف — لا من صفوف التفصيل. */
   const count = (states: string[]) => states.reduce((sum, state) => sum + (totals.byState[state] ?? 0), 0);
   const averageDays = totals.averageDaysToComplete;
@@ -6480,9 +6528,9 @@ async function internalReferralsReport(ctx: ReportContext): Promise<ReportResult
 }
 
 /** جريان الكرسي: جاهزية زيارات الفترة، وتجاوزات البوابة الطارئة بأسبابها، وتأجيلات الدفع — من سجل التدقيق. */
-async function chairFlowReport(ctx: ReportContext): Promise<ReportResult> {
+async function chairFlowReport(ctx: DbReportContext): Promise<ReportResult> {
   const { filters, base, doctors } = ctx;
-  const flow = await loadChairFlow(filters);
+  const flow = await loadChairFlowWith(ctx.q, filters);
   const { bypasses, deferred } = flow;
   return {
     report: "chair-flow",

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalPrescriptionsPost } from "@/lib/canonical-clinical-remaining";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getClinicalVisit, getPatient, findUserByUsername, savePrescription } from "@/lib/db";
@@ -45,6 +46,8 @@ export const dynamic = "force-dynamic";
  *   يرها. وانتهاء الصلاحية (١٠ دقائق) يُسقط الرمز أيضًا.
  */
 export async function POST(request: Request) {
+  const canonical = await canonicalPrescriptionsPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

@@ -190,9 +190,15 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     );
   }, [patient.id, patient.media.length]);
 
+  const generatedReport = useMemo(
+    () => buildReportText(effectivePatient, settings, reportType, lang, anonymize, approvedOnly),
+    [effectivePatient, settings, reportType, lang, anonymize, approvedOnly],
+  );
+  // Saving a snapshot changes the workspace object but does not change its report
+  // template. Keep the clinician's text available for printing that same snapshot.
   useEffect(() => {
-    setReportText(buildReportText(effectivePatient, settings, reportType, lang, anonymize, approvedOnly));
-  }, [reportType, anonymize, approvedOnly, lang, effectivePatient, settings]);
+    setReportText(generatedReport);
+  }, [patient.id, reportType, anonymize, approvedOnly, lang, generatedReport]);
 
   const moveSlide = (index: number, dir: -1 | 1) => {
     const next = [...slides];
@@ -271,6 +277,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       await api.auditPresentationExport({
         patientId: patient.id,
         format: 'pdf',
+        preview: Boolean(onOpenPrintView),
         anonymized: anonymize,
         approvedOnly,
         selectedMediaIds: effectiveMediaIds,

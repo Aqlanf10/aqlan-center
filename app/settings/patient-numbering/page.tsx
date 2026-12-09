@@ -1,281 +1,89 @@
 "use client";
-
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Lock, Save, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { readNumberingPreview } from "@/lib/patient-numbering-read-model";
+import { useSession } from "@/components/SessionProvider";
+import { parseNumberingFloor, validSeriesPrefix, formatSeriesNumber, numberingReason, type NumberingPreview } from "@/lib/patient-numbering";
+import { StudioNumberingHandoffPanel } from "@/components/settings/StudioNumberingHandoffPanel";
 
-interface NumberingPayload {
-  lineage: string;
-  generation: string;
-  activePrefix: string;
-  configuredStart: string;
-  allocatedThrough: string;
-  historicalThrough: string;
-  pendingNext: string;
-  nextPreview: string;
-  legacyPreservedCount: number;
-  revision: string;
-  canConfigure: boolean;
-  message?: string;
+export default function PatientNumberingPage() {
+  const session = useSession();
+  if (!session?.isOwner) return <p role="alert">لا توجد صلاحية لإعداد ترقيم الملفات.</p>;
+  return <PatientNumberingWorkspace key={JSON.stringify([session.username, session.role, session.permissions ?? null])} />;
 }
 
-export default function PatientNumberingSettingsPage() {
-  const [state, setState] = useState<NumberingPayload | null>(null);
+function PatientNumberingWorkspace() {
+  const [preview, setPreview] = useState<NumberingPreview | null>(null), [floor, setFloor] = useState("");
   const [prefix, setPrefix] = useState("P");
-  const [nextNumber, setNextNumber] = useState("7000");
-  const [reason, setReason] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const loadState = useCallback(async (queryPrefix?: string) => {
-    setLoading(true);
-    setError(null);
+  const [reason, setReason] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [success, setSuccess] = useState("");
+  const generation = useRef(0), saving = useRef(false);
+  const load = useCallback(async () => {
+    if (saving.current) return;
+    const token = ++generation.current; setBusy(true);setError("");setPreview(null);
     try {
-      const qs = queryPrefix ? `?prefix=${encodeURIComponent(queryPrefix)}` : "";
-      const res = await fetch(`/api/settings/patient-numbering${qs}`, { cache: "no-store" });
-      const data = (await res.json().catch(() => ({}))) as NumberingPayload;
-      if (!res.ok) {
-        setError(data.message ?? "تعذّر تحميل حالة الترقيم.");
-        return;
-      }
-      setState(data);
-      if (!queryPrefix) {
-        setPrefix(data.activePrefix);
-        setNextNumber(data.pendingNext);
-      }
-    } catch {
-      setError("تعذّر الاتصال بالخادم.");
-    } finally {
-      setLoading(false);
-    }
+      const response=await fetch("/api/settings/patient-numbering", {cache:"no-store"}); const data=await response.json();
+      if (token !== generation.current) return;
+      if (!response.ok) throw new Error(data.message || "تعذّر تحميل المعاينة.");
+      const accepted=readNumberingPreview(data);
+      if(!accepted)throw new Error("تعذّر التحقق من معاينة الترقيم؛ أعد التحميل.");
+      setPreview(accepted); setFloor(accepted.minimumNext);setPrefix(accepted.prefix ?? "P");
+    } catch (cause) {if (token===generation.current) setError(cause instanceof Error ? cause.message : "تعذّر تحميل المعاينة.");}
+    finally {if (token===generation.current) setBusy(false);}
   }, []);
-
-  useEffect(() => {
-    void loadState();
-  }, [loadState]);
-
-  const handleSave = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!state?.canConfigure || saving) return;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
+  useEffect(()=>{const counter=generation; void load(); return ()=>{counter.current++;};},[load]);
+  const parsedFloor=parseNumberingFloor(floor, prefix);
+  const sameSeries = prefix === (preview?.prefix ?? "P");
+  const current = preview?.nextNumber?.split("-")[1];
+  const proposed = validSeriesPrefix(prefix) && parsedFloor ? formatSeriesNumber(prefix,
+    sameSeries && current && BigInt(current)>BigInt(parsedFloor) ? current : parsedFloor) : null;
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); if (saving.current || !preview || !validSeriesPrefix(prefix) || !parsedFloor || !numberingReason(reason)) return;
+    saving.current=true;setBusy(true);setError("");setSuccess("");const token=generation.current;
     try {
-      const cleanPrefix = prefix.trim().toUpperCase();
-      // Refresh preview revision for the selected prefix right before committing
-      const previewRes = await fetch(
-        `/api/settings/patient-numbering?prefix=${encodeURIComponent(cleanPrefix)}`,
-        { cache: "no-store" },
-      );
-      const previewData = (await previewRes.json().catch(() => ({}))) as NumberingPayload;
-      if (!previewRes.ok) {
-        setError(previewData.message ?? "تعذّر تحديث المعاينة قبل الحفظ.");
-        return;
-      }
-
-      const res = await fetch("/api/settings/patient-numbering", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prefix: cleanPrefix,
-          next: nextNumber.trim(),
-          expectedRevision: previewData.revision,
-          reason: reason.trim(),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as NumberingPayload;
-      if (!res.ok) {
-        setError(data.message ?? "تعذّر حفظ إعداد الترقيم.");
-        return;
-      }
-      setState(data);
-      setPrefix(data.activePrefix);
-      setNextNumber(data.pendingNext);
-      setReason("");
-      setNotice(`تم اعتماد خطة الترقيم بنجاح. الرقم القادم: ${data.nextPreview}`);
-    } catch {
-      setError("تعذّر حفظ إعداد الترقيم.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const formattedPreview =
-    /^[A-Z]{1,6}$/.test(prefix.trim().toUpperCase()) && /^[1-9][0-9]{0,17}$/.test(nextNumber.trim())
-      ? `${prefix.trim().toUpperCase()}-${nextNumber.trim().padStart(5, "0")}`
-      : "—";
-
-  return (
-    <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6" dir="rtl">
-      <div className="mb-4">
-        <Link
-          href="/settings"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
-        >
-          <ArrowRight className="h-4 w-4" />
-          <span>العودة إلى الإعدادات</span>
-        </Link>
-      </div>
-
-      <PageHeader
-        title="ترقيم ملفات المرضى والأرشفة"
-        subtitle="ضبط البادئة ورقم البداية للملفات الجديدة فقط مع حفظ جميع الأرقام التاريخية وحماية أعلى رقم خارج النسخ الاحتياطية."
-      />
-
-      {loading ? (
-        <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          جارٍ تحميل حالة الترقيم والأرشفة...
-        </div>
-      ) : error && !state ? (
-        <div role="alert" className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
-          {error}
-        </div>
-      ) : state ? (
-        <div className="mt-6 space-y-6">
-          <section className="rounded-xl border border-slate-200 bg-white p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">الحالة الحالية للعداد المحمي</h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  يُحفظ أعلى رقم مُصدر في سجل شاهد مستقل خارج قاعدة البيانات لمنع تكرار الأرقام بعد استعادة أي نسخة أقدم.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                {state.canConfigure ? (
-                  <>
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                    <span>صلاحية المالك المستقل مفعّلة</span>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="h-4 w-4 text-amber-600" />
-                    <span>للعرض فقط — التعديل محصور بالمالك المستقل</span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
-              <div className="rounded-lg border border-slate-200 p-3">
-                <dt className="text-xs text-slate-500">البادئة المعتمدة</dt>
-                <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900">
-                  {state.activePrefix}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <dt className="text-xs text-slate-500">الرقم القادم للإصدار</dt>
-                <dd
-                  data-testid="numbering-next-preview"
-                  className="mt-1 font-mono text-lg font-semibold tabular-nums text-emerald-700"
-                >
-                  {state.nextPreview}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <dt className="text-xs text-slate-500">أعلى رقم محجوز/مُصدر</dt>
-                <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900">
-                  {state.allocatedThrough}
-                </dd>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <dt className="text-xs text-slate-500">أرقام تاريخية محفوظة</dt>
-                <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900">
-                  {state.legacyPreservedCount}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <form onSubmit={handleSave} className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">ضبط البادئة ورقم البداية (للملفات الجديدة فقط)</h2>
-            <p className="text-xs text-slate-600">
-              الأرقام السابقة في الأرشيف تبقى كما هي دون إعادة ترقيم. لا يقبل النظام خفض العداد إلى رقم سبق صرفه لنفس البادئة.
-            </p>
-
-            {error ? (
-              <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-900">
-                {error}
-              </div>
-            ) : null}
-            {notice ? (
-              <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
-                {notice}
-              </div>
-            ) : null}
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-slate-700">البادئة (1–6 أحرف لاتينية)</span>
-                <input
-                  type="text"
-                  dir="ltr"
-                  maxLength={6}
-                  disabled={!state.canConfigure || saving}
-                  value={prefix}
-                  onChange={(e) => setPrefix(e.target.value.toUpperCase())}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 disabled:bg-slate-100"
-                  placeholder="P"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-slate-700">رقم البداية للملف القادم</span>
-                <input
-                  type="text"
-                  dir="ltr"
-                  inputMode="numeric"
-                  disabled={!state.canConfigure || saving}
-                  value={nextNumber}
-                  onChange={(e) => setNextNumber(e.target.value.replace(/[^0-9]/g, ""))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 disabled:bg-slate-100"
-                  placeholder="7000"
-                />
-              </label>
-
-              <div className="space-y-1">
-                <span className="block text-xs font-medium text-slate-700">معاينة الرقم القادم</span>
-                <div className="flex h-[38px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 font-mono text-sm font-semibold tabular-nums text-slate-900" dir="ltr">
-                  {formattedPreview}
-                </div>
-              </div>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-700">سبب التعديل (يُسجّل في سجل التدقيق)</span>
-              <input
-                type="text"
-                disabled={!state.canConfigure || saving}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100"
-                placeholder="مثال: اعتماد ترقيم الأرشفة الجديد ابتداءً من 7000"
-              />
-            </label>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void loadState("P")}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                تحديث الحالة
-              </button>
-              <button
-                type="submit"
-                disabled={!state.canConfigure || saving}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <Save className="h-4 w-4" />
-                <span>{saving ? "جارٍ الحفظ..." : "اعتماد خطة الترقيم"}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      ) : null}
-    </main>
-  );
+      const response=await fetch("/api/settings/patient-numbering",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefix,minimumNext:parsedFloor,expectedVersion:preview.version,expectedNextNumber:preview.nextNumber,reason})});
+      const data=await response.json(); if(token!==generation.current)return;
+      if(!response.ok){if(data.code==="stale")setPreview(null);throw new Error(data.message || "تعذّر حفظ الإعداد.");}
+      const accepted=readNumberingPreview(data);
+      if(!accepted || (accepted.prefix ?? "P") !== prefix || accepted.minimumNext !== parsedFloor || BigInt(accepted.version) !== BigInt(preview.version)+1n){setPreview(null);throw new Error("لم يتأكد حفظ الإعداد؛ حدّث المعاينة قبل إعادة المحاولة.");}
+      setPreview(accepted);setFloor(accepted.minimumNext);setPrefix(accepted.prefix ?? "P");setReason("");setSuccess("حُفظ الحد الأدنى للملفات الجديدة فقط؛ لم يتغيّر أي رقم قائم.");
+    }catch(cause){if(token===generation.current)setError(cause instanceof Error ? cause.message : "لم يتأكد الحفظ؛ حدّث المعاينة قبل إعادة المحاولة.");}
+    finally {if(token===generation.current){saving.current=false;setBusy(false);}}
+  }
+  return <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6" dir="rtl">
+    <Link href="/settings" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"><ArrowRight className="h-4 w-4" />العودة إلى الإعدادات</Link>
+    <PageHeader title="ترقيم ملفات المرضى والأرشفة" subtitle="ضبط البادئة ورقم البداية للملفات الجديدة مع حفظ الأرقام التاريخية." />
+    <p>يبدأ الترقيم من <b dir="ltr">P-07000</b> أو أعلى رقم متاح بعد العداد والأرقام المستخدمة سابقًا. لا يعيد هذا الإعداد ترقيم المرضى السابقين، ولا يُرجع العداد للخلف.</p>
+    <StudioNumberingHandoffPanel onReleased={() => void load()} />
+    {error && <p role="alert" className="text-red-700">{error}</p>}{success && <p role="status" className="text-emerald-700">{success}</p>}
+    {busy && !preview && <p role="status">جارٍ تحميل المعاينة…</p>}
+    {preview && <>
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <h2 className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-4 font-semibold text-slate-900"><ShieldCheck className="h-5 w-5 text-emerald-600" />الحالة الحالية للعداد المحمي</h2>
+        <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {[
+            ["البادئة المعتمدة", preview.prefix ?? "P"],
+            ["الحد الأدنى الحالي", preview.minimumNext],
+            ["قيمة العداد الحالية", preview.sequenceValue + (preview.sequenceCalled ? " (مستخدم)" : " (لم يُستخدم)")],
+            ["أعلى رقم ملف قائم", preview.maximumCurrent],
+            ["أعلى رقم محفوظ من الاستخدام السابق", preview.maximumRetired],
+            ["الرقم التالي للإصدار", preview.nextNumber ?? "العداد ممتلئ"],
+          ].map(([label, value]) => <div key={label} className="rounded-lg border border-slate-200 p-3">
+            <dt className="text-xs text-slate-500">{label}</dt>
+            <dd className="mt-1 font-mono text-lg font-semibold tabular-nums" dir="ltr">{value}</dd>
+          </div>)}
+        </dl>
+      </section>
+      {preview.nextNumber !== "P-07000" && <p className="rounded-lg bg-amber-50 p-3">الرقم 7000 ليس نقطة البدء المتاحة الآن. سيكون الرقم التالي <b dir="ltr">{preview.nextNumber ?? "غير متاح: العداد ممتلئ"}</b>؛ لا تُحذف الأرقام السابقة ولا تُستبدل.</p>}
+      <form onSubmit={save} className="space-y-4 rounded-xl border p-4">
+        <label className="block">بادئة السلسلة<input className="input mt-1 block w-full" dir="ltr" value={prefix} onChange={e=>setPrefix(e.target.value.toUpperCase())} maxLength={8} pattern="[A-Z]{1,8}" disabled={busy} required /></label>
+        <label className="block">حد أدنى جديد (زيادة فقط)<input className="input mt-1 block w-full" dir="ltr" inputMode="numeric" value={floor} onChange={e=>setFloor(e.target.value)} maxLength={19} disabled={busy || (sameSeries && preview.exhausted)} required /></label>
+        <p>بعد الحفظ، أول رقم متاح: <b dir="ltr">{proposed ?? "أدخل رقمًا صحيحًا"}</b>. المعاينة ليست حجزًا؛ إذا أُنشئ ملف آخر يلزم تحديثها.</p>
+        <label className="block">سبب التغيير<textarea className="input mt-1 block w-full" value={reason} onChange={e=>setReason(e.target.value)} minLength={3} maxLength={300} disabled={busy || (sameSeries && preview.exhausted)} required /></label>
+        <button className="btn btn-primary min-h-11" disabled={busy || (sameSeries && preview.exhausted) || !parsedFloor || !validSeriesPrefix(prefix) || (sameSeries && BigInt(parsedFloor)<=BigInt(preview.minimumNext)) || !numberingReason(reason)}>{busy ? "جارٍ الحفظ…" : "حفظ الحد الأدنى الجديد"}</button>
+      </form>
+    </>}
+    <button type="button" className="btn btn-secondary min-h-11" disabled={busy} onClick={load}>تحديث المعاينة</button>
+  </main>;
 }

@@ -1,3 +1,4 @@
+import { canonicalInsuranceCompaniesGet, canonicalInsuranceCompaniesPost } from "@/lib/canonical-insurance";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
@@ -15,6 +16,9 @@ export const dynamic = "force-dynamic";
 const READ_ROLES = new Set(["admin", "reception", "cashier", "accountant"]);
 
 export async function GET(request: Request) {
+  const canonical = await canonicalInsuranceCompaniesGet(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -36,6 +40,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalInsuranceCompaniesPost(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

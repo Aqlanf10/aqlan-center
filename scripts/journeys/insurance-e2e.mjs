@@ -51,10 +51,11 @@ const db = new Client({ connectionString: database.toString(), ssl: false });
 await db.connect();
 
 const stamp = Date.now().toString().slice(-6);
-const ADMIN_USER = `ins_admin_${stamp}`;
-const ADMIN_PASS = "AdminStagePass!123";
-const RECEPTION_USER = `ins_recept_${stamp}`;
-const RECEPTION_PASS = "ReceptStagePass!123";
+const runId = randomBytes(6).toString("hex");
+const ADMIN_USER = `ins_admin_${runId}`;
+const ADMIN_PASS = randomBytes(32).toString("base64url");
+const RECEPTION_USER = `ins_reception_${runId}`;
+const RECEPTION_PASS = randomBytes(32).toString("base64url");
 const COMPANY_NAME = `شركة تأمين رحلة ${stamp}`;
 const COMPANY_CODE = `E2E-INS-${stamp}`;
 const APPROVAL_NO = `APR-E2E-${stamp}`;
@@ -95,7 +96,7 @@ async function seedTestAccounts() {
     `INSERT INTO users (username, display_name, role, password_hash, is_active)
      VALUES ($1, 'مدير تجريبي للتأمين', 'admin', $2, TRUE),
             ($3, 'استقبال تجريبي للتأمين', 'reception', $4, TRUE)
-     ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, is_active = TRUE`,
+`,
     [ADMIN_USER, adminHash, RECEPTION_USER, receptHash],
   );
   await db.query(
@@ -105,6 +106,11 @@ async function seedTestAccounts() {
      ON CONFLICT (singleton_id) DO NOTHING`,
     [ADMIN_USER],
   );
+  const verified = await db.query(
+    "SELECT 1 FROM staff_owner_bindings b JOIN users u ON u.id = b.owner_user_id WHERE b.singleton_id = 1 AND u.username = $1 AND b.verified_by = $2",
+    [ADMIN_USER, "operator:isolated-insurance-e2e"],
+  );
+  assert.equal(verified.rowCount, 1, "The isolated rehearsal requires its own synthetic owner binding");
   // Ensure an open cashier shift exists for reception payments
   const openShift = await db.query(`SELECT id FROM cashier_shifts WHERE closed_at IS NULL LIMIT 1`);
   if (openShift.rows.length === 0) {

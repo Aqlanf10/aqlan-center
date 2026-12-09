@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { clinicTodayYmd } from "@/lib/clinicZone";
 import {
   ArrowUpRight,
@@ -89,19 +89,7 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
     setState(prev);
   };
 
-  // Render preview canvas
-  useEffect(() => {
-    if (!open || !media || collageMode) return;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = media.originalUrl;
-    img.onload = () => {
-      imgRef.current = img;
-      drawCanvas(img);
-    };
-  }, [open, media, state, zoom, cropRatio, collageMode]);
-
-  const drawCanvas = (img: HTMLImageElement) => {
+  const drawCanvas = useCallback((img: HTMLImageElement) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -186,7 +174,19 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
       }
       ctx.restore();
     }
-  };
+  }, [cropRatio, state, zoom]);
+
+  // Render preview canvas
+  useEffect(() => {
+    if (!open || !media || collageMode) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = media.originalUrl;
+    img.onload = () => {
+      imgRef.current = img;
+      drawCanvas(img);
+    };
+  }, [open, media, collageMode, drawCanvas]);
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (tool === 'select' || !canvasRef.current) return;

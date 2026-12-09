@@ -7,6 +7,8 @@ import { FinancialCurrencyIntegrityError, isCurrency } from "@/lib/money";
 import { clinicDateString } from "@/lib/schedule";
 import { canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalFxRevaluation, readCanonicalFxReport } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +28,14 @@ function asOfFrom(request: Request): string {
 }
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalFxReport(handle, new URL(request.url).searchParams),
+    "تعذّر حساب مراكز العملات.",
+    200,
+    "في المستندات دفعةٌ لا تُحلّ عملة تسويتها — راجع سجل المدفوعات قبل قراءة المراكز.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canViewFinancialReports(session.role)) return forbidden();
@@ -45,6 +55,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalFxRevaluation(handle, body),
+    "تعذّر معالجة طلب إعادة التقييم.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) return forbidden();

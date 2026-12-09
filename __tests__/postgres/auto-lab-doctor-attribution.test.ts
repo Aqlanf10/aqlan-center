@@ -1,15 +1,21 @@
 import { labWorkForCategory } from "../../lib/workflow";
+import { sessionCredentialVersion, type SessionPayload } from "../../lib/auth";
+import { labPrescriptionVersion } from "../../lib/lab-prescription-input";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertRealPostgresUrl, dropPublicSchema, stubPostgresEnv } from "./_setup";
 
 assertRealPostgresUrl();
 stubPostgresEnv();
+process.env.SESSION_SECRET = "synthetic-auto-lab-attribution-integration-secret";
 const db = await import("../../lib/db");
+const { completeLabPrescription } = await import("../../lib/lab-prescription-write");
 const q = async <T = Record<string, unknown>>(sql: string, values: unknown[] = []) =>
   (await db.getPool().query(sql, values)).rows as T[];
 let serial = 0;
 let fillingId: number;
 let crownId: number;
+let labId: number;
+let prescriber: SessionPayload;
 
 beforeAll(async () => {
   await dropPublicSchema(process.env.DATABASE_URL!);
@@ -20,6 +26,15 @@ beforeAll(async () => {
      VALUES ($1, $1, $2, TRUE, TRUE) RETURNING id`, [category, price]))[0].id;
   fillingId = await service("filling", 40000);
   crownId = await service("crown", 60000);
+  labId = (await db.createLaboratory({ name: "Synthetic commission lab" })).id;
+  const username = "synthetic-lab-attribution-editor";
+  const passwordHash = "synthetic-lab-attribution-fingerprint";
+  const [{ id: userId }] = await q<{ id: number }>(
+    "INSERT INTO users(username,display_name,password_hash,role) VALUES ($1,'Synthetic lab editor',$2,'admin') RETURNING id",
+    [username, passwordHash],
+  );
+  prescriber = { userId, username, role: "admin", expiresAt: Date.now() + 3_600_000,
+    credentialVersion: sessionCredentialVersion(passwordHash) };
 });
 afterAll(async () => { await db.resetPoolForTesting(); });
 
@@ -46,11 +61,20 @@ const sign = (visitId: number, signerDoctorPartyId?: number) => db.signClinicalV
 const orders = (visitId: number) => q<{ id: number; doctor_id: number | null; tooth_code: number | null; source: string }>(
   `SELECT id, doctor_id, tooth_code, source FROM lab_orders WHERE visit_id = $1 ORDER BY id`, [visitId]);
 async function accountAndDeliver(orderId: number) {
+  const order = await db.getLabOrderById(orderId);
+  if (!order) throw new Error("Missing synthetic auto lab order");
+  // A clinician supplies a tooth for the synthetic historical NULL-source case;
+  // completing the prescription must not overwrite the signed source tooth.
+  await expect(completeLabPrescription(orderId, {
+    partyId: labId, shade: "A2", stumpShade: "", toothNumbers: `${order.toothCode ?? 21}(Crown)`,
+    dueDate: order.dueDate, impressionType: "physical", priority: "normal",
+  }, labPrescriptionVersion(order), true, prescriber)).resolves.toEqual({ id: orderId, status: "sent" });
+  expect((await db.getLabOrderById(orderId))?.toothCode ?? null).toBe(order.toothCode ?? null);
   await db.updateLabOrderAccounting(orderId, {
     costMinor: 20000, costCurrency: "YER", exchangeRate: 1,
     actor: "lab-test-accountant", actorRole: "accountant",
   });
-  for (const status of ["sent", "received", "delivered"] as const) {
+  for (const status of ["received", "delivered"] as const) {
     expect((await db.setLabOrderStatus(orderId, status, {
       actor: "lab-test-reception", actorRole: "reception",
     }))?.status).toBe(status);

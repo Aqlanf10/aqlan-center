@@ -2,13 +2,19 @@ import {mkdir} from 'node:fs/promises';
 import {Client} from 'pg';
 import {chromium,type Browser} from 'playwright';
 import {afterAll,beforeAll,expect,it} from 'vitest';
-import {authedGet,baseUrl,harness} from './_server';
+import {hashPassword} from '../../lib/auth';
+import {authedGet,baseUrl,harness,loginStaff} from './_server';
 import {formatMoney,type Currency} from '../../lib/money';
 let h:Awaited<ReturnType<typeof harness>>,client:Client,browser:Browser;
 const fixtures:{patientId:number;planId:number;currency:Currency;amount:number}[]=[];
 let openingPatient=0;let draftPlan=0;
-beforeAll(async()=>{
+let scopedAccountant:Awaited<ReturnType<typeof loginStaff>>;let scopedAccountantId=0;
+ beforeAll(async()=>{
  h=await harness();client=new Client({connectionString:h.seeded.dbUrl,ssl:false});await client.connect();
+ const accUser=`pfrscopedacc${Date.now()}`;
+ ({rows:[{id:scopedAccountantId}]}=await client.query<{id:number}>("INSERT INTO users(username,display_name,password_hash,role) VALUES($1,'محاسب قراءة اصطناعي',$2,'accountant') RETURNING id",[accUser,await hashPassword('SyntheticAcc#Pass1')]));
+ await client.query("INSERT INTO staff_access_profiles(user_id,patient_scope) VALUES($1,'all')",[scopedAccountantId]);
+ scopedAccountant=await loginStaff(accUser,'SyntheticAcc#Pass1');
  const stamp=Date.now();
  for(const [index,currency,amount] of [[1,'YER',2500],[2,'SAR',10000],[3,'USD',5000]] as const){
   const patient=(await client.query("INSERT INTO patients(patient_number,full_name) VALUES($1,$2) RETURNING id",[`PLAN-READ-${stamp}-${index}`,`مريض قراءة اصطناعي ${currency}`])).rows[0].id;
@@ -34,11 +40,11 @@ beforeAll(async()=>{
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE||undefined});
  await mkdir('.settings-ui-artifacts',{recursive:true});
 },180000);
-afterAll(async()=>{await browser?.close();await client?.end();const db=await import('../../lib/db');await db.resetPoolForTesting();});
+afterAll(async()=>{await browser?.close();if(client&&scopedAccountantId)await client.query("DELETE FROM users WHERE id=$1",[scopedAccountantId]);await client?.end();const db=await import('../../lib/db');await db.resetPoolForTesting();});
 it('returns canonical invoice schedules over HTTP without clinical leakage for finance roles',async()=>{
  for(const f of fixtures){
-  for(const role of ['admin','accountant'] as const){
-   const response=await authedGet(`/api/plans?patientId=${f.patientId}`,h.sessions[role]);expect(response.status).toBe(200);
+  for(const [role,session] of [['admin',h.sessions.admin],['accountant',scopedAccountant]] as const){
+   const response=await authedGet(`/api/plans?patientId=${f.patientId}`,session);expect(response.status).toBe(200);
    const {plans}=await response.json();const plan=plans.find((p:{id:number})=>p.id===f.planId);
    expect(plan).toMatchObject({debtSource:'invoice',baseCurrency:f.currency,installments:[],paidMinor:0,progress:{remainingMinor:f.amount,overdueMinor:f.amount},invoiceFinancial:{kind:'invoice_backed'}});
    expect(plan.invoiceFinancial.schedules).toHaveLength(1);

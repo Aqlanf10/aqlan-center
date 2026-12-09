@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { sessionCredentialVersion, type SessionPayload } from '../../lib/auth';
 import { reviewHrPersonIdentity, applyHrPersonIdentityPlan } from '../../lib/hr-person-identity';
 import { Client } from 'pg';
@@ -32,7 +31,7 @@ beforeAll(async () => {
   const pool = getPool();
   doctorId = (await pool.query("INSERT INTO parties(kind,name) VALUES('doctor','Synthetic roster doctor') RETURNING id")).rows[0].id;
   const userId = (await pool.query("INSERT INTO users(username,display_name,password_hash,role,party_id) VALUES('synthetic_roster','Synthetic roster','not-a-login-hash','doctor',$1) RETURNING id", [doctorId])).rows[0].id;
-  staffId = (await pool.query("INSERT INTO hr_staff(full_name,user_id,department,created_by) VALUES('Synthetic roster',$1,'doctors','test') RETURNING id", [userId])).rows[0].id;
+  staffId = (await pool.query("INSERT INTO hr_staff(full_name,user_id,department,work_status,contract_kind,created_by) VALUES('Synthetic roster',$1,'doctors','active','commission','test') RETURNING id", [userId])).rows[0].id;
   await pool.query(`INSERT INTO hr_work_schedules(staff_id,name,effective_from,working_days,shift_start_time,shift_end_time,crosses_midnight,schedule_type,created_by)
     VALUES($1,'Synthetic night','2026-01-01','[0,1,2,3,4,5,6]','22:00','04:00',true,'night','test')`, [staffId]);
 });
@@ -72,9 +71,6 @@ it('subtracts full-day approved leave from the next-day tail on the actual schem
 
 it('reads explicit staff-party identity on the canonical candidate schema without requiring a login account', async () => {
   const pool = getPool();
-  // Candidate schema is installed only inside this owned disposable test database.
-  // This is not schema activation in the reader, application startup or Production.
-  await pool.query(readFileSync(new URL('../../docs/proposals/hr-person-identity.sql', import.meta.url), 'utf8'));
   const reviewerId = (await pool.query("INSERT INTO users(username,display_name,password_hash,role) VALUES('roster_reviewer','Synthetic reviewer','synthetic-review-hash','admin') RETURNING id")).rows[0].id;
   const reviewer: SessionPayload = { userId: reviewerId, username: 'roster_reviewer', role: 'admin',
     credentialVersion: sessionCredentialVersion('synthetic-review-hash'), expiresAt: Date.now() + 3600000 };

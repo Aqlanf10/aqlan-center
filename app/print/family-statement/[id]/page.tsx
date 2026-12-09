@@ -8,6 +8,7 @@ import { buildFamilyView } from "@/lib/family-view";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { statementAgreements, statementAgreementsRequireReview } from "@/lib/statement-lines";
 
 export const dynamic = "force-dynamic";
@@ -25,23 +26,46 @@ function balanceCell(minor: number | undefined, currency: Currency): string {
  * بصلاحية «مدفوعات مرضاي» لمن يفتح ملفه من الأفراد. الضامن معلومةٌ — السداد يُسجَّل على حساب كل فرد.
  */
 export default async function FamilyStatementPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
-  const [result, settings] = await Promise.all([buildFamilyView(session, id), getSettingsSafe()]);
-  if (!result.ok || !result.view.canSeeMoney) notFound();
-  const family = result.view;
+  const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  let family: Extract<Awaited<ReturnType<typeof buildFamilyView>>, { ok: true }>["view"];
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let memberPlans: Array<{ member: (typeof family.members)[number]; plans: Awaited<ReturnType<typeof listPatientPlans>> }>;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalFamilyStatementPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalFamilyStatementPrint(selected.handle, id, today).catch(() => null);
+    if (!canonical) notFound();
+    family = canonical.family;
+    settings = canonical.settings;
+    memberPlans = canonical.memberPlans;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    const [result, foundSettings] = await Promise.all([buildFamilyView(session, id), getSettingsSafe()]);
+    if (!result.ok || !result.view.canSeeMoney) notFound();
+    family = result.view;
+    settings = foundSettings;
+    memberPlans = await Promise.all(
+      family.members.map(async (member) => ({ member, plans: await listPatientPlans(member.id, today) })),
+    );
+  }
+
   const currencies = CURRENCIES.filter((currency) =>
     family.members.some((member) => member.balances?.some((line) => line.currency === currency)));
   const totalOf = (currency: Currency) => family.totals?.find((line) => line.currency === currency)?.balanceMinor;
-  const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const agreements = (await Promise.all(family.members.map(async (member) => {
-    const plans = await listPatientPlans(member.id, today);
-    return { member, plans: statementAgreements(plans), reviewRequired: statementAgreementsRequireReview(plans) };
-  }))).filter((row) => row.plans.length > 0 || row.reviewRequired);
+  const agreements = memberPlans
+    .map(({ member, plans }) => ({
+      member,
+      plans: statementAgreements(plans),
+      reviewRequired: statementAgreementsRequireReview(plans),
+    }))
+    .filter((row) => row.plans.length > 0 || row.reviewRequired);
   const g = family.guarantor;
   const guarantor = g.kind === "none" ? "—"
     : g.hidden ? "ضامنٌ من مرضى آخرين"

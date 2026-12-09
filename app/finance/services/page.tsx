@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatAmount, formatMoney, type Currency } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { useSession } from "@/components/SessionProvider";
 import {
   DENTAL_SERVICE_CATEGORIES,
@@ -525,6 +526,23 @@ export default function ServicesPage() {
                         >
                           {service.isActive ? "إيقاف" : "تفعيل"}
                         </button> : null}
+                        <OwnerRecordActionMenu
+                          entityKind="service"
+                          entityId={service.id}
+                          entityLabel={service.name}
+                          onTriggerAlternative={
+                            !readOnly && service.isActive
+                              ? () =>
+                                  void send(() =>
+                                    fetch(`/api/services/${service.id}`, {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ isActive: false }),
+                                    }),
+                                  )
+                              : undefined
+                          }
+                        />
                       </div>
                     )}
                   </div>

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { authedGet, authedMutation, harness } from "./_server";
+import { addDays, clinicDateString } from "../../lib/schedule";
 
 /**
  * حراسةُ الموارد التشغيلية على HTTP الحقيقي.
@@ -13,21 +14,25 @@ import { authedGet, authedMutation, harness } from "./_server";
  */
 
 let h: Awaited<ReturnType<typeof harness>>;
+let appointmentSerial = 0;
+const bookingBase = addDays(clinicDateString(new Date(), "Asia/Aden"), 800);
 
 beforeAll(async () => { h = await harness(); }, 240_000);
 
 /** موعدٌ حقيقيّ للمريض ب — يُنشأ بجلسةٍ تملكه، فالرقم صالحٌ وموجود. */
-async function appointmentForB(time: string): Promise<number> {
+async function appointmentForB(time: string): Promise<{ id: number; date: string }> {
+  const date = addDays(bookingBase, 28 * appointmentSerial++);
   const response = await authedMutation(
     "/api/appointments", h.sessions.reception, "POST",
     JSON.stringify({
       patientId: h.seeded.patientBId,
-      date: "2026-08-11", time, durationMinutes: 30, appointmentType: "consultation",
+      date, time, durationMinutes: 30, appointmentType: "consultation",
     }),
   );
   const body = await response.json().catch(() => null);
+  expect(response.status, JSON.stringify(body)).toBe(201);
   expect(typeof body?.id, "تعذّر تهيئة موعد المريض ب").toBe("number");
-  return body.id as number;
+  return { id: body.id as number, date };
 }
 
 /** Read the same bounded displayed context as the manual reminder control. */
@@ -53,16 +58,16 @@ describe("مواعيد مريضٍ لا يملكه الطبيب", () => {
 
   actions.forEach(({ action, label }, index) => {
     it(`الطبيب أ لا ينفّذ «${label}» على موعد مريض الطبيب ب`, async () => {
-      const id = await appointmentForB(`${String(9 + index).padStart(2, "0")}:00`);
+      const { id, date } = await appointmentForB(`${String(9 + index).padStart(2, "0")}:00`);
       const response = await authedMutation(
         `/api/appointments/${id}`, h.sessions.doctorA, "PATCH",
         JSON.stringify({ action, reason: "محاولة عبر الحدود",
-          ...(action === "reminded" ? { snapshot: await reminderSnapshotFor(id, "2026-08-11") } : {}) }),
+          ...(action === "reminded" ? { snapshot: await reminderSnapshotFor(id, date) } : {}) }),
       );
       expect(response.status).toBe(404);
 
       /* والإثباتُ في الحالة لا في رمز الردّ: الموعد لم يتغيّر. */
-      const after = await authedGet(`/api/appointments?date=2026-08-11`, h.sessions.reception);
+      const after = await authedGet(`/api/appointments?date=${date}`, h.sessions.reception);
       const list = await after.json().catch(() => []);
       const row = Array.isArray(list) ? list.find((one: { id: number }) => one.id === id) : null;
       expect(row?.status).toBe("booked");
@@ -73,17 +78,17 @@ describe("مواعيد مريضٍ لا يملكه الطبيب", () => {
      صحيحٍ تمامًا: لو ردّ ٤٠٤ بسبب تحقّقٍ من الجسد لا بسبب الحارس، لَما أثبت شيئًا.
      والردّ يأتي قبل قراءة الجسد أصلًا — الحارس فوق المسار لا داخل فرعٍ منه. */
   it("والطبيب أ لا ينقل موعد مريض الطبيب ب — حتى بجسدِ نقلٍ صحيح", async () => {
-    const id = await appointmentForB("16:00");
+    const { id, date } = await appointmentForB("16:00");
     const response = await authedMutation(
       `/api/appointments/${id}`, h.sessions.doctorA, "PATCH",
       JSON.stringify({
-        action: "reschedule", date: "2026-08-13", time: "10:00",
+        action: "reschedule", date: addDays(date, 2), time: "10:00",
         reason: "محاولة نقلٍ عبر الحدود",
       }),
     );
     expect(response.status).toBe(404);
 
-    const after = await authedGet("/api/appointments?date=2026-08-11", h.sessions.reception);
+    const after = await authedGet(`/api/appointments?date=${date}`, h.sessions.reception);
     const list = await after.json().catch(() => []);
     const row = Array.isArray(list)
       ? list.find((one: { id: number }) => one.id === id) as
@@ -95,11 +100,12 @@ describe("مواعيد مريضٍ لا يملكه الطبيب", () => {
   });
 
   it("والطبيب أ ينفّذ على موعد مريضه — السلوك المشروع لا يُكسر", async () => {
+    const date = addDays(bookingBase, 2);
     const created = await authedMutation(
       "/api/appointments", h.sessions.reception, "POST",
       JSON.stringify({
         patientId: h.seeded.patientAId,
-        date: "2026-08-12", time: "09:00", durationMinutes: 30, appointmentType: "consultation",
+        date, time: "09:00", durationMinutes: 30, appointmentType: "consultation",
       }),
     );
     const body = await created.json().catch(() => null);
@@ -107,13 +113,13 @@ describe("مواعيد مريضٍ لا يملكه الطبيب", () => {
 
     const response = await authedMutation(
       `/api/appointments/${body.id}`, h.sessions.doctorA, "PATCH",
-      JSON.stringify({ action: "reminded", snapshot: await reminderSnapshotFor(body.id, "2026-08-12") }),
+      JSON.stringify({ action: "reminded", snapshot: await reminderSnapshotFor(body.id, date) }),
     );
     expect(response.status).toBe(200);
   });
 
   it("وحذفُ موعدٍ لمريضٍ لا يملكه المدير مسموح — الحارس لا يكسر صلاحية أعلى", async () => {
-    const id = await appointmentForB("15:00");
+    const { id } = await appointmentForB("15:00");
     const response = await authedMutation(
       `/api/appointments/${id}`, h.sessions.admin, "DELETE",
       JSON.stringify({ reason: "تنظيف اختبار" }),

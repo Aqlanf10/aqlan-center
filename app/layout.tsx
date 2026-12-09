@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import localFont from "next/font/local";
 import "./globals.css";
 import "@/components/print-document.css";
@@ -8,6 +9,8 @@ import { publicSubset } from "@/lib/settings";
 import { SettingsProvider } from "@/components/SettingsProvider";
 import { SessionProvider } from "@/components/SessionProvider";
 import { requireSession } from "@/lib/session";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { AppShell } from "@/components/AppShell";
 import { PwaRegister } from "@/components/PwaRegister";
 import { PrintDocumentWatermark } from "@/components/PrintDocumentWatermark";
@@ -62,14 +65,20 @@ export const viewport: Viewport = {
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [settings, session] = await Promise.all([
+  const publicDisplay = (await headers()).get("x-aqlan-public-display") === "1";
+  /* قاعدة اختيار واحدة: كوكي موحّدة تُقبل بإثبات القاعدة الحالي ولا تمر أبدًا بالمسار
+     القديم؛ غيرها يبقى على requireSession كما كان. */
+  const selected = publicDisplay ? { kind: "none" as const } : await selectRequestStaffEnvelope().catch(() => ({ kind: "none" as const }));
+  const canonical = selected.kind === "canonical" || selected.kind === "denied";
+  const [settings, session, canonicalView] = await Promise.all([
     getSettingsSafe(),
     // الجلسة قد تكون غائبة — صفحة الدخول والشاشات العامة تُصيَّر بلا واحدة.
-    requireSession().catch(() => null),
+    publicDisplay || canonical ? Promise.resolve(null) : requireSession().catch(() => null),
+    selected.kind === "canonical" ? admitCanonicalStaffSession(selected.handle).catch(() => null) : Promise.resolve(null),
   ]);
 
   const publicSettings = publicSubset(settings);
-  if (!session) {
+  if (!publicDisplay && !session) {
     // Publication/hiding must be reflected on the next public navigation, even
     // when another server bundle still holds the ordinary five-second cache.
     // Only this non-sensitive display flag is overlaid; image bytes remain
@@ -81,30 +90,45 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   let user = null;
+  let liveAccess = null;
   if (session) {
-    user = await findUserByUsername(session.username).catch(() => null);
+    [user, liveAccess] = await Promise.all([
+      findUserByUsername(session.username).catch(() => null),
+      resolveLiveStaffAccess(session).catch(() => null),
+    ]);
   }
-  const serverToday = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  const sessionValue = canonicalView
+    ? {
+        username: canonicalView.username,
+        role: canonicalView.roleLabel,
+        displayName: canonicalView.displayName,
+        permissions: null,
+        canonical: true,
+        isOwner: canonicalView.isOwner,
+        capabilities: [...canonicalView.capabilities],
+        patientScope: canonicalView.patientScope,
+        appointmentScope: canonicalView.appointmentScope,
+      }
+    : session
+      ? {
+          username: session.username,
+          role: session.role,
+          displayName: user?.displayName || session.username,
+          isOwner: liveAccess?.isOwner === true,
+          permissions: user?.permissions || null,
+        }
+      : null;
 
   return (
     <html lang="ar" dir="rtl" className={arabic.variable} suppressHydrationWarning>
       <body className="min-h-full bg-canvas font-sans text-navy-900 antialiased" suppressHydrationWarning>
-        <PrintDocumentWatermark />
-        <SettingsProvider value={publicSettings} serverToday={serverToday}>
-          <SessionProvider
-            value={
-              session
-                ? {
-                    username: session.username,
-                    role: session.role,
-                    displayName: user?.displayName || session.username,
-                    permissions: user?.permissions || null,
-                  }
-                : null
-            }
+        {!publicDisplay ? <PrintDocumentWatermark /> : null}
+        <SettingsProvider serverToday={clinicDateString(new Date(), CLINIC_TIME_ZONE)} value={publicDisplay ? { "clinic.name": settings["clinic.name"] } : publicSettings}>
+          {publicDisplay ? children : <SessionProvider
+            value={sessionValue}
           >
             <AppShell clinicTimeZone={CLINIC_TIME_ZONE}>{children}</AppShell>
-          </SessionProvider>
+          </SessionProvider>}
         </SettingsProvider>
         <PwaRegister />
       </body>
