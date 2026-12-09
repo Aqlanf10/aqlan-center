@@ -259,14 +259,14 @@ beforeAll(async () => {
     const {
       rows: [docRow],
     } = await cSeed.query<{ id: number }>(
-      `INSERT INTO documents(patient_id, title, storage_key, mime_type, file_size_bytes, sha256, kind, uploaded_by)
-       VALUES ($1, 'شععة سيفالو اختبارية', 'synthetic/ceph-e2e.png', 'image/png', 68, $2, 'xray', 'synthetic')
+      `INSERT INTO patient_documents(patient_id, kind, title, mime_type, size_bytes, sha256, storage_key, uploaded_by)
+       VALUES ($1, 'xray', 'شععة سيفالو اختبارية', 'image/png', 68, $2, 'synthetic/ceph-e2e.png', 'synthetic')
        RETURNING id`,
       [orthoPatientId, "0".repeat(64)],
     );
     await cSeed.query(
-      `INSERT INTO ceph_analyses(patient_id, document_id, ortho_case_id, phase, xray_date, status, findings, measurements, landmarks, calibration, ref_set, created_by, completed_at, completed_by)
-       VALUES ($1, $2, $3, 'T1', CURRENT_DATE, 'completed', '{"anb": 4.2, "fma": 25.1, "wits": 1.8}'::jsonb, '{"sna": 82, "snb": 77.8, "anb": 4.2}'::jsonb, '{}'::jsonb, '{"x1":0,"y1":0,"x2":100,"y2":0,"mm":10}'::jsonb, 'steiner', 'synthetic', NOW(), 'synthetic')`,
+      `INSERT INTO ceph_analyses(patient_id, document_id, ortho_case_id, phase, xray_date, status, ref_set, created_by, completed_at, completed_by)
+       VALUES ($1, $2, $3, 'T1', CURRENT_DATE, 'completed', 'steiner', 'synthetic', NOW(), 'synthetic')`,
       [orthoPatientId, docRow.id, caseRow.id],
     );
     const {

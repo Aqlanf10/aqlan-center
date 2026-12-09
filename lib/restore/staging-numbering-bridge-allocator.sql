@@ -85,7 +85,9 @@ BEGIN
   END IF;
   PERFORM pg_advisory_xact_lock_shared(hashtext('patient_import'));
   PERFORM pg_advisory_xact_lock(hashtext('patient_numbering'));
-  PERFORM public.aqlan_assert_number_writer();
+  IF NOT EXISTS (SELECT 1 FROM public.patient_number_writer WHERE singleton AND state = 'active') THEN
+    RAISE EXCEPTION 'patient_number_issuance_held' USING ERRCODE = '55000';
+  END IF;
   LOCK TABLE public.patients IN ROW EXCLUSIVE MODE;
 
   SELECT coalesce(p.prefix, 'P'), coalesce(p.minimum_next, 7000)

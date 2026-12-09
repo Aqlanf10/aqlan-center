@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { isUnifiedOrthoPreview, unifiedOrthoIntent } from "@/lib/ortho-unit-preview";
 import { CanonicalInvoiceLabOrders } from "@/components/LabWorkDraftFields";
 import { CanonicalNextSession } from "./CanonicalNextSession";
@@ -99,10 +99,10 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
   const orthoIntent = unifiedOrthoIntent(initialSearch, Number(patientId));
   const [orthoOpen, setOrthoOpen] = useState(orthoIntent.open);
   const orthoGuard = useRef<(() => boolean) | null>(null);
-  const registerOrthoGuard = useRef((guard: () => boolean) => {
+  const registerOrthoGuard = useCallback((guard: () => boolean) => {
     orthoGuard.current = guard;
     return () => { if (orthoGuard.current === guard) orthoGuard.current = null; };
-  }).current;
+  }, []);
   const canViewOrtho = session?.isOwner === true || (session?.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all"));
   const canViewOldCeph = session?.isOwner === true || (session?.capabilities?.includes("clinical.xrays.view") && (session.patientScope === "own" || session.patientScope === "all"));
 

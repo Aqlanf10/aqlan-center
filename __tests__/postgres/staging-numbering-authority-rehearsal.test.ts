@@ -255,7 +255,7 @@ it("proves independent PG18 authority provisioning, custom EXP-01200 series, con
     ]);
     expect(cutover.ok).toBe(true);
     expect(cutover.previousGeneration).toBe(gen1);
-    expect(cutover.generation).toBe(gen2);
+    expect(cutover.activeGeneration).toBe(gen2);
 
     // Old clinic1 (gen1) is immediately fenced
     await expect(assertIndependentNumberingReady(clinic1)).rejects.toThrow(IndependentNumberingError);
@@ -302,7 +302,7 @@ it("proves independent PG18 authority provisioning, custom EXP-01200 series, con
     const {
       rows: [invSeq],
     } = await clinic2.query<{ called: boolean }>(
-      "SELECT is_called AS called FROM pg_sequences WHERE sequencename = 'invoices_id_seq'",
+      "SELECT is_called AS called FROM public.invoices_id_seq",
     );
     expect(invSeq?.called).toBe(false);
 
