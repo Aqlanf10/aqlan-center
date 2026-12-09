@@ -266,7 +266,7 @@ beforeAll(async () => {
     );
     await cSeed.query(
       `INSERT INTO ceph_analyses(patient_id, document_id, ortho_case_id, phase, xray_date, status, ref_set, created_by, completed_at, completed_by)
-       VALUES ($1, $2, $3, 'T1', CURRENT_DATE, 'completed', 'steiner', 'synthetic', NOW(), 'synthetic')`,
+       VALUES ($1, $2, $3, 'pretreatment', CURRENT_DATE, 'completed', 'builtin_default', 'synthetic', NOW(), 'synthetic')`,
       [orthoPatientId, docRow.id, caseRow.id],
     );
     const {
