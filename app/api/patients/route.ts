@@ -100,10 +100,12 @@ async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
     const payloadSha256 = idempotency.key
       ? patientCreatePayloadSha256(validation.value, confirmDuplicate, null)
       : undefined;
-    const result = await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate, undefined, {
-      idempotencyKey: idempotency.key,
-      payloadSha256,
-    });
+    const result = idempotency.key
+      ? await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate, undefined, {
+          idempotencyKey: idempotency.key,
+          payloadSha256,
+        })
+      : await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate);
     if (result.kind === "duplicates") {
       return NextResponse.json({ message: result.message, duplicates: result.duplicates, disclosed: result.disclosed }, { status: 409, headers: NO_STORE });
     }
@@ -257,12 +259,14 @@ export async function POST(request: Request) {
     const payloadSha256 = idempotency.key
       ? patientCreatePayloadSha256(validation.value, confirmed, opening)
       : undefined;
-    const registration = await createPatientWithDuplicateReview(validation.value, confirmed, idempotency.key ? {
-      actor: session.username,
-      actorRole: session.role,
-      idempotencyKey: idempotency.key,
-      payloadSha256,
-    } : undefined);
+    const registration = idempotency.key
+      ? await createPatientWithDuplicateReview(validation.value, confirmed, {
+          actor: session.username,
+          actorRole: session.role,
+          idempotencyKey: idempotency.key,
+          payloadSha256,
+        })
+      : await createPatientWithDuplicateReview(validation.value, confirmed);
     if (!registration.ok) {
       return NextResponse.json(
         { message: duplicateWarning(registration.duplicates), duplicates: registration.duplicates },

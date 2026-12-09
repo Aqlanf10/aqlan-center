@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "1c52a767c9866199f77c1dee14bf982c3fdde5793bf820b322d0c56ed9083717",
+  "sourceDigest": "4a6d9e317aa5695172e4b0dfca65209acc6013f62e05ea65bdd54da8cc50ddc4",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -3209,23 +3209,23 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 141
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 211
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 109
+          "line": 165
         }
       ]
     },
@@ -4632,11 +4632,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 84
+          "line": 85
         }
       ]
     },
@@ -15199,23 +15199,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 141
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 211
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 109
+          "line": 165
         }
       ]
     },
@@ -15253,23 +15253,23 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 10
+          "line": 11
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 141
         },
         {
           "symbol": "requireSession",
-          "line": 155
+          "line": 211
         },
         {
           "symbol": "findUserByUsername",
-          "line": 4
+          "line": 5
         },
         {
           "symbol": "findUserByUsername",
-          "line": 109
+          "line": 165
         }
       ]
     },
@@ -24524,11 +24524,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 84
+          "line": 85
         }
       ]
     },
@@ -24570,11 +24570,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 37
+          "line": 38
         },
         {
           "symbol": "requireSession",
-          "line": 84
+          "line": 85
         }
       ]
     },
