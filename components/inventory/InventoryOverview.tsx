@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { CLINIC_BASE_CURRENCY, CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -1512,12 +1513,19 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                             {nearExp ?? "—"}
                           </td>
                           <td className="px-4 py-3 text-center">
-                            <button
-                              type="button"
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                            >
-                              سجل الحركات
-                            </button>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                سجل الحركات
+                              </button>
+                              <OwnerRecordActionMenu
+                                entityKind="inventory_item"
+                                entityId={item.id}
+                                entityLabel={item.name}
+                              />
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1586,6 +1594,13 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                           </>
                         )}
                       </button>
+                      <OwnerRecordActionMenu
+                        entityKind="inventory_item"
+                        entityId={detail.item.id}
+                        entityLabel={detail.item.name}
+                        triggerLabel="إجراء المالك"
+                        onTriggerAlternative={detail.item.isActive ? () => void toggleItemActive() : undefined}
+                      />
                     </>
                   ) : null}
                   <button

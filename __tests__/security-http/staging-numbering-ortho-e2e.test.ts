@@ -518,10 +518,10 @@ it("enforces owner-only EXP-01200 configuration, issues unique EXP numbers acros
   expect(conflict.status).toBe(409);
   expect((await conflict.json()).code).toBe("patient_replay_conflict");
 
-  // 8. Browser check at 390px and 1280px: OrthoCore unit inside Treatment, wide adjustments first, Ceph tool + read-only previous studies
-  for (const width of [390, 1280]) {
+  // 8. Browser check at 360px, 390px and 1280px: OrthoCore unit inside Treatment, wide adjustments first, Ceph tool + read-only previous studies
+  for (const width of [360, 390, 1280]) {
     const context = await browser!.newContext({
-      viewport: { width, height: width === 390 ? 844 : 900 },
+      viewport: { width, height: width < 640 ? 844 : 900 },
       locale: "ar",
     });
     const page = await context.newPage();
@@ -556,7 +556,19 @@ it("enforces owner-only EXP-01200 configuration, issues unique EXP numbers acros
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
-      expect(overflow).toBeLessThanOrEqual(2);
+      expect(overflow, `RTL patient page must not overflow at ${width}px`).toBeLessThanOrEqual(2);
+      const systems = unit.getByRole("group", { name: "أنظمة تحليل السيفالومتري" });
+      const controls = await systems.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, viewport: document.documentElement.clientWidth,
+          localOverflow: element.scrollWidth - element.clientWidth, overflowX: getComputedStyle(element).overflowX };
+      });
+      expect(controls.left).toBeGreaterThanOrEqual(-2);
+      expect(controls.right).toBeLessThanOrEqual(controls.viewport + 2);
+      if (width < 640) {
+        expect(controls.localOverflow).toBeGreaterThan(0);
+        expect(controls.overflowX).toBe("auto");
+      }
       expect(pageErrors).toEqual([]);
     } finally {
       await context.close();

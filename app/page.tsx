@@ -20,6 +20,7 @@ import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { friendlyDate, friendlyTime, toWhatsAppNumber } from "@/lib/reminders";
 import { expectedArrivals, lateText } from "@/lib/arrivals";
 import { ArrivalPanel } from "@/components/ArrivalPanel";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import type { Appointment } from "@/lib/schedule";
 import { confirmationText } from "@/lib/booking";
 import { minutesText, shortMinutes } from "@/lib/report";
@@ -1125,6 +1126,13 @@ export default function FlowBoard() {
                         🗑
                       </button>
                     ) : null}
+                    <OwnerRecordActionMenu
+                      entityKind="visit"
+                      entityId={row.visit.id}
+                      entityLabel={`${row.visit.patientName} (زيارة #${row.visit.id})`}
+                      onCompleted={() => void load()}
+                      onTriggerAlternative={() => removeVisit(row.visit)}
+                    />
                   </div>
                 </div>
               </li>

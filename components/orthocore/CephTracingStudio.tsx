@@ -497,11 +497,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     <div className="space-y-4">
       {/* Studio Top Bar — Aqlan Navy Dark Control Strip */}
       <div className="bg-navy-900 text-white rounded-xl border border-navy-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           <select
             value={selectedMedia?.id || ''}
             onChange={(e) => setSelectedMediaId(e.target.value)}
-            className="px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
+            className="min-w-0 max-w-full px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
           >
             {cephMediaOptions.length === 0 ? (
               <option value="">{tr(lang, 'لا توجد صور أشعة مرفوعة', 'No radiographs uploaded')}</option>
@@ -514,7 +514,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
             )}
           </select>
 
-          <div className="flex items-center gap-1 bg-navy-950/70 p-1 rounded-lg border border-navy-800 overflow-x-auto">
+          <div
+            role="group"
+            aria-label={tr(lang, 'أنظمة تحليل السيفالومتري', 'Cephalometric analysis systems')}
+            className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-navy-800 bg-navy-950/70 p-1"
+          >
             {SYSTEMS.map((s) => (
               <button
                 key={s.id}

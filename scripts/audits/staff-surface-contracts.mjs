@@ -115,6 +115,8 @@ export const ownerData = {
   'GET /api/export': 'requested business dataset in export format',
   'GET /api/owner/hr-trash': 'protected owner 30-day HR soft-trash ledger, restoration window status and eligible draft candidates',
   'POST /api/owner/hr-trash': 'protected owner HR trash impact preview, 30-day soft-trash move or exact-ID restoration without auto-purge',
+  'GET /api/owner/trash': 'cross-module protected owner 30-day soft-trash ledger, policy catalog, restoration window status and live candidates',
+  'POST /api/owner/trash': 'cross-module protected owner live impact preview, stale-preview and idempotency checked 30-day soft-trash move or conflict-checked exact-ID restoration',
   'GET /api/owner/self-clinician-binding': 'protected owner clinician party and single HR profile binding status and CAS revision',
   'POST /api/owner/self-clinician-binding': 'atomic protected owner self-clinician and HR profile binding by explicit ID without default commission or privilege mutation',
   'GET /api/settings/messaging': 'messaging provider configuration and masked credential state',

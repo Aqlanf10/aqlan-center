@@ -94,6 +94,12 @@ import { resolveAutomaticLabPrice } from "./lab-order-pricing";
 import { Pool, type PoolClient } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import { resolveClinicZone } from "./clinicZone";
+import {
+  sqlExcludeTrashedAppointment,
+  sqlExcludeTrashedLabOrder,
+  sqlExcludeTrashedPatient,
+  sqlExcludeTrashedVisit,
+} from "./owner-hr-trash-sql";
 import { RUNTIME_DATABASE_URL_ENV_NAMES } from "./env-contract";
 import { settingDefinition } from "./settings-definitions";
 import {
@@ -2607,6 +2613,7 @@ function toVisit(row: VisitRow): Visit {
  */
 export const TODAY_VISITS_SQL = `SELECT * FROM visits
       WHERE ${onClinicDaySql("arrived_at", "$1", clinicTodaySql("$1"))}
+        AND ${sqlExcludeTrashedVisit("visits.id")}
       ORDER BY arrived_at ASC`;
 
 export async function listTodayVisits(): Promise<Visit[]> {
@@ -2623,6 +2630,7 @@ export async function listTodayVisitsWith(q: Pick<DbClient, "query">, doctorPart
   const { rows } = await q.query<VisitRow>(
     `SELECT v.* FROM visits v
       WHERE ${onClinicDaySql("v.arrived_at", "$1", clinicTodaySql("$1"))}
+        AND ${sqlExcludeTrashedVisit("v.id")}
         AND (v.doctor_id = $2 OR EXISTS (SELECT 1 FROM patients WHERE patients.id = v.patient_id AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$2")}))
       ORDER BY v.arrived_at ASC`,
     [CLINIC_TIME_ZONE, doctorPartyId],
@@ -2708,6 +2716,7 @@ async function activeVisitToday(
     `SELECT id, status, appointment_id FROM visits
       WHERE patient_id = $1 AND status IN ('waiting', 'called', 'in_chair') AND signed_at IS NULL
         AND ${onClinicDaySql("arrived_at", "$2", clinicTodaySql("$2"))}
+        AND ${sqlExcludeTrashedVisit("visits.id")}
       ORDER BY id LIMIT 1`,
     [patientId, CLINIC_TIME_ZONE],
   );
@@ -2716,12 +2725,23 @@ async function activeVisitToday(
 
 /** The arrival INSERT inside the caller's transaction (legacy addVisit and the canonical
  * arrival, M2 slice 11). The caller owns BEGIN/COMMIT. */
+async function assertPatientNotTrashedOn(client: Pick<DbClient, "query">, patientId: number): Promise<void> {
+  const { rows } = await client.query<{ id: number }>(
+    `SELECT id FROM patients WHERE id = $1 AND NOT (${sqlExcludeTrashedPatient("patients.id")})`,
+    [patientId],
+  );
+  if (rows.length > 0) {
+    throw new Error("ملف المريض موجود في سلة المحذوفات؛ استعد ملف المريض أولًا.");
+  }
+}
+
 export async function addVisitWith(client: DbClient, input: {
   patientName: string; patientPhone: string | null; note: string | null; patientId?: number | null; doctorId?: number | null;
 }): Promise<Visit> {
   /* (LIVE-4) مريضٌ بملفٍّ لا يُفتح له صفٌّ ثانٍ وهو في الطابور؛ المشي بلا ملفٍّ لا يُعرف
      صاحبه فلا يُحجب. */
   if (input.patientId) {
+    await assertPatientNotTrashedOn(client, input.patientId);
     await lockPatientDay(client, input.patientId);
     const active = await activeVisitToday(client, input.patientId);
     if (active) throw new ActiveVisitExists(active.id, active.status);
@@ -2750,6 +2770,7 @@ export async function addVisit(input: {
     /* (LIVE-4) مريضٌ بملفٍّ لا يُفتح له صفٌّ ثانٍ وهو في الطابور؛ المشي بلا ملفٍّ لا يُعرف
        صاحبه فلا يُحجب. */
     if (input.patientId) {
+      await assertPatientNotTrashedOn(client, input.patientId);
       await lockPatientDay(client, input.patientId);
       const active = await activeVisitToday(client, input.patientId);
       if (active) throw new ActiveVisitExists(active.id, active.status);
@@ -3682,6 +3703,7 @@ export async function searchPatients(
   const { rows } = await getPool().query<PatientRow>(
     `SELECT id, patient_number, full_name, phone, medical_alert FROM patients
       WHERE ${condition.sql}
+        AND ${sqlExcludeTrashedPatient("patients.id")}
       ${doctorFilter}
       ORDER BY CASE WHEN ${normalizedSql("patient_number")} = $2 THEN 0
                     WHEN ${normalizedSql("full_name")} LIKE $3 ESCAPE '!' THEN 1
@@ -3723,6 +3745,7 @@ export async function searchPatientsWith(
   const { rows } = await q.query<PatientRow>(
     `SELECT id, patient_number, full_name, phone, medical_alert FROM patients
       WHERE ${condition.sql}
+        AND ${sqlExcludeTrashedPatient("patients.id")}
       ${doctorFilter}
       ORDER BY CASE WHEN ${normalizedSql("patient_number")} = $2 THEN 0
                     WHEN ${normalizedSql("full_name")} LIKE $3 ESCAPE '!' THEN 1
@@ -3801,7 +3824,7 @@ export async function browsePatients(input: {
   const debtors = input.filter === "debt" ? toBalances(await computeDebtRows(null)) : null;
 
   const params: unknown[] = [input.today];
-  const where: string[] = [];
+  const where: string[] = [sqlExcludeTrashedPatient("patients.id")];
   const scoped = typeof input.doctorPartyId === "number" && input.doctorPartyId > 0;
   if (scoped) {
     params.push(input.doctorPartyId);
@@ -3923,7 +3946,7 @@ export async function browsePatientsWith(
   const debtors = input.filter === "debt" ? toBalances(await debts(null)) : null;
 
   const params: unknown[] = [input.today];
-  const where: string[] = [];
+  const where: string[] = [sqlExcludeTrashedPatient("patients.id")];
   const scoped = typeof input.doctorPartyId === "number" && input.doctorPartyId > 0;
   if (scoped) {
     params.push(input.doctorPartyId);
@@ -4032,12 +4055,13 @@ export async function listPatients(
   await ensureSchema();
   const pool = getPool();
   const scoped = typeof doctorPartyId === "number" && doctorPartyId > 0;
+  const notTrashed = sqlExcludeTrashedPatient("patients.id");
   const doctorFilter = scoped
-    ? ` WHERE ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$3")}`
-    : "";
+    ? ` WHERE ${notTrashed} AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$3")}`
+    : ` WHERE ${notTrashed}`;
   const countFilter = scoped
-    ? ` WHERE ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$1")}`
-    : "";
+    ? ` WHERE ${notTrashed} AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", "$1")}`
+    : ` WHERE ${notTrashed}`;
   const [list, counted] = await Promise.all([
     pool.query<PatientRow>(
       `SELECT id, patient_number, full_name, phone, medical_alert FROM patients
@@ -4838,7 +4862,7 @@ export async function findPatientImport(fileSha256: string): Promise<{ at: strin
 export async function getPatient(id: number): Promise<Patient | null> {
   await ensureSchema();
   const { rows } = await getPool().query<PatientRow>(
-    `SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1`, [id],
+    `SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1 AND ${sqlExcludeTrashedPatient("patients.id")}`, [id],
   );
   return rows[0] ? toPatient(rows[0]) : null;
 }
@@ -4922,7 +4946,7 @@ export async function listAppointmentsByDate(date: string, doctorPartyId: number
  * party keeps the appointments assigned to it (the appointment scope `own`). */
 export async function listAppointmentsByDateWith(q: Pick<DbClient, "query">, date: string, doctorPartyId: number | null): Promise<Appointment[]> {
   const { rows } = await q.query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 AND ($2::int IS NULL OR a.doctor_id = $2::int) ORDER BY a.scheduled_time`,
+    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 AND ${sqlExcludeTrashedAppointment("a.id")} AND ($2::int IS NULL OR a.doctor_id = $2::int) ORDER BY a.scheduled_time`,
     [date, doctorPartyId],
   );
   return rows.map(toAppointment);
@@ -4987,7 +5011,7 @@ export async function findAppointmentForWaitingWith(q: Pick<DbClient, "query">, 
 export async function getAppointment(id: number): Promise<Appointment | null> {
   await ensureSchema();
   const { rows } = await getPool().query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
+    `${APPOINTMENT_SELECT} WHERE a.id = $1 AND ${sqlExcludeTrashedAppointment("a.id")}`,
     [id],
   );
   return rows[0] ? toAppointment(rows[0]) : null;
@@ -4996,7 +5020,7 @@ export async function getAppointment(id: number): Promise<Appointment | null> {
 /** The appointment read on the caller's client (canonical, M2 slice 18). */
 export async function getAppointmentWith(q: Pick<DbClient, "query">, id: number): Promise<Appointment | null> {
   const { rows } = await q.query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.id = $1`,
+    `${APPOINTMENT_SELECT} WHERE a.id = $1 AND ${sqlExcludeTrashedAppointment("a.id")}`,
     [id],
   );
   return rows[0] ? toAppointment(rows[0]) : null;
@@ -5011,6 +5035,7 @@ export async function createAppointment(input: {
   note: string | null;
 }): Promise<Appointment | null> {
   await ensureSchema();
+  await assertPatientNotTrashedOn(getPool(), input.patientId);
   const { rows } = await getPool().query<{ id: number }>(
     `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, note)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
@@ -5052,6 +5077,7 @@ export async function insertAppointmentOnClient(
               وهو ما يجعل إعادةَ المحاولة تجد الموعد بدل أن تكتب ثانيًا. */
            waitingListId?: number | null },
 ): Promise<Appointment | null> {
+  await assertPatientNotTrashedOn(client, input.patientId);
   const { rows } = await client.query<{ id: number }>(
     `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, note, doctor_id,
                                service_id, buffer_before_minutes, buffer_after_minutes, chair_no,
@@ -5232,7 +5258,7 @@ async function writeAppointmentInDayOn<T>(client: DbClient, input: {
     );
   }
   const { rows } = await client.query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 ORDER BY a.scheduled_time`,
+    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 AND ${sqlExcludeTrashedAppointment("a.id")} ORDER BY a.scheduled_time`,
     [input.date],
   );
   const day = rows.map(toAppointment);
@@ -5302,7 +5328,7 @@ async function writeAppointmentAcrossDaysOn<T>(client: DbClient, input: {
     );
   }
   const { rows } = await client.query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 ORDER BY a.scheduled_time`,
+    `${APPOINTMENT_SELECT} WHERE a.scheduled_date = $1 AND ${sqlExcludeTrashedAppointment("a.id")} ORDER BY a.scheduled_time`,
     [input.toDate],
   );
   const verdict = await input.judge(rows.map(toAppointment), client);
@@ -6283,17 +6309,18 @@ export async function getPatientFile(id: number, appointmentFilter: AppointmentD
   await ensureSchema();
   const pool = getPool();
   const { rows: patients } = await pool.query<PatientRow>(
-    `SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1`, [id],
+    `SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1 AND ${sqlExcludeTrashedPatient("patients.id")}`, [id],
   );
   if (!patients[0]) return null;
 
   const [{ rows: visitRows }, { rows: appointmentRows }] = await Promise.all([
     pool.query<VisitRow>(
-      `SELECT * FROM visits WHERE patient_id = $1 ORDER BY arrived_at DESC LIMIT 50`,
+      `SELECT * FROM visits WHERE patient_id = $1 AND ${sqlExcludeTrashedVisit("visits.id")} ORDER BY arrived_at DESC LIMIT 50`,
       [id],
     ),
     appointmentFilter === "none" ? Promise.resolve({ rows: [] }) : pool.query<AppointmentRow>(
       `${APPOINTMENT_SELECT} WHERE a.patient_id = $1
+        AND ${sqlExcludeTrashedAppointment("a.id")}
         ${appointmentFilter === "all" ? "" : "AND a.doctor_id = $2"}
         ORDER BY a.scheduled_date DESC, a.scheduled_time DESC LIMIT 50`,
       appointmentFilter === "all" ? [id] : [id, appointmentFilter],
@@ -6309,20 +6336,20 @@ export async function getPatientFile(id: number, appointmentFilter: AppointmentD
 
 /** One patient row over a caller-owned query facade (no ensureSchema, no DDL). */
 export async function getPatientWith(q: Pick<DbClient, "query">, id: number): Promise<Patient | null> {
-  const { rows } = await q.query<PatientRow>(`SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1`, [id]);
+  const { rows } = await q.query<PatientRow>(`SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1 AND ${sqlExcludeTrashedPatient("patients.id")}`, [id]);
   return rows[0] ? toPatient(rows[0]) : null;
 }
 /** The patient's latest visits (newest first). */
 export async function listPatientVisitsWith(q: Pick<DbClient, "query">, patientId: number, limit = 50): Promise<Visit[]> {
   const { rows } = await q.query<VisitRow>(
-    `SELECT * FROM visits WHERE patient_id = $1 ORDER BY arrived_at DESC LIMIT $2`, [patientId, limit]);
+    `SELECT * FROM visits WHERE patient_id = $1 AND ${sqlExcludeTrashedVisit("visits.id")} ORDER BY arrived_at DESC LIMIT $2`, [patientId, limit]);
   return rows.map(toVisit);
 }
 /** The patient's latest appointments (newest first); `doctorPartyId` limits them to
  * one clinician's appointments (an `own` appointment scope), null lists all. */
 export async function listPatientAppointmentsWith(q: Pick<DbClient, "query">, patientId: number, doctorPartyId: number | null, limit = 50): Promise<Appointment[]> {
   const { rows } = await q.query<AppointmentRow>(
-    `${APPOINTMENT_SELECT} WHERE a.patient_id = $1 AND ($2::int IS NULL OR a.doctor_id = $2::int)
+    `${APPOINTMENT_SELECT} WHERE a.patient_id = $1 AND ${sqlExcludeTrashedAppointment("a.id")} AND ($2::int IS NULL OR a.doctor_id = $2::int)
       ORDER BY a.scheduled_date DESC, a.scheduled_time DESC LIMIT $3`,
     [patientId, doctorPartyId, limit],
   );
@@ -7740,6 +7767,7 @@ export async function listLabOrdersWith(q: Pick<DbClient, "query">, filters: {
   }
 
   const hasFilters = conditions.length > 0;
+  conditions.push(sqlExcludeTrashedLabOrder("l.id"));
   if (scopeDoctorPartyId !== null) {
     conditions.push(`EXISTS (SELECT 1 FROM patients WHERE patients.id = l.patient_id AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", `$${idx++}`)})`);
     params.push(scopeDoctorPartyId);
@@ -7772,7 +7800,7 @@ export async function getLabOrderById(id: number): Promise<LabOrder | null> {
 }
 /** The same inside a caller-owned transaction or snapshot (M2 slice 67). */
 export async function getLabOrderWith(q: Pick<DbClient, "query">, id: number): Promise<LabOrder | null> {
-  const { rows } = await q.query<LabOrderRow>(`${LAB_SELECT} WHERE l.id = $1`, [id]);
+  const { rows } = await q.query<LabOrderRow>(`${LAB_SELECT} WHERE l.id = $1 AND ${sqlExcludeTrashedLabOrder("l.id")}`, [id]);
   return rows[0] ? toLabOrder(rows[0]) : null;
 }
 
@@ -8493,6 +8521,7 @@ export async function createLabOrderOn(client: DbClient, input: LabOrderCreateIn
     // يُلغى بصمت لا يفشل الطلب — الزر مضغوط مرتين لا يعني عملًا اثنين للمختبر.
     // (معاملات الترقيم: 1-8 بيانات الطلب، 9-11 المختبر والتكلفة، 12-15 السياق
     // والحالة، 16-23 الحقول السريرية، 24-25 المالية، 26-29 الربط المحاسبي.)
+    await assertPatientNotTrashedOn(client, input.patientId);
     const { rows } = await client.query<{ id: number }>(
       `INSERT INTO lab_orders (patient_id, lab_name, lab_phone, work_type, details, sent_date,
                                due_date, status, note, party_id, cost_minor, cost_currency,

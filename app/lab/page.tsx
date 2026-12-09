@@ -1,6 +1,7 @@
 "use client";
 
 import { LabOrderClinicalEditor } from "@/components/LabOrderClinicalEditor";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { LabOrderShadeEditor } from "@/components/LabOrderShadeEditor";
 import { LabShadeSelector } from "@/components/LabShadeSelector";
 import { parseLabShadeSpecification, type LabShadeSpecification } from "@/lib/lab-shades";
@@ -1380,6 +1381,13 @@ export default function LabPage() {
                         🗑 حذف السجل
                       </button>
                     ) : null}
+                    <OwnerRecordActionMenu
+                      entityKind="lab_order"
+                      entityId={order.id}
+                      entityLabel={`${order.workType} (${order.labName}) — ${order.patientName}`}
+                      onCompleted={() => void load(false)}
+                      onTriggerAlternative={() => void removeOrder(order)}
+                    />
                   </div>
                 </div>
               </li>

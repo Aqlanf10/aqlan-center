@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import {
   ArrowRight,
   Building2,
@@ -552,6 +553,12 @@ export function InsuranceSettingsWorkspace({ isAdmin }: Props) {
                           >
                             {company.isActive ? "إيقاف" : "تفعيل"}
                           </button>
+                          <OwnerRecordActionMenu
+                            entityKind="insurance_company"
+                            entityId={company.id}
+                            entityLabel={company.name}
+                            onTriggerAlternative={company.isActive ? () => void handleToggleActive(company) : undefined}
+                          />
                         </div>
                       </td>
                     ) : null}

@@ -9,6 +9,7 @@ import type { PatientInsuranceSummary } from "@/lib/insurance";
 import { InsuranceApprovalDialog } from "./InsuranceApprovalDialog";
 import { PatientStatementDialog } from "./PatientStatementDialog";
 import { useSession } from "./SessionProvider";
+import { OwnerRecordActionMenu } from "./owner/OwnerRecordActionMenu";
 import { OpeningCorrectionPreview } from "./OpeningCorrectionPreview";
 import { canHandleMoney, isAdmin } from "@/lib/roles";
 import { formatClinicDate } from "@/lib/clinic-clock";
@@ -1170,6 +1171,21 @@ function PatientLedgerContent({ reconciliationRecovery, patientId, visitId, sele
                       className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
                       طباعة
                     </a>
+                    <OwnerRecordActionMenu
+                      entityKind="invoice"
+                      entityId={invoice.id}
+                      entityLabel={invoice.invoiceNumber ?? `#${invoice.id}`}
+                      onCompleted={() => void load()}
+                      onTriggerAlternative={(action) => {
+                        if (financialBlocked) return;
+                        if (action === "archive_deactivate" || action === "archive_or_terminate") {
+                          setMaintenanceOpen({ operation: "archive", invoiceId: invoice.id });
+                        } else if (invoice.status !== "cancelled") {
+                          setCorrecting(invoice.id);
+                        }
+                        setNotice(null);
+                      }}
+                    />
                   </span>
                 </div>
                 {(() => {
@@ -1271,6 +1287,18 @@ function PatientLedgerContent({ reconciliationRecovery, patientId, visitId, sele
                     className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
                     السند
                   </a>
+                  <OwnerRecordActionMenu
+                    entityKind="payment"
+                    entityId={payment.id}
+                    entityLabel={payment.receiptNumber}
+                    onCompleted={() => void load()}
+                    onTriggerAlternative={() => {
+                      if (!financialBlocked && payment.kind === "payment") {
+                        setCorrectingReceipt(payment.id);
+                        setNotice(null);
+                      }
+                    }}
+                  />
                 </span>
                 <ReceiptProvenance paymentId={payment.id} currency={payment.currency}
                   provenance={receiptProvenanceFor(ledger.receiptProvenance, payment.id, payment.amountMinor, payment.kind, payment.receiptNumber)} />

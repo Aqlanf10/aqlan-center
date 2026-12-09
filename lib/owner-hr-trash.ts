@@ -1,14 +1,31 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { sessionCredentialVersion, type SessionPayload } from "./auth";
 import { NO_STORE } from "./canonical-patient-http";
+import { CLINIC_ZONE_FALLBACK } from "./clinicZone";
 import { ensureSchema, getPool, insertAuditRow, type DbClient, type DbPool } from "./db";
 import { bodyErrorResponse, readJsonBody } from "./http-body";
 import { readStaffEntryMode, staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
 import {
   OWNER_HR_TRASH_RETENTION_DAYS,
   OWNER_HR_TRASH_SETTING_KEY,
+  sqlExcludeTrashedEntity,
 } from "./owner-hr-trash-sql";
+import {
+  evaluateOwnerEntityImpactOn,
+  OwnerHrTrashError,
+  type OwnerHrTrashImpactPreview,
+  type OwnerHrTrashImpactSnapshot,
+} from "./owner-trash-evaluators";
+import {
+  OWNER_RECORD_POLICY_CATALOG,
+  OWNER_TRASH_MODULES,
+  ownerTrashModuleLabel,
+  type OwnerPolicyActionType,
+  type OwnerRecordEntityKind,
+  type OwnerSoftTrashableKind,
+  type OwnerTrashModuleKey,
+} from "./owner-trash-policy";
 import { JSON_BODY_LIMIT_BYTES } from "./security-limits";
 import { requireSession } from "./session";
 import { loadLockedSessionAuthority } from "./staff-authority-proof-internal";
@@ -20,32 +37,25 @@ import { selectRequestStaffEnvelope } from "./staff-session-admission";
 import { withIsolation } from "./transactions";
 import { readExplicitOwner } from "./verified-owner-binding";
 
-export type OwnerHrTrashEntityKind = "hr_contract" | "hr_staff";
+export {
+  OwnerHrTrashError,
+  type OwnerHrTrashImpactPreview,
+  type OwnerHrTrashImpactSnapshot,
+  OWNER_RECORD_POLICY_CATALOG,
+  OWNER_TRASH_MODULES,
+  type OwnerPolicyActionType,
+  type OwnerRecordEntityKind,
+  type OwnerSoftTrashableKind,
+  type OwnerTrashModuleKey,
+};
 
-export class OwnerHrTrashError extends Error {
-  constructor(
-    public readonly code: string,
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "OwnerHrTrashError";
-  }
-}
-
-export interface OwnerHrTrashImpactSnapshot {
-  readonly staffId: number | null;
-  readonly staffName: string | null;
-  readonly contractNumber: string | null;
-  readonly status: string;
-  readonly linkedUserId: number | null;
-  readonly linkedPartyId: number | null;
-  readonly childDraftContractIds: readonly number[];
-}
+export type OwnerHrTrashEntityKind = OwnerRecordEntityKind;
 
 export interface StoredOwnerHrTrashItem {
   readonly trashId: string;
   readonly parentTrashId: string | null;
+  readonly moduleKey?: OwnerTrashModuleKey;
+  readonly moduleLabelAr?: string;
   readonly entityKind: OwnerHrTrashEntityKind;
   readonly entityId: number;
   readonly entityLabel: string;
@@ -65,31 +75,35 @@ export interface StoredOwnerHrTrashItem {
   expiredOverrideUsed: boolean;
 }
 
+interface StoredOwnerTrashOperationReceipt {
+  readonly key: string;
+  readonly operation: "trash" | "restore";
+  readonly payloadHash: string;
+  readonly trashId: string;
+  readonly restoredEntityId: number | null;
+  readonly response: unknown;
+  readonly completedAt: string;
+}
+
 interface StoredOwnerHrTrashLedger {
   version: 1;
   items: StoredOwnerHrTrashItem[];
+  operations?: StoredOwnerTrashOperationReceipt[];
 }
 
 export interface OwnerHrTrashItemView extends StoredOwnerHrTrashItem {
+  readonly moduleKey: OwnerTrashModuleKey;
+  readonly moduleLabelAr: string;
+  readonly entityLabelAr: string;
   readonly windowStatus: "active" | "expired" | "restored";
   readonly daysRemaining: number;
-}
-
-export interface OwnerHrTrashImpactPreview {
-  readonly entityKind: OwnerHrTrashEntityKind;
-  readonly entityId: number;
-  readonly entityLabel: string;
-  readonly eligible: boolean;
-  readonly retentionDays: number;
-  readonly autoPurge: false;
-  readonly recommendedAlternative: "none" | "archive_or_terminate";
-  readonly impactSnapshot: OwnerHrTrashImpactSnapshot;
-  readonly blockers: ReadonlyArray<{ readonly code: string; readonly message: string }>;
 }
 
 export interface OwnerHrTrashBinView {
   readonly retentionDays: number;
   readonly autoPurge: false;
+  readonly modules: typeof OWNER_TRASH_MODULES;
+  readonly policyCatalog: typeof OWNER_RECORD_POLICY_CATALOG;
   readonly activeItems: readonly OwnerHrTrashItemView[];
   readonly restoredHistory: readonly OwnerHrTrashItemView[];
   readonly candidates: {
@@ -109,10 +123,54 @@ export interface OwnerHrTrashBinView {
       readonly workStatus: string;
       readonly hasLinkedAccount: boolean;
     }>;
+    readonly patients: ReadonlyArray<{
+      readonly id: number;
+      readonly patientNumber: string | null;
+      readonly fullName: string;
+      readonly phone: string | null;
+    }>;
+    readonly appointments: ReadonlyArray<{
+      readonly id: number;
+      readonly patientId: number;
+      readonly patientName: string;
+      readonly scheduledDate: string;
+      readonly scheduledTime: string;
+      readonly status: string;
+    }>;
+    readonly visits: ReadonlyArray<{
+      readonly id: number;
+      readonly patientId: number | null;
+      readonly patientName: string;
+      readonly visitDate: string;
+      readonly status: string;
+    }>;
+    readonly labOrders: ReadonlyArray<{
+      readonly id: number;
+      readonly patientId: number;
+      readonly patientName: string;
+      readonly workType: string;
+      readonly labName: string;
+      readonly status: string;
+    }>;
   };
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MAX_OPERATION_RECEIPTS = 200;
+
+// In-process serialization per schema guarantees concurrent idempotent calls serialize cleanly even on single-backend PGlite,
+// complementing PostgreSQL pg_advisory_xact_lock across multi-worker DB connections.
+const ownerTrashMutexBySchema = new Map<string, Promise<unknown>>();
+function withOwnerTrashMutex<T>(schema: string, fn: () => Promise<T>): Promise<T> {
+  const prev = ownerTrashMutexBySchema.get(schema) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  ownerTrashMutexBySchema.set(schema, next);
+  return next.finally(() => {
+    if (ownerTrashMutexBySchema.get(schema) === next) {
+      ownerTrashMutexBySchema.delete(schema);
+    }
+  });
+}
 
 function posInt(raw: unknown): number | null {
   const n =
@@ -125,12 +183,48 @@ function posInt(raw: unknown): number | null {
 }
 
 function parseEntityKind(raw: unknown): OwnerHrTrashEntityKind {
-  if (raw === "hr_contract" || raw === "hr_staff") return raw;
+  if (typeof raw === "string" && Object.prototype.hasOwnProperty.call(OWNER_RECORD_POLICY_CATALOG, raw)) {
+    return raw as OwnerHrTrashEntityKind;
+  }
   throw new OwnerHrTrashError(
     "invalid_entity_kind",
     400,
-    "نوع السجل في سلة المحذوفات يجب أن يكون hr_contract أو hr_staff.",
+    "نوع السجل المطلوب في سلة المحذوفات غير مدعوم.",
   );
+}
+
+function parseOptionalIdempotencyKey(raw: unknown, required: boolean): string | null {
+  if (raw === undefined || raw === null || raw === "") {
+    if (required) {
+      throw new OwnerHrTrashError(
+        "missing_idempotency_key",
+        400,
+        "معرّف عدم التكرار (idempotencyKey) مطلوب لهذه العملية.",
+      );
+    }
+    return null;
+  }
+  if (typeof raw !== "string") {
+    throw new OwnerHrTrashError("invalid_idempotency_key", 400, "معرّف عدم التكرار غير صالح.");
+  }
+  const key = raw.trim();
+  if (key.length < 8 || key.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(key)) {
+    throw new OwnerHrTrashError("invalid_idempotency_key", 400, "صيغة معرّف عدم التكرار غير صالحة.");
+  }
+  return key;
+}
+
+function hashOperationPayload(payload: unknown): string {
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+function recordOperationReceipt(
+  ledger: StoredOwnerHrTrashLedger,
+  receipt: StoredOwnerTrashOperationReceipt,
+): void {
+  const existing = Array.isArray(ledger.operations) ? [...ledger.operations] : [];
+  existing.push(receipt);
+  ledger.operations = existing.slice(-MAX_OPERATION_RECEIPTS);
 }
 
 function toTrashItemView(item: StoredOwnerHrTrashItem, nowMs: number): OwnerHrTrashItemView {
@@ -139,8 +233,13 @@ function toTrashItemView(item: StoredOwnerHrTrashItem, nowMs: number): OwnerHrTr
   const daysRemaining = Math.max(0, Math.ceil(diffMs / MS_PER_DAY));
   const windowStatus: OwnerHrTrashItemView["windowStatus"] =
     item.restoredAt !== null ? "restored" : diffMs >= 0 ? "active" : "expired";
+  const spec = OWNER_RECORD_POLICY_CATALOG[item.entityKind] ?? OWNER_RECORD_POLICY_CATALOG.hr_staff;
+  const moduleKey = item.moduleKey ?? spec.moduleKey;
   return {
     ...item,
+    moduleKey,
+    moduleLabelAr: item.moduleLabelAr ?? ownerTrashModuleLabel(moduleKey),
+    entityLabelAr: spec.entityLabelAr,
     windowStatus,
     daysRemaining,
   };
@@ -248,14 +347,15 @@ async function readLedgerOn(
     [OWNER_HR_TRASH_SETTING_KEY],
   );
   if (!row || !row.value) {
-    return { version: 1, items: [] };
+    return { version: 1, items: [], operations: [] };
   }
   const parsed =
     typeof row.value === "string"
       ? (JSON.parse(row.value) as Partial<StoredOwnerHrTrashLedger>)
       : (row.value as Partial<StoredOwnerHrTrashLedger>);
   const items = Array.isArray(parsed?.items) ? [...parsed.items] : [];
-  return { version: 1, items };
+  const operations = Array.isArray(parsed?.operations) ? [...parsed.operations] : [];
+  return { version: 1, items, operations };
 }
 
 async function writeLedgerOn(
@@ -275,294 +375,30 @@ async function writeLedgerOn(
     [
       OWNER_HR_TRASH_SETTING_KEY,
       JSON.stringify(ledger),
-      "Owner 30-day HR soft-trash ledger without auto-purge",
+      "Owner 30-day multi-module soft-trash ledger without auto-purge",
       updatedBy,
     ],
   );
 }
 
-async function evaluateTrashImpactOn(
-  client: DbClient,
-  s: string,
-  ownerUserId: number,
-  ledger: StoredOwnerHrTrashLedger,
-  entityKind: OwnerHrTrashEntityKind,
-  entityId: number,
-  lockRows: boolean,
-): Promise<OwnerHrTrashImpactPreview> {
-  const lockSql = lockRows ? "FOR UPDATE" : "FOR SHARE";
-  const activeContractTrash = new Set(
-    ledger.items
-      .filter((i) => i.restoredAt === null && i.entityKind === "hr_contract")
-      .map((i) => i.entityId),
+function parseMinutesSinceMidnight(timeText: string): number {
+  const parts = String(timeText).slice(0, 5).split(":");
+  const hh = Number(parts[0] ?? 0);
+  const mm = Number(parts[1] ?? 0);
+  return hh * 60 + mm;
+}
+
+function formatDateOnly(val: Date | string): string {
+  if (val instanceof Date) {
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, "0")}-${String(val.getDate()).padStart(2, "0")}`;
+  }
+  return String(val).slice(0, 10);
+}
+
+function activeKindSet(items: readonly StoredOwnerHrTrashItem[], kind: OwnerRecordEntityKind): Set<number> {
+  return new Set(
+    items.filter((i) => i.restoredAt === null && i.entityKind === kind).map((i) => Number(i.entityId)),
   );
-  const activeStaffTrash = new Set(
-    ledger.items
-      .filter((i) => i.restoredAt === null && i.entityKind === "hr_staff")
-      .map((i) => i.entityId),
-  );
-
-  const blockers: Array<{ code: string; message: string }> = [];
-
-  if (entityKind === "hr_contract") {
-    const { rows: [contract] } = await client.query<{
-      id: number;
-      staff_id: number;
-      contract_number: string;
-      title: string;
-      status: string;
-      approved_at: Date | string | null;
-      signed_at: Date | string | null;
-      doctor_party_id: number | null;
-    }>(
-      `SELECT id, staff_id, contract_number, title, status, approved_at, signed_at, doctor_party_id
-         FROM ${s}.hr_contracts
-        WHERE id = $1
-        ${lockSql}`,
-      [entityId],
-    );
-    if (!contract) {
-      throw new OwnerHrTrashError("contract_not_found", 404, "العقد المطلوب غير موجود.");
-    }
-    const { rows: [staff] } = await client.query<{ full_name: string; user_id: number | null }>(
-      `SELECT full_name, user_id FROM ${s}.hr_staff WHERE id = $1`,
-      [contract.staff_id],
-    );
-
-    if (activeContractTrash.has(entityId)) {
-      blockers.push({
-        code: "already_in_trash",
-        message: "هذا العقد موجود بالفعل في سلة محذوفات المالك.",
-      });
-    }
-    if (
-      (contract.status !== "draft" && contract.status !== "under_review")
-      || contract.approved_at !== null
-      || contract.signed_at !== null
-    ) {
-      blockers.push({
-        code: "approved_contract_must_archive",
-        message:
-          "العقود المعتمدة أو الموقّعة أو التاريخية لا تُنقل إلى سلة المحذوفات؛ استخدم إنهاء العقد أو الأرشفة لحفظ الأثر المالي والقانوني.",
-      });
-    }
-
-    const { rows: addendaRows } = await client.query<{
-      id: number;
-      status: string;
-      approved_at: Date | string | null;
-    }>(
-      `SELECT id, status, approved_at
-         FROM ${s}.hr_contracts
-        WHERE parent_contract_id = $1
-        ORDER BY id ASC`,
-      [entityId],
-    );
-    const nonDraftAddenda = addendaRows.filter(
-      (a) => (a.status !== "draft" && a.status !== "under_review") || a.approved_at !== null,
-    );
-    if (nonDraftAddenda.length > 0) {
-      blockers.push({
-        code: "contract_has_approved_addenda",
-        message: "يحتوي هذا العقد على ملاحق معتمدة؛ لا يمكن نقله إلى سلة المحذوفات.",
-      });
-    }
-
-    const childDraftContractIds = addendaRows
-      .map((a) => Number(a.id))
-      .filter((id) => !activeContractTrash.has(id));
-
-    return {
-      entityKind: "hr_contract",
-      entityId,
-      entityLabel: `${contract.contract_number} — ${contract.title}${staff?.full_name ? ` (${staff.full_name})` : ""}`,
-      eligible: blockers.length === 0,
-      retentionDays: OWNER_HR_TRASH_RETENTION_DAYS,
-      autoPurge: false,
-      recommendedAlternative: blockers.length === 0 ? "none" : "archive_or_terminate",
-      impactSnapshot: {
-        staffId: Number(contract.staff_id),
-        staffName: staff?.full_name ?? null,
-        contractNumber: contract.contract_number,
-        status: contract.status,
-        linkedUserId: staff?.user_id === null || staff?.user_id === undefined ? null : Number(staff.user_id),
-        linkedPartyId: contract.doctor_party_id === null ? null : Number(contract.doctor_party_id),
-        childDraftContractIds,
-      },
-      blockers,
-    };
-  }
-
-  // entityKind === "hr_staff"
-  const { rows: [staff] } = await client.query<{
-    id: number;
-    full_name: string;
-    job_title: string | null;
-    work_status: string;
-    user_id: number | null;
-  }>(
-    `SELECT id, full_name, job_title, work_status, user_id
-       FROM ${s}.hr_staff
-      WHERE id = $1
-      ${lockSql}`,
-    [entityId],
-  );
-  if (!staff) {
-    throw new OwnerHrTrashError("staff_not_found", 404, "ملف الموظف المطلوب غير موجود.");
-  }
-
-  const { rows: [linkRegs] } = await client.query<{
-    has_acc_links: boolean;
-    has_party_links: boolean;
-  }>(
-    `SELECT to_regclass($1) IS NOT NULL AS has_acc_links,
-            to_regclass($2) IS NOT NULL AS has_party_links`,
-    [`${s}.hr_staff_account_links`, `${s}.hr_staff_party_links`],
-  );
-
-  const openAccUserIds: number[] = [];
-  if (staff.user_id !== null) openAccUserIds.push(Number(staff.user_id));
-  if (linkRegs?.has_acc_links) {
-    const { rows } = await client.query<{ user_id: number }>(
-      `SELECT user_id FROM ${s}.hr_staff_account_links WHERE staff_id = $1 AND closed_at IS NULL`,
-      [entityId],
-    );
-    for (const r of rows) {
-      if (!openAccUserIds.includes(Number(r.user_id))) openAccUserIds.push(Number(r.user_id));
-    }
-  }
-
-  if (openAccUserIds.includes(ownerUserId)) {
-    blockers.push({
-      code: "protected_owner_immutable",
-      message: "ملف المالك المحمي مصون ولا يجوز نقله إلى سلة المحذوفات.",
-    });
-  } else if (openAccUserIds.length > 0) {
-    blockers.push({
-      code: "staff_has_linked_account",
-      message:
-        "ملف الموظف مرتبط بحساب دخول قائم؛ استخدم «إنهاء الخدمة» أو «تعليق الدخول الأمني» لحفظ سجل الهوية والتدقيق.",
-    });
-  }
-
-  if (activeStaffTrash.has(entityId)) {
-    blockers.push({
-      code: "already_in_trash",
-      message: "ملف الموظف هذا موجود بالفعل في سلة محذوفات المالك.",
-    });
-  }
-
-  let linkedPartyId: number | null = null;
-  if (linkRegs?.has_party_links) {
-    const { rows: [pl] } = await client.query<{ party_id: number }>(
-      `SELECT party_id FROM ${s}.hr_staff_party_links WHERE staff_id = $1 AND closed_at IS NULL LIMIT 1`,
-      [entityId],
-    );
-    if (pl) linkedPartyId = Number(pl.party_id);
-  }
-
-  const { rows: staffContracts } = await client.query<{
-    id: number;
-    status: string;
-    approved_at: Date | string | null;
-    signed_at: Date | string | null;
-  }>(
-    `SELECT id, status, approved_at, signed_at
-       FROM ${s}.hr_contracts
-      WHERE staff_id = $1
-      ORDER BY id ASC`,
-    [entityId],
-  );
-  const nonDraftContracts = staffContracts.filter(
-    (c) =>
-      !activeContractTrash.has(Number(c.id))
-      && ((c.status !== "draft" && c.status !== "under_review")
-        || c.approved_at !== null
-        || c.signed_at !== null),
-  );
-  if (nonDraftContracts.length > 0) {
-    blockers.push({
-      code: "staff_has_approved_contracts",
-      message:
-        "يملك هذا الموظف عقودًا معتمدة أو تاريخية؛ لا يُنقل إلى سلة المحذوفات بل يُنهى تعاقده أو يُؤرشف.",
-    });
-  }
-
-  const { rows: [counts] } = await client.query<{
-    payroll_cnt: number;
-    attendance_cnt: number;
-    leave_cnt: number;
-  }>(
-    `SELECT
-       (SELECT COUNT(*)::int FROM ${s}.hr_payroll_items WHERE staff_id = $1) AS payroll_cnt,
-       (SELECT COUNT(*)::int FROM ${s}.hr_attendance_records WHERE staff_id = $1) AS attendance_cnt,
-       (SELECT COUNT(*)::int FROM ${s}.hr_leave_requests WHERE staff_id = $1) AS leave_cnt`,
-    [entityId],
-  );
-  if (Number(counts?.payroll_cnt ?? 0) > 0) {
-    blockers.push({
-      code: "staff_has_payroll_history",
-      message: "يملك هذا الموظف بنود رواتب مسجّلة؛ يُمنع نقله إلى سلة المحذوفات حفاظًا على الدفاتر المالية.",
-    });
-  }
-  if (Number(counts?.attendance_cnt ?? 0) > 0 || Number(counts?.leave_cnt ?? 0) > 0) {
-    blockers.push({
-      code: "staff_has_workforce_records",
-      message: "يملك هذا الموظف سجلات حضور أو إجازات مسجّلة؛ استخدم إنهاء الخدمة بدل سلة المحذوفات.",
-    });
-  }
-
-  if (linkedPartyId !== null) {
-    const { rows: [partyActivity] } = await client.query<{
-      payables_cnt: number;
-      appts_cnt: number;
-      visits_cnt: number;
-      treatments_cnt: number;
-    }>(
-      `SELECT
-         (SELECT COUNT(*)::int FROM ${s}.payables WHERE party_id = $1) AS payables_cnt,
-         (SELECT COUNT(*)::int FROM ${s}.appointments WHERE doctor_id = $1) AS appts_cnt,
-         (SELECT COUNT(*)::int FROM ${s}.visits WHERE doctor_id = $1) AS visits_cnt,
-         (SELECT COUNT(*)::int FROM ${s}.treatments WHERE doctor_id = $1) AS treatments_cnt`,
-      [linkedPartyId],
-    );
-    const totalPartyRefs =
-      Number(partyActivity?.payables_cnt ?? 0)
-      + Number(partyActivity?.appts_cnt ?? 0)
-      + Number(partyActivity?.visits_cnt ?? 0)
-      + Number(partyActivity?.treatments_cnt ?? 0);
-    if (totalPartyRefs > 0) {
-      blockers.push({
-        code: "staff_party_has_financial_or_clinical_records",
-        message:
-          "الجهة المرتبطة بهذا الملف تملك معاملات مالية أو سريرية؛ لا يُسمح بالحذف بل يُستخدم الأرشيف أو إنهاء الخدمة.",
-      });
-    }
-  }
-
-  const childDraftContractIds = staffContracts
-    .filter((c) => !activeContractTrash.has(Number(c.id)) && (c.status === "draft" || c.status === "under_review"))
-    .map((c) => Number(c.id));
-
-  return {
-    entityKind: "hr_staff",
-    entityId,
-    entityLabel: `${staff.full_name}${staff.job_title ? ` (${staff.job_title})` : ""}`,
-    eligible: blockers.length === 0,
-    retentionDays: OWNER_HR_TRASH_RETENTION_DAYS,
-    autoPurge: false,
-    recommendedAlternative: blockers.length === 0 ? "none" : "archive_or_terminate",
-    impactSnapshot: {
-      staffId: entityId,
-      staffName: staff.full_name,
-      contractNumber: null,
-      status: staff.work_status,
-      linkedUserId: openAccUserIds[0] ?? null,
-      linkedPartyId,
-      childDraftContractIds,
-    },
-    blockers,
-  };
 }
 
 export async function readOwnerHrTrashBinOn(
@@ -584,16 +420,12 @@ export async function readOwnerHrTrashBinOn(
     const owner = await verifyProtectedOwnerOn(client, options, s);
     const ledger = await readLedgerOn(client, s, false);
 
-    const activeContractTrash = new Set(
-      ledger.items
-        .filter((i) => i.restoredAt === null && i.entityKind === "hr_contract")
-        .map((i) => i.entityId),
-    );
-    const activeStaffTrash = new Set(
-      ledger.items
-        .filter((i) => i.restoredAt === null && i.entityKind === "hr_staff")
-        .map((i) => i.entityId),
-    );
+    const activeContractTrash = activeKindSet(ledger.items, "hr_contract");
+    const activeStaffTrash = activeKindSet(ledger.items, "hr_staff");
+    const activePatientTrash = activeKindSet(ledger.items, "patient");
+    const activeAppointmentTrash = activeKindSet(ledger.items, "appointment");
+    const activeVisitTrash = activeKindSet(ledger.items, "visit");
+    const activeLabTrash = activeKindSet(ledger.items, "lab_order");
 
     const views = ledger.items
       .filter((i) => i.parentTrashId === null)
@@ -606,7 +438,7 @@ export async function readOwnerHrTrashBinOn(
     const restoredHistory = views
       .filter((i) => i.restoredAt !== null)
       .sort((a, b) => Date.parse(b.restoredAt!) - Date.parse(a.restoredAt!))
-      .slice(0, 25);
+      .slice(0, 50);
 
     const { rows: draftContractRows } = await client.query<{
       id: number;
@@ -652,9 +484,66 @@ export async function readOwnerHrTrashBinOn(
             LIMIT 100`,
     );
 
+    const { rows: patientRows } = await client.query<{
+      id: number;
+      patient_number: string | null;
+      full_name: string;
+      phone: string | null;
+    }>(
+      `SELECT id, patient_number, full_name, phone
+         FROM ${s}.patients
+        ORDER BY id DESC
+        LIMIT 80`,
+    );
+
+    const { rows: appointmentRows } = await client.query<{
+      id: number;
+      patient_id: number;
+      patient_name: string;
+      scheduled_date: Date | string;
+      scheduled_time: string;
+      status: string;
+    }>(
+      `SELECT a.id, a.patient_id, p.full_name AS patient_name, a.scheduled_date, a.scheduled_time, a.status
+         FROM ${s}.appointments a
+         JOIN ${s}.patients p ON p.id = a.patient_id
+        ORDER BY a.id DESC
+        LIMIT 80`,
+    );
+
+    const { rows: visitRows } = await client.query<{
+      id: number;
+      patient_id: number | null;
+      patient_name: string;
+      arrived_at: Date | string;
+      status: string;
+    }>(
+      `SELECT v.id, v.patient_id, v.patient_name, v.arrived_at, v.status
+         FROM ${s}.visits v
+        ORDER BY v.id DESC
+        LIMIT 80`,
+    );
+
+    const { rows: labOrderRows } = await client.query<{
+      id: number;
+      patient_id: number;
+      patient_name: string;
+      work_type: string;
+      lab_name: string;
+      status: string;
+    }>(
+      `SELECT l.id, l.patient_id, p.full_name AS patient_name, l.work_type, l.lab_name, l.status
+         FROM ${s}.lab_orders l
+         JOIN ${s}.patients p ON p.id = l.patient_id
+        ORDER BY l.id DESC
+        LIMIT 80`,
+    );
+
     return {
       retentionDays: OWNER_HR_TRASH_RETENTION_DAYS,
       autoPurge: false,
+      modules: OWNER_TRASH_MODULES,
+      policyCatalog: OWNER_RECORD_POLICY_CATALOG,
       activeItems,
       restoredHistory,
       candidates: {
@@ -691,6 +580,47 @@ export async function readOwnerHrTrashBinOn(
             workStatus: st.work_status,
             hasLinkedAccount: st.user_id !== null || st.open_link_user_id !== null,
           })),
+        patients: patientRows
+          .filter((p) => !activePatientTrash.has(Number(p.id)))
+          .map((p) => ({
+            id: Number(p.id),
+            patientNumber: p.patient_number,
+            fullName: p.full_name,
+            phone: p.phone,
+          })),
+        appointments: appointmentRows
+          .filter((a) => !activeAppointmentTrash.has(Number(a.id)) && !activePatientTrash.has(Number(a.patient_id)))
+          .map((a) => ({
+            id: Number(a.id),
+            patientId: Number(a.patient_id),
+            patientName: a.patient_name,
+            scheduledDate: formatDateOnly(a.scheduled_date),
+            scheduledTime: String(a.scheduled_time).slice(0, 5),
+            status: a.status,
+          })),
+        visits: visitRows
+          .filter(
+            (v) =>
+              !activeVisitTrash.has(Number(v.id))
+              && (v.patient_id === null || !activePatientTrash.has(Number(v.patient_id))),
+          )
+          .map((v) => ({
+            id: Number(v.id),
+            patientId: v.patient_id === null ? null : Number(v.patient_id),
+            patientName: v.patient_name,
+            visitDate: formatDateOnly(v.arrived_at),
+            status: v.status,
+          })),
+        labOrders: labOrderRows
+          .filter((l) => !activeLabTrash.has(Number(l.id)) && !activePatientTrash.has(Number(l.patient_id)))
+          .map((l) => ({
+            id: Number(l.id),
+            patientId: Number(l.patient_id),
+            patientName: l.patient_name,
+            workType: l.work_type,
+            labName: l.lab_name,
+            status: l.status,
+          })),
       },
     };
   });
@@ -721,7 +651,7 @@ export async function previewOwnerHrTrashMoveOn(
       throw new OwnerHrTrashError("invalid_entity_id", 400, "معرّف السجل المطلوب معاينته غير صالح.");
     }
     const ledger = await readLedgerOn(client, s, false);
-    return evaluateTrashImpactOn(client, s, owner.ownerUserId, ledger, entityKind, entityId, false);
+    return evaluateOwnerEntityImpactOn(client, s, owner.ownerUserId, ledger.items, entityKind, entityId, false);
   });
 }
 
@@ -731,15 +661,19 @@ export async function moveHrEntityToOwnerTrashOn(
     readonly entityKind: unknown;
     readonly entityId: unknown;
     readonly reason: unknown;
+    readonly expectedPreviewDigest?: unknown;
+    readonly idempotencyKey?: unknown;
   },
   options: {
     readonly legacySession?: SessionPayload | null;
     readonly canonicalSession?: VerifiedDurableSession | null;
     readonly schema?: string;
     readonly now?: Date;
+    readonly requireIntegrityTokens?: boolean;
   },
 ): Promise<{
   readonly ok: true;
+  readonly idempotentReplay?: boolean;
   readonly item: OwnerHrTrashItemView;
   readonly summaryAr: string;
 }> {
@@ -748,7 +682,7 @@ export async function moveHrEntityToOwnerTrashOn(
   const nowIso = now.toISOString();
   const expiresIso = new Date(now.getTime() + OWNER_HR_TRASH_RETENTION_DAYS * MS_PER_DAY).toISOString();
 
-  return withIsolation(pool, "READ COMMITTED", async (client) => {
+  return withOwnerTrashMutex(s, () => withIsolation(pool, "READ COMMITTED", async (client) => {
     await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
       staffLifecycleLockKey(s),
@@ -769,16 +703,61 @@ export async function moveHrEntityToOwnerTrashOn(
         "أدخل سببًا توثيقيًا لنقل السجل إلى سلة المحذوفات (3 إلى 500 حرف).",
       );
     }
+
+    const idempotencyKey = parseOptionalIdempotencyKey(
+      input.idempotencyKey,
+      options.requireIntegrityTokens === true,
+    );
+    const expectedPreviewDigest =
+      input.expectedPreviewDigest === undefined || input.expectedPreviewDigest === null || input.expectedPreviewDigest === ""
+        ? null
+        : typeof input.expectedPreviewDigest === "string"
+          ? input.expectedPreviewDigest.trim()
+          : null;
+    if (options.requireIntegrityTokens && !expectedPreviewDigest) {
+      throw new OwnerHrTrashError(
+        "missing_preview_digest",
+        400,
+        "تأكيد بصمة معاينة الأثر (expectedPreviewDigest) مطلوب قبل النقل إلى السلة.",
+      );
+    }
+
     const ledger = await readLedgerOn(client, s, true);
-    const impact = await evaluateTrashImpactOn(
+    const payloadHash = hashOperationPayload({ operation: "trash", entityKind, entityId, reason });
+    if (idempotencyKey) {
+      const prior = ledger.operations?.find((op) => op.key === idempotencyKey);
+      if (prior) {
+        if (prior.operation !== "trash" || prior.payloadHash !== payloadHash) {
+          throw new OwnerHrTrashError(
+            "idempotency_key_conflict",
+            409,
+            "معرّف عدم التكرار مستخدم مسبقًا لعملية أخرى مختلفة.",
+          );
+        }
+        return {
+          ...(prior.response as { ok: true; item: OwnerHrTrashItemView; summaryAr: string }),
+          idempotentReplay: true,
+        };
+      }
+    }
+
+    const impact = await evaluateOwnerEntityImpactOn(
       client,
       s,
       owner.ownerUserId,
-      ledger,
+      ledger.items,
       entityKind,
       entityId,
       true,
     );
+
+    if (expectedPreviewDigest !== null && expectedPreviewDigest !== impact.previewDigest) {
+      throw new OwnerHrTrashError(
+        "stale_preview",
+        409,
+        "تغيّرت حالة السجل أو روابطه بعد المعاينة؛ أعد معاينة الأثر قبل النقل إلى السلة.",
+      );
+    }
 
     if (!impact.eligible) {
       const first = impact.blockers[0]!;
@@ -791,9 +770,12 @@ export async function moveHrEntityToOwnerTrashOn(
     }
 
     const trashId = randomUUID();
+    const spec = OWNER_RECORD_POLICY_CATALOG[entityKind];
     const primaryItem: StoredOwnerHrTrashItem = {
       trashId,
       parentTrashId: null,
+      moduleKey: spec.moduleKey,
+      moduleLabelAr: ownerTrashModuleLabel(spec.moduleKey),
       entityKind,
       entityId,
       entityLabel: impact.entityLabel,
@@ -819,6 +801,8 @@ export async function moveHrEntityToOwnerTrashOn(
       ledger.items.push({
         trashId: randomUUID(),
         parentTrashId: trashId,
+        moduleKey: "hr",
+        moduleLabelAr: ownerTrashModuleLabel("hr"),
         entityKind: "hr_contract",
         entityId: childContractId,
         entityLabel: `مسودة عقد تابعة #${childContractId}`,
@@ -847,6 +831,24 @@ export async function moveHrEntityToOwnerTrashOn(
       });
     }
 
+    const result = {
+      ok: true as const,
+      item: toTrashItemView(primaryItem, now.getTime()),
+      summaryAr: `نُقل السجل «${impact.entityLabel}» (#${entityId}) إلى سلة محذوفات المالك مع الاحتفاظ بمعرّفه الأصلي وروابطه ومهلة استعادة ${OWNER_HR_TRASH_RETENTION_DAYS} يومًا دون مسح تلقائي.`,
+    };
+
+    if (idempotencyKey) {
+      recordOperationReceipt(ledger, {
+        key: idempotencyKey,
+        operation: "trash",
+        payloadHash,
+        trashId,
+        restoredEntityId: null,
+        response: result,
+        completedAt: nowIso,
+      });
+    }
+
     await writeLedgerOn(client, s, ledger, owner.ownerUsername);
 
     await insertAuditRow(
@@ -860,6 +862,7 @@ export async function moveHrEntityToOwnerTrashOn(
         actorRole: "admin",
         details: {
           trashId,
+          moduleKey: spec.moduleKey,
           entityKind,
           entityId,
           trashedAt: nowIso,
@@ -868,19 +871,281 @@ export async function moveHrEntityToOwnerTrashOn(
           autoPurge: false,
           linkedUserId: impact.impactSnapshot.linkedUserId,
           linkedPartyId: impact.impactSnapshot.linkedPartyId,
+          patientId: impact.impactSnapshot.patientId ?? null,
+          patientNumber: impact.impactSnapshot.patientNumber ?? null,
+          referenceNumber: impact.impactSnapshot.referenceNumber ?? null,
           childDraftContractIds: impact.impactSnapshot.childDraftContractIds,
+          idempotencyKey,
           reason,
         },
       },
       s,
     );
 
-    return {
-      ok: true,
-      item: toTrashItemView(primaryItem, now.getTime()),
-      summaryAr: `نُقل السجل «${impact.entityLabel}» (#${entityId}) إلى سلة محذوفات المالك مع الاحتفاظ بمعرّفه الأصلي وروابطه ومهلة استعادة ${OWNER_HR_TRASH_RETENTION_DAYS} يومًا دون مسح تلقائي.`,
-    };
-  });
+    return result;
+  }));
+}
+
+async function verifyRestorePreconditionsOn(
+  client: DbClient,
+  s: string,
+  ledger: StoredOwnerHrTrashLedger,
+  target: StoredOwnerHrTrashItem,
+): Promise<void> {
+  const activeStaffTrash = activeKindSet(ledger.items, "hr_staff");
+  const activeContractTrash = activeKindSet(ledger.items, "hr_contract");
+  const activePatientTrash = activeKindSet(ledger.items, "patient");
+  const activeVisitTrash = activeKindSet(ledger.items, "visit");
+
+  if (target.entityKind === "hr_contract") {
+    const { rows: [contract] } = await client.query<{
+      id: number;
+      staff_id: number;
+      parent_contract_id: number | null;
+      status: string;
+      approved_at: Date | string | null;
+    }>(
+      `SELECT id, staff_id, parent_contract_id, status, approved_at
+         FROM ${s}.hr_contracts
+        WHERE id = $1
+        FOR UPDATE`,
+      [target.entityId],
+    );
+    if (!contract) {
+      throw new OwnerHrTrashError("contract_not_found", 404, "تعذّر العثور على صف العقد الأصلي لاستعادته.");
+    }
+    if (activeStaffTrash.has(Number(contract.staff_id))) {
+      throw new OwnerHrTrashError(
+        "parent_staff_in_trash",
+        409,
+        "ملف الموظف التابع له هذا العقد موجود في سلة المحذوفات؛ استعد ملف الموظف أولًا.",
+      );
+    }
+    if (contract.parent_contract_id !== null && activeContractTrash.has(Number(contract.parent_contract_id))) {
+      throw new OwnerHrTrashError(
+        "parent_contract_in_trash",
+        409,
+        "العقد الأساسي لهذا الملحق موجود في سلة المحذوفات؛ استعد العقد الأساسي أولًا.",
+      );
+    }
+    if ((contract.status !== "draft" && contract.status !== "under_review") || contract.approved_at !== null) {
+      throw new OwnerHrTrashError(
+        "restore_conflict",
+        409,
+        "تغيّرت حالة العقد بعد نقله إلى السلة؛ تعذّرت الاستعادة الصامتة.",
+      );
+    }
+    return;
+  }
+
+  if (target.entityKind === "hr_staff") {
+    const { rows: [staff] } = await client.query<{ id: number; user_id: number | null }>(
+      `SELECT id, user_id FROM ${s}.hr_staff WHERE id = $1 FOR UPDATE`,
+      [target.entityId],
+    );
+    if (!staff) {
+      throw new OwnerHrTrashError("staff_not_found", 404, "تعذّر العثور على صف الموظف الأصلي لاستعادته.");
+    }
+    const uid = target.impactSnapshot.linkedUserId ?? (staff.user_id === null ? null : Number(staff.user_id));
+    if (uid !== null) {
+      const { rows: collisions } = await client.query<{ id: number }>(
+        `SELECT id FROM ${s}.hr_staff WHERE user_id = $1 AND id <> $2 AND ${sqlExcludeTrashedEntity("hr_staff", "hr_staff.id", s)}`,
+        [uid, target.entityId],
+      );
+      if (collisions.length > 0) {
+        throw new OwnerHrTrashError(
+          "restore_conflict",
+          409,
+          "تعارض استعادة: حساب المستخدم المرتبط سابقًا بهذا الملف قد رُبط بملف موظف آخر.",
+        );
+      }
+    }
+    return;
+  }
+
+  if (target.entityKind === "patient") {
+    const { rows: [patient] } = await client.query<{ id: number; patient_number: string | null }>(
+      `SELECT id, patient_number FROM ${s}.patients WHERE id = $1 FOR UPDATE`,
+      [target.entityId],
+    );
+    if (!patient) {
+      throw new OwnerHrTrashError("patient_not_found", 404, "تعذّر العثور على ملف المريض الأصلي لاستعادته.");
+    }
+    if (patient.patient_number) {
+      const { rows: numCollisions } = await client.query<{ id: number }>(
+        `SELECT id FROM ${s}.patients WHERE patient_number = $1 AND id <> $2 AND ${sqlExcludeTrashedEntity("patient", "patients.id", s)}`,
+        [patient.patient_number, target.entityId],
+      );
+      if (numCollisions.length > 0) {
+        throw new OwnerHrTrashError(
+          "restore_conflict",
+          409,
+          "تعارض استعادة: رقم ملف المريض مستخدم في سجل نشط آخر.",
+        );
+      }
+    }
+    return;
+  }
+
+  if (target.entityKind === "appointment") {
+    const { rows: [appt] } = await client.query<{
+      id: number;
+      patient_id: number;
+      doctor_id: number | null;
+      scheduled_date: Date | string;
+      scheduled_time: string;
+      duration_minutes: number;
+      chair_no: number | null;
+      occupies_chair: boolean | null;
+      status: string;
+    }>(
+      `SELECT id, patient_id, doctor_id, scheduled_date, scheduled_time, duration_minutes, chair_no, occupies_chair, status
+         FROM ${s}.appointments
+        WHERE id = $1
+        FOR UPDATE`,
+      [target.entityId],
+    );
+    if (!appt) {
+      throw new OwnerHrTrashError("appointment_not_found", 404, "تعذّر العثور على الموعد الأصلي لاستعادته.");
+    }
+    if (activePatientTrash.has(Number(appt.patient_id))) {
+      throw new OwnerHrTrashError(
+        "parent_patient_in_trash",
+        409,
+        "ملف المريض التابع له هذا الموعد موجود في سلة المحذوفات؛ استعد ملف المريض أولًا.",
+      );
+    }
+    if (appt.status !== "cancelled" && appt.status !== "no_show") {
+      const dateStr = formatDateOnly(appt.scheduled_date);
+      const startA = parseMinutesSinceMidnight(appt.scheduled_time);
+      const endA = startA + Number(appt.duration_minutes || 30);
+      const { rows: dayAppts } = await client.query<{
+        id: number;
+        patient_id: number;
+        doctor_id: number | null;
+        scheduled_time: string;
+        duration_minutes: number;
+        chair_no: number | null;
+        occupies_chair: boolean | null;
+      }>(
+        `SELECT id, patient_id, doctor_id, scheduled_time, duration_minutes, chair_no, occupies_chair
+           FROM ${s}.appointments a2
+          WHERE a2.scheduled_date = $1::date
+            AND a2.id <> $2
+            AND a2.status NOT IN ('cancelled', 'no_show')
+            AND ${sqlExcludeTrashedEntity("appointment", "a2.id", s)}
+          FOR SHARE`,
+        [dateStr, target.entityId],
+      );
+      for (const other of dayAppts) {
+        const startB = parseMinutesSinceMidnight(other.scheduled_time);
+        const endB = startB + Number(other.duration_minutes || 30);
+        if (!(startA < endB && startB < endA)) continue;
+
+        const sameChair =
+          appt.chair_no !== null
+          && other.chair_no !== null
+          && appt.chair_no === other.chair_no
+          && appt.occupies_chair !== false
+          && other.occupies_chair !== false;
+        const sameDoctor =
+          appt.doctor_id !== null
+          && other.doctor_id !== null
+          && Number(appt.doctor_id) === Number(other.doctor_id);
+        const samePatient = Number(appt.patient_id) === Number(other.patient_id);
+
+        if (sameChair || sameDoctor || samePatient) {
+          throw new OwnerHrTrashError(
+            "restore_conflict",
+            409,
+            "تعارض استعادة: شُغل هذا الموعد (الطبيب أو الكرسي أو نفس المريض) بموعد آخر نشط أثناء بقائه في السلة.",
+          );
+        }
+      }
+    }
+    return;
+  }
+
+  if (target.entityKind === "visit") {
+    const { rows: [visit] } = await client.query<{
+      id: number;
+      patient_id: number | null;
+      visit_day: Date | string;
+      status: string;
+    }>(
+      `SELECT id, patient_id, (arrived_at AT TIME ZONE $2)::date AS visit_day, status
+         FROM ${s}.visits WHERE id = $1 FOR UPDATE`,
+      [target.entityId, CLINIC_ZONE_FALLBACK],
+    );
+    if (!visit) {
+      throw new OwnerHrTrashError("visit_not_found", 404, "تعذّر العثور على صف الزيارة الأصلية لاستعادتها.");
+    }
+    if (visit.patient_id !== null) {
+      if (activePatientTrash.has(Number(visit.patient_id))) {
+        throw new OwnerHrTrashError(
+          "parent_patient_in_trash",
+          409,
+          "ملف المريض التابع لهذه الزيارة موجود في سلة المحذوفات؛ استعد ملف المريض أولًا.",
+        );
+      }
+      if (visit.status === "waiting" || visit.status === "called" || visit.status === "in_chair") {
+        const dateStr = formatDateOnly(visit.visit_day);
+        const { rows: activeVisits } = await client.query<{ id: number }>(
+          `SELECT id
+             FROM ${s}.visits v2
+            WHERE v2.patient_id = $1
+              AND (v2.arrived_at AT TIME ZONE $4)::date = $2::date
+              AND v2.id <> $3
+              AND v2.status IN ('waiting', 'called', 'in_chair')
+              AND ${sqlExcludeTrashedEntity("visit", "v2.id", s)}`,
+          [visit.patient_id, dateStr, target.entityId, CLINIC_ZONE_FALLBACK],
+        );
+        if (activeVisits.length > 0) {
+          throw new OwnerHrTrashError(
+            "restore_conflict",
+            409,
+            "تعارض استعادة: للمريض زيارة نشطة أخرى في نفس اليوم؛ أنهِها أولًا قبل استعادة هذه الزيارة.",
+          );
+        }
+      }
+    }
+    return;
+  }
+
+  if (target.entityKind === "lab_order") {
+    const { rows: [order] } = await client.query<{
+      id: number;
+      patient_id: number;
+      visit_id: number | null;
+    }>(
+      `SELECT id, patient_id, visit_id FROM ${s}.lab_orders WHERE id = $1 FOR UPDATE`,
+      [target.entityId],
+    );
+    if (!order) {
+      throw new OwnerHrTrashError("lab_order_not_found", 404, "تعذّر العثور على طلب المختبر الأصلي لاستعادته.");
+    }
+    if (activePatientTrash.has(Number(order.patient_id))) {
+      throw new OwnerHrTrashError(
+        "parent_patient_in_trash",
+        409,
+        "ملف المريض التابع لطلب المختبر موجود في سلة المحذوفات؛ استعد ملف المريض أولًا.",
+      );
+    }
+    if (order.visit_id !== null && activeVisitTrash.has(Number(order.visit_id))) {
+      throw new OwnerHrTrashError(
+        "parent_visit_in_trash",
+        409,
+        "الزيارة المرتبطة بطلب المختبر موجودة في سلة المحذوفات؛ استعد الزيارة أولًا.",
+      );
+    }
+    return;
+  }
+
+  throw new OwnerHrTrashError(
+    "restore_unsupported_kind",
+    409,
+    "هذا النوع من السجلات غير قابل للاستعادة من سلة المحذوفات.",
+  );
 }
 
 export async function restoreHrEntityFromOwnerTrashOn(
@@ -889,15 +1154,18 @@ export async function restoreHrEntityFromOwnerTrashOn(
     readonly trashId: unknown;
     readonly reason: unknown;
     readonly allowExpiredOverride?: unknown;
+    readonly idempotencyKey?: unknown;
   },
   options: {
     readonly legacySession?: SessionPayload | null;
     readonly canonicalSession?: VerifiedDurableSession | null;
     readonly schema?: string;
     readonly now?: Date;
+    readonly requireIntegrityTokens?: boolean;
   },
 ): Promise<{
   readonly ok: true;
+  readonly idempotentReplay?: boolean;
   readonly item: OwnerHrTrashItemView;
   readonly restoredEntityKind: OwnerHrTrashEntityKind;
   readonly restoredEntityId: number;
@@ -909,7 +1177,7 @@ export async function restoreHrEntityFromOwnerTrashOn(
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
 
-  return withIsolation(pool, "READ COMMITTED", async (client) => {
+  return withOwnerTrashMutex(s, () => withIsolation(pool, "READ COMMITTED", async (client) => {
     await client.query("SET LOCAL lock_timeout = '5s'");
     await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))", [
       staffLifecycleLockKey(s),
@@ -929,7 +1197,40 @@ export async function restoreHrEntityFromOwnerTrashOn(
         "أدخل سببًا توثيقيًا لاستعادة السجل من سلة المحذوفات (3 إلى 500 حرف).",
       );
     }
+    const idempotencyKey = parseOptionalIdempotencyKey(
+      input.idempotencyKey,
+      options.requireIntegrityTokens === true,
+    );
+
     const ledger = await readLedgerOn(client, s, true);
+    const payloadHash = hashOperationPayload({
+      operation: "restore",
+      trashId,
+      reason,
+      allowExpiredOverride,
+    });
+    if (idempotencyKey) {
+      const prior = ledger.operations?.find((op) => op.key === idempotencyKey);
+      if (prior) {
+        if (prior.operation !== "restore" || prior.payloadHash !== payloadHash) {
+          throw new OwnerHrTrashError(
+            "idempotency_key_conflict",
+            409,
+            "معرّف عدم التكرار مستخدم مسبقًا لعملية استعادة مختلفة.",
+          );
+        }
+        return {
+          ...(prior.response as {
+            ok: true;
+            item: OwnerHrTrashItemView;
+            restoredEntityKind: OwnerHrTrashEntityKind;
+            restoredEntityId: number;
+            summaryAr: string;
+          }),
+          idempotentReplay: true,
+        };
+      }
+    }
 
     const target = ledger.items.find((i) => i.trashId === trashId && i.parentTrashId === null);
     if (!target) {
@@ -948,36 +1249,7 @@ export async function restoreHrEntityFromOwnerTrashOn(
       );
     }
 
-    if (target.entityKind === "hr_contract") {
-      const { rows: [contract] } = await client.query<{ id: number; staff_id: number }>(
-        `SELECT id, staff_id FROM ${s}.hr_contracts WHERE id = $1 FOR UPDATE`,
-        [target.entityId],
-      );
-      if (!contract) {
-        throw new OwnerHrTrashError("contract_not_found", 404, "تعذّر العثور على صف العقد الأصلي لاستعادته.");
-      }
-      const staffStillInTrash = ledger.items.some(
-        (i) =>
-          i.restoredAt === null
-          && i.entityKind === "hr_staff"
-          && i.entityId === Number(contract.staff_id),
-      );
-      if (staffStillInTrash) {
-        throw new OwnerHrTrashError(
-          "parent_staff_in_trash",
-          409,
-          "ملف الموظف التابع له هذا العقد موجود في سلة المحذوفات؛ استعد ملف الموظف أولًا.",
-        );
-      }
-    } else {
-      const { rows: [staff] } = await client.query<{ id: number }>(
-        `SELECT id FROM ${s}.hr_staff WHERE id = $1 FOR UPDATE`,
-        [target.entityId],
-      );
-      if (!staff) {
-        throw new OwnerHrTrashError("staff_not_found", 404, "تعذّر العثور على صف الموظف الأصلي لاستعادته.");
-      }
-    }
+    await verifyRestorePreconditionsOn(client, s, ledger, target);
 
     if (owner.mode === "canonical" && (!options.canonicalSession || !revalidateVerifiedDurableSession(options.canonicalSession))) {
       throw new OwnerHrTrashError("unauthenticated", 401, "انتهت الجلسة أثناء التنفيذ.");
@@ -999,8 +1271,29 @@ export async function restoreHrEntityFromOwnerTrashOn(
       }
     }
 
+    const result = {
+      ok: true as const,
+      item: toTrashItemView(target, nowMs),
+      restoredEntityKind: target.entityKind,
+      restoredEntityId: target.entityId,
+      summaryAr: `تمت استعادة السجل «${target.entityLabel}» بمعرّفه الأصلي (#${target.entityId}) وكافة روابطه بنجاح.`,
+    };
+
+    if (idempotencyKey) {
+      recordOperationReceipt(ledger, {
+        key: idempotencyKey,
+        operation: "restore",
+        payloadHash,
+        trashId: target.trashId,
+        restoredEntityId: target.entityId,
+        response: result,
+        completedAt: nowIso,
+      });
+    }
+
     await writeLedgerOn(client, s, ledger, owner.ownerUsername);
 
+    const spec = OWNER_RECORD_POLICY_CATALOG[target.entityKind];
     await insertAuditRow(
       client,
       {
@@ -1012,26 +1305,25 @@ export async function restoreHrEntityFromOwnerTrashOn(
         actorRole: "admin",
         details: {
           trashId: target.trashId,
+          moduleKey: target.moduleKey ?? spec?.moduleKey ?? "hr",
           entityKind: target.entityKind,
           entityId: target.entityId,
           preservedOriginalId: target.entityId,
           linkedUserId: target.linkedUserId,
           linkedPartyId: target.linkedPartyId,
+          patientId: target.impactSnapshot.patientId ?? null,
+          patientNumber: target.impactSnapshot.patientNumber ?? null,
+          referenceNumber: target.impactSnapshot.referenceNumber ?? null,
           expiredOverrideUsed: isExpired,
+          idempotencyKey,
           reason,
         },
       },
       s,
     );
 
-    return {
-      ok: true,
-      item: toTrashItemView(target, nowMs),
-      restoredEntityKind: target.entityKind,
-      restoredEntityId: target.entityId,
-      summaryAr: `تمت استعادة السجل «${target.entityLabel}» بمعرّفه الأصلي (#${target.entityId}) وكافة روابطه بنجاح.`,
-    };
-  });
+    return result;
+  }));
 }
 
 // ─── HTTP Route Handlers ──────────────────────────────────────────────────────
@@ -1087,7 +1379,10 @@ export async function handleOwnerHrTrashGet(): Promise<NextResponse> {
   }
 }
 
-export async function handleOwnerHrTrashPost(request: Request): Promise<NextResponse> {
+export async function handleOwnerHrTrashPost(
+  request: Request,
+  routeOpts?: { readonly requireIntegrityTokens?: boolean },
+): Promise<NextResponse> {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") {
     return jsonResponse({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
@@ -1165,6 +1460,7 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
   }
   const source = body as Record<string, unknown>;
   const operation = source.operation;
+  const requireIntegrityTokens = routeOpts?.requireIntegrityTokens === true;
 
   const runOperation = async (opts: {
     legacySession?: SessionPayload | null;
@@ -1180,8 +1476,14 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
     if (operation === "trash") {
       return moveHrEntityToOwnerTrashOn(
         getPool(),
-        { entityKind: source.entityKind, entityId: source.entityId, reason: source.reason },
-        opts,
+        {
+          entityKind: source.entityKind,
+          entityId: source.entityId,
+          reason: source.reason,
+          expectedPreviewDigest: source.expectedPreviewDigest,
+          idempotencyKey: source.idempotencyKey,
+        },
+        { ...opts, requireIntegrityTokens },
       );
     }
     if (operation === "restore") {
@@ -1191,8 +1493,9 @@ export async function handleOwnerHrTrashPost(request: Request): Promise<NextResp
           trashId: source.trashId,
           reason: source.reason,
           allowExpiredOverride: source.allowExpiredOverride,
+          idempotencyKey: source.idempotencyKey,
         },
-        opts,
+        { ...opts, requireIntegrityTokens },
       );
     }
     throw new OwnerHrTrashError(

@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/money";
 import { PARTY_BALANCE_VIEW, partyBalanceIdentities, readPartyNativeBalances, type PartyNativeBalance } from "@/lib/party-native-balances";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { useSession } from "@/components/SessionProvider";
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
 
@@ -267,6 +268,23 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
                         className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-500 disabled:opacity-40">
                         {party.isActive ? "إيقاف" : "تفعيل"}
                       </button> : null}
+                      <OwnerRecordActionMenu
+                        entityKind="party"
+                        entityId={party.id}
+                        entityLabel={`${party.name} (${PARTY_KIND_LABEL[party.kind]})`}
+                        onTriggerAlternative={
+                          canMutate && party.isActive
+                            ? () =>
+                                void send(() =>
+                                  fetch(`/api/parties/${party.id}`, {
+                                    method: "PATCH",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ isActive: false }),
+                                  }),
+                                )
+                            : undefined
+                        }
+                      />
                     </li>
                   );
                 })}

@@ -9,6 +9,7 @@ import { formatMoney, type Currency } from "@/lib/money";
 import { CanonicalDisplayNotice } from "./CanonicalDisplayNotice";
 import { CanonicalNextSession } from "../patient/CanonicalNextSession";
 import { useSession } from "../SessionProvider";
+import { OwnerRecordActionMenu } from "../owner/OwnerRecordActionMenu";
 
 /**
  * قائمة اليوم لجلسة الهوية الموحّدة (M2 slices 11–12).
@@ -149,6 +150,14 @@ export function CanonicalTodayQueue() {
                         {actionButton(`إجلاس على كرسي ${freeChair}`, () => void move(row.visit, "seat", freeChair))}
                       </div>
                     ) : null}
+                    <div className="mt-2 flex justify-end">
+                      <OwnerRecordActionMenu
+                        entityKind="visit"
+                        entityId={row.visit.id}
+                        entityLabel={`${row.visit.patientName} (زيارة #${row.visit.id})`}
+                        onCompleted={reload}
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>

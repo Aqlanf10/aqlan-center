@@ -8,6 +8,7 @@ import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { addDays, clinicDateString, type Appointment } from "@/lib/schedule";
 import type { LabReadinessItem } from "@/lib/lab-readiness";
 import { ProviderBlocksPanel } from "@/components/appointments/ProviderBlocksPanel";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 
 /**
  * مواعيد اليوم لجلسة الهوية الموحّدة (M2 slices 15–16).
@@ -100,6 +101,14 @@ export function CanonicalAppointmentsDay() {
                   {appointment.status === "booked" && (moves.arrive || moves.close || moves.reschedule)
                     ? <AppointmentActions appointment={appointment} moves={moves} onMoved={waiting => { setFreed(waiting); setVersion(current => current + 1); }} />
                     : null}
+                  <div className="mt-2 flex justify-end">
+                    <OwnerRecordActionMenu
+                      entityKind="appointment"
+                      entityId={appointment.id}
+                      entityLabel={`${appointment.patientName} (${appointment.scheduledTime})`}
+                      onCompleted={() => setVersion(current => current + 1)}
+                    />
+                  </div>
                 </li>
               ))}
             </ul>
