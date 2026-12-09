@@ -24,16 +24,9 @@ const accounts = {
     username: "syn-num-owner",
     role: "admin",
     display: "مالك الترقيم التجريبي",
-    patientScope: "all",
-    appointmentScope: "all",
-    grants: {
-      "patients.view": true,
-      "patients.create": true,
-      "clinical.ortho.view": true,
-      "clinical.ortho.edit": true,
-      "clinical.ceph.view": true,
-      "clinical.ceph.analyze": true,
-    },
+    patientScope: "none",
+    appointmentScope: "none",
+    grants: {},
   },
   admin: {
     username: "syn-num-admin",
@@ -42,7 +35,6 @@ const accounts = {
     patientScope: "all",
     appointmentScope: "all",
     grants: {
-      "patients.view": true,
       "patients.create": true,
       "settings.view": true,
     },
@@ -54,11 +46,8 @@ const accounts = {
     patientScope: "all",
     appointmentScope: "all",
     grants: {
-      "patients.view": true,
       "patients.create": true,
-      "visits.view": true,
       "visits.manage": true,
-      "appointments.view": true,
       "appointments.create": true,
     },
   },
@@ -70,10 +59,9 @@ const accounts = {
     appointmentScope: "own",
     doctor: true,
     grants: {
-      "patients.view": true,
       "clinical.ortho.view": true,
       "clinical.ortho.edit": true,
-      "clinical.ceph.view": true,
+      "clinical.xrays.view": true,
     },
   },
 } as const;
@@ -202,6 +190,17 @@ beforeAll(async () => {
 
   const client = await db.connect();
   try {
+    await db.query("UPDATE users SET permissions = $1 WHERE id <> ALL($2::int[])", [
+      JSON.stringify({
+        schemaVersion: 2,
+        confirmation: "owner",
+        revision: 1,
+        patientScope: "none",
+        appointmentScope: "none",
+        grants: {},
+      }),
+      Object.values(ids),
+    ]);
     await prepareSyntheticReadyOwner(client, ids.owner);
   } finally {
     client.release();
