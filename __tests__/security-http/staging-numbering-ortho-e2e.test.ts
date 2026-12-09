@@ -272,10 +272,20 @@ beforeAll(async () => {
       rows: [reqRow],
     } = await cSeed.query<{ id: number }>(
       `INSERT INTO booking_requests(full_name, phone, reason, status)
-       VALUES ('طلب حجز عبر الويب اصطناعي', '967778889900', 'استشارة تقويم', 'pending')
+       VALUES ('طلب حجز عبر الويب اصطناعي', '967778889900', 'استشارة تقويم', 'new')
        RETURNING id`,
     );
     bookingRequestId = reqRow.id;
+    for (const [key, value] of [
+      ["clinic.chairs", "1"],
+      ["clinic.day_start", "00:00"],
+      ["clinic.day_end", "23:59"],
+    ]) {
+      await cSeed.query(
+        "INSERT INTO settings(key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        [key, value],
+      );
+    }
     await cSeed.query("COMMIT");
   } finally {
     cSeed.release();
