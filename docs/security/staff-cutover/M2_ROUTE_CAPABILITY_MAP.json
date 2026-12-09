@@ -6707,6 +6707,64 @@
   "note": "Backup/restore stays owner-only and is gated by the restore protocol (M4)."
  },
  {
+  "route": "/api/settings/backup/device-restore",
+  "method": "GET",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "clinic.backup.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
+  "projection": {
+   "groups": {
+    "status": "Availability, progress, and aggregate counts for the same owner; no filesystem paths, target credentials, or patient data."
+   }
+  }
+ },
+ {
+  "route": "/api/settings/backup/device-restore",
+  "method": "POST",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "clinic.backup.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "owner-only",
+  "note": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
+  "branches": {
+   "discriminator": "action",
+   "values": {
+    "start": {
+     "need": [
+      "clinic.backup.manage"
+     ]
+    },
+    "chunk": {
+     "need": [
+      "clinic.backup.manage"
+     ]
+    },
+    "cancel": {
+     "need": [
+      "clinic.backup.manage"
+     ]
+    },
+    "apply": {
+     "need": [
+      "clinic.backup.manage"
+     ]
+    }
+   }
+  }
+ },
+ {
   "route": "/api/settings/backup/restore",
   "method": "GET",
   "legacyRoles": [

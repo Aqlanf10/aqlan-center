@@ -129,8 +129,7 @@
       "staff-canonical-done": 381,
       "staff-entry": 5,
       "staff-excluded": 16,
-      "staff-legacy-held": 2,
-      "staff-owner-only": 34,
+      "staff-owner-only": 36,
       "staff-self": 2,
       "unknown": 0,
       "webhook": 4
@@ -22076,15 +22075,30 @@
       "httpAccess": [
         "admin"
       ],
-      "classification": "staff-legacy-held",
+      "classification": "staff-owner-only",
       "workflow": "backup",
-      "guard": [
-        "admin"
-      ],
-      "scope": "unreviewed",
-      "data": "unreviewed",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "clinic.backup.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/backup/device-restore",
+        "operation": "GET",
+        "projection": {
+          "groups": {
+            "status": "Availability, progress, and aggregate counts for the same owner; no filesystem paths, target credentials, or patient data."
+          }
+        }
+      },
       "boundary": "read",
-      "reason": "unreviewed",
+      "reason": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
       "directHelperEvidence": []
     },
     {
@@ -22094,15 +22108,26 @@
       "httpAccess": [
         "admin"
       ],
-      "classification": "staff-legacy-held",
+      "classification": "staff-owner-only",
       "workflow": "backup",
-      "guard": [
-        "admin"
-      ],
-      "scope": "unreviewed",
-      "data": "unreviewed",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "owner-only",
+        "requires": [
+          "clinic.backup.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "protected owner; installation-wide operation",
+      "data": {
+        "resource": "/api/settings/backup/device-restore",
+        "operation": "POST",
+        "projection": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled."
+      },
       "boundary": "command or external effect",
-      "reason": "unreviewed",
+      "reason": "Experimental only; requires a current protected-owner session. No canonical grant or production restore is enabled.",
       "directHelperEvidence": []
     },
     {
