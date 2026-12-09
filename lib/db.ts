@@ -161,10 +161,13 @@ import {
   planFromRows, planLegacyImport,
   type LegacyPatientRef, type LegacyPlan, type LegacySession, type LegacyTreatment,
 } from "./legacy-import";
+import { PATIENT_AUDIT_FIELDS, auditSnapshot } from "./audit-diff";
+import { assertIndependentNumberingReady } from "./staging-numbering-bridge";
 import {
   DOCUMENT_PREFIX_SETTING, OTHER_KINDS_NUMBERS_SQL, PATIENT_NUMBER_SQL, documentKindOfSetting, documentNumberSql,
 } from "./document-numbers";
 async function allocateNextPatientNumber(client: DbClient) {
+  await assertIndependentNumberingReady(client);
   const { rows: [allocation] } = await client.query<{ number: string }>(
     "SELECT aqlan_allocate_patient_number() AS number",
   );
@@ -3214,6 +3217,7 @@ async function resolveVisitPatientDetailed(
   await admit?.(patientId);
   if (!patientId) {
     await client.query(PATIENT_CREATE_SHARED_LOCK_SQL);
+    await assertIndependentNumberingReady(client);
     const { rows } = await client.query(
       `INSERT INTO patients (patient_number, full_name, phone)
        VALUES (${PATIENT_NUMBER_SQL}, $1, $2)
@@ -4207,27 +4211,116 @@ export async function createPatient(input: PatientInput): Promise<Patient> {
   return toPatient(row);
 }
 
+export class PatientCreateReplayConflictError extends Error {
+  readonly code = "patient_replay_conflict" as const;
+  readonly status = 409 as const;
+  constructor(message = "مفتاح منع التكرار مستخدم لطلب مختلف. أعد المحاولة بمفتاح جديد.") {
+    super(message);
+    this.name = "PatientCreateReplayConflictError";
+  }
+}
+
+export interface PatientCreateReplayOptions {
+  readonly actor: string;
+  readonly actorRole: string | null;
+  readonly idempotencyKey?: string;
+  readonly payloadSha256?: string;
+}
+
+export async function findPatientCreateReplay(
+  client: Pick<DbClient, "query">,
+  options: Pick<PatientCreateReplayOptions, "actor" | "idempotencyKey" | "payloadSha256">,
+): Promise<Patient | null> {
+  if (!options.idempotencyKey) return null;
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+    `patient_create_idempotency:${options.idempotencyKey}`,
+  ]);
+  const { rows } = await client.query<{
+    entity_id: string | null;
+    actor: string;
+    details: Record<string, unknown> | null;
+  }>(
+    `SELECT entity_id, actor, details
+       FROM audit_log
+      WHERE action = 'patient.create'
+        AND entity = 'patient'
+        AND details->>'idempotencyKey' = $1
+      ORDER BY id DESC
+      LIMIT 1`,
+    [options.idempotencyKey],
+  );
+  const existing = rows[0];
+  if (!existing) return null;
+  const recordedSha = typeof existing.details?.payloadSha256 === "string"
+    ? existing.details.payloadSha256
+    : null;
+  if (
+    existing.actor !== options.actor ||
+    (options.payloadSha256 !== undefined && recordedSha !== options.payloadSha256)
+  ) {
+    throw new PatientCreateReplayConflictError();
+  }
+  const patientId = Number(existing.entity_id);
+  if (!Number.isSafeInteger(patientId) || patientId <= 0) {
+    throw new PatientCreateReplayConflictError();
+  }
+  const { rows: patientRows } = await client.query<PatientRow>(
+    `SELECT ${PATIENT_COLUMNS} FROM patients WHERE id = $1`,
+    [patientId],
+  );
+  if (!patientRows[0]) {
+    throw new PatientCreateReplayConflictError();
+  }
+  return toPatient(patientRows[0]);
+}
+
 /** Ordinary form registration: check against committed imports before allocating. */
 export async function createPatientWithDuplicateReview(
-  input: PatientInput, confirmed: boolean,
-): Promise<{ ok: true; patient: Patient } | { ok: false; duplicates: DuplicateMatch[] }> {
+  input: PatientInput, confirmed: boolean, replay?: PatientCreateReplayOptions,
+): Promise<{ ok: true; patient: Patient; replayed?: boolean; auditRecorded?: boolean } | { ok: false; duplicates: DuplicateMatch[] }> {
   await ensureSchema();
   const result = await withIsolation(getPool(), "READ COMMITTED", async (client) => {
     // This lock can wait for CSV import. The following statement must see the
     // completed import on this very connection, even with a different DB default.
     await client.query(PATIENT_CREATE_SHARED_LOCK_SQL);
+    if (replay?.idempotencyKey) {
+      const replayedPatient = await findPatientCreateReplay(client, replay);
+      if (replayedPatient) {
+        return { ok: true, patient: replayedPatient, replayed: true, auditRecorded: true } as const;
+      }
+    }
     if (!confirmed) {
       const duplicates = findDuplicates(input, await duplicateCandidates(input, client));
       if (duplicates.length > 0) return { ok: false, duplicates } as const;
     }
-    return { ok: true, row: await insertPatientRow(client, input) } as const;
+    const row = await insertPatientRow(client, input);
+    const patient = toPatient(row);
+    if (replay?.idempotencyKey) {
+      await insertAuditRow(client, {
+        action: "patient.create",
+        entity: "patient",
+        entityId: patient.id,
+        entityLabel: `${patient.fullName} (${patient.patientNumber})`,
+        details: {
+          ...auditSnapshot(patient as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS),
+          تأكيد_رغم_التكرار: confirmed,
+          idempotencyKey: replay.idempotencyKey,
+          ...(replay.payloadSha256 ? { payloadSha256: replay.payloadSha256 } : {}),
+        },
+        actor: replay.actor,
+        actorRole: replay.actorRole,
+      });
+      return { ok: true, patient, replayed: false, auditRecorded: true } as const;
+    }
+    return { ok: true, patient } as const;
   });
-  return result.ok ? { ok: true, patient: toPatient(result.row) } : result;
+  return result;
 }
 
 /** The patient INSERT on a caller-owned transaction. The caller must already hold
  * PATIENT_CREATE_SHARED_LOCK_SQL in that transaction (import exclusion). */
 export async function createPatientWith(client: Pick<DbClient, "query">, input: PatientInput): Promise<Patient> {
+  await assertIndependentNumberingReady(client);
   const { rows } = await client.query<PatientRow>(
     `INSERT INTO patients (patient_number, full_name, phone, alt_phone, gender, birth_year, address, medical_alert, note,
                            birth_date, guardian_name, guardian_phone, national_id, referral_source, referred_by)

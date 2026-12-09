@@ -8,6 +8,7 @@ import { canReadReceptionHandoff, isHandoffDate } from "@/lib/reception-handoff"
 import { hasLiveCapability } from "@/lib/staff-access-server";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalVisitFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { readCanonicalTodayVisits, parseCanonicalArrival, commandCanonicalArrival } from "@/lib/canonical-visits";
 
 
@@ -170,6 +171,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json(visit, { status: 201 });
   } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     if (error instanceof ActiveVisitExists) {
       return NextResponse.json({ message: error.message, visitId: error.visitId }, { status: 409 });
     }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { independentNumberingHttpResponse } from "./staging-numbering-bridge";
 
 export const PATIENT_NUMBER_ISSUANCE_HELD_CODE = "patient_number_issuance_held" as const;
 export const PATIENT_NUMBER_ISSUANCE_HELD_MESSAGE =
@@ -24,15 +25,17 @@ export function patientNumberIssuanceHeldResponse(
   error: unknown,
   headers?: HeadersInit,
 ): NextResponse | null {
-  if (!isPatientNumberIssuanceHeldError(error)) return null;
-  return NextResponse.json(
-    {
-      code: PATIENT_NUMBER_ISSUANCE_HELD_CODE,
-      message: PATIENT_NUMBER_ISSUANCE_HELD_MESSAGE,
-    },
-    {
-      status: 409,
-      headers: headers ?? { "Cache-Control": "private, no-store" },
-    },
-  );
+  if (isPatientNumberIssuanceHeldError(error)) {
+    return NextResponse.json(
+      {
+        code: PATIENT_NUMBER_ISSUANCE_HELD_CODE,
+        message: PATIENT_NUMBER_ISSUANCE_HELD_MESSAGE,
+      },
+      {
+        status: 409,
+        headers: headers ?? { "Cache-Control": "private, no-store" },
+      },
+    );
+  }
+  return independentNumberingHttpResponse(error, headers);
 }

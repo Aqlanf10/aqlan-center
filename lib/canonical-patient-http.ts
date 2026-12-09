@@ -47,6 +47,8 @@ export function canonicalPatientWriteFailure(error: unknown, fallback: string): 
 /** Canonical visit routes (M2 slice 11): the refusal carries the existing visit when one
  * is already active, so the screen opens it instead of a duplicate. */
 export function canonicalVisitFailure(error: unknown, fallback: string): NextResponse {
+  const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+  if (held) return held;
   if (error instanceof CanonicalVisitRefusal) {
     return NextResponse.json({ code: error.code, message: error.message, ...(error.visitId ? { visitId: error.visitId } : {}) }, { status: error.status, headers: NO_STORE });
   }

@@ -1,5 +1,5 @@
 import "server-only";
-import { CLINIC_TIME_ZONE, PATIENT_CREATE_SHARED_LOCK_SQL, createPatientWith, duplicateCandidatesWith, getPatientWith, getPool, getSettingsWith, insertAuditRow, patientInDoctorScopeWith, recordContactConsentWith, updatePatientWith, type DbClient } from "./db";
+import { CLINIC_TIME_ZONE, PATIENT_CREATE_SHARED_LOCK_SQL, createPatientWith, duplicateCandidatesWith, findPatientCreateReplay, getPatientWith, getPool, getSettingsWith, insertAuditRow, patientInDoctorScopeWith, recordContactConsentWith, updatePatientWith, type DbClient } from "./db";
 import { PATIENT_AUDIT_FIELDS, auditChanges, auditSnapshot } from "./audit-diff";
 import { duplicateWarning, findDuplicates, type DuplicateMatch } from "./duplicates";
 import { validatePatient, type Patient, type PatientInput } from "./patient";
@@ -26,17 +26,38 @@ import { staffOperationCapabilities, staffOperationIdentity, staffOperationPatie
  * refuses it rather than silently dropping it.
  */
 export type CanonicalPatientCreateResult =
-  | { readonly kind: "created"; readonly patient: { id: number; patientNumber: string; fullName: string } }
+  | { readonly kind: "created"; readonly replayed?: boolean; readonly patient: { id: number; patientNumber: string; fullName: string } }
   | { readonly kind: "duplicates"; readonly message: string; readonly duplicates: readonly DuplicateMatch[]; readonly disclosed: boolean };
+
+export interface CanonicalPatientCreateOptions {
+  readonly idempotencyKey?: string;
+  readonly payloadSha256?: string;
+}
 
 export async function commandCanonicalPatientCreate(
   session: VerifiedDurableSession,
   input: PatientInput,
   confirmDuplicate: boolean,
   pool = getPool(),
+  options?: CanonicalPatientCreateOptions,
 ): Promise<CanonicalPatientCreateResult> {
   return withStaffOperation(pool, session, "patients.create", async (client, handle) => {
     await client.query(PATIENT_CREATE_SHARED_LOCK_SQL);
+    const actor = await staffOperationIdentity(client, handle, "patients.create");
+    if (options?.idempotencyKey) {
+      const replayed = await findPatientCreateReplay(client, {
+        actor: actor.username,
+        idempotencyKey: options.idempotencyKey,
+        payloadSha256: options.payloadSha256,
+      });
+      if (replayed) {
+        return {
+          kind: "created",
+          replayed: true,
+          patient: { id: replayed.id, patientNumber: replayed.patientNumber, fullName: replayed.fullName },
+        };
+      }
+    }
     if (!confirmDuplicate) {
       const matches = findDuplicates(input, await duplicateCandidatesWith(client, input));
       if (matches.length > 0) {
@@ -45,14 +66,18 @@ export async function commandCanonicalPatientCreate(
       }
     }
     const created = await createPatientWith(client, input);
-    const actor = await staffOperationIdentity(client, handle, "patients.create");
     await insertAuditRow(client, {
       action: "patient.create",
       entity: "patient", entityId: created.id, entityLabel: `${created.fullName} (${created.patientNumber})`,
-      details: { ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS), تأكيد_رغم_التكرار: confirmDuplicate },
+      details: {
+        ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS),
+        تأكيد_رغم_التكرار: confirmDuplicate,
+        ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+        ...(options?.idempotencyKey && options.payloadSha256 ? { payloadSha256: options.payloadSha256 } : {}),
+      },
       actor: actor.username, actorRole: actor.role,
     });
-    return { kind: "created", patient: { id: created.id, patientNumber: created.patientNumber, fullName: created.fullName } };
+    return { kind: "created", replayed: false, patient: { id: created.id, patientNumber: created.patientNumber, fullName: created.fullName } };
   });
 }
 

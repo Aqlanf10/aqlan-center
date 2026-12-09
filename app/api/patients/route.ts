@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { CLINIC_TIME_ZONE, browsePatients, createPatientWithDuplicateReview, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
+import { CLINIC_TIME_ZONE, PatientCreateReplayConflictError, browsePatients, createPatientWithDuplicateReview, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
 import { parseListFilter, parseListSort } from "@/lib/patient-browse";
 import { openingBalanceAccess, parseOpeningInput, type OpeningInput } from "@/lib/opening-access";
 import { PATIENT_AUDIT_FIELDS, auditSnapshot } from "@/lib/audit-diff";
@@ -37,6 +38,42 @@ async function canonicalGet(request: Request, handle: VerifiedDurableSession) {
   }
 }
 
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+function parsePatientCreateIdempotency(
+  request: Request,
+  source: Record<string, unknown>,
+): { ok: true; key?: string } | { ok: false; message: string } {
+  const headerRaw = request.headers.get("idempotency-key");
+  const headerKey = headerRaw !== null ? headerRaw.trim() : "";
+  const bodyKey = typeof source.requestId === "string" ? source.requestId.trim() : "";
+  if (headerRaw !== null && !headerKey) {
+    return { ok: false, message: "مفتاح منع التكرار غير صالح." };
+  }
+  if (source.requestId !== undefined && typeof source.requestId !== "string") {
+    return { ok: false, message: "معرّف الطلب غير صالح." };
+  }
+  if (headerKey && bodyKey && headerKey !== bodyKey) {
+    return { ok: false, message: "مفتاح منع التكرار في الترويسة يختلف عن معرّف الطلب." };
+  }
+  const key = headerKey || bodyKey;
+  if (!key) return { ok: true };
+  if (!IDEMPOTENCY_KEY_RE.test(key)) {
+    return { ok: false, message: "مفتاح منع التكرار غير صالح." };
+  }
+  return { ok: true, key };
+}
+
+function patientCreatePayloadSha256(
+  input: unknown,
+  confirmDuplicate: boolean,
+  opening: OpeningInput | null,
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ input, confirmDuplicate, opening }))
+    .digest("hex");
+}
+
 async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
   let body: unknown;
   try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
@@ -44,6 +81,10 @@ async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
   }
   const source = (body ?? {}) as Record<string, unknown>;
+  const idempotency = parsePatientCreateIdempotency(request, source);
+  if (!idempotency.ok) {
+    return NextResponse.json({ code: "invalid_idempotency_key", message: idempotency.message }, { status: 400, headers: NO_STORE });
+  }
   const validation = validatePatient(source, clinicDateString(new Date(), CLINIC_TIME_ZONE));
   if (!validation.ok) {
     return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400, headers: NO_STORE });
@@ -55,12 +96,25 @@ async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
       { status: 409, headers: NO_STORE });
   }
   try {
-    const result = await commandCanonicalPatientCreate(handle, validation.value, source.confirmDuplicate === true);
+    const confirmDuplicate = source.confirmDuplicate === true;
+    const payloadSha256 = idempotency.key
+      ? patientCreatePayloadSha256(validation.value, confirmDuplicate, null)
+      : undefined;
+    const result = await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate, undefined, {
+      idempotencyKey: idempotency.key,
+      payloadSha256,
+    });
     if (result.kind === "duplicates") {
       return NextResponse.json({ message: result.message, duplicates: result.duplicates, disclosed: result.disclosed }, { status: 409, headers: NO_STORE });
     }
+    if (result.replayed) {
+      return NextResponse.json({ ...result.patient, idempotencyReplayed: true }, { status: 200, headers: NO_STORE });
+    }
     return NextResponse.json(result.patient, { status: 201, headers: NO_STORE });
   } catch (error) {
+    if (error instanceof PatientCreateReplayConflictError) {
+      return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+    }
     const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
     if (held) return held;
     const refusal = staffAdmissionRefusal(error);
@@ -167,8 +221,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
 
+  const sourceBody = (body ?? {}) as Record<string, unknown>;
+  const idempotency = parsePatientCreateIdempotency(request, sourceBody);
+  if (!idempotency.ok) {
+    return NextResponse.json({ code: "invalid_idempotency_key", message: idempotency.message }, { status: 400 });
+  }
+
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const validation = validatePatient((body ?? {}) as Record<string, unknown>, today);
+  const validation = validatePatient(sourceBody, today);
   if (!validation.ok) {
     return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400 });
   }
@@ -176,7 +236,7 @@ export async function POST(request: Request) {
   /* (DAY1 — قرار المالك) مريضٌ سابق عليه مبلغٌ من قبل النظام: يُسجَّل رصيده السابق مع
      ملفه في الطلب نفسه — يُتحقق من الصلاحية والمبلغ **قبل** إنشاء الملف فلا يولد ملفٌ
      ناقص؛ والاستقبال يضيف (إن فعّله الإعداد) والمدير يضيف ويعدّل. */
-  const rawOpening = (body as Record<string, unknown> | null)?.openingBalance;
+  const rawOpening = sourceBody.openingBalance;
   let opening: OpeningInput | null = null;
   if (rawOpening && typeof rawOpening === "object" && String((rawOpening as Record<string, unknown>).amount ?? "").trim()) {
     const settings = await getSettings().catch(() => null);
@@ -193,8 +253,16 @@ export async function POST(request: Request) {
   }
 
   try {
-    const confirmed = (body as Record<string, unknown>)?.confirmDuplicate === true;
-    const registration = await createPatientWithDuplicateReview(validation.value, confirmed);
+    const confirmed = sourceBody.confirmDuplicate === true;
+    const payloadSha256 = idempotency.key
+      ? patientCreatePayloadSha256(validation.value, confirmed, opening)
+      : undefined;
+    const registration = await createPatientWithDuplicateReview(validation.value, confirmed, idempotency.key ? {
+      actor: session.username,
+      actorRole: session.role,
+      idempotencyKey: idempotency.key,
+      payloadSha256,
+    } : undefined);
     if (!registration.ok) {
       return NextResponse.json(
         { message: duplicateWarning(registration.duplicates), duplicates: registration.duplicates },
@@ -202,15 +270,23 @@ export async function POST(request: Request) {
       );
     }
     const created = registration.patient;
-    await recordAudit({
-      action: "patient.create",
-      entity: "patient", entityId: created.id, entityLabel: `${created.fullName} (${created.patientNumber})`,
-      details: { ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS), تأكيد_رغم_التكرار: confirmed },
-      actor: session.username, actorRole: session.role,
-    });
+    if (!registration.auditRecorded) {
+      await recordAudit({
+        action: "patient.create",
+        entity: "patient", entityId: created.id, entityLabel: `${created.fullName} (${created.patientNumber})`,
+        details: { ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS), تأكيد_رغم_التكرار: confirmed },
+        actor: session.username, actorRole: session.role,
+      });
+    }
     const publicCreated = session.role === "reception"
       ? { id: created.id, patientNumber: created.patientNumber, fullName: created.fullName, phone: created.phone }
       : created;
+    if (registration.replayed) {
+      return NextResponse.json(
+        { ...publicCreated, idempotencyReplayed: true },
+        { status: 200, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
+      );
+    }
     if (opening) {
       try {
         await setPatientOpeningBalance({
@@ -234,6 +310,9 @@ export async function POST(request: Request) {
       { status: 201, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
     );
   } catch (error) {
+    if (error instanceof PatientCreateReplayConflictError) {
+      return NextResponse.json({ code: error.code, message: error.message }, { status: error.status });
+    }
     const held = patientNumberIssuanceHeldResponse(error);
     if (held) return held;
     return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500 });
