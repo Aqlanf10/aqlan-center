@@ -34,6 +34,7 @@ import { loginPhotoRestoreProblem } from "./login-photo";
 
 export interface StagedRestoreOptions {
   archivePath: string;
+  maxTarBytes?: number;
   targetUrl: string;
   stagingDir: string;
   /** يرفض الهدف غير الفارغ افتراضًا — لا استعادة فوق بيانات بلا علم صريح. */
@@ -150,7 +151,7 @@ export async function stagedRestore(options: StagedRestoreOptions): Promise<Stag
   // ── الخطوة ١: قراءة الأرشيف كاملًا وتحقيقه — قبل أي لمس للهدف.
   let archive;
   try {
-    archive = await readTarGzEntries(options.archivePath);
+    archive = await readTarGzEntries(options.archivePath, options.maxTarBytes);
   } catch (error) {
     result.errors.push(`تعذّرت قراءة الأرشيف — الملف تالف أو مقطوع أو ليس gzip سليمًا: ${error instanceof Error ? error.message : String(error)}`);
     return result;

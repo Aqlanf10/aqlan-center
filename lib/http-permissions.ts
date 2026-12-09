@@ -314,6 +314,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/settings/ai/test": { POST: ADMIN },
   "/api/settings/appointment-services": { GET: CLINIC, POST: ADMIN },
   "/api/settings/appointment-services/[id]": { PATCH: ADMIN },
+  "/api/settings/backup/device-restore": { GET: ADMIN, POST: ADMIN },
   "/api/settings/backup": { GET: ADMIN },
   "/api/settings/backup/archive/[backupId]": { DELETE: ADMIN },
   "/api/settings/backup/config": { GET: CLINIC, POST: ADMIN },

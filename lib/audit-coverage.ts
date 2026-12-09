@@ -39,6 +39,7 @@ export const AUDIT_EXEMPT: Readonly<Record<string, string>> = {
   "POST /api/internal/backup/run": "منظومة النسخ الاحتياطي مجمّدة بقرار المالك (TD-08A مؤجل) — لها سجل تشغيلها الخاص؛ تدقيقها في audit_log يُراجع مع TD-08A.",
   "POST /api/settings/backup/run": "منظومة النسخ مجمّدة بقرار المالك (TD-08A) — تُراجع معها.",
   "POST /api/settings/backup/config": "منظومة النسخ مجمّدة بقرار المالك (TD-08A) — تُراجع معها.",
+  "POST /api/settings/backup/device-restore": "يسجل منفذ الاستعادة ووقتها ونتيجتها في سجل خاص؛ لا يكتب في قاعدة التطبيق.",
   "POST /api/settings/backup/restore": "منظومة النسخ مجمّدة بقرار المالك (TD-08A) — تجربة استعادة على نسخة معزولة؛ تُراجع معها.",
   "DELETE /api/settings/backup/archive/[backupId]": "منظومة النسخ مجمّدة بقرار المالك (TD-08A) — تُراجع معها.",
   "POST /api/settings/production-backup": "منظومة النسخ مجمّدة بقرار المالك (TD-08A) — تُراجع معها.",
