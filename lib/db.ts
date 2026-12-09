@@ -7650,7 +7650,7 @@ export async function listLabOrdersWith(q: Pick<DbClient, "query">, filters: {
   partyId?: number;
   limit?: number;
 } | undefined, scopeDoctorPartyId: number | null): Promise<LabOrder[]> {
-  const conditions: string[] = [sqlExcludeTrashedLabOrder("l.id")];
+  const conditions: string[] = [];
   const params: unknown[] = [];
   let idx = 1;
 
@@ -7674,6 +7674,7 @@ export async function listLabOrdersWith(q: Pick<DbClient, "query">, filters: {
   }
 
   const hasFilters = conditions.length > 0;
+  conditions.push(sqlExcludeTrashedLabOrder("l.id"));
   if (scopeDoctorPartyId !== null) {
     conditions.push(`EXISTS (SELECT 1 FROM patients WHERE patients.id = l.patient_id AND ${DOCTOR_PATIENT_CONDITION.replaceAll(":doc", `$${idx++}`)})`);
     params.push(scopeDoctorPartyId);
@@ -8059,7 +8060,7 @@ export async function listLabPricingRules(
 }
 export async function listLabPricingRulesWith(q: Pick<DbClient, "query">, partyId?: number,
   labServiceId?: number): Promise<LabPricingRule[]> {
-  const conditions: string[] = [sqlExcludeTrashedLabOrder("l.id")];
+  const conditions: string[] = [];
   const params: unknown[] = [];
   let idx = 1;
 

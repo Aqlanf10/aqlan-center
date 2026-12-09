@@ -271,7 +271,9 @@ it("renders OwnerTrashModal & ⋯ actions ONLY for Protected Owner, rejects non-
     const modal = page.getByTestId("owner-hr-trash-modal");
     await modal.waitFor();
 
-    const select = page.locator("#owner-trash-entity-select");
+    const select = page.locator("select#owner-trash-entity-select");
+    await select.waitFor();
+    await select.locator(`option[value="${draftContractId}"]`).waitFor({ state: "attached" });
     await select.selectOption(String(draftContractId));
 
     for (const vp of viewports) {

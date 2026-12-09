@@ -464,6 +464,26 @@ describe("Cross-Module Protected Owner Soft-Trash, Alternatives, Stale Preview &
       ).eligible,
     ).toBe(false);
 
+    const patStalePreview = await previewOwnerHrTrashMoveOn(
+      pool,
+      { entityKind: "patient", entityId: fx.cleanPatientId },
+      { canonicalSession: fx.ownerSession },
+    );
+    expect(patStalePreview.eligible).toBe(true);
+    await pool.query(`UPDATE patients SET full_name = 'SYN مريض معدل' WHERE id = $1`, [fx.cleanPatientId]);
+    await expect(
+      moveHrEntityToOwnerTrashOn(
+        pool,
+        {
+          entityKind: "patient",
+          entityId: fx.cleanPatientId,
+          reason: "رفض معاينة مريض متقادمة",
+          expectedPreviewDigest: patStalePreview.previewDigest,
+        },
+        { canonicalSession: fx.ownerSession },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "stale_preview" });
+
     const patPreview = await previewOwnerHrTrashMoveOn(
       pool,
       { entityKind: "patient", entityId: fx.cleanPatientId },

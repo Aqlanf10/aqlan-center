@@ -558,7 +558,7 @@ export async function evaluateOwnerEntityImpactOn(
         extra: { financialRefs, clinicalRefs },
       },
       blockers,
-      digestState: { patientNumber: patient.patient_number, financialRefs, clinicalRefs },
+      digestState: { patientNumber: patient.patient_number, fullName: patient.full_name, phone: patient.phone, financialRefs, clinicalRefs },
     });
   }
 

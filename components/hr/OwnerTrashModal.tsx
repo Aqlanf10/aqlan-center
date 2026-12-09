@@ -416,7 +416,9 @@ export function OwnerTrashModal({
             </label>
 
             <div className="grid min-w-0 gap-1 font-bold text-slate-700 sm:col-span-2">
-              <label htmlFor="owner-trash-entity-select">اختر السجل بالمعرّف لمعاينة أثره</label>
+              <label htmlFor={candidateOptions.length > 0 ? "owner-trash-entity-select" : "owner-trash-entity-id-input"}>
+                اختر السجل بالمعرّف لمعاينة أثره
+              </label>
               <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
                 {candidateOptions.length > 0 ? (
                   <select
@@ -438,7 +440,7 @@ export function OwnerTrashModal({
                   </select>
                 ) : (
                   <input
-                    id="owner-trash-entity-select"
+                    id="owner-trash-entity-id-input"
                     type="number"
                     min={1}
                     value={selectedEntityId}
