@@ -85,3 +85,18 @@ it("bounds expanded archive size", async () => {
   await writeFile(archive, gzipSync(Buffer.alloc(2048)));
   await expect(readTarGzEntries(archive, 1024)).rejects.toThrow("Expanded backup exceeds restore limit.");
 });
+
+it("requires a dedicated CA for a separate private hosted restore without changing live TLS", () => {
+  const mainCa = "-----BEGIN CERTIFICATE-----\nSYNTHETIC-APP-ANCHOR\n-----END CERTIFICATE-----";
+  const restoreCa = "-----BEGIN CERTIFICATE-----\nSYNTHETIC-RESTORE-ANCHOR\n-----END CERTIFICATE-----";
+  const hosted = { ...base, DATABASE_ENVIRONMENT: "staging",
+    DATABASE_URL: "postgresql://app@active.railway.internal/clinic",
+    DEVICE_RESTORE_DATABASE_URL: "postgresql://restore@isolated.railway.internal/aqlan_restore_trial" };
+  vi.stubEnv("PGSSL_ROOT_CERT_PEM", mainCa);
+  try {
+    expect(deviceRestoreConfig(hosted)).toBeNull();
+    expect(deviceRestoreConfig({ ...hosted, DEVICE_RESTORE_TLS_ROOT_CERT_PEM: restoreCa })?.tls)
+      .toEqual({ rootCertPem: restoreCa });
+    expect(process.env.PGSSL_ROOT_CERT_PEM).toBe(mainCa);
+  } finally { vi.unstubAllEnvs(); }
+});

@@ -91,3 +91,12 @@ describe('restore:full effective node-postgres TLS configuration (without connec
     expect(actualConnectionParameters(actualClient).ssl).toBe(false);
   });
 });
+
+it("uses only the restore target CA while retaining mandatory host verification", () => {
+  vi.stubEnv("PGSSL_ROOT_CERT_PEM", CA);
+  const targetCa = CA.replace("SYNTHETIC-NO-NETWORK-CA", "SYNTHETIC-ISOLATED-CA");
+  const target = "postgresql://synthetic:synthetic@restore.railway.internal:5432/aqlan_restore_trial";
+  expect(actualConnectionParameters(new Client(restoreClientConfigFor(target, { rootCertPem: targetCa }))).ssl)
+    .toEqual({ ca: [targetCa + "\n"], rejectUnauthorized: true, servername: "restore.railway.internal" });
+  expect(() => restoreClientConfigFor(target, { rootCertPem: "" })).toThrow("RESTORE_TLS_VERIFICATION_REQUIRED");
+});

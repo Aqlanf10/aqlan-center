@@ -155,7 +155,7 @@ export async function runDeviceRestore(config: Config, actorId: number, id: stri
     try {
       // Read-only preflight: target must be a separate empty database, without
       // existing user schemas/objects. Never drop, switch, or repurpose a target.
-      const client = new Client(restoreClientConfigFor(config.url));
+      const client = new Client(restoreClientConfigFor(config.url, config.tls));
       try {
         await client.connect();
         const result = await client.query<{ occupied: boolean; elevated: boolean }>(`
@@ -177,7 +177,7 @@ export async function runDeviceRestore(config: Config, actorId: number, id: stri
       await chmod(stagingDir, 0o700);
       const result = await stagedRestore({
         archivePath: archive, maxTarBytes: DEVICE_RESTORE_MAX_TAR_BYTES,
-        targetUrl: config.url, stagingDir, allowNonEmptyTarget: false,
+        targetUrl: config.url, targetTls: config.tls, stagingDir, allowNonEmptyTarget: false,
       });
       if (!result.ok) throw new DeviceRestoreError(422, result.validationErrors.length
         ? "فشل التحقق من بنية النسخة أو بصمات مرفقاتها."
