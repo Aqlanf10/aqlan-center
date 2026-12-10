@@ -107,6 +107,8 @@ const nextConfig: NextConfig = {
       "./vendor/braces-integration-evidence.json",
       "./scripts/dependency-review/**/*",
       "./scripts/dependency-security/**/*",
+      // Independently authenticated operator tooling is not application runtime.
+      "./scripts/staff-enrollment/**/*",
       "./scripts/ci-audit.mjs",
       "./scripts/verify-braces-exception.mjs",
       "./scripts/verify-braces-runtime.mjs",
