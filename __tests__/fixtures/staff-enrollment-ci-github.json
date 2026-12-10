@@ -2,7 +2,10 @@
   "provenance": {
     "observed": "2026-12-10",
     "runUrl": "https://github.com/Aqlanf10/aqlan-center/actions/runs/48625377290",
-    "note": "Allowlisted metadata only; PR association head is mutable. No approval authority."
+    "note": "Allowlisted actual metadata, including checkout/source-verification steps only. PR association head is mutable. No approval authority.",
+    "checkoutJobUrl": "https://github.com/Aqlanf10/aqlan-center/actions/runs/48625377290/job/149505316754",
+    "observedCheckoutRef": "refs/remotes/pull/57/merge",
+    "observedCheckoutCommit": "88c84a2a55912694092bf592176e5709851802f9"
   },
   "run": {
     "id": 48625377290,
@@ -141,7 +144,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505311793"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505311793",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149505315383,
@@ -151,7 +161,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505315383"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505315383",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149505316754,
@@ -161,7 +178,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505316754"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505316754",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149505381429,
@@ -171,7 +195,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505381429"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505381429",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149505408155,
@@ -181,7 +212,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505408155"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505408155",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149505415159,
@@ -191,7 +229,14 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505415159"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149505415159",
+        "steps": [
+          {
+            "name": "Check out repository",
+            "status": "completed",
+            "conclusion": "success"
+          }
+        ]
       },
       {
         "id": 149506475016,
@@ -201,7 +246,8 @@
         "head_sha": "7994e6ef55be76cf0c7885887809530e941be6b9",
         "status": "completed",
         "conclusion": "success",
-        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149506475016"
+        "check_run_url": "https://api.github.com/repos/Aqlanf10/aqlan-center/check-runs/149506475016",
+        "steps": []
       }
     ]
   }

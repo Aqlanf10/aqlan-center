@@ -148,3 +148,55 @@ Also, existing PR checkout defaults to the merge ref; head SHA in GitHub metadat
 is attribution, not proof of byte-identical head checkout. Before activation,
 resolve this release-evidence gap explicitly; this patch does not change workflow
 checkout semantics or add a workflow.
+
+## Follow-up: verified head checkout and private adapter
+
+The follow-up changes only the existing CI's source checkout for the named
+experimental maintenance PR: each of the four source-job definitions (six jobs
+with matrices) checks out the explicit PR head and immediately checks `git
+rev-parse HEAD` and a clean worktree. The successful step name includes the SHA.
+Other PRs keep their merge-ref behavior. No trigger, deployment or activation
+workflow was added. The approval validator now requires this successful step in
+all six source consumers of the same attempt and stores `checkoutSha` and
+`checkoutPolicy`. The seventh dependency gate remains fail-closed.
+
+Actual completed metadata in the retained older fixture is now deliberately
+**rejected** because it lacks head-checkout evidence. Synthetic metadata covers
+success, wrong SHA and failed/skipped checks; a test runs the actual workflow
+shell against clean, wrong-commit and modified synthetic git trees. Positive
+hosted metadata for this new policy is still required after its own CI completes.
+
+`private-transport.mjs` is a dormant, independently tested transport adapter;
+it is not imported by run.mjs and contains no live SSH driver. Its private handle
+binds the existing project/environment checks, matching app/DB credentials,
+private DNS hostname, operator digest, unchanged trial database restriction and
+CA. The trusted driver receives only the verified upstream host/port. Returned
+endpoints must be loopback and report that same upstream. PostgreSQL TLS keeps
+the upstream hostname/SAN and trusted CA with certificate verification enabled;
+it does not authenticate localhost as the database. Client and transport cleanup
+run on success and on failed open/TLS/action, with bounded diagnostics on failures.
+
+The test driver is a loopback TCP forwarder to an isolated PostgreSQL 18.6 Docker
+container with newly generated synthetic certificates. Real TLS tests prove the
+positive connection (pg_stat_ssl=true), wrong-CA and wrong-DNS rejection. Tests
+also reject fabricated handles, arbitrary/nonmatching endpoints, redirected
+URLs and the unverified reset target, and verify teardown on all error paths.
+No actual target proof or production transport is inferred from this test.
+The container, its disposable data and test keys are removed after the suite.
+
+Local follow-up validation on Node 22.24.0: 80 focused unit/tracing/checkout
+cases, 421 related CI regression cases, and 17 PostgreSQL cases (14 private
+transport plus 3 transition) passed. The transport-loss test initially exposed
+an unhandled pg error; the adapter now handles both query rejection and idle
+client error events, fails the operation and tears down without an unhandled
+error. TypeScript, focused lint, YAML structure validation and diff checks pass.
+All synthetic TLS containers and keys are cleaned up. This is not live Railway
+SSH acceptance; the production driver and exact target provenance remain blocked.
+
+The actual successful quality job `149505316754` (run `48625377290`, attempt 2)
+logged checkout of `refs/remotes/pull/57/merge` and HEAD
+`88c84a2a55912694092bf592176e5709851802f9`, while its run/job metadata names
+`7994e6ef55be76cf0c7885887809530e941be6b9`. These are different commit identities;
+no claim is made here that their code trees differ. This directly demonstrates
+why metadata attribution alone cannot prove head checkout. The allowlisted
+fixture records the source job URL and those observed non-secret identifiers.

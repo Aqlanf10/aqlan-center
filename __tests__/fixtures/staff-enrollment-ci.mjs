@@ -12,6 +12,7 @@ export function syntheticEnrollmentCi(sha) {
       status: 'completed', conclusion: 'success',
       details_url: `https://github.com/${repository}/actions/runs/${run.id}/job/${1000 + i}` })),
     jobs: { total_count: 7, jobs: REQUIRED_ENROLLMENT_CHECKS.map((name, i) => ({ id: 1000 + i, name,
+      steps: [{ name: `Verify exact checkout ${sha}`, status: 'completed', conclusion: 'success' }],
       run_id: run.id, run_attempt: run.run_attempt, head_sha: sha, status: 'completed', conclusion: 'success',
       check_run_url: `https://api.github.com/repos/${repository}/check-runs/${1000 + i}` })) } };
 }

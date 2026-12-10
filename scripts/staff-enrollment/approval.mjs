@@ -53,6 +53,13 @@ export function validateEnrollmentCiEvidence(ci, sha) {
     const jobMatches = jobs.jobs.filter(job => job.name === name);
     if (matches.length !== 1 || jobMatches.length !== 1) refuse('EXACT_SHA_CI_REQUIRED');
     const check = matches[0], job = jobMatches[0];
+    // Six source-consuming jobs must attest a clean checkout of the exact head.
+    // The seventh is only the fail-closed dependency aggregation gate.
+    if (name !== 'Required CI gates (fail closed)') {
+      const sourceSteps = job.steps?.filter(step => step.name === `Verify exact checkout ${sha}`);
+      if (sourceSteps?.length !== 1 || sourceSteps[0].status !== 'completed'
+        || sourceSteps[0].conclusion !== 'success') refuse('VERIFIED_HEAD_CHECKOUT_REQUIRED');
+    }
     if (check.head_sha !== sha || check.status !== 'completed' || check.conclusion !== 'success'
       || job.head_sha !== sha || job.status !== 'completed' || job.conclusion !== 'success'
       || job.run_id !== run.id || job.run_attempt !== run.run_attempt
@@ -60,7 +67,7 @@ export function validateEnrollmentCiEvidence(ci, sha) {
       || check.details_url !== `https://github.com/${repository}/actions/runs/${run.id}/job/${job.id}`)
       refuse('EXACT_SHA_CI_REQUIRED');
   }
-  return { runId: run.id, runAttempt: run.run_attempt, checkSuiteId: run.check_suite_id, event: run.event };
+  return { runId: run.id, runAttempt: run.run_attempt, checkSuiteId: run.check_suite_id, event: run.event, checkoutSha: sha, checkoutPolicy: 'verified-head-v1' };
 }
 
 async function authenticatedCiEvidence(sha) {

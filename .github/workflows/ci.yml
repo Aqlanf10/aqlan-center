@@ -12,6 +12,11 @@ on:
         type: string
         required: false
 
+# Only the reviewed experimental maintenance PR switches from the merge ref to
+# its immutable head. Other PRs retain the existing merge-checkout semantics.
+env:
+  ENROLLMENT_CI_SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/experimental-system-maintenance-20261210' && github.event.pull_request.head.sha || github.sha }}
+
 concurrency:
   # Comparing archived results must not cancel the evidence-producing run.
   group: ci-${{ github.ref }}${{ inputs.previous_http_run && format('-compare-{0}', inputs.previous_http_run) || '' }}
@@ -36,6 +41,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify exact checkout ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        env:
+          EXPECTED_CHECKOUT_SHA: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        run: |
+          test -n "$EXPECTED_CHECKOUT_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT_SHA"
+          test -z "$(git status --porcelain)"
 
       - name: Generate isolated job credentials
         run: node scripts/ci-isolated-environment.mjs
@@ -210,7 +225,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
           persist-credentials: false
+      - name: Verify exact checkout ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        env:
+          EXPECTED_CHECKOUT_SHA: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        run: |
+          test -n "$EXPECTED_CHECKOUT_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT_SHA"
+          test -z "$(git status --porcelain)"
       - name: Generate isolated job credentials
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -429,7 +452,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
           persist-credentials: false
+      - name: Verify exact checkout ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        env:
+          EXPECTED_CHECKOUT_SHA: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        run: |
+          test -n "$EXPECTED_CHECKOUT_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT_SHA"
+          test -z "$(git status --porcelain)"
       - name: Generate isolated job credentials
         env:
           CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -1243,7 +1274,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
           persist-credentials: false
+      - name: Verify exact checkout ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        env:
+          EXPECTED_CHECKOUT_SHA: ${{ env.ENROLLMENT_CI_SOURCE_SHA }}
+        run: |
+          test -n "$EXPECTED_CHECKOUT_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CHECKOUT_SHA"
+          test -z "$(git status --porcelain)"
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
