@@ -217,7 +217,7 @@ export async function commitEnrollment(client, plan, approval) {
     await client.query(`INSERT INTO audit_log(action,entity,entity_id,summary,details,actor,actor_role)
       VALUES('staff.canonical.enroll','staff_authority_control','1','Experimental canonical enrollment',$1,$2,'independent-operator')`,
       [JSON.stringify({ operationId: plan.operationId, planDigest: proof.digest, approvalUrl: proof.url,
-        operatorId: proof.actorId, railwayOperatorDigest: plan.railwayOperatorDigest,
+        operatorId: proof.actorId, ci: proof.ci, railwayOperatorDigest: plan.railwayOperatorDigest,
         target: { projectId: plan.projectId, environmentId: plan.environmentId,
           serviceId: plan.serviceId, databaseServiceId: plan.databaseServiceId }, outcome }), proof.actorLogin]);
     readEnrollmentApproval(approval, plan);

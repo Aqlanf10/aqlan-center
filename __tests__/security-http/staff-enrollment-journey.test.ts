@@ -118,7 +118,7 @@ it('preserves legacy browser login through failed preparation, then commits and 
     await page.getByLabel('اسم المستخدم',{exact:true}).fill(`SYN-enrollment-${account}`);
     await page.getByLabel('كلمة المرور',{exact:true}).fill(httpTestCredential(`enrollment-${account}`));
     await page.locator('#login-submit-btn').click(); await page.getByTestId('canonical-shell').waitFor();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth+1), {timeout:5000}).toBe(true);
     await context.close();
     const cookie = await login(account);
     const profile = await (await api('/api/auth/me',cookie)).json();

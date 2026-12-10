@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ENROLLMENT_TARGET, REQUIRED_ENROLLMENT_CHECKS, enrollmentDigest, validateEnrollmentCiEvidence, validateEnrollmentApprovalEvidence, readEnrollmentApproval } from '../scripts/staff-enrollment/approval.mjs';
+import { ENROLLMENT_TARGET, enrollmentDigest, validateEnrollmentCiEvidence, validateEnrollmentApprovalEvidence, readEnrollmentApproval } from '../scripts/staff-enrollment/approval.mjs';
+
+import { syntheticEnrollmentApproval } from './fixtures/staff-enrollment-approval';
+import { syntheticEnrollmentCi } from './fixtures/staff-enrollment-ci.mjs';
 
 function evidence() {
   const now = Date.now();
@@ -17,13 +21,58 @@ function evidence() {
 describe('independent enrollment approval', () => {
   it('requires all seven exact-SHA successful GitHub Actions checks', () => {
     const sha = 'a'.repeat(40);
-    const ci = { total_count:7,check_runs:REQUIRED_ENROLLMENT_CHECKS.map(name => ({name,app:{slug:'github-actions'},head_sha:sha,status:'completed',conclusion:'success'})) };
+    const ci = syntheticEnrollmentCi(sha);
     expect(() => validateEnrollmentCiEvidence(ci,sha)).not.toThrow();
     for (const conclusion of ['skipped','failure','neutral',null]) {
       expect(() => validateEnrollmentCiEvidence({...ci,check_runs:ci.check_runs.map((c,i)=>i===0?{...c,conclusion}:c)},sha)).toThrow();
     }
     expect(() => validateEnrollmentCiEvidence(ci,'b'.repeat(40))).toThrow();
     expect(() => validateEnrollmentCiEvidence({...ci,check_runs:ci.check_runs.slice(1)},sha)).toThrow();
+  });
+  for (const [label, mutate] of [
+    ['another run', c => { c.jobs.jobs[0].run_id++; }],
+    ['mixed attempts', c => { c.jobs.jobs[0].run_attempt++; }],
+    ['another suite', c => { c.check_runs[0].check_suite.id++; }],
+    ['another workflow', c => { c.run.path = '.github/workflows/other.yml'; }],
+    ['dispatch event', c => { c.run.event = 'workflow_dispatch'; }],
+    ['merge SHA', c => { c.jobs.jobs[0].head_sha = 'b'.repeat(40); }],
+    ['wrong check URL', c => { c.jobs.jobs[0].check_run_url += '9'; }],
+    ['wrong run URL', c => { c.check_runs[0].details_url += '9'; }],
+    ['another PR', c => { c.run.pull_requests[0].number = 58; }],
+    ['incomplete run', c => { c.run.status = 'in_progress'; }],
+    ['missing attempt job', c => { c.jobs.jobs.pop(); }],
+    ['duplicate job', c => { c.jobs.jobs[0] = c.jobs.jobs[1]; }],
+  ]) it(`rejects CI evidence from ${label}`, () => {
+    const sha = 'a'.repeat(40), ci = syntheticEnrollmentCi(sha); mutate(ci);
+    expect(() => validateEnrollmentCiEvidence(ci, sha)).toThrow('EXACT_SHA_CI_REQUIRED');
+  });
+  it('uses immutable run/job SHA, not the mutable PR association head', () => {
+    const sha = 'a'.repeat(40), ci = syntheticEnrollmentCi(sha);
+    ci.run.pull_requests[0].head.sha = 'b'.repeat(40);
+    expect(() => validateEnrollmentCiEvidence(ci, sha)).not.toThrow();
+  });
+  it('accepts a complete later attempt with matching check provenance', () => {
+    const sha = 'a'.repeat(40), ci = syntheticEnrollmentCi(sha);
+    ci.run.run_attempt = 2; ci.jobs.jobs.forEach(j => { j.run_attempt = 2; });
+    expect(validateEnrollmentCiEvidence(ci, sha)).toEqual({ runId:123, runAttempt:2, checkSuiteId:456, event:'pull_request' });
+  });
+  it('recognizes seven real GitHub jobs from completed run 48625377290 attempt 2', () => {
+    const ci = JSON.parse(readFileSync(new URL('./fixtures/staff-enrollment-ci-github.json', import.meta.url), 'utf8'));
+    expect(validateEnrollmentCiEvidence(ci, ci.run.head_sha)).toEqual({
+      runId:48625377290, runAttempt:2, checkSuiteId:131452845895, event:'pull_request',
+    });
+    expect(() => validateEnrollmentCiEvidence(ci, ci.run.pull_requests[0].head.sha)).toThrow('EXACT_SHA_CI_REQUIRED');
+  });
+  it('records same-run CI in the authenticated private handle', async () => {
+    const { plan } = evidence();
+    const handle = await syntheticEnrollmentApproval(plan);
+    expect(readEnrollmentApproval(handle, plan).ci).toEqual({ runId:123, runAttempt:1, checkSuiteId:456, event:'pull_request' });
+  });
+  it('does not fall back to an older successful run', async () => {
+    await expect(syntheticEnrollmentApproval(evidence().plan, { newerRun:true })).rejects.toThrow('EXACT_SHA_CI_REQUIRED');
+  });
+  it('rejects an attempt restarted during authenticated reads', async () => {
+    await expect(syntheticEnrollmentApproval(evidence().plan, { restartedAttempt:true })).rejects.toThrow('EXACT_SHA_CI_REQUIRED');
   });
   it('accepts exact independently authenticated attestation only', () => expect(() => validateEnrollmentApprovalEvidence(evidence())).not.toThrow());
   it('does not turn a validated JSON record into execution authority', () => expect(() => readEnrollmentApproval(evidence(), {})).toThrow('APPROVAL_REQUIRED'));

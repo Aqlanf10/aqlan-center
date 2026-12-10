@@ -33,12 +33,57 @@ export const REQUIRED_ENROLLMENT_CHECKS = Object.freeze([
   'Synthetic contract print and watermark', 'Required CI gates (fail closed)',
 ]);
 export function validateEnrollmentCiEvidence(ci, sha) {
-  if (!Array.isArray(ci?.check_runs) || ci.total_count > 100) refuse('EXACT_SHA_CI_REQUIRED');
+  const { run, jobs } = ci ?? {};
+  const repository = ENROLLMENT_TARGET.repository;
+  if (!Array.isArray(ci?.check_runs) || !Number.isSafeInteger(ci.total_count)
+    || ci.total_count !== ci.check_runs.length || ci.total_count > 100
+    || !Number.isSafeInteger(run?.id) || run.id < 1
+    || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1
+    || !Number.isSafeInteger(run.check_suite_id) || run.check_suite_id < 1
+    || run.repository?.full_name !== repository || run.head_repository?.full_name !== repository
+    || run.path !== '.github/workflows/ci.yml' || run.event !== 'pull_request'
+    || run.head_branch !== ENROLLMENT_TARGET.branch || run.head_sha !== sha
+    || run.status !== 'completed' || run.conclusion !== 'success'
+    || !run.pull_requests?.some(pr => pr.number === 57)
+    || !Array.isArray(jobs?.jobs) || jobs.total_count !== 7 || jobs.jobs.length !== 7)
+    refuse('EXACT_SHA_CI_REQUIRED');
   for (const name of REQUIRED_ENROLLMENT_CHECKS) {
-    const matches = ci.check_runs.filter(check => check.name === name && check.app?.slug === 'github-actions');
-    if (matches.length !== 1 || matches[0].head_sha !== sha || matches[0].status !== 'completed'
-      || matches[0].conclusion !== 'success') refuse('EXACT_SHA_CI_REQUIRED');
+    const matches = ci.check_runs.filter(check => check.name === name && check.app?.slug === 'github-actions'
+      && check.check_suite?.id === run.check_suite_id);
+    const jobMatches = jobs.jobs.filter(job => job.name === name);
+    if (matches.length !== 1 || jobMatches.length !== 1) refuse('EXACT_SHA_CI_REQUIRED');
+    const check = matches[0], job = jobMatches[0];
+    if (check.head_sha !== sha || check.status !== 'completed' || check.conclusion !== 'success'
+      || job.head_sha !== sha || job.status !== 'completed' || job.conclusion !== 'success'
+      || job.run_id !== run.id || job.run_attempt !== run.run_attempt
+      || job.check_run_url !== `https://api.github.com/repos/${repository}/check-runs/${check.id}`
+      || check.details_url !== `https://github.com/${repository}/actions/runs/${run.id}/job/${job.id}`)
+      refuse('EXACT_SHA_CI_REQUIRED');
   }
+  return { runId: run.id, runAttempt: run.run_attempt, checkSuiteId: run.check_suite_id, event: run.event };
+}
+
+async function authenticatedCiEvidence(sha) {
+  const prefix = `repos/${ENROLLMENT_TARGET.repository}`;
+  const runs = await github(`${prefix}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=pull_request&per_page=100`);
+  if (!Array.isArray(runs.workflow_runs) || !Number.isSafeInteger(runs.total_count)
+    || runs.total_count !== runs.workflow_runs.length || runs.total_count > 100 || !runs.workflow_runs.length)
+    refuse('EXACT_SHA_CI_REQUIRED');
+  // Never fall back to an older successful run when a newer run is pending/failed.
+  const selected = [...runs.workflow_runs].sort((a, b) => b.id - a.id)[0];
+  if (!Number.isSafeInteger(selected.id)) refuse('EXACT_SHA_CI_REQUIRED');
+  const run = await github(`${prefix}/actions/runs/${selected.id}`);
+  if (run.id !== selected.id || !Number.isSafeInteger(run.run_attempt)) refuse('EXACT_SHA_CI_REQUIRED');
+  const [checks, jobs] = await Promise.all([
+    github(`${prefix}/commits/${sha}/check-runs?filter=latest&per_page=100`),
+    github(`${prefix}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`),
+  ]);
+  const proof = validateEnrollmentCiEvidence({ ...checks, run, jobs }, sha);
+  // A rerun may have started while the evidence was being fetched.
+  const current = await github(`${prefix}/actions/runs/${run.id}`);
+  if (current.id !== run.id || current.run_attempt !== run.run_attempt || current.status !== 'completed' || current.conclusion !== 'success')
+    refuse('EXACT_SHA_CI_REQUIRED');
+  return proof;
 }
 
 async function github(path) {
@@ -59,18 +104,17 @@ async function github(path) {
  */
 export async function authenticateEnrollmentApproval(plan, commentId) {
   if (!Number.isSafeInteger(commentId) || commentId < 1) refuse('APPROVAL_ID');
-  const [repo, actor, pr, comment, ci] = await Promise.all([
+  const [repo, actor, pr, comment, ciProof] = await Promise.all([
     github(`repos/${ENROLLMENT_TARGET.repository}`), github('user'),
     github(`repos/${ENROLLMENT_TARGET.repository}/pulls/57`),
     github(`repos/${ENROLLMENT_TARGET.repository}/issues/comments/${commentId}`),
-    github(`repos/${ENROLLMENT_TARGET.repository}/commits/${plan.commitSha}/check-runs?filter=latest&per_page=100`),
+    authenticatedCiEvidence(plan.commitSha),
   ]);
   const digest = enrollmentDigest(plan);
   validateEnrollmentApprovalEvidence({ plan, digest, repo, actor, pr, comment });
-  validateEnrollmentCiEvidence(ci, plan.commitSha);
   const handle = Object.freeze({});
   approvals.set(handle, Object.freeze({ digest, commentId, actorId: actor.id,
-    actorLogin: actor.login, url: comment.html_url, expiresAt: Date.parse(plan.expiresAt) }));
+    ci: ciProof, actorLogin: actor.login, url: comment.html_url, expiresAt: Date.parse(plan.expiresAt) }));
   return handle;
 }
 
