@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "8369d99148e524f07bb010a15c1316c22b50585c84fc180cff148cfa40db9d93",
+  "sourceDigest": "7ed9435a07046fa88896b43e43d196f51edd3e59b063aad0e9d8d5439f5cedee",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -5042,7 +5042,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         }
       ]
     },
@@ -27086,7 +27086,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 56
+          "line": 59
         }
       ]
     },
