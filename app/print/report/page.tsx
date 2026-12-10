@@ -18,7 +18,10 @@ function toParams(source: Record<string, SearchValue>): URLSearchParams {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(source)) {
     if (typeof value === "string") params.set(key, value);
-    else if (Array.isArray(value) && value.length > 0) params.set(key, value[0]);
+    else if (Array.isArray(value) && key === "currency") {
+      // Preserve duplicate currency values so shared validation can reject them.
+      for (const item of value) params.append(key, item);
+    } else if (Array.isArray(value) && value.length > 0) params.set(key, value[0]);
   }
   return params;
 }
@@ -58,7 +61,7 @@ export default async function OfficialReportPrintPage({
       const reportAccess = await canAccessLiveUnifiedReport(session, report);
       if (!reportAccess.allowed) notFound();
       generatedBy = session.username;
-      if (report === "debt" || isDisbursementReport(report)) validateCustomReportRange(params);
+      validateCustomReportRange(params);
       const [today, printSettings] = await Promise.all([dbTodayISO(), getSettingsSafe()]);
       settings = printSettings;
       const filters = parseFilters(params, today);
