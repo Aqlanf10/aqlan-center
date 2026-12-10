@@ -3,6 +3,50 @@
 Review date: 2026-12-10. No deployment, activation, live SQL, variable changes,
 proxy creation or service interruption was performed for this review.
 
+## Latest candidate: injected private CLI boundary (supersedes earlier transport notes)
+
+The parent independently verified the exact web service's `AQLAN_TRIAL_DATABASE_NAME`
+as `aqlan_center_trial_reset`, matching authenticated Owner Setup, and its Architecture
+edge to PostgreSQL `aee07f68-84ac-4939-8301-1a2fe4da635f`. DATABASE_URL remained masked.
+These are immutable candidate allowlist anchors, not SQL connection proof, OID/cluster
+proof or permission to commit. The private resolver now pins both service IDs and the
+reset name; it rejects the old trial name, another web service and restore-rehearsal DB.
+
+`runEnrollmentCli(argv, adapter)` now owns target resolution, private connection,
+prepare/status/commit dispatch and complete cleanup. Only trusted runner code can
+inject fresh authenticated control-plane evidence and a transport driver. The old
+public connection resolver is no longer reachable from the CLI. No JSON endpoint,
+environment module path, public fallback or real SSH implementation was added.
+The default executable refuses before reading input or making any external call:
+`ENROLLMENT_REVIEWED_PRIVATE_ADAPTER_REQUIRED`. It prints no success before teardown.
+An output plan can exist if teardown fails; it remains non-authorizing and must be
+reconciled with status. Existing plan files are never overwritten.
+
+Unlock requirements (not performed): a pinned, reviewed Railway CLI version and
+actual supported transport protocol, authenticated operator identity, exact service
+instance binding, verified private DNS and trusted upstream CA, fresh authenticated
+app/database credential binding, and independently reviewed live SQL name/OID/cluster.
+Then implement the trusted driver with bounded open/close and interruption cleanup,
+and test it in an authorized disposable environment before any target operation.
+Existing registered authentication is required; no new bootstrap secret or guessed
+SSH command is proposed. Parent review of owner proof, mapping, final-SHA CI and
+recovery/drain/resume remains mandatory. The UI dependency edge alone cannot unlock it.
+
+Local test matrix (Node 22; isolated PostgreSQL 18.6, synthetic CA/accounts only):
+
+| Scope | Evidence |
+| --- | --- |
+| Private TLS/transport + CLI integration | 22 tests: real encrypted SQL; DNS SAN and CA rejection; forged handle; nonloopback/mismatched endpoint; partial open, operation, connection loss and close failures; exact target anchors; prepare/status with fresh authentication doubles; output 0600/exclusive; legacy links unchanged; failed mapping/write cleanup; source/auth/binding denial before transport; default executable endpoint-injection denial; expired status and operator mismatch; cleanup failure reconciliation |
+| Existing atomic transition | 3 tests: readonly preparation, incarnation drift refusal, rollback and once-only retry/recovery |
+| Approval, checkout, target, tracing | 80 tests passed |
+| Static checks | TypeScript and focused ESLint passed |
+
+CLI tests use authenticated-response test doubles and a synthetic clean-source
+response; they do not prove actual Railway authentication or source checkout.
+Existing checkout shell tests separately exercise real clean/wrong/dirty Git trees.
+No live enrollment, built-app login rerun or real CLI transport was attempted for
+this incremental wiring change. Earlier built-app acceptance remains historical.
+
 ## Evidence and limits
 
 - Authorized project: `69ad4134-ac96-4c4d-9cb1-17cfef5bb012`.
