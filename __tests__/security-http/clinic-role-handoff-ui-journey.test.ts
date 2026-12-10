@@ -598,6 +598,46 @@ describe("real clinic role handoff on one synthetic patient", () => {
     }
   }, 120_000);
 
+  it("cashier can retry a transport-interrupted quick search without interpreting it as no matches", async () => {
+    const cashier = await screen("cashier", 390);
+    const manager = await screen("admin");
+    await ensureOpenShift(manager);
+    let matchingRequests = 0;
+    await cashier.page.route("**/api/patients?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("q") === searchB && ++matchingRequests === 1) {
+        // Simulate an interrupted connection, not a fabricated business response.
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await cashier.page.goto(`${baseUrl}/finance`, { waitUntil: "domcontentloaded" });
+      await cashier.page.getByRole("button", { name: /سند قبض سريع/ }).click();
+      const picker = cashier.page.getByRole("dialog", { name: "اختيار مريض لإصدار سند قبض", exact: true });
+      const input = picker.getByPlaceholder("ابحث بالاسم أو رقم الهاتف أو الملف…");
+      const issue = picker.getByRole("status").filter({ hasText: "تعذّر البحث الآن. أعد المحاولة." });
+      const empty = picker.getByText("لا توجد نتائج مطابقة للبحث.", { exact: true });
+      await input.fill(searchB);
+      await issue.waitFor();
+      expect(await empty.count()).toBe(0);
+      const retried = cashier.page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/patients" && url.searchParams.get("q") === searchB;
+      });
+      await picker.getByRole("button", { name: "إعادة البحث", exact: true }).click();
+      expect((await retried).status()).toBe(200);
+      await picker.getByRole("button").filter({ hasText: searchB }).waitFor();
+      expect(await issue.count()).toBe(0);
+      expect(await input.inputValue()).toBe(searchB);
+      expect(await input.evaluate((field) => field.ownerDocument.activeElement === field)).toBe(true);
+      expect(matchingRequests).toBe(2);
+    } finally {
+      await cashier.context.close();
+    }
+  }, 120_000);
+
   it.each([1280, 390])("cashier edit, clear and same-query reopen retire old real responses at %ipx", async (width) => {
     const cashier = await screen("cashier", width);
     const manager = await screen("admin");
