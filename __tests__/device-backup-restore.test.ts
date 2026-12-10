@@ -89,7 +89,10 @@ it("bounds expanded archive size", async () => {
 it("requires a dedicated CA for a separate private hosted restore without changing live TLS", () => {
   const mainCa = "-----BEGIN CERTIFICATE-----\nSYNTHETIC-APP-ANCHOR\n-----END CERTIFICATE-----";
   const restoreCa = "-----BEGIN CERTIFICATE-----\nSYNTHETIC-RESTORE-ANCHOR\n-----END CERTIFICATE-----";
-  const hosted = { ...base, DATABASE_ENVIRONMENT: "staging",
+  const hosted = { ...base, DATABASE_ENVIRONMENT: undefined,
+    RAILWAY_PROJECT_ID: "experimental-project", AQLAN_TRIAL_RAILWAY_PROJECT_ID: "experimental-project",
+    RAILWAY_ENVIRONMENT_ID: "experimental-environment", DEVICE_RESTORE_RAILWAY_ENVIRONMENT_ID: "experimental-environment",
+    PGSSL_ROOT_CERT_PEM: mainCa,
     DATABASE_URL: "postgresql://app@active.railway.internal/clinic",
     DEVICE_RESTORE_DATABASE_URL: "postgresql://restore@isolated.railway.internal/aqlan_restore_trial" };
   vi.stubEnv("PGSSL_ROOT_CERT_PEM", mainCa);
@@ -97,6 +100,17 @@ it("requires a dedicated CA for a separate private hosted restore without changi
     expect(deviceRestoreConfig(hosted)).toBeNull();
     expect(deviceRestoreConfig({ ...hosted, DEVICE_RESTORE_TLS_ROOT_CERT_PEM: restoreCa })?.tls)
       .toEqual({ rootCertPem: restoreCa });
+    for (const wrong of [
+      { DEVICE_RESTORE_RAILWAY_ENVIRONMENT_ID: "other-env" },
+      { DEVICE_RESTORE_RAILWAY_ENVIRONMENT_ID: undefined },
+      { RAILWAY_PROJECT_ID: "other-project" },
+      { RAILWAY_PROJECT_ID: "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a", AQLAN_TRIAL_RAILWAY_PROJECT_ID: "7f3b5a7b-4508-4b7f-be3d-ad268fc5675a" },
+      { DATABASE_ENVIRONMENT: "production" },
+      { DATABASE_ENVIRONMENT: "test" },
+      { DEVICE_RESTORE_TLS_ROOT_CERT_PEM: mainCa },
+    ]) {
+      expect(deviceRestoreConfig({ ...hosted, DEVICE_RESTORE_TLS_ROOT_CERT_PEM: restoreCa, ...wrong })).toBeNull();
+    }
     expect(process.env.PGSSL_ROOT_CERT_PEM).toBe(mainCa);
   } finally { vi.unstubAllEnvs(); }
 });

@@ -23,7 +23,7 @@
    مصدر. في Windows يحسبهما المشغّل من الملف المحلي باستخدام
    `Get-FileHash -Algorithm SHA256 -LiteralPath <file>` و`Get-Item -LiteralPath <file>`.
    لا ترفع النسخة إلى المحادثة أو GitHub.
-5. لا تفعّل الخيار إلا بعد إثبات العزل: `DATABASE_ENVIRONMENT=staging`،
+5. لا تفعّل الخيار إلا بعد إثبات العزل: طابق `DEVICE_RESTORE_RAILWAY_ENVIRONMENT_ID` مع بيئة Railway التجريبية ومشروعها المعتمد في `AQLAN_TRIAL_RAILWAY_PROJECT_ID`، من دون تغيير التصنيف العام `DATABASE_ENVIRONMENT`،
    `DEVICE_RESTORE_PRIVATE_TARGET=true`، ثم `DEVICE_RESTORE_ENABLED=true`. البيئة
    التجريبية المحلية فقط تدعم مضيف loopback على منفذ مستقل مع تصنيف test.
    الرفع حتى 192 MiB ومحتوى الأرشيف المفكوك حتى 384 MiB. خصّص موارد تكفي

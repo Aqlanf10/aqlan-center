@@ -1,4 +1,5 @@
 import path from "node:path";
+import { databaseProjectScope } from "../database-scope";
 import { resolveBackupDirectory } from "../backupVolume";
 import { restoreClientConfigFor, type RestoreClientTls } from "./client-config";
 
@@ -8,8 +9,15 @@ export const DEVICE_RESTORE_MAX_TAR_BYTES = 384 * 1024 * 1024;
 
 type Env = Record<string, string | undefined>;
 export function deviceRestoreConfig(env: Env = process.env) {
-  if (env.DEVICE_RESTORE_ENABLED !== "true" ||
-      !["staging", "test"].includes(env.DATABASE_ENVIRONMENT ?? "")) return null;
+  if (env.DEVICE_RESTORE_ENABLED !== "true") return null;
+  const classification = env.DATABASE_ENVIRONMENT?.trim().toLowerCase();
+  const hosted = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID || env.RAILWAY_SERVICE_ID || env.RAILWAY_ENVIRONMENT);
+  if (hosted) {
+    const environmentId = env.RAILWAY_ENVIRONMENT_ID?.trim();
+    if (databaseProjectScope(env) !== "correct-project" || !environmentId ||
+        environmentId !== env.DEVICE_RESTORE_RAILWAY_ENVIRONMENT_ID?.trim() ||
+        (classification && classification !== "staging")) return null;
+  } else if (classification !== "test") return null;
   const digest = env.DEVICE_RESTORE_TRUSTED_SHA256 ?? "";
   const bytes = Number(env.DEVICE_RESTORE_TRUSTED_BYTES);
   if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(bytes) ||
@@ -17,8 +25,8 @@ export function deviceRestoreConfig(env: Env = process.env) {
   try {
     const active = new URL(env.DATABASE_URL ?? "");
     const url = new URL(env.DEVICE_RESTORE_DATABASE_URL ?? "");
-    const localTest = env.DATABASE_ENVIRONMENT === "test" && url.hostname === "127.0.0.1";
-    if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.username ||
+    const localTest = !hosted && url.hostname === "127.0.0.1";
+    if ((!hosted && !localTest) || !["postgres:", "postgresql:"].includes(url.protocol) || !url.username ||
         !["postgres:", "postgresql:"].includes(active.protocol) || !active.hostname ||
         url.hash || url.search || url.pathname === active.pathname || !/^\/aqlan_restore_[a-z0-9_]{1,40}$/.test(url.pathname) ||
         (!localTest && (!/^[a-z0-9-]+\.railway\.internal$/.test(url.hostname) ||
@@ -30,7 +38,7 @@ export function deviceRestoreConfig(env: Env = process.env) {
     const privateCa = env.DEVICE_RESTORE_TLS_ROOT_CERT_PEM?.trim();
     // A remote device target has its own trust anchor. Never widen or replace
     // the trust configured for the application database to make this work.
-    if (!localTest && !privateCa) return null;
+    if (!localTest && (!privateCa || privateCa === env.PGSSL_ROOT_CERT_PEM?.trim())) return null;
     const tls: RestoreClientTls | undefined = localTest ? undefined : { rootCertPem: privateCa! };
     restoreClientConfigFor(url.toString(), tls);
     const root = env.DEVICE_RESTORE_PRIVATE_DIR ?? "";
