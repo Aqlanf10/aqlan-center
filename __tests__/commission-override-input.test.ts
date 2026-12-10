@@ -25,6 +25,21 @@ describe("(F-11) طلب النسبة الخاصة", () => {
   ])("يرفض %j برسالة عربية", (input, message) => {
     expect(parseCaseOverrideRequest(input)).toEqual({ ok: false, message });
   });
+  it.each([
+    [{ ...valid, doctorId: 2_147_483_648 }, "اختر الطبيب."],
+    [{ ...valid, caseId: 2_147_483_648 }, "رقم الحالة أو الخطة غير صالح."],
+    [{ ...valid, caseId: null, planId: 2_147_483_648 }, "رقم الحالة أو الخطة غير صالح."],
+    [{ ...valid, supersedesId: 2_147_483_648 }, "مرجع النسبة السابقة غير صالح."],
+    [{ ...valid, effectiveDate: "0000-01-01" }, "تاريخ السريان غير صالح."],
+  ])("يرفض قيمًا لا يقبلها نوع قاعدة البيانات", (input, message) => {
+    expect(parseCaseOverrideRequest(input)).toEqual({ ok: false, message });
+  });
+  it("يحافظ على الحد الأعلى للمعرّف وتاريخ 29 فبراير الصحيح", () => {
+    const result = parseCaseOverrideRequest({ ...valid, doctorId: 2_147_483_647, caseId: null,
+      planId: 2_147_483_647, supersedesId: 2_147_483_647, effectiveDate: "2024-02-29" });
+    expect(result).toMatchObject({ ok: true, value: { doctorId: 2_147_483_647, planId: 2_147_483_647,
+      supersedesId: 2_147_483_647, effectiveDate: "2024-02-29" } });
+  });
   it("الإلغاء لا يحمل نسبة", () => {
     const parsed = parseCaseOverrideRequest({ ...valid, action: "void", percent: 99, supersedesId: 4 });
     expect(parsed.ok && parsed.value.percent).toBe(null);
