@@ -134,8 +134,16 @@ The browser's mobile-width assertion now polls for the unchanged no-overflow
 condition after shell appearance; the immediate measurement was transiently false.
 No UI or application startup code changed. Tests use isolated synthetic records.
 
-Run `48657125333` for `3c7b0ee` was still in progress at this review checkpoint.
-Do not call it 7/7 or claim exact new-head CI from the older completed run.
+Run `48657125333` for `3c7b0ee` failed its quality job: 15,471 unit tests
+passed and three tracing-boundary assertions failed. The original enrollment
+change excluded the operator tools from application packaging but had omitted
+updating the explicit tracing test inventory. The follow-up adds only that
+operator directory to the reviewed inventory, exercises its exclusion, and
+retains the AST scan rejecting application imports of excluded tools. The three
+focused suites now pass 75/75 cases (32 tracing and 43 enrollment).
+The remaining original integration jobs were still running at this checkpoint;
+the old candidate cannot satisfy the seven-success gate. New-head hosted CI must
+run after the correction. Do not infer its result from the older completed run.
 Also, existing PR checkout defaults to the merge ref; head SHA in GitHub metadata
 is attribution, not proof of byte-identical head checkout. Before activation,
 resolve this release-evidence gap explicitly; this patch does not change workflow

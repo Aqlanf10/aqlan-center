@@ -24,6 +24,7 @@ const expectedExcludes = [
   "./vendor/braces-integration-evidence.json",
   "./scripts/dependency-review/**/*",
   "./scripts/dependency-security/**/*",
+  "./scripts/staff-enrollment/**/*",
   "./scripts/ci-audit.mjs",
   "./scripts/verify-braces-exception.mjs",
   "./scripts/verify-braces-runtime.mjs",
@@ -67,7 +68,8 @@ const developmentScripts = new Set([
   "scripts/ci-audit.mjs", "scripts/verify-braces-exception.mjs", "scripts/verify-braces-runtime.mjs",
 ]);
 const retainedScripts = files("scripts").filter((file) => !developmentScripts.has(file)
-  && !file.startsWith("scripts/dependency-review/") && !file.startsWith("scripts/dependency-security/"));
+  && !file.startsWith("scripts/dependency-review/") && !file.startsWith("scripts/dependency-security/")
+  && !file.startsWith("scripts/staff-enrollment/"));
 const runtimeSources = [...files("app"), ...files("components"), ...files("lib"), "proxy.ts"]
   .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !devLibraries.has(file));
 // Bound each test's synchronous AST workload as the repository grows, without
@@ -101,7 +103,7 @@ function importedModules(file: string, text = readFileSync(path.join(root, file)
   return modules;
 }
 
-describe("temporary development-only runtime tracing boundary", () => {
+describe("development and operator tooling runtime tracing boundary", () => {
   it.each([
     ['import value from "@/lib/scoped-braces-exception";', ["@/lib/scoped-braces-exception"]],
     ['export * as value from "../scripts/dependency-security/tool.mjs";', ["../scripts/dependency-security/tool.mjs"]],
@@ -123,7 +125,7 @@ describe("temporary development-only runtime tracing boundary", () => {
 
   it("matches no real project source outside the explicitly approved development assets", () => {
     const approvedFiles = new Set(expectedExcludes.filter((glob) => !glob.includes("*")).map((file) => file.slice(2)));
-    const approvedDirectories = ["vendor/braces/", "scripts/dependency-review/", "scripts/dependency-security/", ".dependency-audit/"];
+    const approvedDirectories = ["vendor/braces/", "scripts/dependency-review/", "scripts/dependency-security/", "scripts/staff-enrollment/", ".dependency-audit/"];
     // Dependencies and generated build outputs are separately checked by the
     // runtime-artifact verifier. Inventory all actual project sources here.
     const generatedRoots = new Set(["node_modules", ".git", ".next", ".preflight"]);
@@ -139,7 +141,7 @@ describe("temporary development-only runtime tracing boundary", () => {
 
   it("excludes all current review assets and generated proof from every server-route trace", () => {
     const assets = [
-      ...files("vendor/braces"), ...files("scripts/dependency-review"), ...files("scripts/dependency-security"),
+      ...files("vendor/braces"), ...files("scripts/dependency-review"), ...files("scripts/dependency-security"), ...files("scripts/staff-enrollment"),
       ...expectedExcludes.filter((glob) => !glob.includes("*")),
       ".dependency-audit/exception-proof.json", ".dependency-audit/runtime-proof.json",
       ".dependency-audit/full-attempt-1.json", ".dependency-audit/.nested/production-attempt-1.process.json",
