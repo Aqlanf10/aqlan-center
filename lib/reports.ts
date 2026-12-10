@@ -6295,15 +6295,16 @@ function validateDisbursementDays(report: DisbursementReportId, from: string | n
   }
 }
 
-export function validateCustomReportRange(params: URLSearchParams) {
+export function validateCustomReportRange(params: URLSearchParams): CurrencyFilter {
+  // A mistyped or ambiguous currency must not silently widen a financial report.
+  if (params.getAll("currency").length > 1) throw new ReportInputError("الفلاتر المكررة غير صالحة.");
+  const selected = params.get("currency") ?? "all";
+  if (selected !== "all" && !isCurrency(selected)) throw new ReportInputError("اختر عملة صحيحة.");
+
   const report = params.get("report");
   if (isDisbursementReport(report)) {
-    for (const key of ["report", "currency", "preset", "from", "to", "expenseRecipient", "expenseCategory"]) {
+    for (const key of ["report", "preset", "from", "to", "expenseRecipient", "expenseCategory"]) {
       if (params.getAll(key).length > 1) throw new ReportInputError("الفلاتر المكررة غير صالحة.");
-    }
-    const currency = params.get("currency");
-    if (currency !== null && currency !== "all" && !isCurrency(currency)) {
-      throw new ReportInputError("اختر عملة صحيحة.");
     }
     if (report === "expense-payees") {
       for (const key of ["expenseRecipient", "expenseCategory"]) {
@@ -6312,12 +6313,13 @@ export function validateCustomReportRange(params: URLSearchParams) {
       }
     }
     if (params.get("preset") === "custom") validateDisbursementDays(report, params.get("from"), params.get("to"));
-    return;
+    return selected;
   }
 
   if (params.get("preset") === "custom") {
-    validateReportMonthRange(params.get("report"), params.get("debtMode"), params.get("from"), params.get("to"));
+    validateReportMonthRange(report, params.get("debtMode"), params.get("from"), params.get("to"));
   }
+  return selected;
 }
 
 export function parseFilters(params: URLSearchParams, today?: string): ReportFilters {
@@ -6325,7 +6327,7 @@ export function parseFilters(params: URLSearchParams, today?: string): ReportFil
   const preset = (["today", "yesterday", "this_week", "this_month", "prev_month", "this_quarter", "this_year", "prev_year", "custom"] as const)
     .includes(presetRaw as PeriodPreset) ? (presetRaw as PeriodPreset) : "this_month";
   // فحص تواريخ الرابط الخام قبل أن يستبدل محلّل الفلاتر القيم الناقصة.
-  validateCustomReportRange(params);
+  const currency = validateCustomReportRange(params);
   const { from, to } = resolvePeriod(preset, params.get("from"), params.get("to"), today);
 
   const doctorIdRaw = params.get("doctorId");
@@ -6346,10 +6348,6 @@ export function parseFilters(params: URLSearchParams, today?: string): ReportFil
   const debtStatusRaw = params.get("debtStatus") ?? "all";
   const debtStatus = (["all", "indebted", "settled", "overdue"] as const).includes(debtStatusRaw as DebtStatusFilter)
     ? (debtStatusRaw as DebtStatusFilter) : "all";
-
-  const currencyRaw = params.get("currency") ?? "all";
-  const currency: CurrencyFilter = (["all", "YER", "SAR", "USD"] as const).includes(currencyRaw as CurrencyFilter)
-    ? (currencyRaw as CurrencyFilter) : "all";
 
   const compareRaw = params.get("compare") ?? "none";
   const compare = (["none", "prev_period", "prev_year"] as const).includes(compareRaw as CompareMode)
