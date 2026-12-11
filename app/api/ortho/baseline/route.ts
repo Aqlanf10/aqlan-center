@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalOrthoBaselinePost } from "@/lib/canonical-clinical-remaining";
 import { CLINIC_TIME_ZONE, recordOrthoBaseline } from "@/lib/db";
 import { checkBaselineDraft } from "@/lib/ortho-baseline";
 import { clinicDateString } from "@/lib/schedule";
@@ -15,6 +16,8 @@ export const dynamic = "force-dynamic";
  * والكاشير والمحاسب خارج مسارات التقويم أصلًا (قائمة السماح عند الباب). ولا فاتورة ولا زيارة تُنشأ هنا.
  */
 export async function POST(request: Request) {
+  const canonical = await canonicalOrthoBaselinePost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return json("انتهت الجلسة. سجّل الدخول من جديد.", 401);
   if (session.role !== "doctor" && session.role !== "admin") {

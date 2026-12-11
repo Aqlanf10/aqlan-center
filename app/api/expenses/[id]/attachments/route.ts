@@ -8,6 +8,9 @@ import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
 import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { contentMatchesMimeType, SIGNATURE_MISMATCH_MESSAGE } from "@/lib/magic-bytes";
 import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
+import { canonicalFinanceRawRoute, canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { commandCanonicalExpenseAttachmentUpload, readCanonicalExpenseAttachments } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +31,12 @@ const expenseIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 };
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    async (handle) => readCanonicalExpenseAttachments(handle, (await context.params).id),
+    "تعذّر تحميل المرفقات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canReadExpenseVoucher(session)) {
@@ -43,6 +52,17 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalFinanceRawRoute(async (handle) => {
+    const { id } = await context.params;
+    let form: FormData;
+    try {
+      form = await readBoundedFormData(request, UPLOAD_BODY_LIMIT_BYTES);
+    } catch (error) {
+      return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    return NextResponse.json(await commandCanonicalExpenseAttachmentUpload(handle, id, form), { status: 201, headers: NO_STORE });
+  }, "تعذّر حفظ الملف. أعد المحاولة.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (session.role === "reception" || !canHandleMoney(session.role)) {

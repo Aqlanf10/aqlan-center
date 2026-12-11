@@ -3,8 +3,16 @@ import { CLINIC_TIME_ZONE, getOpenShift, listShifts, listShiftPayments, listShif
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
 import { type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { readCanonicalFinanceReconciliation } from "@/lib/canonical-finance-operations";
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalFinanceReconciliation(handle),
+    "فشل جلب بيانات المطابقة.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "غير مصرح." }, { status: 401 });
   if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) {

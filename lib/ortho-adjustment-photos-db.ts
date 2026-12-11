@@ -35,7 +35,7 @@ export async function resolveActiveVisitIdForPatient(
   targetDate?: string | null,
   client?: SqlQueryable,
 ): Promise<number | null> {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const dateStr =
     targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
@@ -58,15 +58,18 @@ export async function resolveActiveVisitIdForPatient(
   return null;
 }
 
-export async function createOrGetDraftAdjustment(input: {
-  caseId: number;
-  clientRequestKey: string;
-  doneOn?: string | null;
-  phase?: string | null;
-  performingDoctor?: string | null;
-  recordedBy: string;
-  visitId?: number | null;
-}): Promise<
+export async function createOrGetDraftAdjustment(
+  input: {
+    caseId: number;
+    clientRequestKey: string;
+    doneOn?: string | null;
+    phase?: string | null;
+    performingDoctor?: string | null;
+    recordedBy: string;
+    visitId?: number | null;
+  },
+  client?: SqlQueryable,
+): Promise<
   | {
       ok: true;
       idempotentHit: boolean;
@@ -80,8 +83,8 @@ export async function createOrGetDraftAdjustment(input: {
     }
   | { ok: false; status: number; message: string }
 > {
-  await ensureOrthoAdjustmentPhotosSchema();
-  const pool = dbMod.getPool();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const cleanKey = input.clientRequestKey.trim().slice(0, 120);
   if (!cleanKey) {
     return { ok: false, status: 400, message: "مفتاح عدم التكرار (clientRequestKey) مطلوب لإنشاء مسودة الشدّة." };
@@ -152,7 +155,7 @@ export async function createOrGetDraftAdjustment(input: {
   const resolvedVisitId =
     input.visitId && Number.isInteger(input.visitId) && input.visitId > 0
       ? input.visitId
-      : await resolveActiveVisitIdForPatient(Number(orthoCase.patient_id), doneOn);
+      : await resolveActiveVisitIdForPatient(Number(orthoCase.patient_id), doneOn, pool);
 
   const inserted = await pool.query<{
     id: number;
@@ -195,8 +198,12 @@ export async function createOrGetDraftAdjustment(input: {
   };
 }
 
-export async function getAdjustmentContext(adjustmentId: number, client?: SqlQueryable) {
-  await ensureOrthoAdjustmentPhotosSchema();
+export async function getAdjustmentContext(
+  adjustmentId: number,
+  client?: SqlQueryable,
+  options?: { readOnly?: boolean },
+) {
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await db.query<{
     id: number;
@@ -211,10 +218,10 @@ export async function getAdjustmentContext(adjustmentId: number, client?: SqlQue
   }>(
     `SELECT a.id, a.case_id, c.patient_id, a.done_on::text AS done_on, a.visit_id,
             COALESCE(a.is_draft, FALSE) AS is_draft, a.performing_doctor, a.recorded_by,
-            u.display_name AS responsible_doctor_name
+            pr.name AS responsible_doctor_name
      FROM ortho_adjustments a
      JOIN ortho_cases c ON c.id = a.case_id
-     LEFT JOIN users u ON u.id = c.responsible_doctor_id
+     LEFT JOIN parties pr ON pr.id = c.responsible_doctor_id
      WHERE a.id = $1`,
     [adjustmentId],
   );
@@ -224,7 +231,7 @@ export async function getAdjustmentContext(adjustmentId: number, client?: SqlQue
   let visitId = row.visit_id !== null ? Number(row.visit_id) : null;
   if (visitId === null) {
     visitId = await resolveActiveVisitIdForPatient(Number(row.patient_id), row.done_on, db);
-    if (visitId !== null) {
+    if (visitId !== null && !options?.readOnly) {
       await db.query(`UPDATE ortho_adjustments SET visit_id = $2 WHERE id = $1 AND visit_id IS NULL`, [
         adjustmentId,
         visitId,
@@ -237,9 +244,9 @@ export async function getAdjustmentContext(adjustmentId: number, client?: SqlQue
   };
 }
 
-export async function listAdjustmentPhotos(adjustmentId: number) {
-  await ensureOrthoAdjustmentPhotosSchema();
-  const pool = dbMod.getPool();
+export async function listAdjustmentPhotos(adjustmentId: number, client?: SqlQueryable) {
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
     id: number;
     adjustment_id: number;
@@ -297,7 +304,7 @@ export async function findIdempotentAdjustmentPhoto(
   clientUploadKey: string,
   client?: SqlQueryable,
 ) {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await db.query<{ id: number; document_id: number; taken_at: string | Date; capture_phase: string | null }>(
     `SELECT id, document_id, taken_at, capture_phase
@@ -314,7 +321,7 @@ export async function verifyParentPhotoBelongsToAdjustment(
   caseId: number,
   client?: SqlQueryable,
 ): Promise<{ ok: boolean; parentDocumentId: number | null; photoView: string | null; capturePhase: CapturePhase }> {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await db.query<{
     id: number;
@@ -355,7 +362,7 @@ export async function findAdjustmentPhotoByDocumentId(
   photoView: string;
   performingDoctor: string | null;
 } | null> {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await db.query<{
     id: number;
@@ -410,7 +417,7 @@ export async function linkAdjustmentPhoto(
   },
   client?: SqlQueryable,
 ) {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const phase = normalizeCapturePhase(input.capturePhase);
   const parsedTakenAt =
@@ -447,7 +454,7 @@ export async function linkAdjustmentPhoto(
 }
 
 export async function getAdjustmentLock(adjustmentId: number, client?: SqlQueryable) {
-  await ensureOrthoAdjustmentPhotosSchema();
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
   const db = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await db.query<{
     adjustment_id: number;
@@ -471,14 +478,17 @@ export async function getAdjustmentLock(adjustmentId: number, client?: SqlQuerya
   };
 }
 
-export async function setAdjustmentLock(input: {
-  adjustmentId: number;
-  locked: boolean;
-  actor: string;
-  reason?: string;
-}) {
-  await ensureOrthoAdjustmentPhotosSchema();
-  const pool = dbMod.getPool();
+export async function setAdjustmentLock(
+  input: {
+    adjustmentId: number;
+    locked: boolean;
+    actor: string;
+    reason?: string;
+  },
+  client?: SqlQueryable,
+) {
+  if (!client) await ensureOrthoAdjustmentPhotosSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   if (input.locked) {
     await pool.query(`UPDATE ortho_adjustments SET is_draft = FALSE WHERE id = $1`, [input.adjustmentId]);
     await pool.query(

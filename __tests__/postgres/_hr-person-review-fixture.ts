@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { sessionCredentialVersion, type SessionPayload } from '../../lib/auth';
 import { reviewHrPersonIdentity, applyHrPersonIdentityPlan } from '../../lib/hr-person-identity';
 import { openBackupTimestampFixture } from './_backup-timestamp-fixture';
@@ -19,7 +18,6 @@ export async function openPersonIdentityReviewFixture() {
   };
   try {
     await db.resetPoolForTesting(); await db.ensureSchema();
-    await owned.source.query(readFileSync(new URL('../../docs/proposals/hr-person-identity.sql', import.meta.url), 'utf8'));
     const account = async (role: SessionPayload['role'] = 'admin') => {
       const username = `identity-review-${++serial}`;
       const { rows: [row] } = await owned.source.query(`INSERT INTO users(username,display_name,password_hash,role)

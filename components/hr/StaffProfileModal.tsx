@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import Link from 'next/link';
 import { useSession } from '@/components/SessionProvider';
 import { Modal } from '@/components/Modal';
+import { OwnerRecordActionMenu } from '@/components/owner/OwnerRecordActionMenu';
 import { operationalStatusLabel } from '@/lib/hr-operational-employment-shared';
 import { HR_ATTENDANCE_STATUS_LABELS, HR_CONTRACT_STATUS_LABELS, type HrAttendanceRecordView, type HrContractView, type HrLeaveBalanceView } from '@/lib/hr-contracts-attendance-shared';
 import { CURRENCIES, CURRENCY_SHORT, formatAmount, type Currency } from '@/lib/money';
@@ -59,7 +60,18 @@ function StaffProfileView({ staffId, onClose, onEdit }: Props) {
     <div className="mx-auto w-full min-w-0 max-w-3xl rounded-2xl bg-white p-4 shadow-raised [overflow-wrap:anywhere] [&_div]:min-w-0 [&_fieldset]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 sm:p-6">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="text-lg font-bold text-navy-900">{staff?.fullName ?? 'ملف الموظف'}</h2>{staff && <p className="text-sm text-navy-600">{staff.jobTitle} · {operationalStatusLabel(staff)}</p>}</div>
-        <button onClick={onClose} className="rounded-xl border px-3 py-2 text-sm">إغلاق الملف</button>
+        <div className="flex items-center gap-2">
+          {staff && (
+            <OwnerRecordActionMenu
+              entityKind="hr_staff"
+              entityId={staff.id}
+              entityLabel={staff.fullName}
+              triggerLabel="إجراءات المالك"
+              onCompleted={() => { invalidate(); onClose(); }}
+            />
+          )}
+          <button onClick={onClose} className="rounded-xl border px-3 py-2 text-sm">إغلاق الملف</button>
+        </div>
       </div>
       <nav aria-label="تبويبات ملف الموظف" className="mb-4 flex flex-wrap gap-2">
         {tabs.map(([id, label]) => <Link key={id} href={href({ profileTab: id })} prefetch={false} scroll={false} aria-current={tab === id ? 'page' : undefined}

@@ -677,3 +677,57 @@ accounts without a custom profile row. Neither this listing nor CI authorizes a
 Production rollout.
 
 
+
+Trial release: migration 0095 no longer grants ownership according to account order.
+Fresh installs record the new file digest. The exact previously released digest
+`eca0ea806e0d69ae68b6796afa0f93e597e5cc936b6bb32d0aa58a54eaa7e86e`
+remains recognized on startup and by the migrator, without replaying the migration
+or changing its registry row. Status and exact-file preflight intentionally still
+show the historical checksum difference. Unexpected digests remain blocked.
+
+No web request or startup event can enroll an owner. An explicit operator-configured
+`CLINIC_OWNER_USER_ID` is authoritative; otherwise only a database singleton with
+a recognized operator/owner-proof/verified attestation is eligible. Unrecognized,
+blank, demo-in-hosted and inferred bindings are not erased or promoted; they
+require separate operator review. The historical `users.is_owner` bit is not
+authorization. No accounts or grants are rewritten as part of this change.
+
+
+### 0083–0086 (M4 Inventory, Procurement, Custody & Supplier Finance)
+
+- `0083_inventory_procurement.sql`: ملفات الأصناف، مواقع التخزين، نسخ وحدات العبوات، سياسات الاعتماد، وطلبات وأوامر واستلامات الشراء والحجر.
+- `0084_inventory_custody.sql`: عهدة الأطباء ودفترها، الجرد الميداني، قرارات الهدر، والتسويات الدورية.
+- `0085_inventory_supplier_finance.sql`: فواتير الموردين ومطالبات أرقامها الحصرية وربطها باستلامات الشراء.
+- `0086_inventory_command_lifecycle.sql`: إيصالات دورة حياة أوامر المخزون والمشتريات ومنع تكرار التنفيذ.
+
+
+### 0095–0099 (OrthoCore Privacy, Chairside Photos, Workspace & Multi-Currency Insurance)
+
+- `0095_ortho_privacy_permissions.sql`: قواعد خصوصية وصلاحيات وحدة تقويم الأسنان، التفويضات المقيّدة، وسجل تدقيق الخصوصية (دون المساس بجدول `users` أو إضافة عمود ملكية موازٍ).
+- `0096_ortho_adjustment_photos.sql`: صور جلسات الشدّة السريرية وأقفال اعتماد الجلسات ومفاتيح عدم التكرار.
+- `0097_ortho_advanced_workspace_ai.sql`: مساحة عمل تقويم الأسنان المتقدمة (`ortho_case_workspaces`)، القياسات والتحليلات المعتمدة، وسجل استخدام المساعد الذكي المحكوم.
+- `0098_insurance_billing_automation.sql`: شركات التأمين وموافقات الفواتير وسندات التحصيل والرد بعملة الفاتورة الأصلية مع قيود يومية مزدوجة.
+- `0099_insurance_company_settings.sql`: نسب التغطية الافتراضية وسقوف التغطية ورموز حسابات الذمم والتسوية لشركات التأمين.
+
+### مسار مرشح التحويل التجريبي
+
+| الهجرة | الأثر |
+|---|---|
+| `0100_staff_capability_grants.sql` | جداول سجل الصلاحيات التاريخية وربط المالك من الإصدار `53c4be78`. |
+| `0101_lab_dispatch_and_units.sql` | إرسالية تيجان مستقلة وربط إذن الطباعة بحساب الموظف والمهمة والطلب. |
+| `0102_supplier_partial_returns.sql` | مرتجع صنف من دفعة مستلمة، مع حركة مخزون وإشعار دائن مرتبطين بالمستحق. |
+| `0103_patient_number_series.sql` | سلاسل ملفات يحددها المالك وهوية مُصدر مستقلة عن اللقطة. قواعد #52 التي سجلت نفس البصمة عند `0100` تحتفظ بصفها وإصدار أرقامها عبر مسار التوافق المقيّد. |
+| `0105_supplier_advances_and_opening_import.sql` | دفعات المورد المقدمة المرتبطة بأوامر الشراء وتسويتها (P21)، ودُفعات استيراد الأرصدة التاريخية المعيدة للمطابقة (P33). |
+| `0106_owner_setup_tokens.sql` | رموز إعداد حساب المالك المجزّأة قصيرة العمر والمربوطة بالحساب والبيئة (للاستعمال مرة واحدة مع استهلاك ذري وتدقيق غير سرّي). |
+| `0107_hr_person_identity_and_lifecycle.sql` | جداول ربط هوية الموظف والطبيب بمعرّفات صريحة (ملف HR، حسابات الدخول، والجهة المالية/السريرية)، ومفاتيح منع التكرار للتسجيل الموحّد، وفصل تعليق الدخول الأمني الفوري عن إنهاء الخدمة اللحظي والمؤرخ بتوقيت المركز. |
+
+## إيصالات التكامل فوق Studio
+
+| الملف | أثره |
+|---|---|
+| `0074_lab_work_intents.sql` | يرد أصل الملف وبصمته في [جرد الهجرات](security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv). |
+| `0079_ortho_followup_coverage.sql` | يرد أصل الملف وبصمته في [جرد الهجرات](security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv). |
+| `0080_patient_numbering.sql` | يرد أصل الملف وبصمته في [جرد الهجرات](security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv). |
+| `0081_invoice_archive.sql` | يرد أصل الملف وبصمته في [جرد الهجرات](security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv). |
+| `0082_invoice_service_additions.sql` | يرد أصل الملف وبصمته في [جرد الهجرات](security/staff-cutover/EXPERIMENTAL_MIGRATION_LINEAGE.tsv). |
+| `0104_studio_numbering_handoff.sql` | حجز مُصدر Studio إلى أن يثبت سجل الإصدار المنفصل ويُقفل المصدر القديم. |

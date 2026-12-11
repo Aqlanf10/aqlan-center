@@ -13,14 +13,15 @@ import fs from "node:fs";
 
 export interface TlsDecision {
   mode: "disabled" | "verified" | "encrypted-unverified";
-  ssl: false | { rejectUnauthorized: boolean; ca?: string[] };
+  ssl: false | { rejectUnauthorized: boolean; ca?: string[]; servername?: string };
   warning: string | null;
 }
 
-type TlsOptions = {
+export type TlsOptions = {
   rootCertPath?: string;
   rootCertPem?: string;
   productionRuntime?: boolean;
+  servername?: string;
 };
 
 function isLocalHost(host: string): boolean {
@@ -84,13 +85,45 @@ function trustedRootCa(options: TlsOptions): string | null {
   }
 }
 
+const PG_CONNECTION_STRING_SSL_PARAMS = [
+  "sslmode",
+  "ssl",
+  "sslrootcert",
+  "sslcert",
+  "sslkey",
+  "sslcrl",
+  "uselibpqcompat",
+] as const;
+
+/**
+ * يزيل معاملات SSL من نص الرابط بعد اتخاذ قرار `decideTls` حتى لا يقوم محلل
+ * `pg-connection-string` باستبدال كائن `{ rejectUnauthorized: true, ca }` الصريح.
+ */
+export function stripPgSslQueryParams(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    let mutated = false;
+    for (const key of [...url.searchParams.keys()]) {
+      if ((PG_CONNECTION_STRING_SSL_PARAMS as readonly string[]).includes(key.toLowerCase())) {
+        url.searchParams.delete(key);
+        mutated = true;
+      }
+    }
+    return mutated ? url.toString() : connectionString;
+  } catch {
+    return connectionString;
+  }
+}
+
 export function decideTls(connectionString: string, options: TlsOptions = {}): TlsDecision {
   const lowered = connectionString.toLowerCase();
   const sslmode = sslModeFromUrl(connectionString);
   const host = parseDatabaseHost(connectionString)?.host ?? "";
+  const explicitServername = options.servername?.trim() || undefined;
+  const effectiveLocal = !explicitServername && isLocalHost(host);
 
   if (sslmode === "disable") {
-    if (isLocalHost(host) || !lowered.includes("://")) {
+    if (effectiveLocal || !lowered.includes("://")) {
       return { mode: "disabled", ssl: false, warning: null };
     }
     if (isProductionTlsContext(options)) {
@@ -108,13 +141,26 @@ export function decideTls(connectionString: string, options: TlsOptions = {}): T
         + "(تطوير/اختبار فقط). صنّف الهدف بDATABASE_ENVIRONMENT قبل أي استخدام جدي.",
     };
   }
-  if (isLocalHost(host)) {
+  if (effectiveLocal) {
     return { mode: "disabled", ssl: false, warning: null };
   }
 
   const ca = trustedRootCa(options);
+  if (sslmode === "no-verify" && (ca || isProductionTlsContext(options))) {
+    throw new Error(
+      "سياسة TLS للإنتاج (P0): sslmode=no-verify مرفوض في سياق الإنتاج أو عند تفعيل شهادة الجذر — "
+      + "لا يُسمح بتجاوز التحقق من سلسلة الشهادة أو هوية الخادم.",
+    );
+  }
+
   if (ca) {
-    return { mode: "verified", ssl: { rejectUnauthorized: true, ca: [ca] }, warning: null };
+    return {
+      mode: "verified",
+      ssl: explicitServername
+        ? { rejectUnauthorized: true, ca: [ca], servername: explicitServername }
+        : { rejectUnauthorized: true, ca: [ca] },
+      warning: null,
+    };
   }
 
   if (sslmode === "verify-full" || sslmode === "verify-ca") {
@@ -126,7 +172,9 @@ export function decideTls(connectionString: string, options: TlsOptions = {}): T
 
   return {
     mode: "encrypted-unverified",
-    ssl: { rejectUnauthorized: false },
+    ssl: explicitServername
+      ? { rejectUnauthorized: false, servername: explicitServername }
+      : { rejectUnauthorized: false },
     warning:
       "تنبيه أمني (مخاطرة متبقية معلنة): اتصال PostgreSQL بعيد مشفَّر لكن بلا التحقق "
       + "من سلسلة الشهادة (rejectUnauthorized=false — قابل لانتحال الخادم داخل الشبكة). "
@@ -134,8 +182,29 @@ export function decideTls(connectionString: string, options: TlsOptions = {}): T
   };
 }
 
-export function sslForConnection(connectionString: string): false | { rejectUnauthorized: boolean; ca?: string[] } {
-  const decision = decideTls(connectionString);
+export function sslForConnection(
+  connectionString: string,
+  options?: TlsOptions,
+): false | { rejectUnauthorized: boolean; ca?: string[]; servername?: string } {
+  const decision = decideTls(connectionString, options);
   if (decision.warning) console.warn(`[db-tls] ${decision.warning}`);
   return decision.ssl;
+}
+
+export function pgTlsClientConfig(
+  connectionString: string,
+  options?: TlsOptions,
+): {
+  connectionString: string;
+  ssl: TlsDecision["ssl"];
+  mode: TlsDecision["mode"];
+  warning: string | null;
+} {
+  const decision = decideTls(connectionString, options);
+  return {
+    connectionString: stripPgSslQueryParams(connectionString),
+    ssl: decision.ssl,
+    mode: decision.mode,
+    warning: decision.warning,
+  };
 }

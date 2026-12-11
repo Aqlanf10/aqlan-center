@@ -345,6 +345,16 @@ export function planOrderIssue(input: {
   return planOrderIssueInternal(input);
 }
 
+/** Computes the authoritative total minor value of an issued purchase order. */
+export function issuedPurchaseOrderTotalMinor(order: IssuedPurchaseOrder): number {
+  validateOrder(order);
+  const subtotal = order.lines.reduce((total, line) => {
+    invariant(line.price.state === "known", "unconfirmed_order_price", "Issued orders require a known approved quote price");
+    return total + BigInt(priceTotal(line.price, line.quantity, order.currency)!);
+  }, 0n);
+  return safeMinor(subtotal + BigInt(order.shippingMinor) - BigInt(order.discountMinor));
+}
+
 function planOrderIssueInternal(
   input: {
     readonly order: PurchaseOrder;

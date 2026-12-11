@@ -140,6 +140,15 @@ describe("F-8 — مصبّ التفصيل من المحرّك نفسه", () => {
     })).toEqual(commissionForPatientAtEventTime(invoices, chunks, policy));
   });
 
+  it("applies the owner's collection example with and without the material deduction", () => {
+    const shares = [{ doctorId: 7, amountMinor: 10000, currency: "YER" as const, labCostMinor: 2000, materialCostMinor: 2000 }];
+    const payment = [{ invoiceId: 1, amount: 10000, sourceTime: "2024-02-01T00:00:00Z" }];
+    for (const [deductMaterialCost, earned] of [[true, 2400], [false, 3200]] as const) {
+      const config = parseDoctorCommissionConfig({ defaultPercent: 40, deductLabCost: true, deductMaterialCost });
+      expect(commissionForPatientAtEventTime([invoice({ doctorShares: shares })], payment, () => ({ percent: 0, config })).get(7)?.YER.earnedMinor).toBe(earned);
+    }
+  });
+
   it("F-4 — تكلفة المواد تُخصم فقط حين تنصّ سياسة الطبيب", () => {
     const shares = [{ doctorId: 7, amountMinor: 10000, currency: "YER" as const, materialCostMinor: 2000 }];
     const chunks = [{ invoiceId: 1, amount: 10000, sourceTime: "2024-02-01T00:00:00Z" }];

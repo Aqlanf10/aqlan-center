@@ -9,6 +9,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { LEGACY_RX_DRAFT_KEYS } from "@/lib/prescription-print-query";
 
 export const dynamic = "force-dynamic";
@@ -37,12 +38,8 @@ export default async function PrescriptionPrintPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const session = await requireSession();
-  if (!session) notFound();
-
-  /* Saved prescriptions are clinical documents: existing doctor/admin access
-     and the patient's own scope still apply. */
-  if (!isAdmin(session.role) && session.role !== "doctor") notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const patientId = savedId((await params).id);
   const query = await searchParams;
@@ -52,12 +49,32 @@ export default async function PrescriptionPrintPage({
   if (patientId === null || prescriptionId === null
     || LEGACY_RX_DRAFT_KEYS.some(key => Object.hasOwn(query, key))) notFound();
 
-  if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
-  const stored = await getPrescription(prescriptionId);
-  if (!stored || stored.id !== prescriptionId || stored.patientId !== patientId) notFound();
+  let stored: NonNullable<Awaited<ReturnType<typeof getPrescription>>>;
+  let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
 
-  const [patient, settings] = await Promise.all([getPatient(patientId), getSettingsSafe()]);
-  if (!patient || patient.id !== patientId) notFound();
+  if (selected.kind === "canonical") {
+    const { readCanonicalPrescriptionPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalPrescriptionPrint(selected.handle, patientId, prescriptionId).catch(() => null);
+    if (!canonical) notFound();
+    stored = canonical.stored;
+    patient = canonical.patient;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    /* Saved prescriptions are clinical documents: existing doctor/admin access
+       and the patient's own scope still apply. */
+    if (!isAdmin(session.role) && session.role !== "doctor") notFound();
+    if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
+    const foundStored = await getPrescription(prescriptionId);
+    if (!foundStored || foundStored.id !== prescriptionId || foundStored.patientId !== patientId) notFound();
+    const [foundPatient, foundSettings] = await Promise.all([getPatient(patientId), getSettingsSafe()]);
+    if (!foundPatient || foundPatient.id !== patientId) notFound();
+    stored = foundStored;
+    patient = foundPatient;
+    settings = foundSettings;
+  }
 
   const { items: rxItems, instructionsLang: lang, diagnosis: diagnosisText, notes: notesText } = stored;
   const dateStr = clinicDateString(new Date(stored.createdAt), CLINIC_TIME_ZONE);

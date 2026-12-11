@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { CLINIC_TIME_ZONE, browsePatients, createPatientWithDuplicateReview, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
+import { CLINIC_TIME_ZONE, PatientCreateReplayConflictError, browsePatients, createPatientWithDuplicateReview, findUserByUsername, getSettings, isPeriodLocked, recordAudit, searchPatients, setPatientOpeningBalance } from "@/lib/db";
 import { parseListFilter, parseListSort } from "@/lib/patient-browse";
 import { openingBalanceAccess, parseOpeningInput, type OpeningInput } from "@/lib/opening-access";
 import { PATIENT_AUDIT_FIELDS, auditSnapshot } from "@/lib/audit-diff";
@@ -11,6 +12,119 @@ import { requireSession } from "@/lib/session";
 import { duplicateWarning } from "@/lib/duplicates";
 import { isRestrictedRole } from "@/lib/role-routes";
 import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
+import { readCanonicalPatientSearch, readCanonicalPatientBrowse } from "@/lib/canonical-patient-reads";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
+import { commandCanonicalPatientCreate } from "@/lib/canonical-patient-writes";
+import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
+async function canonicalGet(request: Request, handle: VerifiedDurableSession) {
+  const params = new URL(request.url).searchParams;
+  const term = params.get("q") ?? "";
+  try {
+    if (term.trim()) {
+      const { rows } = await readCanonicalPatientSearch(handle, { kind: "search", term });
+      return NextResponse.json(rows, { headers: NO_STORE });
+    }
+    const page = Math.max(0, Math.floor(Number(params.get("page") ?? 0)) || 0);
+    const body = await readCanonicalPatientBrowse(handle, {
+      kind: "browse", page, filter: parseListFilter(params.get("filter")), sort: parseListSort(params.get("sort")),
+      flag: (params.get("flag") ?? "").trim().slice(0, 30) || null, today: clinicDateString(new Date(), CLINIC_TIME_ZONE),
+    });
+    return NextResponse.json(body, { headers: NO_STORE });
+  } catch (error) {
+    return canonicalPatientReadFailure(error, "تعذّر البحث. أعد المحاولة.");
+  }
+}
+
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+function parsePatientCreateIdempotency(
+  request: Request,
+  source: Record<string, unknown>,
+): { ok: true; key?: string } | { ok: false; message: string } {
+  const headerRaw = request.headers.get("idempotency-key");
+  const headerKey = headerRaw !== null ? headerRaw.trim() : "";
+  const bodyKey = typeof source.requestId === "string" ? source.requestId.trim() : "";
+  if (headerRaw !== null && !headerKey) {
+    return { ok: false, message: "مفتاح منع التكرار غير صالح." };
+  }
+  if (source.requestId !== undefined && typeof source.requestId !== "string") {
+    return { ok: false, message: "معرّف الطلب غير صالح." };
+  }
+  if (headerKey && bodyKey && headerKey !== bodyKey) {
+    return { ok: false, message: "مفتاح منع التكرار في الترويسة يختلف عن معرّف الطلب." };
+  }
+  const key = headerKey || bodyKey;
+  if (!key) return { ok: true };
+  if (!IDEMPOTENCY_KEY_RE.test(key)) {
+    return { ok: false, message: "مفتاح منع التكرار غير صالح." };
+  }
+  return { ok: true, key };
+}
+
+function patientCreatePayloadSha256(
+  input: unknown,
+  confirmDuplicate: boolean,
+  opening: OpeningInput | null,
+): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ input, confirmDuplicate, opening }))
+    .digest("hex");
+}
+
+async function canonicalPost(request: Request, handle: VerifiedDurableSession) {
+  let body: unknown;
+  try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
+    const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+    return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+  }
+  const source = (body ?? {}) as Record<string, unknown>;
+  const idempotency = parsePatientCreateIdempotency(request, source);
+  if (!idempotency.ok) {
+    return NextResponse.json({ code: "invalid_idempotency_key", message: idempotency.message }, { status: 400, headers: NO_STORE });
+  }
+  const validation = validatePatient(source, clinicDateString(new Date(), CLINIC_TIME_ZONE));
+  if (!validation.ok) {
+    return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400, headers: NO_STORE });
+  }
+  const rawOpening = source.openingBalance;
+  if (rawOpening && typeof rawOpening === "object" && String((rawOpening as Record<string, unknown>).amount ?? "").trim()) {
+    return NextResponse.json({ code: "opening_balance_not_canonical", field: "openingBalance",
+      message: "تسجيل الرصيد السابق لم يُنقل بعد إلى الهوية الموحّدة. أنشئ الملف دون الرصيد، ويُسجَّل الرصيد حين تُنقل شاشة الحساب." },
+      { status: 409, headers: NO_STORE });
+  }
+  try {
+    const confirmDuplicate = source.confirmDuplicate === true;
+    const payloadSha256 = idempotency.key
+      ? patientCreatePayloadSha256(validation.value, confirmDuplicate, null)
+      : undefined;
+    const result = idempotency.key
+      ? await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate, undefined, {
+          idempotencyKey: idempotency.key,
+          payloadSha256,
+        })
+      : await commandCanonicalPatientCreate(handle, validation.value, confirmDuplicate);
+    if (result.kind === "duplicates") {
+      return NextResponse.json({ message: result.message, duplicates: result.duplicates, disclosed: result.disclosed }, { status: 409, headers: NO_STORE });
+    }
+    if (result.replayed) {
+      return NextResponse.json({ ...result.patient, idempotencyReplayed: true }, { status: 200, headers: NO_STORE });
+    }
+    return NextResponse.json(result.patient, { status: 201, headers: NO_STORE });
+  } catch (error) {
+    if (error instanceof PatientCreateReplayConflictError) {
+      return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+    }
+    const held = patientNumberIssuanceHeldResponse(error, NO_STORE);
+    if (held) return held;
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
+    return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500, headers: NO_STORE });
+  }
+}
+
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +134,10 @@ const denied = () =>
 const PAGE_SIZE = 25;
 
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "canonical") return canonicalGet(request, selected.handle);
+  if (selected.kind === "denied") return denied();
+
   const session = await requireSession();
   if (!session) return denied();
   const params = new URL(request.url).searchParams;
@@ -86,6 +204,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "canonical") return canonicalPost(request, selected.handle);
+  if (selected.kind === "denied") return denied();
+
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);
@@ -101,8 +223,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
   }
 
+  const sourceBody = (body ?? {}) as Record<string, unknown>;
+  const idempotency = parsePatientCreateIdempotency(request, sourceBody);
+  if (!idempotency.ok) {
+    return NextResponse.json({ code: "invalid_idempotency_key", message: idempotency.message }, { status: 400 });
+  }
+
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
-  const validation = validatePatient((body ?? {}) as Record<string, unknown>, today);
+  const validation = validatePatient(sourceBody, today);
   if (!validation.ok) {
     return NextResponse.json({ message: validation.message, field: validation.field }, { status: 400 });
   }
@@ -110,7 +238,7 @@ export async function POST(request: Request) {
   /* (DAY1 — قرار المالك) مريضٌ سابق عليه مبلغٌ من قبل النظام: يُسجَّل رصيده السابق مع
      ملفه في الطلب نفسه — يُتحقق من الصلاحية والمبلغ **قبل** إنشاء الملف فلا يولد ملفٌ
      ناقص؛ والاستقبال يضيف (إن فعّله الإعداد) والمدير يضيف ويعدّل. */
-  const rawOpening = (body as Record<string, unknown> | null)?.openingBalance;
+  const rawOpening = sourceBody.openingBalance;
   let opening: OpeningInput | null = null;
   if (rawOpening && typeof rawOpening === "object" && String((rawOpening as Record<string, unknown>).amount ?? "").trim()) {
     const settings = await getSettings().catch(() => null);
@@ -127,8 +255,18 @@ export async function POST(request: Request) {
   }
 
   try {
-    const confirmed = (body as Record<string, unknown>)?.confirmDuplicate === true;
-    const registration = await createPatientWithDuplicateReview(validation.value, confirmed);
+    const confirmed = sourceBody.confirmDuplicate === true;
+    const payloadSha256 = idempotency.key
+      ? patientCreatePayloadSha256(validation.value, confirmed, opening)
+      : undefined;
+    const registration = idempotency.key
+      ? await createPatientWithDuplicateReview(validation.value, confirmed, {
+          actor: session.username,
+          actorRole: session.role,
+          idempotencyKey: idempotency.key,
+          payloadSha256,
+        })
+      : await createPatientWithDuplicateReview(validation.value, confirmed);
     if (!registration.ok) {
       return NextResponse.json(
         { message: duplicateWarning(registration.duplicates), duplicates: registration.duplicates },
@@ -136,15 +274,23 @@ export async function POST(request: Request) {
       );
     }
     const created = registration.patient;
-    await recordAudit({
-      action: "patient.create",
-      entity: "patient", entityId: created.id, entityLabel: `${created.fullName} (${created.patientNumber})`,
-      details: { ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS), تأكيد_رغم_التكرار: confirmed },
-      actor: session.username, actorRole: session.role,
-    });
+    if (!registration.auditRecorded) {
+      await recordAudit({
+        action: "patient.create",
+        entity: "patient", entityId: created.id, entityLabel: `${created.fullName} (${created.patientNumber})`,
+        details: { ...auditSnapshot(created as unknown as Record<string, unknown>, PATIENT_AUDIT_FIELDS), تأكيد_رغم_التكرار: confirmed },
+        actor: session.username, actorRole: session.role,
+      });
+    }
     const publicCreated = session.role === "reception"
       ? { id: created.id, patientNumber: created.patientNumber, fullName: created.fullName, phone: created.phone }
       : created;
+    if (registration.replayed) {
+      return NextResponse.json(
+        { ...publicCreated, idempotencyReplayed: true },
+        { status: 200, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
+      );
+    }
     if (opening) {
       try {
         await setPatientOpeningBalance({
@@ -167,7 +313,12 @@ export async function POST(request: Request) {
       publicCreated,
       { status: 201, headers: session.role === "reception" ? { "Cache-Control": "private, no-store" } : undefined },
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof PatientCreateReplayConflictError) {
+      return NextResponse.json({ code: error.code, message: error.message }, { status: error.status });
+    }
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر حفظ المريض. أعد المحاولة." }, { status: 500 });
   }
 }

@@ -87,6 +87,7 @@ export interface PatientCephProps {
   orthoCaseId?: number | null;
   currentPhase?: OrthoPhase | null;
   embedded?: boolean;
+  readOnly?: boolean;
   onAnalysisCreated?: (analysisId: number) => void;
 }
 
@@ -158,17 +159,18 @@ export function PatientCeph({
   orthoCaseId: propOrthoCaseId,
   currentPhase,
   embedded = false,
+  readOnly = false,
   onAnalysisCreated,
 }: PatientCephProps) {
   const session = useSession();
   // Same canonical principal/role/permission scope as the orthodontic parent.
   // Display-name-only changes must not dismiss an ordinary same-owner draft.
   const authority = JSON.stringify(session ? [session.username, session.role, session.permissions ?? null] : null);
-  const owner = useMemo(createWriteOwner, [patientId, propOrthoCaseId, authority]);
+  const owner = useMemo(() => createWriteOwner(), [patientId, propOrthoCaseId, authority]);
   // These endpoints and image options are patient-wide; case changes only
   // retire writes and change the summary projection, without another read.
-  const readOwner = useMemo(createReadOwner, [patientId, authority]);
-  const mayCreate = !!session?.username?.trim() && (session.role === "admin" || session.role === "reception"
+  const readOwner = useMemo(() => createReadOwner(), [patientId, authority]);
+  const mayCreate = !readOnly && !!session?.username?.trim() && (session.role === "admin"
     || (session.role === "doctor" && session.permissions?.canUploadXrays === true));
   useLayoutEffect(() => {
     owner.activate();
@@ -408,12 +410,12 @@ export function PatientCeph({
               )}
             </div>
 
-            <Link
+            {!readOnly && <Link
               href={`/ceph/${latestCompleted.id}`}
               className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 border border-emerald-200 hover:bg-emerald-50"
             >
               استعراض المخطط والتتبع ←
-            </Link>
+            </Link>}
           </div>
 
           <div className="mt-2 grid grid-cols-3 sm:grid-cols-4 gap-2 text-center">
@@ -797,13 +799,13 @@ export function PatientCeph({
                     </td>
 
                     <td className="px-3 py-2.5 text-left">
-                      <Link
+                      {!readOnly && <Link
                         href={`/ceph/${a.id}`}
                         className="inline-flex items-center gap-1 rounded-lg bg-navy-800 px-3 py-1 text-[11px] font-bold text-white hover:bg-navy-900 transition-colors"
                       >
                         <span>فتح التتبع</span>
                         <span>←</span>
-                      </Link>
+                      </Link>}
                     </td>
                   </tr>
                 );

@@ -1,6 +1,11 @@
 import { AnalysisMetric, DentitionStage, PatientCase } from "./types";
 import { REQUIRED_T0_VIEWS } from "./translations";
 
+/** Do not carry the disputed extraction index from archived snapshots into new reports. */
+export function reportableCephMetrics(metrics: AnalysisMetric[]) {
+  return metrics.filter(metric => metric.key !== 'KIM_EI' && metric.key !== 'EXT_INDEX');
+}
+
 export const ORTHO_FORMULA_VERSION = "2026.12.1";
 
 export interface ClinicalAnalysisReference {
@@ -513,33 +518,23 @@ export function computeCephalometricMetrics(
   // Kim's Analysis (1974 / 1978 / 1994): ODI, APDI, Combination Factor (CF), and Extraction Index (EI - Advisory Only)
   // Palatal plane angle to FH: positive when palatal plane slopes downward-anteriorly, negative when upward-anteriorly
   const ppFhSigned = (() => {
-    if (!Po || !Or || !PNS || !ANS) return 0;
+    if (!Po || !Or || !PNS || !ANS) return null;
     const fhx = (Or.x - Po.x) * anteriorSign;
     const fhy = Or.y - Po.y;
     const ppx = (ANS.x - PNS.x) * anteriorSign;
     const ppy = ANS.y - PNS.y;
     const m1 = Math.hypot(fhx, fhy);
     const m2 = Math.hypot(ppx, ppy);
-    if (m1 === 0 || m2 === 0) return 0;
+    if (m1 === 0 || m2 === 0) return null;
     return (Math.atan2(fhx * ppy - fhy * ppx, fhx * ppx + fhy * ppy) * 180) / Math.PI;
   })();
   const abToMp = A && B && Go && Me ? acuteAngleBetweenLines(A, B, Go, Me) : null;
-  const odi = abToMp !== null ? Number((abToMp + ppFhSigned).toFixed(1)) : null;
+  const odi = abToMp !== null && ppFhSigned !== null ? Number((abToMp + ppFhSigned).toFixed(1)) : null;
   const apdi =
-    facialAngle !== null && abPlaneAngle !== null
+    facialAngle !== null && abPlaneAngle !== null && ppFhSigned !== null
       ? Number((facialAngle + abPlaneAngle + ppFhSigned).toFixed(1))
       : null;
   const kimCf = odi !== null && apdi !== null ? Number((odi + apdi).toFixed(1)) : null;
-  // Kim's Extraction Index (Kim Y.H., Angle Orthod / Contemporary Orthodontics):
-  // EI = CF - |(140 - Interincisal) / 5| - (Lip protrusion adjustment when available). Strictly advisory!
-  const kimEi = (() => {
-    if (kimCf === null) return null;
-    const iiAdj = interincisal !== null ? (interincisal - 140) / 5 : 0;
-    const lipAdj =
-      upperLipELine !== null && lowerLipELine !== null ? -(upperLipELine + lowerLipELine) * 0.5 : 0;
-    return Number((kimCf + iiAdj + lipAdj).toFixed(1));
-  })();
-
   const allMetrics: Array<AnalysisMetric & { systems: CephSystemId[] }> = [
     {
       key: 'SNA',
@@ -1000,14 +995,11 @@ export function computeCephalometricMetrics(
       systems: ['all', 'kim'],
       labelAr: 'مؤشر كيم للقلع (EI — مؤشر استرشادي فقط)',
       labelEn: 'Kim Extraction Index (EI — Advisory Indicator Only)',
-      value: kimEi,
+      value: null,
       unit: 'deg',
-      normRange: '153.8 ± 7.8 (استرشادي)',
-      formulaDesc: 'Kim (1979): CF + تعديل الزاوية بين القواطع وبروز الشفاه — مؤشر استرشادي مساعد فقط ولا يقرر الخلع تلقائياً',
-      interpretation:
-        kimEi === null
-          ? 'يتطلب CF والزاوية بين القواطع'
-          : `قيمة استرشادية (${kimEi}) — مؤشر مساعد فقط يُراجَع مع تحليل المسافة والبروفايل والفحص السريري من الطبيب`,
+      normRange: '—',
+      formulaDesc: 'الحساب موقوف إلى حين اعتماد تعريف موحد.',
+      interpretation: 'قرار القلع يتطلب تقييم الطبيب للحالة والفحص السريري.',
       requiresCalibration: false,
     },
     // Ricketts & Soft Tissue

@@ -17,9 +17,9 @@ type FixtureWindow = Window & {
 const localArabic: DeviceVoice = { lang: "ar-YE", localService: true, voiceURI: "synthetic-local-ar" };
 const remoteArabic: DeviceVoice = { lang: "ar-SA", localService: false, voiceURI: "synthetic-remote-ar" };
 const localEnglish: DeviceVoice = { lang: "en-US", localService: true, voiceURI: "synthetic-local-en" };
-const old = { at: "2026-01-01T09:00:00Z", chair: 1, name: "نداء تجريبي سابق", speechName: "السابق التجريبي" };
-const fresh = { at: "2026-01-01T09:01:00Z", chair: 2, name: "نداء تجريبي جديد", speechName: "الجديد التجريبي" };
-const next = { ...fresh, at: "2026-01-01T09:02:00Z", name: "نداء تجريبي لاحق", speechName: "اللاحق التجريبي" };
+const old = { at: "2026-01-01T09:00:00Z", chair: 1, name: "سابق تجريبي", speechName: "سابق" };
+const fresh = { at: "2026-01-01T09:01:00Z", chair: 2, name: "جديد تجريبي", speechName: "جديد" };
+const next = { ...fresh, at: "2026-01-01T09:02:00Z", name: "لاحق تجريبي", speechName: "لاحق" };
 const sound = "تشغيل صوت النداء";
 let browser: Browser;
 
@@ -79,6 +79,7 @@ function installSyntheticAudio(initialVoices: DeviceVoice[]) {
         evidence.utterances.push({
           text: utterance.text, voiceURI: utterance.voice?.voiceURI ?? null, lang: utterance.lang,
         });
+        queueMicrotask(() => utterance.onend?.call(utterance, {} as SpeechSynthesisEvent));
       },
     },
   });
@@ -86,7 +87,14 @@ function installSyntheticAudio(initialVoices: DeviceVoice[]) {
   // keep the utterance constructor at the same synthetic device boundary.
   Object.defineProperty(window, "SpeechSynthesisUtterance", {
     configurable: true,
-    value: class { constructor(public readonly text: string) {} },
+    value: class {
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      voice: DeviceVoice | null = null;
+      lang = "";
+      rate = 1;
+      constructor(public readonly text: string) {}
+    },
   });
 }
 
@@ -121,8 +129,9 @@ async function withDisplay(
     await page.clock.install();
     let edition = 0;
     const fixture = (call: Call | null, voice: boolean) => ({
-      now: "2026-01-01T09:10:00Z", called: call ? [call] : [], chairs: [], queue: [],
-      delayNotice: false, voice, announcements: [], welcomeText: `شاشة اختبار رقم ${++edition}`, tagline: "",
+      now: "2026-01-01T09:10:00Z", called: call ? [call] : [],
+      delayNotice: false, voice, speech: { voiceURI: "", rate: 0.9, pauseMs: 0 },
+      announcements: [], welcomeText: `شاشة اختبار رقم ${++edition}`, tagline: "",
     });
     let feed = fixture(initialCall, true);
     await page.route(url => url.origin === baseUrl && url.pathname === "/api/display", route =>
@@ -138,6 +147,8 @@ async function withDisplay(
       feed = fixture(call, voice);
       await page.clock.fastForward(4_001);
       await loaded();
+      await page.clock.fastForward(10);
+      await settle(page);
     });
   } finally {
     await context.close();
@@ -154,14 +165,14 @@ it("alerts once on the first fresh call after an empty successful feed", async (
     expect(await counts(page)).toEqual([0, 0]);
     await publish(fresh);
     await renderCall(page, fresh);
-    // One actual chime comprises two oscillator starts.
-    await expect.poll(() => counts(page)).toEqual([2, 1]);
-    expect((await audio(page)).utterances).toEqual([{
-      text: `${fresh.speechName}، يرجى التوجه إلى غرفة العلاج رقم ${fresh.chair}`,
-      voiceURI: localArabic.voiceURI, lang: localArabic.lang,
-    }]);
+    // One actual chime comprises two oscillator starts; spoken calls queue name then room.
+    await expect.poll(() => counts(page)).toEqual([2, 2]);
+    expect((await audio(page)).utterances).toEqual([
+      { text: fresh.speechName, voiceURI: localArabic.voiceURI, lang: localArabic.lang },
+      { text: "يرجى التوجه إلى غرفة العلاج رقم ٢", voiceURI: localArabic.voiceURI, lang: localArabic.lang },
+    ]);
     await publish(fresh);
-    expect(await counts(page)).toEqual([2, 1]);
+    expect(await counts(page)).toEqual([2, 2]);
   });
 });
 
@@ -173,7 +184,7 @@ it("displays the preexisting first call silently, including when sound is primed
     expect(await counts(page)).toEqual([0, 0]);
     await publish(fresh);
     await renderCall(page, fresh);
-    await expect.poll(() => counts(page)).toEqual([2, 1]);
+    await expect.poll(() => counts(page)).toEqual([2, 2]);
   });
 });
 
@@ -187,7 +198,7 @@ it("keeps speech mute separate from chime and does not replay when speech is ena
     expect(await counts(page)).toEqual([2, 0]);
     await publish(next);
     await renderCall(page, next);
-    await expect.poll(() => counts(page)).toEqual([4, 1]);
+    await expect.poll(() => counts(page)).toEqual([4, 2]);
   });
 });
 
@@ -215,7 +226,7 @@ it("uses a late local voice only for a subsequent fresh call, not a replay", asy
     expect(await counts(page)).toEqual([2, 0]);
     await publish(next);
     await renderCall(page, next);
-    await expect.poll(() => counts(page)).toEqual([4, 1]);
+    await expect.poll(() => counts(page)).toEqual([4, 2]);
     expect((await audio(page)).utterances[0]?.text).toContain(next.speechName);
   });
 });

@@ -25,6 +25,7 @@ const patientName = `مريض رحلة الأدوار الاصطناعية ${sta
 const alertText = `تنبيه اصطناعي لا يخص مريضاً حقيقياً ${stamp}`;
 const serviceName = `كشف اصطناعي لرحلة الأدوار ${stamp}`;
 const pricedDoctorUsername = `qa_doc_${stamp.replace(/-/g, "").toLowerCase()}`;
+const cashierUsername = `qa_cash_${stamp.replace(/-/g, "").toLowerCase()}`;
 const searchA = `QASEARCHALPHA${stamp}`;
 const searchB = `QASEARCHBETA${stamp}`;
 const TOTAL = 12_000;
@@ -35,6 +36,7 @@ let browser: Browser;
 let serviceId = 0;
 let doctorId = 0;
 let pricedDoctorSession: Pick<Session, "cookie">;
+const financeSessions: Partial<Record<"cashier" | "accountant", Pick<Session, "cookie">>> = {};
 const contexts: BrowserContext[] = [];
 const externalRequests: string[] = [];
 const pageErrors: string[] = [];
@@ -52,7 +54,8 @@ async function screen(role: StaffRole, width = 1280) {
     viewport: { width, height: 900 }, locale: "ar-YE", serviceWorkers: "block",
   });
   contexts.push(context);
-  const roleSession = role === "pricedDoctor" ? pricedDoctorSession : h.sessions[role];
+  const roleSession = role === "pricedDoctor" ? pricedDoctorSession
+    : role === "cashier" || role === "accountant" ? financeSessions[role]! : h.sessions[role];
   await context.addCookies([{ ...cookie(roleSession.cookie), url: baseUrl }]);
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -230,6 +233,20 @@ beforeAll(async () => {
         canViewPatientPayments: false, canViewCashDrawer: false, canUseAiChat: false })],
   );
   pricedDoctorSession = await loginStaff(pricedDoctorUsername, testPassword);
+  for (const role of ["cashier", "accountant"] as const) {
+    const username = role === "cashier" ? cashierUsername : `qa_account_${stamp.replace(/-/g, "").toLowerCase()}`;
+    const password = `RoleQa#${randomUUID()}`;
+    const user = (await db.query<{ id: number }>(
+      "INSERT INTO users(username,display_name,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id",
+      [username, `حساب مالي اصطناعي ${role}`, await hashPassword(password), role],
+    )).rows[0];
+    const unscoped = await loginStaff(username, password);
+    const ledger = `${baseUrl}/api/patients/${h.seeded.patientAId}/ledger`;
+    expect((await fetch(ledger, { headers: { cookie: unscoped.cookie } })).status).toBe(403);
+    await db.query("INSERT INTO staff_access_profiles(user_id,patient_scope) VALUES($1,'all')", [user.id]);
+    financeSessions[role] = await loginStaff(username, password);
+    expect((await fetch(ledger, { headers: { cookie: financeSessions[role]!.cookie } })).status).toBe(200);
+  }
   serviceId = Number((await db.query<{ id: number }>(
     `INSERT INTO services (name, category, price_minor, price_configured, price_sar_minor, price_usd_minor)
      VALUES ($1, 'consultation', $2, TRUE, NULL, NULL) RETURNING id`, [serviceName, TOTAL],
@@ -418,7 +435,7 @@ describe("real clinic role handoff on one synthetic patient", () => {
     expect(Number(receipts[0].id)).toBe(receipt.id);
     expect(Number(receipts[0].patient_id)).toBe(patient.id);
     expect(Number(receipts[0].amount_minor)).toBe(COLLECTED);
-    expect(receipts[0]).toMatchObject({ currency: "YER", kind: "payment", method: "cash", created_by: "seccashier", invoice_id: null });
+    expect(receipts[0]).toMatchObject({ currency: "YER", kind: "payment", method: "cash", created_by: cashierUsername, invoice_id: null });
     expect(Number(receipts[0].shift_id)).toBe(shiftBefore.open!.id);
     expect(paymentRequests.length).toBeGreaterThan(0);
     expect(paymentRequests.every((key) => /^[A-Za-z0-9._:-]{8,128}$/.test(key))).toBe(true);
@@ -577,6 +594,46 @@ describe("real clinic role handoff on one synthetic patient", () => {
     } finally {
       if (releaseOld) (releaseOld as () => void)();
       await oldSettled;
+      await cashier.context.close();
+    }
+  }, 120_000);
+
+  it("cashier can retry a transport-interrupted quick search without interpreting it as no matches", async () => {
+    const cashier = await screen("cashier", 390);
+    const manager = await screen("admin");
+    await ensureOpenShift(manager);
+    let matchingRequests = 0;
+    await cashier.page.route("**/api/patients?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("q") === searchB && ++matchingRequests === 1) {
+        // Simulate an interrupted connection, not a fabricated business response.
+        await route.abort("connectionreset");
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await cashier.page.goto(`${baseUrl}/finance`, { waitUntil: "domcontentloaded" });
+      await cashier.page.getByRole("button", { name: /سند قبض سريع/ }).click();
+      const picker = cashier.page.getByRole("dialog", { name: "اختيار مريض لإصدار سند قبض", exact: true });
+      const input = picker.getByPlaceholder("ابحث بالاسم أو رقم الهاتف أو الملف…");
+      const issue = picker.getByRole("status").filter({ hasText: "تعذّر البحث الآن. أعد المحاولة." });
+      const empty = picker.getByText("لا توجد نتائج مطابقة للبحث.", { exact: true });
+      await input.fill(searchB);
+      await issue.waitFor();
+      expect(await empty.count()).toBe(0);
+      const retried = cashier.page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === "/api/patients" && url.searchParams.get("q") === searchB;
+      });
+      await picker.getByRole("button", { name: "إعادة البحث", exact: true }).click();
+      expect((await retried).status()).toBe(200);
+      await picker.getByRole("button").filter({ hasText: searchB }).waitFor();
+      expect(await issue.count()).toBe(0);
+      expect(await input.inputValue()).toBe(searchB);
+      expect(await input.evaluate((field) => field.ownerDocument.activeElement === field)).toBe(true);
+      expect(matchingRequests).toBe(2);
+    } finally {
       await cashier.context.close();
     }
   }, 120_000);

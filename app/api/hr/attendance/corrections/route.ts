@@ -1,4 +1,5 @@
 import { IdentityPreviewError } from "@/lib/hr-identity-preview";
+import { canonicalHrAttendanceCorrectionsGet, canonicalHrAttendanceCorrectionsPost } from "@/lib/canonical-hr-workforce";
 import { HrWorkforceMutationError } from "@/lib/hr-contracts-attendance";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -20,6 +21,8 @@ const forbidden = () =>
   NextResponse.json({ message: "إدارة تصحيحات الحضور للمدير وحده." }, { status: 403 });
 
 export async function GET(request: Request) {
+  const canonical = await canonicalHrAttendanceCorrectionsGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -38,6 +41,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalHrAttendanceCorrectionsPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

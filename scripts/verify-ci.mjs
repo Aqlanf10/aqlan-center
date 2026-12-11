@@ -43,7 +43,7 @@ function runJourney(journey) {
     console.log(`\n▶ START ${journey.name} — ${journey.script}`);
     const child = spawn("npx", ["tsx", journey.script], {
       stdio: "inherit",
-      env: process.env,
+      env: { ...process.env, ENABLE_LOCAL_SEED: "true" },
       cwd: fileURLToPath(new URL("..", import.meta.url)),
     });
     child.on("error", (error) => {

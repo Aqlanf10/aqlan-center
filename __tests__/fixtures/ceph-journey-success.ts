@@ -15,7 +15,11 @@ export function successfulCephJourney(onPoolEnd: () => Promise<void>) {
     NASOLABIAL: ["Prn", "Sn", "Ls"],
   };
   const stamped = known.map(([code, value]) => ({ code, value }));
-  const computed = [...stamped, ...Object.keys(pending).map((code) => ({ code, value: null }))];
+  const computed = [
+    ...stamped,
+    ...Object.keys(pending).map((code) => ({ code, value: null })),
+    { code: "EXT_INDEX", value: null },
+  ];
   const landmarks = [
     "S", "N", "A", "B", "Pog", "Me", "Gn", "Go", "Or", "Po", "U1A",
     "U1", "L1A", "L1", "OcclA", "OcclP", "D", "Co", "ANS", "PNS",

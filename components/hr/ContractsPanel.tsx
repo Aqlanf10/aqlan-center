@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHrNavigation, useHrStaffSelection } from "./HrNavigation";
 import { Modal } from "@/components/Modal";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import type { SessionInfo } from "@/components/SessionProvider";
 import { newIdempotencyKey } from "@/lib/idempotency-key";
 import { confirmTopLevelOrInline } from "@/lib/hr-inline-dialog";
@@ -10,18 +11,22 @@ import { readBoundedContractSaveReceipt, confirmsContractSave, snapshotContractS
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { clinicDateString } from "@/lib/schedule";
 import {
-  HR_CONTRACT_KIND_LABELS, HR_CANONICAL_CONTRACT_KINDS, hrContractCompensationKind, hrContractPayMissing,
-  HR_CONTRACT_STATUS_LABELS,
+  HR_CONTRACT_KIND_LABELS, HR_CONTRACT_TEMPLATE_SHORT_LABEL, HR_CANONICAL_CONTRACT_KINDS, hrContractCompensationKind, hrContractPayMissing,
+  HR_CONTRACT_STATUS_LABELS, HR_CONTRACT_OPERATIONAL_STATUS_LABEL, HR_CONTRACT_ROLE_TEMPLATES,
+  classifyContractOperationalState,
   hrContractNextStatuses,hrContractHasApproval,hrContractEditable,
   type HrContractKind,
+  type HrContractOperationalState,
   type HrContractStatus,
 } from "@/lib/hr-contracts-attendance-shared";
+import type { DoctorEffectiveCommissionPolicyView } from "@/lib/doctor-commission-policy-view";
 import { CURRENCIES, CURRENCY_SHORT, formatAmount, parseAmount, toInputAmount, type Currency } from "@/lib/money";
 
 interface ContractItem {
   id: string;
   staffId: string;
   staffName?: string;
+  staffJobTitle?: string | null;
   jobTitle?: string;
   contractNumber: string;
   title: string;
@@ -66,13 +71,14 @@ interface AddendumItem {
   createdAt: string;
 }
 
-export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave }: {
+export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave, refreshTrigger }: {
   session: SessionInfo | null;
   pendingSave: PendingContractSave | undefined;
   saveAdmission: ContractSaveAdmissionView;
   mountSaveAdmission: (view: ContractSaveAdmissionView) => ContractSaveAdmissionLease;
   onReserveSave: (request: PendingContractSave, lease: ContractSaveAdmissionLease) => boolean;
   onSettleSave: (owner: string, expectedToken: string, request?: PendingContractSave) => boolean;
+  refreshTrigger?: number;
 }) {
   const navigation = useHrNavigation();
   const [selectedStaff, setSelectedStaff] = useHrStaffSelection();
@@ -88,6 +94,14 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     const lease = saveAdmissionLease.current;
     return lease?.view === saveAdmission && lease.canAdmit() ? lease : undefined;
   };
+  const [observedAt, setObservedAt] = useState<number | null>(null);
+  useEffect(() => {
+    const update = () => setObservedAt(Date.now());
+    update();
+    const timer = setInterval(update, 60_000);
+    window.addEventListener("focus", update);
+    return () => { clearInterval(timer); window.removeEventListener("focus", update); };
+  }, []);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("");
@@ -115,7 +129,13 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   const [formProbationDate, setFormProbationDate] = useState("");
   const [formCurrency, setFormCurrency] = useState("");
   const [formSalaryPeriod,setFormSalaryPeriod] = useState("");
-  const [doctorParties,setDoctorParties] = useState<Array<{id:number;name:string;commissionPercent:number}>>([]);
+  const [selectedRoleTemplate, setSelectedRoleTemplate] = useState<"fixed" | "doctor_pct" | "doctor_salary" | "hybrid" | "probation">("fixed");
+  const [doctorParties,setDoctorParties] = useState<Array<{
+    id: number;
+    name: string;
+    commissionPercent: number;
+    effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
+  }>>([]);
   const [formDoctorPartyId,setFormDoctorPartyId] = useState("");
   const [addendumSalary,setAddendumSalary] = useState("");
   const [addendumCurrency,setAddendumCurrency] = useState<Currency>("YER");
@@ -153,7 +173,8 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     try {
       const params = new URLSearchParams();
       if (selectedStaff) params.set("staffId", selectedStaff);
-      if (statusFilter) params.set("status", statusFilter);
+      const isOperationalFilter = statusFilter === "active_now" || statusFilter === "approved_future" || statusFilter === "ended";
+      if (statusFilter && !isOperationalFilter) params.set("status", statusFilter);
       if (kindFilter) params.set("contractKind", kindFilter);
       const res = await fetch(`/api/hr/contracts?${params.toString()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("تعذّر تحميل العقود.");
@@ -167,7 +188,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     } finally {
       if (alive.current && sequence === readSequence.current) setLoading(false);
     }
-  }, [statusFilter, kindFilter, selectedStaff]);
+  }, [statusFilter, kindFilter, selectedStaff, refreshTrigger]);
   useLayoutEffect(() => { setContracts([]); setLoading(true); return () => { readSequence.current++; }; }, [loadContracts]);
 
   const loadStaff = useCallback(async () => {
@@ -218,16 +239,17 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   }, [navigation?.contractId, readDetails]);
 
   const applyTemplate = (template: "fixed" | "doctor_pct" | "doctor_salary" | "hybrid" | "probation") => {
-    const presets = {
-      fixed:{kind:"support_staff",title:"عقد موظف مساند براتب"},
-      doctor_pct:{kind:"doctor_percentage",title:"عقد طبيب بنسبة"},
-      doctor_salary:{kind:"doctor_salary",title:"عقد طبيب براتب"},
-      hybrid:{kind:"doctor_hybrid",title:"عقد طبيب براتب ونسبة"},
-      probation:{kind:"support_staff",title:"عقد موظف مساند خلال فترة التجربة"},
-    } as const;
-    setFormKind(presets[template].kind);setFormTitle(presets[template].title);
+    const preset = HR_CONTRACT_ROLE_TEMPLATES[template];
+    setSelectedRoleTemplate(template);
+    setFormKind(preset.kind);
+    setFormTitle(preset.title);
     // Classification only: preserve explicitly entered terms; never invent pay,
-    // probation dates, working hours, or contractual clauses.
+    // probation dates, working hours, or contractual clauses automatically.
+  };
+
+  const insertRoleTemplateClauses = () => {
+    const preset = HR_CONTRACT_ROLE_TEMPLATES[selectedRoleTemplate];
+    setFormClauses((prev) => (prev.trim() ? prev : preset.clauses.join("\n")));
   };
 
   const openDraftEditor = (contract:ContractItem) => {
@@ -385,7 +407,11 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     }
   };
 
+  const clinicToday = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
   const filteredContracts = contracts.filter((c) => {
+    if (statusFilter === "active_now" || statusFilter === "approved_future" || statusFilter === "ended") {
+      if (classifyContractOperationalState(c, clinicToday) !== statusFilter) return false;
+    }
     if (!search.trim()) return true;
     const term = search.toLowerCase();
     return (
@@ -395,7 +421,8 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
     );
   });
 
-  const activeCount = contracts.filter((c) => c.status === "active").length;
+  const activeCount = contracts.filter((c) => classifyContractOperationalState(c, clinicToday) === "active_now").length;
+  const futureApprovedCount = contracts.filter((c) => classifyContractOperationalState(c, clinicToday) === "approved_future").length;
   const draftCount = contracts.filter((c) => c.status === "draft" || c.status === "under_review").length;
 
   return (
@@ -469,8 +496,13 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
           <div className="mt-1 text-2xl font-bold tabular-nums text-navy-800">{contracts.length}</div>
         </div>
         <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 shadow-sm">
-          <div className="text-xs font-semibold text-emerald-700">العقود السارية</div>
+          <div className="text-xs font-semibold text-emerald-700">العقود السارية الآن</div>
           <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">{activeCount}</div>
+          {futureApprovedCount > 0 && (
+            <div className="mt-0.5 text-[11px] font-semibold text-blue-700">
+              + {futureApprovedCount} معتمد مستقبلي
+            </div>
+          )}
         </div>
         <div className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 shadow-sm">
           <div className="text-xs font-semibold text-amber-700">مسودات وقيد المراجعة</div>
@@ -503,16 +535,18 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
           className="min-w-[200px] flex-1 rounded-xl border border-navy-200 bg-navy-50/50 px-3 py-2 text-sm text-navy-800 outline-none transition focus:border-navy-500 focus:bg-white"
         />
         <select
+          aria-label="تصفية حالة العقد"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="min-w-0 max-w-full rounded-xl border border-navy-200 bg-white px-3 py-2 text-sm text-navy-800 outline-none"
         >
           <option value="">جميع الحالات</option>
-          {Object.entries(HR_CONTRACT_STATUS_LABELS).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
+          <option value="active_now">سارٍ الآن (معتمد ونافذ اليوم)</option>
+          <option value="approved_future">معتمد مستقبلي (قبل تاريخ البداية)</option>
+          <option value="draft">مسودة</option>
+          <option value="under_review">قيد المراجعة</option>
+          <option value="ended">منتهٍ</option>
+          <option value="terminated">مُنهى</option>
         </select>
         <select
           value={kindFilter}
@@ -557,23 +591,25 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             <tbody className="divide-y divide-navy-100">
               {filteredContracts.map((c) => {
                 const isExpiringSoon =
-                  c.endDate &&
-                  new Date(c.endDate).getTime() - Date.now() < 30 * 24 * 3600 * 1000 &&
-                  new Date(c.endDate).getTime() > Date.now();
+                  c.endDate && observedAt !== null &&
+                  new Date(c.endDate).getTime() - observedAt < 30 * 24 * 3600 * 1000 &&
+                  new Date(c.endDate).getTime() > observedAt;
 
                 return (
                   <tr key={c.id} className="transition hover:bg-navy-50/40">
                     <td className="px-4 py-3 font-semibold text-navy-900">
-                      <div>{c.contractNumber}</div>
+                      <div dir="ltr" className="inline-block font-mono tabular-nums">{c.contractNumber}</div>
                       <div className="text-xs text-navy-500">{c.title}</div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="font-medium text-navy-800">{c.staffName || `موظف #${c.staffId}`}</div>
-                      {c.jobTitle && <div className="text-xs text-navy-500">{c.jobTitle}</div>}
+                      {(c.staffJobTitle || c.jobTitle) && (
+                        <div className="text-xs text-navy-500">{c.staffJobTitle || c.jobTitle}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className="inline-block rounded-lg bg-navy-100 px-2.5 py-1 text-xs font-semibold text-navy-700">
-                        {HR_CONTRACT_KIND_LABELS[c.templateKind] || c.templateKind}
+                        {HR_CONTRACT_TEMPLATE_SHORT_LABEL[c.templateKind] || HR_CONTRACT_KIND_LABELS[c.templateKind] || c.templateKind}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">
@@ -588,31 +624,38 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                       )}
                     </td>
                     <td className="px-4 py-3 text-xs">
-                      <div>من: {c.startDate}</div>
+                      <div>
+                        من: <span dir="ltr" className="inline-block font-mono tabular-nums">{c.startDate}</span>
+                      </div>
                       {c.endDate ? (
                         <div className={isExpiringSoon ? "font-bold text-amber-700" : "text-navy-500"}>
-                          إلى: {c.endDate} {isExpiringSoon && "(يقترب الانتهاء)"}
+                          إلى: <span dir="ltr" className="inline-block font-mono tabular-nums">{c.endDate}</span> {isExpiringSoon && "(يقترب الانتهاء)"}
                         </div>
                       ) : (
                         <div className="text-navy-400">غير محدد (مستمر)</div>
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <span
-                        className={`inline-block rounded-lg px-2.5 py-1 text-xs font-semibold ${
-                          c.status === "active"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : c.status === "approved"
-                            ? "bg-blue-100 text-blue-800"
-                            : c.status === "under_review"
-                            ? "bg-amber-100 text-amber-800"
-                            : c.status === "terminated" || c.status === "expired"
-                            ? "bg-rose-100 text-rose-800"
-                            : "bg-navy-100 text-navy-700"
-                        }`}
-                      >
-                        {HR_CONTRACT_STATUS_LABELS[c.status] || c.status}
-                      </span>
+                      {(() => {
+                        const opState: HrContractOperationalState = classifyContractOperationalState(c, clinicToday);
+                        return (
+                          <span
+                            className={`inline-block rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                              opState === "active_now"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : opState === "approved_future"
+                                ? "bg-blue-100 text-blue-800"
+                                : opState === "under_review"
+                                ? "bg-amber-100 text-amber-800"
+                                : opState === "terminated" || opState === "ended"
+                                ? "bg-rose-100 text-rose-800"
+                                : "bg-navy-100 text-navy-700"
+                            }`}
+                          >
+                            {HR_CONTRACT_OPERATIONAL_STATUS_LABEL[opState]}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-3 text-center">
                       <div className="flex items-center justify-center gap-1.5">
@@ -626,10 +669,17 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                         <a
                           href={`/print/hr/contracts/${c.id}`}
                           className="rounded-lg border border-navy-200 px-2 py-1 text-xs text-navy-600 transition hover:bg-navy-100"
-                          title="طباعة العقد"
+                          title={c.status === "draft" || c.status === "under_review" ? "معاينة مسودة العقد" : "طباعة العقد الرسمي"}
                         >
-                          طباعة
+                          {c.status === "draft" || c.status === "under_review" ? "معاينة مسودة" : "طباعة"}
                         </a>
+                        <OwnerRecordActionMenu
+                          entityKind="hr_contract"
+                          entityId={Number(c.id)}
+                          entityLabel={`${c.contractNumber} — ${c.title}`}
+                          onCompleted={() => void loadContracts()}
+                          onTriggerAlternative={() => void openDetails(c)}
+                        />
                       </div>
                     </td>
                   </tr>
@@ -705,7 +755,20 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
 
             <label className="block text-xs font-semibold">جهة الطبيب في محرك العمولات
               <select disabled={saveLocked} value={formDoctorPartyId} onChange={(e)=>setFormDoctorPartyId(e.target.value)} className="w-full rounded-xl border p-2">
-                <option value="">اختر جهة الطبيب للعقد بنسبة أو مختلط</option>{doctorParties.map((d)=><option key={d.id} value={d.id}>{d.name} ({d.commissionPercent}%)</option>)}
+                <option value="">اختر جهة الطبيب للعقد بنسبة أو مختلط</option>
+                {doctorParties.map((d) => {
+                  const policy = d.effectiveCommissionPolicy;
+                  const label = policy
+                    ? policy.status === "conflict"
+                      ? `${d.name} — ⚠️ تعارض سياسة عمولة يحتاج مراجعة`
+                      : `${d.name} — ${policy.summaryAr}${policy.effectiveFrom ? ` · منذ ${policy.effectiveFrom}` : ""}`
+                    : `${d.name} (${d.commissionPercent}%)`;
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {label}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <p className="text-xs text-navy-500">العمولة تُحتسب من محرك العمولات القائم. اختلاف نسبة العقد عن السياسة السارية يحجب اعتماد المسير.</p>
@@ -729,7 +792,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                 >
                   {HR_CANONICAL_CONTRACT_KINDS.map((k) => (
                     <option key={k} value={k}>
-                      {HR_CONTRACT_KIND_LABELS[k]}
+                      {HR_CONTRACT_TEMPLATE_SHORT_LABEL[k] || HR_CONTRACT_KIND_LABELS[k]}
                     </option>
                   ))}
                 </select>
@@ -835,7 +898,17 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-navy-700">شروط وبنود العقد</label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-navy-700">شروط وبنود العقد</label>
+                <button
+                  type="button"
+                  disabled={saveLocked}
+                  onClick={insertRoleTemplateClauses}
+                  className="rounded-lg border border-navy-200 bg-navy-50/60 px-2.5 py-0.5 text-[11px] font-semibold text-navy-700 hover:bg-navy-100 disabled:opacity-50"
+                >
+                  إدراج مسودة البنود الاسترشادية للوظيفة
+                </button>
+              </div>
               <textarea disabled={saveLocked}
                 aria-label="شروط وبنود العقد"
                 rows={4}
@@ -894,6 +967,23 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                 >
                   تغيير الحالة
                 </button>
+                <OwnerRecordActionMenu
+                  entityKind="hr_contract"
+                  entityId={Number(contractDetails.contract.id)}
+                  entityLabel={`${contractDetails.contract.contractNumber} — ${contractDetails.contract.title}`}
+                  triggerLabel="إجراء المالك"
+                  onCompleted={() => {
+                    closeDetails();
+                    void loadContracts();
+                  }}
+                  onTriggerAlternative={() => {
+                    const next = hrContractNextStatuses(contractDetails.contract)[0];
+                    if (next) {
+                      setTargetStatus(next);
+                      setStatusModalOpen(true);
+                    }
+                  }}
+                />
               </div>
             </div>
 
@@ -964,7 +1054,15 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                     <div key={ad.id} className="rounded-xl border border-navy-100 bg-white p-3 text-xs">
                       <div className="flex items-center justify-between font-semibold text-navy-800">
                         <span>{ad.title} ({ad.contractNumber})</span>
-                        <span className="text-navy-500 font-normal">سريان: {ad.startDate}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-navy-500 font-normal">سريان: {ad.startDate}</span>
+                          <OwnerRecordActionMenu
+                            entityKind="hr_contract"
+                            entityId={Number(ad.id)}
+                            entityLabel={`${ad.contractNumber} — ${ad.title}`}
+                            onCompleted={() => void readDetails(String(contractDetails.contract.id))}
+                          />
+                        </div>
                       </div>
                       <div className="mt-1 whitespace-pre-wrap text-navy-600">{ad.termsPayload.clauses?.join("\n")}</div>
                     </div>

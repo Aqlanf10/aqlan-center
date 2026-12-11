@@ -108,6 +108,18 @@ describe("دفعات الصلاحية — FEFO واكتمال المعادلة",
   const batch = (id: number, kind: BatchLike["kind"], qty: number, expiryDate: string | null, createdAt: string): BatchLike =>
     ({ id, kind, qty, expiryDate, createdAt });
 
+  it("issues only the valid lot on the local clinic day and lets a later write-off clear the expired lot", () => {
+    const receipts = [batch(1, "in", 6, "2026-01-03", "2026-01-01T08:00:00Z"),
+      batch(2, "in", 2, "2026-06-30", "2026-01-02T08:00:00Z")];
+    const movements = [...receipts, { ...batch(3, "out", 2, null, "2026-01-03T22:00:00Z"), movementDay: "2026-01-04" }];
+    expect(batchRemaining(movements).batches.map(lot => lot.remaining)).toEqual([6, 0]);
+    movements.push(batch(4, "adjust", -6, null, "2026-01-04T12:00:00Z"));
+    const after = batchRemaining(movements);
+    expect(after.batches.map(lot => lot.remaining)).toEqual([0, 0]);
+    expect(after.adjustTotal).toBe(0);
+    expect(deriveBalance(movements)).toBe(0);
+  });
+
   it("الصرف يستهلك الدفعة الأقرب انتهاءً أولًا", () => {
     const result = batchRemaining([
       batch(1, "in", 10, "2026-06-01", "2026-01-01T08:00:00Z"),

@@ -7,32 +7,75 @@ import { validatePostgresTestTarget } from "./_safe-target";
 
 /** Reviewed test-only chain variants. Unknown counts, gaps or production suffixes fail closed. */
 export function periodontalCandidateMigrationVersion(files: readonly { version: string; filename: string }[]): string {
+  const orthoInsuranceTail: Record<string, [string, string[]]> = {
+    "0107": ["0107_hr_person_identity_and_lifecycle.sql", ["0106"]],
+    "0106": ["0106_owner_setup_tokens.sql", ["0105"]],
+    "0105": ["0105_supplier_advances_and_opening_import.sql", ["0104"]],
+    "0104": ["0104_studio_numbering_handoff.sql", ["0103"]],
+    "0103": ["0103_patient_number_series.sql", ["0102"]],
+    "0102": ["0102_supplier_partial_returns.sql", ["0101"]],
+    "0101": ["0101_lab_dispatch_and_units.sql", ["0100"]],
+    "0100": ["0100_staff_capability_grants.sql", ["0099"]],
+    "0099": ["0099_insurance_company_settings.sql", ["0098"]],
+    "0098": ["0098_insurance_billing_automation.sql", ["0097"]],
+    "0097": ["0097_ortho_advanced_workspace_ai.sql", ["0096"]],
+    "0096": ["0096_ortho_adjustment_photos.sql", ["0095"]],
+    "0095": ["0095_ortho_privacy_permissions.sql", ["0089"]],
+  };
+  const tailSpec = orthoInsuranceTail[files.at(-1)?.version ?? ""];
+  if (tailSpec) {
+    if (!tailSpec[1].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== tailSpec[0]) {
+      throw new Error(`Unreviewed ${files.at(-1)?.version} migration suffix.`);
+    }
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  // Exact main reminder/shade suffix, followed by the existing strict WORK chain.
+  if (files.at(-1)?.version === "0089") {
+    if (files.at(-2)?.version !== "0087" || files.at(-1)?.filename !== "0089_lab_shade_specification.sql") throw new Error("Unreviewed lab shade migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  if (files.at(-1)?.version === "0087") {
+    if (!["0078", "0082", "0086"].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== "0087_agreement_reminder_metadata.sql") throw new Error("Unreviewed agreement reminder migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  const inventoryTail: Record<string, [string, string]> = {
+    "0086": ["0086_inventory_command_lifecycle.sql", "0085"],
+    "0085": ["0085_inventory_supplier_finance.sql", "0084"],
+    "0084": ["0084_inventory_custody.sql", "0083"],
+    "0083": ["0083_inventory_procurement.sql", "0082"],
+  };
+  const invSpec = inventoryTail[files.at(-1)?.version ?? ""];
+  if (invSpec) {
+    if (files.at(-2)?.version !== invSpec[1] || files.at(-1)?.filename !== invSpec[0]) {
+      throw new Error(`Unreviewed ${files.at(-1)?.version} inventory migration suffix.`);
+    }
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  // Exact root-approved invoice actions are reviewed independently of older tails.
+  if (files.at(-1)?.version === "0082") {
+    if (!["0078","0079","0080"].includes(files.at(-3)?.version ?? "") || files.at(-2)?.version !== "0081" || files.at(-2)?.filename !== "0081_invoice_archive.sql"
+      || files.at(-1)?.filename !== "0082_invoice_service_additions.sql") throw new Error("Unreviewed invoice action migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -2));
+  }
+  if (files.at(-1)?.version === "0080") {
+    if (!["0078","0079"].includes(files.at(-2)?.version ?? "") || files.at(-1)?.filename !== "0080_patient_numbering.sql") throw new Error("Unreviewed patient numbering migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
+  if (files.at(-1)?.version === "0079") {
+    if (files.at(-2)?.version !== "0078" || files.at(-1)?.filename !== "0079_ortho_followup_coverage.sql") throw new Error("Unreviewed orthodontic coverage migration suffix.");
+    return periodontalCandidateMigrationVersion(files.slice(0, -1));
+  }
   const reviewedAdditions: Record<string, string> = {
     "0066": "0066_agreement_delta_amendments.sql",
     "0067": "0067_patient_appointment_history_index.sql",
     "0068": "0068_collection_attempt_retirements.sql",
     "0069": "0069_unpaid_currency_transitions.sql",
+    "0074": "0074_lab_work_intents.sql",
     "0078": "0078_agreement_reconciliation.sql",
     "0087": "0087_agreement_reminder_metadata.sql",
     "0089": "0089_lab_shade_specification.sql",
-    "0095": "0095_ortho_privacy_permissions.sql",
-    "0096": "0096_ortho_adjustment_photos.sql",
-    "0097": "0097_ortho_advanced_workspace_ai.sql",
-    "0098": "0098_insurance_billing_automation.sql",
-    "0099": "0099_insurance_company_settings.sql",
-    "0100": "0100_staff_capability_grants.sql",
   };
-  const reviewedTails = [
-    "0066", "0067", "0066,0067", "0066,0068", "0066,0067,0068", "0066,0068,0069", "0066,0067,0068,0069",
-    "0066,0068,0069,0078", "0066,0067,0068,0069,0078", "0066,0068,0069,0078,0087", "0066,0067,0068,0069,0078,0087",
-    "0066,0068,0069,0078,0087,0089", "0066,0067,0068,0069,0078,0087,0089",
-    "0066,0068,0069,0078,0087,0089,0095,0096,0097", "0066,0067,0068,0069,0078,0087,0089,0095,0096,0097",
-    "0066,0068,0069,0078,0087,0089,0095,0096,0097,0098", "0066,0067,0068,0069,0078,0087,0089,0095,0096,0097,0098",
-    "0066,0068,0069,0078,0087,0089,0095,0096,0097,0098,0099", "0066,0067,0068,0069,0078,0087,0089,0095,0096,0097,0098,0099",
-    "0066,0068,0069,0078,0087,0089,0095,0096,0097,0098,0099,0100", "0066,0067,0068,0069,0078,0087,0089,0095,0096,0097,0098,0099,0100",
-    "0067,0095,0096,0097", "0067,0095,0096,0097,0098", "0067,0095,0096,0097,0098,0099", "0067,0095,0096,0097,0098,0099,0100",
-    "0066,0067,0068,0069,0078,0087,0089,0095", "0066,0067,0068,0069,0078,0087,0089,0095,0096",
-  ];
+  const reviewedTails = ["0066", "0067", "0066,0067", "0066,0068", "0066,0067,0068", "0066,0068,0069", "0066,0067,0068,0069", "0066,0068,0069,0078", "0066,0067,0068,0069,0078", "0066,0068,0069,0074", "0066,0067,0068,0069,0074", "0066,0068,0069,0074,0078", "0066,0067,0068,0069,0074,0078", "0066,0068,0069,0078,0087", "0066,0067,0068,0069,0078,0087", "0066,0068,0069,0078,0087,0089", "0066,0067,0068,0069,0078,0087,0089"];
   if (files.length > 59 && reviewedTails.includes(files.slice(59).map(file => file.version).join(",")) &&
       files.slice(59).every(file => reviewedAdditions[file.version] === file.filename)) {
     return periodontalCandidateMigrationVersion(files.slice(0, 59));

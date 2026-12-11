@@ -7,7 +7,7 @@ import { authedMutation, baseUrl, harness } from "./_server";
  *
  * الجرد الأعمى: الخادم يحسب المتوقَّع لحظة الإقفال، فإن خالفه المعدود رفض برسالةٍ
  * عربية تكشف الفرق وتطلب سببه؛ ومع السبب يُقفَل ويُدقَّق بالمتوقَّع والفرق والسبب.
- * وتقرير الإقفال (Z) يُطبع للإدارة والاستقبال ولا يُفتح للطبيب.
+ * وتقرير الإقفال (Z) يُطبع للإدارة ولا يُفتح للطبيب.
  */
 
 let h: Awaited<ReturnType<typeof harness>>;
@@ -79,12 +79,21 @@ describe("إقفال الوردية — جردٌ أعمى وفرقٌ لا يُق
   it("تقرير الإقفال (Z) يُطبع للكاشير ولا يُفتح للطبيب أو الاستقبال", async () => {
     const ok = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.cashier.cookie } });
     expect(ok.status).toBe(200);
+    const adminPrint = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.admin.cookie } });
+    expect(adminPrint.status).toBe(200);
+    expect(await adminPrint.text()).toContain("تقرير إقفال الوردية");
     const html = await ok.text();
     expect(html).toContain("تقرير إقفال الوردية");
     expect(html).toContain("مبلغ زائد تركه مريض");
+    const reception = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.reception.cookie }, redirect: "manual" });
+    expect(reception.status).toBe(307);
+    expect(new URL(reception.headers.get("location")!, baseUrl).pathname).toBe("/patients");
+    expect(await reception.text()).not.toContain("مبلغ زائد تركه مريض");
+    const feed = await fetch(`${baseUrl}/api/shifts`, { headers: { cookie: h.sessions.reception.cookie } });
+    expect(feed.status).toBe(200);
+    expect(await feed.json()).toEqual({ open: null });
     const denied = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.doctorA.cookie } });
     expect(denied.status).toBe(404);
-    const receptionDenied = await fetch(`${baseUrl}/print/shift/${shiftId}`, { headers: { cookie: h.sessions.reception.cookie }, redirect: "manual" });
-    expect(receptionDenied.status).toBe(307);
+
   });
 });

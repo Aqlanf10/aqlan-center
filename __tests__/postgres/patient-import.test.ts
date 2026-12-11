@@ -102,7 +102,7 @@ describe("commitPatientImport", () => {
 
   it("re-classifies at commit time: a patient added after the preview is not created twice", async () => {
     const file = "الاسم,الهاتف\nمنى صالح,771555666\n";
-    await q(`INSERT INTO patients (patient_number, full_name, phone) VALUES ('P-90003', 'منى صالح', '967771555666')`);
+    await q(`INSERT INTO patients (patient_number, full_name, phone) VALUES ('IMP-INTERVENING-001', 'منى صالح', '967771555666')`);
     const result = await importFile(file);
     expect(result.ok && result.created).toEqual([]);
     expect(await q(`SELECT id FROM patients WHERE full_name = 'منى صالح'`)).toHaveLength(1);

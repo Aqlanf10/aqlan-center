@@ -43,7 +43,11 @@ interface PatientWorkspaceProps {
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   blindEntryMode?: boolean;
   onBack: () => void;
-  onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<void>;
+  unified?: boolean;
+  savedCephStudies?: React.ReactNode;
+  savedCaseDetails?: React.ReactNode;
+  onNavigationGuardChange?: (guard: () => boolean) => () => void;
+  onSavePatient: (next: PatientCase, opts?: { clientRequestId?: string }) => Promise<PatientCase>;
 }
 
 type TabId = WorkspaceTabId;
@@ -58,6 +62,10 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   blindEntryMode = false,
   onBack,
   onSavePatient,
+  unified = false,
+  savedCephStudies,
+  savedCaseDetails,
+  onNavigationGuardChange,
 }) => {
   const [draft, setDraft] = useState<PatientCase>(patient);
   const [activeTab, setActiveTab] = useState<TabId>(blindEntryMode ? 'sessions' : initialTab);
@@ -89,23 +97,21 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     return Boolean(orthoPerms[key]);
   };
 
+  const inFlight = useRef<Promise<void> | null>(null);
+  const mounted = useRef(false);
+  const lastNavigationContextRef = useRef<string>(`${patient.id}:${initialTab}:${blindEntryMode ? '1' : '0'}`);
   useEffect(() => {
-    if (timerRef.current) {
-      globalThis.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setDraft(patient);
-    latestRef.current = patient;
-    pendingReqIdRef.current = null;
+    mounted.current = true;
     return () => {
-      if (timerRef.current) {
-        globalThis.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      mounted.current = false;
+      if (timerRef.current) globalThis.clearTimeout(timerRef.current);
     };
-  }, [patient.id, patient.workspaceVersion]);
+  }, []);
 
   useEffect(() => {
+    const nextNavKey = `${patient.id}:${initialTab}:${blindEntryMode ? '1' : '0'}`;
+    if (lastNavigationContextRef.current === nextNavKey) return;
+    lastNavigationContextRef.current = nextNavKey;
     if (blindEntryMode) {
       setActiveTab('sessions');
     } else if (initialTab) {
@@ -113,19 +119,56 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     }
   }, [initialTab, patient.id, blindEntryMode]);
 
-  const scheduleAutosave = (nextCase: PatientCase) => {
-    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
-    const reqId = ensurePendingReqId();
-    setSavingState('saving');
-    timerRef.current = globalThis.setTimeout(async () => {
-      timerRef.current = null;
+  useEffect(() => {
+    if (!onNavigationGuardChange) return;
+    const pending = () => Boolean(pendingReqIdRef.current || inFlight.current);
+    const unregister = onNavigationGuardChange(() => !pending() || window.confirm("في تعديل تقويم غير محفوظ. هل تريد مغادرة الحالة؟"));
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (pending()) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => { unregister(); window.removeEventListener("beforeunload", beforeUnload); };
+  }, [onNavigationGuardChange]);
+
+  const persistLatest = async (): Promise<void> => {
+    while (inFlight.current) await inFlight.current;
+    if (!mounted.current || !pendingReqIdRef.current) return;
+    const submitted = latestRef.current;
+    const requestId = pendingReqIdRef.current;
+    const save = async () => {
       try {
-        await onSavePatient(nextCase, { clientRequestId: reqId });
-        if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-        setSavingState('saved');
-      } catch {
-        setSavingState('error');
+        const saved = await onSavePatient(submitted, { clientRequestId: requestId });
+        if (!mounted.current) return;
+        // Keep edits made while the server normalized the submitted snapshot.
+        const next = { ...saved };
+        if (pendingReqIdRef.current !== requestId) {
+          for (const key of Object.keys(latestRef.current) as (keyof PatientCase)[]) {
+            if (key !== 'workspaceVersion' && submitted[key] !== latestRef.current[key]) {
+              Object.assign(next, { [key]: latestRef.current[key] });
+            }
+          }
+        } else {
+          pendingReqIdRef.current = null;
+          setSavingState('saved');
+        }
+        latestRef.current = next;
+        setDraft(next);
+      } catch (error) {
+        if (mounted.current) setSavingState('error');
+        throw error;
       }
+    };
+    inFlight.current = save().finally(() => { inFlight.current = null; });
+    await inFlight.current;
+  };
+
+  const scheduleAutosave = () => {
+    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
+    ensurePendingReqId();
+    setSavingState('saving');
+    timerRef.current = globalThis.setTimeout(() => {
+      timerRef.current = null;
+      void persistLatest().catch(() => { /* Error state and draft are retained. */ });
     }, 650);
   };
 
@@ -187,7 +230,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     pendingReqIdRef.current = null;
     setDraft(enriched);
     latestRef.current = enriched;
-    scheduleAutosave(enriched);
+    scheduleAutosave();
   };
 
   const handleCommitImmediate = async (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
@@ -196,47 +239,29 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
       timerRef.current = null;
     }
     const enriched = enrichCaseUpdate(next, timelineMsg);
-    const previousSnapshot = latestRef.current;
     pendingReqIdRef.current = null;
-    const reqId = ensurePendingReqId();
+    ensurePendingReqId();
     setDraft(enriched);
     latestRef.current = enriched;
     setSavingState('saving');
-    try {
-      await onSavePatient(enriched, { clientRequestId: reqId });
-      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-      setSavingState('saved');
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (code !== 'VERSION_CONFLICT') {
-        setDraft(previousSnapshot);
-        latestRef.current = previousSnapshot;
-      }
-      setSavingState('error');
-      throw err;
-    }
+    await persistLatest();
   };
 
   const handleManualSave = async () => {
-    if (timerRef.current) {
-      globalThis.clearTimeout(timerRef.current);
-      timerRef.current = null;
+    if (timerRef.current) globalThis.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (!pendingReqIdRef.current) {
+      ensurePendingReqId();
     }
-    const reqId = ensurePendingReqId();
     setSavingState('saving');
-    try {
-      await onSavePatient(latestRef.current, { clientRequestId: reqId });
-      if (pendingReqIdRef.current === reqId) pendingReqIdRef.current = null;
-      setSavingState('saved');
-    } catch {
-      setSavingState('error');
-    }
+    await persistLatest().catch(() => { /* The draft remains available for review. */ });
   };
 
   const completeness = getCaseCompleteness(draft);
   const actorName = lang === 'ar' ? user.fullNameAr : user.fullNameEn;
 
   const tabs: Array<{ id: TabId; permKey: OrthoPermissionKey; ar: string; en: string; hiddenForReception?: boolean }> = [
+    ...(unified ? [{ id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true } as const] : []),
     { id: 'overview', permKey: 'ortho.tab.overview', ar: 'البيانات', en: 'Overview' },
     { id: 'questionnaire', permKey: 'ortho.tab.questionnaire', ar: 'الاستبيان', en: 'Questionnaire' },
     { id: 'exam', permKey: 'ortho.tab.exam', ar: 'الفحص', en: 'Clinical Exam', hiddenForReception: true },
@@ -244,7 +269,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
     { id: 'analysis', permKey: 'ortho.tab.analysis', ar: 'القياسات والتحليلات', en: 'Measurements', hiddenForReception: true },
     { id: 'diagnosis', permKey: 'ortho.tab.diagnosis', ar: 'المشكلات والتشخيص', en: 'Problems & Diagnosis', hiddenForReception: true },
     { id: 'plan', permKey: 'ortho.tab.plan', ar: 'خطة العلاج والأجهزة', en: 'Plan & Appliances', hiddenForReception: true },
-    { id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true },
+    ...(!unified ? [{ id: 'sessions', permKey: 'ortho.tab.sessions', ar: 'الشدّات والجلسات', en: 'Tightenings & Sessions', hiddenForReception: true } as const] : []),
     { id: 'retention', permKey: 'ortho.tab.retention', ar: 'التثبيت', en: 'Retention', hiddenForReception: true },
     { id: 'reports', permKey: 'ortho.tab.reports', ar: 'التقارير والطباعة', en: 'Reports & Slides', hiddenForReception: true },
   ];
@@ -259,7 +284,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         return hasPerm(t.permKey, defaultVisible);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [orthoPerms, blindEntryMode, user.role],
+    [orthoPerms, blindEntryMode, user.role, unified],
   );
 
   useEffect(() => {
@@ -410,6 +435,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={activeTab === t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   activeTab === t.id
@@ -431,10 +457,18 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         ) : (
           <div>
             {activeTab === 'overview' && visibleTabs.some((t) => t.id === 'overview') && (
-              <OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />
+              <div className="space-y-3"><OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />{!blindEntryMode && hasPerm('ortho.tab.overview', false) ? savedCaseDetails : null}</div>
             )}
             {activeTab === 'questionnaire' && visibleTabs.some((t) => t.id === 'questionnaire') && (
-              <QuestionnaireTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
+              <QuestionnaireTab
+                patient={draft}
+                lang={lang}
+                role={user.role}
+                actorName={actorName}
+                savingState={savingState}
+                onSaveSection={handleManualSave}
+                onChange={handleUpdate}
+              />
             )}
             {activeTab === 'exam' && visibleTabs.some((t) => t.id === 'exam') && (
               <ExamTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
@@ -443,6 +477,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <MediaTab patient={draft} settings={settings} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
             )}
             {activeTab === 'analysis' && visibleTabs.some((t) => t.id === 'analysis') && (
+              <div className="space-y-3">
               <AnalysisTab
                 patient={draft}
                 lang={lang}
@@ -452,6 +487,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 orthoPerms={orthoPerms}
                 onChange={handleUpdate}
               />
+              {!blindEntryMode && hasPerm('ortho.tab.analysis', false) ? savedCephStudies : null}
+              </div>
             )}
             {activeTab === 'diagnosis' && visibleTabs.some((t) => t.id === 'diagnosis') && (
               <DiagnosisTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
@@ -460,6 +497,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
               <PlanTab patient={draft} lang={lang} role={user.role} actorName={actorName} onChange={handleUpdate} />
             )}
             {activeTab === 'sessions' && visibleTabs.some((t) => t.id === 'sessions') && (
+              <div className={unified ? "w-full min-w-0 [&_form]:w-full" : undefined} data-testid={unified ? "unified-ortho-sessions" : undefined}>
               <SessionsTab
                 patient={draft}
                 settings={settings}
@@ -472,6 +510,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 onChange={handleUpdate}
                 onCommit={handleCommitImmediate}
               />
+              </div>
             )}
             {activeTab === 'retention' && visibleTabs.some((t) => t.id === 'retention') && (
               <RetentionTab patient={draft} lang={lang} onChange={handleUpdate} />
@@ -491,7 +530,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         )}
       </div>
 
-      {canPrint && (
+      {canPrint && printState.open && (
         <PrintView
           open={printState.open}
           patient={draft}

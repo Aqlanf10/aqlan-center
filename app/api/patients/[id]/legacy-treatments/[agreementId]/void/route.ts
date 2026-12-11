@@ -6,6 +6,9 @@ import { LEGACY_TREATMENT_MESSAGE, LEGACY_TREATMENT_STATUS, type LegacyVoidRefus
 import { isLegacyVoidMode, parseLegacyVoidRequest } from "@/lib/legacy-treatment-void";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalLegacyTreatmentVoidPreview, canonicalHistoricalOnboardingFailure, canonicalHistoricalJsonRoute, commandCanonicalLegacyTreatmentVoid } from "@/lib/canonical-historical-onboarding";
+
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string; agreementId: string }> };
@@ -21,6 +24,23 @@ const idsFrom = (params: { id: string; agreementId: string }) => {
 
 /** Read-only financial preview; no role expansion and no guessed agreement-to-receipt allocation. */
 export async function GET(request: Request, context: Context) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
+  }
+  if (selected.kind === "canonical") {
+    try {
+      const p = await context.params;
+      const modes = new URL(request.url).searchParams.getAll("mode");
+      return NextResponse.json(
+        await readCanonicalLegacyTreatmentVoidPreview(selected.handle, p.id, p.agreementId, modes),
+        { headers },
+      );
+    } catch (error) {
+      return canonicalHistoricalOnboardingFailure(error, "تعذّر عرض أثر إبطال الاتفاق. أعد المحاولة.");
+    }
+  }
+
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
   if (!isAdmin(session.role)) return refused("void_forbidden");
@@ -40,6 +60,16 @@ export async function GET(request: Request, context: Context) {
 
 /** Both modes retain existing isAdmin authority; only explicit manager_authorized can use the reviewed exception. */
 export async function POST(request: Request, context: Context) {
+  const canonical = await canonicalHistoricalJsonRoute(
+    request,
+    async (handle, body) => {
+      const p = await context.params;
+      return { body: await commandCanonicalLegacyTreatmentVoid(handle, p.id, p.agreementId, body) };
+    },
+    "تعذّر إبطال الاتفاق التاريخي. أعد المحاولة.",
+  );
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
   if (!isAdmin(session.role)) return refused("void_forbidden");

@@ -2,17 +2,18 @@ import {assertSimilarCollectionReviewed,type SimilarCollectionReview} from "./si
 import {readInvoiceSettlementPosition} from "./invoice-settlement-position";
 import {clinicDateString} from "./schedule";
 import {CLINIC_TIME_ZONE} from "./db";
-import { ensureSchema, getPool, getPayment, getSettingsInTransaction, insertAuditRow, writeDebtCollectionReceipt, type DbClient } from "./db";
+import { ensureSchema, getPool, getPayment, getSettingsInTransaction, insertAuditRow, writeDebtCollectionReceipt, type DbClient, type Payment } from "./db";
 import { canHandleMoney } from "./roles";
 import { revalidateSessionInTransaction } from "./session";
 import type { SessionPayload } from "./auth";
-import { assertDebtSession, DebtRepaymentError, debtRequestHash, readDebtPosition, type DebtTarget } from "./debt-installments-db";
+import { assertDebtSession, DebtRepaymentError, debtRequestHash, isCanonicalDebtActor, readDebtPosition, type DebtActorSource, type DebtTarget } from "./debt-installments-db";
 import { lockDebtAccountForSchedule, debtAccountDue } from "./debt-account-position";
 import { attributeInstallment } from "./plans";
 import { documentNumberSql } from "./document-numbers";
 import { CLINIC_BASE_CURRENCY, isCurrency, settlePaymentMinor, toBaseAmount, type Currency } from "./money";
 import { rateFromSettings } from "./settings";
 import { debtRevisionSourceMatches } from "./debt-source-proof";
+
 import { InsuranceError, recordInsuranceApproval } from "./insurance-db";
 
 export interface PlanApprovalInsuranceInput {
@@ -55,8 +56,16 @@ async function transaction<T>(run:(client:DbClient)=>Promise<T>, readOnly=false)
 
 /** Explicit approval or explicit whole-source reconciliation. Never infer a
  * historical source from patient totals, matching amounts, or a plan title. */
-export async function approveAgreement(input:{planId:number;expectedTotalMinor:number;currency:Currency;source:AgreementSource;
-  reason:string;idempotencyKey:string;session:SessionPayload;insuranceApproval?:PlanApprovalInsuranceInput|null}) {
+type ApprovalInput={planId:number;expectedTotalMinor:number;currency:Currency;source:AgreementSource;
+  reason:string;idempotencyKey:string;session:DebtActorSource;insuranceApproval?:PlanApprovalInsuranceInput|null};
+export async function approveAgreement(input:ApprovalInput&{session:SessionPayload}) {
+  return transaction(client=>approveAgreementOn(client,input));
+}
+/** The approval writer on a caller's transaction (M2 slice 94d-1): `afterLocks` decides the
+ * actor's scope right after the patient row lock, before the replay under the lock and every
+ * refusal; with it the replay before the locks is skipped. A canonical actor's recheck carries the
+ * grants this command needs (the legacy admin-only source match included). */
+export async function approveAgreementOn(client:DbClient,input:ApprovalInput,afterLocks?:(patientId:number)=>Promise<void>) {
   if(!positive(input.planId)||!positive(input.expectedTotalMinor)||!isCurrency(input.currency)||!validKey(input.idempotencyKey)
     ||typeof input.reason!=="string"||input.reason.trim().length<3||input.reason.trim().length>300)fail("راجع بيانات اعتماد الالتزام.");
   if(!input.source||!["new","invoice","opening"].includes(input.source.kind))fail("اختر مصدر أصل الدين صراحةً.");
@@ -64,21 +73,61 @@ export async function approveAgreement(input:{planId:number;expectedTotalMinor:n
   if(input.source.kind==="opening"&&(!Number.isSafeInteger(input.source.historicalPaidMinor)||input.source.historicalPaidMinor<0
     ||input.source.historicalPaidMinor>=input.expectedTotalMinor))fail("راجع المدفوع التاريخي والمتبقي الافتتاحي.");
   if(input.insuranceApproval&&input.source.kind==="opening")fail("تسجيل موافقة التأمين يتطلب فاتورة مرتبطة بالاتفاق؛ لا يُسجَّل على رصيد افتتاحي.");
-  const hash=debtRequestHash({purpose:"approve-agreement-v1",...input,session:{id:input.session.userId,username:input.session.username}});
-  return transaction(async client=>{
+  const { insuranceApproval, ...approval } = input;
+  const claims = {purpose:"approve-agreement-v1",...approval,session:{id:input.session.userId,username:input.session.username}};
+  const hash = debtRequestHash(insuranceApproval ? {...claims, insuranceApproval} : claims);
+  // Studio stored explicit null for no insurance; the other lineage omitted the optional field.
+  const studioWithoutInsurance = insuranceApproval == null ? debtRequestHash({...claims, insuranceApproval:null}) : null;
+  {
     await assertDebtSession(client,input.session);
-    if(input.source.kind!=="new"&&(await revalidateSessionInTransaction(input.session,client))?.role!=="admin")throw new DebtRepaymentError("unauthorized","مطابقة أصل قديم للإدارة فقط.");
+    if(input.source.kind!=="new"&&!isCanonicalDebtActor(input.session)&&(await revalidateSessionInTransaction(input.session,client))?.role!=="admin")throw new DebtRepaymentError("unauthorized","مطابقة أصل قديم للإدارة فقط.");
+    const insuranceForAgreement = async (invoiceId: number | null, currency: Currency, replayed: boolean) => {
+      if (!input.insuranceApproval) return null;
+      if (invoiceId === null) throw new DebtRepaymentError("invalid", "تتطلب موافقة التأمين فاتورة قائمة.");
+      const key = `plan-apr-${input.idempotencyKey}`.slice(0, 128);
+      if (replayed) {
+        const existing = await client.query(
+          "SELECT id FROM insurance_approvals WHERE idempotency_key=$1 AND invoice_id=$2 AND plan_id=$3 FOR SHARE",
+          [key, invoiceId, input.planId],
+        );
+        if (existing.rows.length !== 1) throw new DebtRepaymentError("conflict", "تعذّر مطابقة موافقة التأمين المسجلة لهذا الاتفاق.");
+      }
+      try {
+        return await recordInsuranceApproval({
+          insuranceCompanyId: input.insuranceApproval.insuranceCompanyId,
+          invoiceId,
+          planId: input.planId,
+          approvalNumber: input.insuranceApproval.approvalNumber,
+          approvalDate: input.insuranceApproval.approvalDate,
+          approvedMinor: input.insuranceApproval.approvedMinor,
+          currency,
+          note: input.insuranceApproval.note ?? null,
+          idempotencyKey: key,
+          recordedBy: input.session.username,
+          actorRole: input.session.role,
+        }, client);
+      } catch (err) {
+        if (err instanceof InsuranceError) {
+          throw new DebtRepaymentError(err.code === "conflict" ? "conflict" : "invalid", err.message);
+        }
+        throw err;
+      }
+    };
     const replay=async()=>{
       const prior=(await client.query<ApprovedAgreement>("SELECT * FROM approved_agreement_principals WHERE idempotency_key=$1 OR plan_id=$2",[input.idempotencyKey,input.planId])).rows[0];
-      if(prior&&prior.request_hash!==hash)throw new DebtRepaymentError("conflict","الاتفاق معتمد أو مفتاح الطلب مستعمل؛ راجع المصدر دون إثبات دين ثانٍ.");
-      return prior;
+      if(prior&&prior.request_hash!==hash&&!(studioWithoutInsurance !== null && prior.request_hash === studioWithoutInsurance))throw new DebtRepaymentError("conflict","الاتفاق معتمد أو مفتاح الطلب مستعمل؛ راجع المصدر دون إثبات دين ثانٍ.");
+      if (!prior) return null;
+      const insurance = await insuranceForAgreement(prior.invoice_id, prior.currency, true);
+      return {agreement: prior, replayed: true,
+        ...(insurance ? {insuranceApproval: insurance.approval, creditBalanceAlert: insurance.creditBalanceAlert} : {})};
     };
-    const prior=await replay();if(prior)return {agreement:prior,replayed:true};
+    if(!afterLocks){const prior=await replay();if(prior)return prior;}
     const owner=(await client.query<{patient_id:number}>("SELECT patient_id FROM treatment_plans WHERE id=$1",[input.planId])).rows[0];
     if(!owner)throw new DebtRepaymentError("missing","الخطة غير موجودة.");
     await client.query("SELECT id FROM patients WHERE id=$1 FOR NO KEY UPDATE",[owner.patient_id]);
+    if(afterLocks)await afterLocks(owner.patient_id);
     await lockDebtAccountForSchedule(client,owner.patient_id,true);
-    const again=await replay();if(again)return {agreement:again,replayed:true};
+    const again=await replay();if(again)return again;
     const p=(await client.query<{patient_id:number;total_minor:string;base_currency:Currency;status:string;consent_at:Date|null;title:string;primary_doctor_id:number|null}>(
       "SELECT patient_id,total_minor::text,base_currency,status,consent_at,title,primary_doctor_id FROM treatment_plans WHERE id=$1 FOR UPDATE",[input.planId])).rows[0];
     if(!p||p.patient_id!==owner.patient_id||p.status!=="active"||!p.consent_at||Number(p.total_minor)!==input.expectedTotalMinor||p.base_currency!==input.currency)
@@ -151,36 +200,14 @@ export async function approveAgreement(input:{planId:number;expectedTotalMinor:n
       JSON.stringify({title:p.title,itemIds:items.map(i=>i.id),installments}),JSON.stringify(position.sourceSnapshot),input.reason.trim(),input.idempotencyKey,hash,input.session.username]);
     await insertAuditRow(client,{action:"plan.financial_approval",entity:"treatment_plans",entityId:input.planId,actor:input.session.username,actorRole:input.session.role,
       details:{source:input.source,totalMinor:Number(p.total_minor),currency:p.base_currency,invoiceId,openingCurrency,historicalPaidMinor:historicalPaid,reason:input.reason}});
-    let insuranceResult: Awaited<ReturnType<typeof recordInsuranceApproval>> | null = null;
-    if (input.insuranceApproval && invoiceId !== null) {
-      try {
-        insuranceResult = await recordInsuranceApproval({
-          insuranceCompanyId: input.insuranceApproval.insuranceCompanyId,
-          invoiceId,
-          planId: input.planId,
-          approvalNumber: input.insuranceApproval.approvalNumber,
-          approvalDate: input.insuranceApproval.approvalDate,
-          approvedMinor: input.insuranceApproval.approvedMinor,
-          currency: p.base_currency,
-          note: input.insuranceApproval.note ?? null,
-          idempotencyKey: `plan-apr-${input.idempotencyKey}`.slice(0, 128),
-          recordedBy: input.session.username,
-          actorRole: input.session.role,
-        }, client);
-      } catch (err) {
-        if (err instanceof InsuranceError) {
-          throw new DebtRepaymentError(err.code === "conflict" ? "conflict" : "invalid", err.message);
-        }
-        throw err;
-      }
-    }
+    const insuranceResult = await insuranceForAgreement(invoiceId, p.base_currency, false);
     await assertDebtSession(client,input.session);
     return {
       agreement:(await readApprovedAgreement(client,input.planId))!,
       replayed:false,
       ...(insuranceResult ? { insuranceApproval: insuranceResult.approval, creditBalanceAlert: insuranceResult.creditBalanceAlert } : {}),
     };
-  });
+  }
 }
 
 export async function approvedAgreementPosition(planId:number,today:string, reader?:DbClient):Promise<{
@@ -224,15 +251,35 @@ export async function approvedAgreementPosition(planId:number,today:string, read
     available:position.available&&deltaAvailable&&approvedSourceMatches(position.sourceSnapshot,a.source_snapshot)};
 }
 
-async function assertCollectionSession(client:DbClient,session:SessionPayload) {
+async function assertCollectionSession(client:DbClient,session:DebtActorSource) {
+  // The canonical actor (M2 slice 90c) re-proves its operation and collect grant on this client.
+  if(isCanonicalDebtActor(session)){
+    if(!await session.recheck(client))throw new DebtRepaymentError("unauthorized","انتهت الجلسة أو تغيّرت صلاحية التحصيل.");
+    return;
+  }
   const current=await revalidateSessionInTransaction(session,client);
   if(!current||!canHandleMoney(current.role))throw new DebtRepaymentError("unauthorized","انتهت الجلسة أو تغيّرت صلاحية التحصيل.");
 }
-export async function collectApprovedAgreement(input:{planId:number;amountMinor:number;currency:Currency;method:"cash"|"transfer";note:string|null;idempotencyKey:string;session:SessionPayload},
-  options:{similarityReview?:SimilarCollectionReview}={}) {
+type ApprovedCollectionInput={planId:number;amountMinor:number;currency:Currency;method:"cash"|"transfer";note:string|null;idempotencyKey:string;session:DebtActorSource};
+function approvedCollectionHash(input:ApprovedCollectionInput):string {
   if(!positive(input.planId)||!positive(input.amountMinor)||!isCurrency(input.currency)||!validKey(input.idempotencyKey)||!["cash","transfer"].includes(input.method))fail("راجع بيانات التحصيل.");
-  const hash=debtRequestHash({purpose:"approved-agreement-collection-v1",...input,session:{id:input.session.userId,username:input.session.username}});
-  const receipt=await transaction(async client=>{
+  return debtRequestHash({purpose:"approved-agreement-collection-v1",...input,session:{id:input.session.userId,username:input.session.username}});
+}
+export async function collectApprovedAgreement(input:ApprovedCollectionInput&{session:SessionPayload},
+  options:{similarityReview?:SimilarCollectionReview}={}) {
+  approvedCollectionHash(input);
+  const receipt=await transaction(client=>collectApprovedAgreementOn(client,input,options));
+  return hydrateApprovedCollection(receipt,getPayment);
+}
+/**
+ * The approved-agreement collection on a caller's open transaction (M2 slice 90c): the
+ * same writer, key, fingerprint and locks; `afterLocks` receives the agreement's patient
+ * after the patient fence and the account/shift locks, before the replay under the locks
+ * and every refusal. The caller commits only a result and rolls back on any throw.
+ */
+export async function collectApprovedAgreementOn(client:DbClient,input:ApprovedCollectionInput,
+  options:{similarityReview?:SimilarCollectionReview}={},afterLocks?:(patientId:number)=>Promise<void>) {
+    const hash=approvedCollectionHash(input);
     await assertCollectionSession(client,input.session);
     const replay=async()=>{const p=(await client.query<{id:number;idempotency_request_hash:string}>("SELECT id,idempotency_request_hash FROM payments WHERE idempotency_key=$1",[input.idempotencyKey])).rows[0];
       if(p&&p.idempotency_request_hash!==hash)throw new DebtRepaymentError("conflict","مفتاح التحصيل مستعمل بطلب مختلف.");return p;};
@@ -258,6 +305,7 @@ export async function collectApprovedAgreement(input:{planId:number;amountMinor:
     const a=await readApprovedAgreement(client,input.planId);if(!a)throw new DebtRepaymentError("missing","لم يُعتمد أصل مالي لهذه الخطة.");
     await client.query("SELECT id FROM patients WHERE id=$1 FOR KEY SHARE",[a.patient_id]);
     await lockDebtAccountForSchedule(client,a.patient_id);
+    await afterLocks?.(a.patient_id);
     const groupedAfterLock=await groupReplay();if(groupedAfterLock)return groupedAfterLock;
     const waited=await replay();if(waited)return {paymentId:waited.id,replayed:true};
     const position=await readDebtPosition(client,target(a),true);
@@ -348,7 +396,10 @@ export async function collectApprovedAgreement(input:{planId:number;amountMinor:
       details:{planId:input.planId,invoiceId:a.invoice_id,openingCurrency:a.opening_currency,settlementMinor:settlement,remainingMinor:position.remainingMinor-settlement}});
     await assertCollectionSession(client,input.session);
     return {paymentId:result.paymentId,replayed:result.kind==="replay"};
-  });
+}
+/** The committed (or, on a canonical transaction, the written) receipts with their checks. */
+export async function hydrateApprovedCollection(receipt:Awaited<ReturnType<typeof collectApprovedAgreementOn>>,
+  getPayment:(id:number)=>Promise<Payment|null>) {
   const payment=await getPayment(receipt.paymentId);
   if(!payment)throw new Error("Committed agreement payment unavailable; retain original key for reconciliation.");
   if("collection" in receipt && receipt.collection) {

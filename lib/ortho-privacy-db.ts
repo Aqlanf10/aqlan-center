@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "./verified-owner-binding";
 import crypto from "node:crypto";
 import * as dbMod from "./db";
 import type { SessionPayload as SessionInfo } from "./auth";
@@ -18,6 +19,17 @@ import {
 } from "./orthocore/orthoPermissions";
 import type { UserRole } from "./orthocore/types";
 
+export interface OrthoPrivacyQueryable {
+  query<T extends Record<string, unknown> = Record<string, unknown>>(
+    text: string,
+    values?: unknown[],
+  ): Promise<{ rows: T[]; rowCount?: number | null }>;
+}
+
+export type OrthoActorSession = Pick<SessionInfo, "userId" | "username" | "role"> & {
+  readonly isOwner?: boolean;
+};
+
 function mapClinicRoleToOrthoRole(role: string): UserRole {
   if (role === "admin") return "admin";
   if (role === "doctor") return "doctor";
@@ -36,10 +48,6 @@ function tryGetDb() {
   }
 }
 
-/**
- * Ensures migrations (including 0095_ortho_privacy_permissions.sql) are applied via `db.ensureSchema()`.
- * Zero runtime DDL inside request handlers.
- */
 export async function ensureOrthoPrivacySchema(): Promise<boolean> {
   const db = tryGetDb();
   if (!db) return false;
@@ -47,53 +55,87 @@ export async function ensureOrthoPrivacySchema(): Promise<boolean> {
   return true;
 }
 
-export async function lookupUserOwnership(userKey: string | number): Promise<{
+async function resolveDb(q?: OrthoPrivacyQueryable): Promise<OrthoPrivacyQueryable | null> {
+  if (q) return q;
+  if (!(await ensureOrthoPrivacySchema())) return null;
+  return dbMod.getPool() as unknown as OrthoPrivacyQueryable;
+}
+
+export async function listOwnerUserIds(q?: OrthoPrivacyQueryable): Promise<Set<number>> {
+  const db = await resolveDb(q);
+  if (!db) return new Set();
+  const markerRes = await db.query<{ present: boolean }>(
+    `SELECT to_regclass('public.staff_authority_control') IS NOT NULL AS present`,
+  );
+  if (markerRes.rows[0]?.present) {
+    const { rows } = await db.query<{ owner_user_id: number | null }>(
+      `SELECT owner_user_id FROM staff_authority_control WHERE singleton AND state = 'active' AND owner_user_id IS NOT NULL`,
+    );
+    return new Set(rows.filter((r) => typeof r.owner_user_id === "number").map((r) => Number(r.owner_user_id)));
+  }
+  const binding = await readExplicitOwner(db);
+  if (!binding) return new Set();
+  const { rows } = await db.query<{ id: number }>(
+    "SELECT id FROM users WHERE id = $1 AND is_active AND role = 'admin'",
+    [binding.ownerUserId],
+  );
+  return new Set(rows.map(row => row.id));
+}
+
+export async function lookupUserOwnership(
+  userKey: string | number,
+  q?: OrthoPrivacyQueryable,
+): Promise<{
   found: boolean;
   id: string;
   username: string;
   role: UserRole;
   isOwner: boolean;
 }> {
-  if (!(await ensureOrthoPrivacySchema())) {
+  const db = await resolveDb(q);
+  if (!db) {
     return { found: false, id: String(userKey), username: String(userKey), role: "reception", isOwner: false };
   }
-  const pool = dbMod.getPool();
   const keyStr = String(userKey).trim();
   const asInt = /^\d+$/.test(keyStr) ? Number(keyStr) : -1;
-  const { rows } = await pool.query<{
-    id: number;
-    username: string;
-    role: string;
-    is_owner?: boolean;
-  }>(
-    `SELECT id, username, role, COALESCE(is_owner, FALSE) AS is_owner
-       FROM users
-      WHERE id = $1 OR LOWER(username) = LOWER($2)
-      LIMIT 1`,
-    [asInt, keyStr],
-  );
-  if (!rows[0]) {
+  const [userRes, ownerIds] = await Promise.all([
+    db.query<{ id: number; username: string; role: string }>(
+      `SELECT id, username, role
+         FROM users
+        WHERE id = $1 OR ($1 = -1 AND LOWER(username) = LOWER($2))
+        LIMIT 1`,
+      [asInt, keyStr],
+    ),
+    listOwnerUserIds(db),
+  ]);
+  const row = userRes.rows[0];
+  if (!row) {
     return { found: false, id: keyStr, username: keyStr, role: "reception", isOwner: false };
   }
   return {
     found: true,
-    id: String(rows[0].id),
-    username: rows[0].username,
-    role: mapClinicRoleToOrthoRole(rows[0].role),
-    isOwner: Boolean(rows[0].is_owner),
+    id: String(row.id),
+    username: row.username,
+    role: mapClinicRoleToOrthoRole(row.role),
+    isOwner: ownerIds.has(Number(row.id)),
   };
 }
 
-export async function isSessionTrueOwner(session: SessionInfo): Promise<boolean> {
+export async function isSessionTrueOwner(
+  session: OrthoActorSession,
+  q?: OrthoPrivacyQueryable,
+): Promise<boolean> {
+  if (session.isOwner === false) return false;
   if (session.role !== "admin") return false;
-  const info = await lookupUserOwnership(session.userId ?? session.username);
-  return info.found && info.isOwner;
+  if (!Number.isSafeInteger(session.userId) || Number(session.userId) <= 0) return false;
+  const info = await lookupUserOwnership(Number(session.userId), q);
+  return info.found && info.isOwner && info.username.toLowerCase() === session.username.toLowerCase();
 }
 
-export async function listActiveOrthoRules(): Promise<OrthoPermissionRule[]> {
-  if (!(await ensureOrthoPrivacySchema())) return [];
-  const pool = dbMod.getPool();
-  const { rows } = await pool.query<{
+export async function listActiveOrthoRules(q?: OrthoPrivacyQueryable): Promise<OrthoPermissionRule[]> {
+  const db = await resolveDb(q);
+  if (!db) return [];
+  const { rows } = await db.query<{
     id: string;
     subject_type: OrthoSubjectType;
     subject_key: string;
@@ -128,10 +170,10 @@ export async function listActiveOrthoRules(): Promise<OrthoPermissionRule[]> {
   }));
 }
 
-export async function listAllOrthoRules(limit = 300): Promise<OrthoPermissionRule[]> {
-  if (!(await ensureOrthoPrivacySchema())) return [];
-  const pool = dbMod.getPool();
-  const { rows } = await pool.query<{
+export async function listAllOrthoRules(limit = 300, q?: OrthoPrivacyQueryable): Promise<OrthoPermissionRule[]> {
+  const db = await resolveDb(q);
+  if (!db) return [];
+  const { rows } = await db.query<{
     id: string;
     subject_type: OrthoSubjectType;
     subject_key: string;
@@ -166,10 +208,10 @@ export async function listAllOrthoRules(limit = 300): Promise<OrthoPermissionRul
   }));
 }
 
-export async function listActiveOrthoDelegations(): Promise<OrthoPermissionDelegation[]> {
-  if (!(await ensureOrthoPrivacySchema())) return [];
-  const pool = dbMod.getPool();
-  const { rows } = await pool.query<{
+export async function listActiveOrthoDelegations(q?: OrthoPrivacyQueryable): Promise<OrthoPermissionDelegation[]> {
+  const db = await resolveDb(q);
+  if (!db) return [];
+  const { rows } = await db.query<{
     id: string;
     delegate_user_id: string;
     allowed_permission_keys_json: string;
@@ -201,10 +243,10 @@ export async function listActiveOrthoDelegations(): Promise<OrthoPermissionDeleg
   }));
 }
 
-export async function listOrthoPrivacyAuditLogs(limit = 120) {
-  if (!(await ensureOrthoPrivacySchema())) return [];
-  const pool = dbMod.getPool();
-  const { rows } = await pool.query<{
+export async function listOrthoPrivacyAuditLogs(limit = 120, q?: OrthoPrivacyQueryable) {
+  const db = await resolveDb(q);
+  if (!db) return [];
+  const { rows } = await db.query<{
     id: string;
     timestamp: string | Date;
     actor_id: string;
@@ -236,23 +278,26 @@ export async function listOrthoPrivacyAuditLogs(limit = 120) {
   }));
 }
 
-export async function logOrthoPrivacyAudit(entry: {
-  actorId: string;
-  actorName: string;
-  actorRole: string;
-  action: string;
-  subjectType?: string;
-  subjectKey?: string;
-  permissionKey?: string;
-  scopeType?: string;
-  scopeValue?: string | null;
-  reason?: string;
-  details?: string;
-}) {
-  if (!(await ensureOrthoPrivacySchema())) return;
-  const pool = dbMod.getPool();
+export async function logOrthoPrivacyAudit(
+  entry: {
+    actorId: string;
+    actorName: string;
+    actorRole: string;
+    action: string;
+    subjectType?: string;
+    subjectKey?: string;
+    permissionKey?: string;
+    scopeType?: string;
+    scopeValue?: string | null;
+    reason?: string;
+    details?: string;
+  },
+  q?: OrthoPrivacyQueryable,
+) {
+  const db = await resolveDb(q);
+  if (!db) return;
   const id = `opa-${crypto.randomUUID()}`;
-  await pool.query(
+  await db.query(
     `INSERT INTO ortho_permission_audit_logs
        (id, actor_id, actor_name, actor_role, action, subject_type, subject_key, permission_key, scope_type, scope_value, reason, details)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
@@ -274,7 +319,7 @@ export async function logOrthoPrivacyAudit(entry: {
 }
 
 export async function resolveSessionOrthoPermissions(
-  session: SessionInfo,
+  session: OrthoActorSession,
   scope?: {
     patientId?: string;
     caseId?: string;
@@ -286,6 +331,7 @@ export async function resolveSessionOrthoPermissions(
     field?: string;
     operation?: string;
   },
+  q?: OrthoPrivacyQueryable,
 ): Promise<{
   permissions: Record<OrthoPermissionKey, boolean>;
   fieldMatrix: Record<OrthoProtectedFieldId, EvaluatedFieldAccess>;
@@ -296,9 +342,9 @@ export async function resolveSessionOrthoPermissions(
   rules: OrthoPermissionRule[];
 }> {
   const [rules, delegations, isOwner] = await Promise.all([
-    listActiveOrthoRules(),
-    listActiveOrthoDelegations(),
-    isSessionTrueOwner(session),
+    listActiveOrthoRules(q),
+    listActiveOrthoDelegations(q),
+    isSessionTrueOwner(session, q),
   ]);
   const orthoRole = mapClinicRoleToOrthoRole(session.role);
   const userIdStr = String(session.userId);
@@ -330,31 +376,28 @@ export async function resolveSessionOrthoPermissions(
   return { permissions, fieldMatrix, isOwner, canManagePrivacy, blindEntryMode, activeDelegation, rules };
 }
 
-/**
- * Resolves contextual attributes (branch, doctorName, caseNumber) when a rule targets `case` or `patient`,
- * so server-side delegation checks verify actual case ownership/branch/doctor instead of trusting scope strings alone.
- */
 async function resolveTargetCaseScopeMetadata(
   scopeType: OrthoScopeType,
   scopeValue: string | null | undefined,
+  q?: OrthoPrivacyQueryable,
 ): Promise<{ caseBranch: string | null; caseDoctor: string | null; caseNumber: string | null }> {
   if (!scopeValue || (scopeType !== "case" && scopeType !== "patient")) {
     return { caseBranch: null, caseDoctor: null, caseNumber: null };
   }
-  if (!(await ensureOrthoPrivacySchema())) {
+  const db = await resolveDb(q);
+  if (!db) {
     return { caseBranch: null, caseDoctor: null, caseNumber: null };
   }
-  const pool = dbMod.getPool();
   const val = scopeValue.trim();
   const numVal = /^\d+$/.test(val) ? Number(val) : -1;
-  const { rows } = await pool.query<{
+  const { rows } = await db.query<{
     id: number;
     responsible_doctor_name: string | null;
     workspace_json: string | Record<string, unknown> | null;
   }>(
-    `SELECT c.id, u.display_name AS responsible_doctor_name, w.workspace_json::text AS workspace_json
+    `SELECT c.id, pr.name AS responsible_doctor_name, w.workspace_json::text AS workspace_json
        FROM ortho_cases c
-       LEFT JOIN users u ON u.id = c.responsible_doctor_id
+       LEFT JOIN parties pr ON pr.id = c.responsible_doctor_id
        LEFT JOIN ortho_case_workspaces w ON w.case_id = c.id
       WHERE c.id = $1 OR c.patient_id = $1 OR w.workspace_json::text LIKE $2
       ORDER BY c.id DESC
@@ -387,18 +430,19 @@ async function resolveTargetCaseScopeMetadata(
 }
 
 export async function canSessionManagePermissionKey(
-  session: SessionInfo,
+  session: OrthoActorSession,
   permissionKey: OrthoPermissionKey,
   targetSubjectType: OrthoSubjectType,
   targetSubjectKey: string,
   scopeType: OrthoScopeType = "global",
   scopeValue: string | null = null,
+  q?: OrthoPrivacyQueryable,
 ): Promise<{ allowed: boolean; isOwner: boolean; message?: string }> {
   const [isOwner, delegations, targetUser, caseMeta] = await Promise.all([
-    isSessionTrueOwner(session),
-    listActiveOrthoDelegations(),
-    targetSubjectType === "user" ? lookupUserOwnership(targetSubjectKey) : Promise.resolve(null),
-    resolveTargetCaseScopeMetadata(scopeType, scopeValue),
+    isSessionTrueOwner(session, q),
+    listActiveOrthoDelegations(q),
+    targetSubjectType === "user" ? lookupUserOwnership(targetSubjectKey, q) : Promise.resolve(null),
+    resolveTargetCaseScopeMetadata(scopeType, scopeValue, q),
   ]);
 
   const check = canManagePermissionRule(
@@ -429,22 +473,25 @@ export async function canSessionManagePermissionKey(
   return { allowed: true, isOwner };
 }
 
-export async function createOrthoPermissionRuleDb(input: {
-  subjectType: OrthoSubjectType;
-  subjectKey: string;
-  permissionKey: OrthoPermissionKey;
-  effect: OrthoPermissionEffect;
-  scopeType: OrthoScopeType;
-  scopeValue?: string | null;
-  expiresAt?: string | null;
-  reason: string;
-  createdBy: string;
-  grantedByIsOwner?: boolean;
-}): Promise<string> {
-  await ensureOrthoPrivacySchema();
-  const pool = dbMod.getPool();
+export async function createOrthoPermissionRuleDb(
+  input: {
+    subjectType: OrthoSubjectType;
+    subjectKey: string;
+    permissionKey: OrthoPermissionKey;
+    effect: OrthoPermissionEffect;
+    scopeType: OrthoScopeType;
+    scopeValue?: string | null;
+    expiresAt?: string | null;
+    reason: string;
+    createdBy: string;
+    grantedByIsOwner?: boolean;
+  },
+  q?: OrthoPrivacyQueryable,
+): Promise<string> {
+  const db = await resolveDb(q);
+  if (!db) throw new Error("ORTHO_PRIVACY_DB_UNAVAILABLE");
   const id = `opr-${crypto.randomUUID()}`;
-  await pool.query(
+  await db.query(
     `INSERT INTO ortho_permission_rules
        (id, subject_type, subject_key, permission_key, effect, scope_type, scope_value, expires_at, reason, created_by, granted_by_is_owner)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
@@ -467,11 +514,12 @@ export async function createOrthoPermissionRuleDb(input: {
 
 export async function revokeOrthoPermissionRuleDb(
   ruleId: string,
-  session: SessionInfo,
+  session: OrthoActorSession,
+  q?: OrthoPrivacyQueryable,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  await ensureOrthoPrivacySchema();
-  const pool = dbMod.getPool();
-  const { rows } = await pool.query<{
+  const db = await resolveDb(q);
+  if (!db) return { ok: false, status: 503, message: "قاعدة البيانات غير متاحة." };
+  const { rows } = await db.query<{
     id: string;
     subject_type: OrthoSubjectType;
     subject_key: string;
@@ -487,7 +535,7 @@ export async function revokeOrthoPermissionRuleDb(
     return { ok: false, status: 404, message: "القاعدة غير موجودة أو ملغاة مسبقًا." };
   }
 
-  const isOwner = await isSessionTrueOwner(session);
+  const isOwner = await isSessionTrueOwner(session, db);
   if (!isOwner && rule.granted_by_is_owner !== false) {
     return {
       ok: false,
@@ -504,28 +552,33 @@ export async function revokeOrthoPermissionRuleDb(
       rule.subject_key,
       rule.scope_type,
       rule.scope_value,
+      db,
     );
     if (!gate.allowed) {
       return { ok: false, status: 403, message: gate.message || "خارج نطاق التفويض." };
     }
   }
 
-  await pool.query(
+  await db.query(
     `UPDATE ortho_permission_rules SET revoked_at = NOW(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL`,
     [ruleId, session.username],
   );
   return { ok: true };
 }
 
-export async function applyOrthoPrivacyPresetDb(input: {
-  subjectType: OrthoSubjectType;
-  subjectKey: string;
-  preset: "blind_photo_assistant" | "hide_ortho_module" | "standard_doctor" | "reset_subject";
-  reason: string;
-  session: SessionInfo;
-}): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  await ensureOrthoPrivacySchema();
-  const isOwner = await isSessionTrueOwner(input.session);
+export async function applyOrthoPrivacyPresetDb(
+  input: {
+    subjectType: OrthoSubjectType;
+    subjectKey: string;
+    preset: "blind_photo_assistant" | "hide_ortho_module" | "standard_doctor" | "reset_subject";
+    reason: string;
+    session: OrthoActorSession;
+  },
+  q?: OrthoPrivacyQueryable,
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  const db = await resolveDb(q);
+  if (!db) return { ok: false, status: 503, message: "قاعدة البيانات غير متاحة." };
+  const isOwner = await isSessionTrueOwner(input.session, db);
   if (!isOwner) {
     return {
       ok: false,
@@ -535,14 +588,13 @@ export async function applyOrthoPrivacyPresetDb(input: {
   }
 
   if (input.subjectType === "user") {
-    const targetUser = await lookupUserOwnership(input.subjectKey);
+    const targetUser = await lookupUserOwnership(input.subjectKey, db);
     if (targetUser.isOwner) {
       return { ok: false, status: 403, message: "لا يمكن تطبيق قوالب تقييد على حساب المالك الحقيقي." };
     }
   }
 
-  const pool = dbMod.getPool();
-  await pool.query(
+  await db.query(
     `UPDATE ortho_permission_rules SET revoked_at = NOW(), revoked_by = $3
      WHERE subject_type = $1 AND subject_key = $2 AND revoked_at IS NULL`,
     [input.subjectType, input.subjectKey, input.session.username],
@@ -550,18 +602,21 @@ export async function applyOrthoPrivacyPresetDb(input: {
   if (input.preset === "reset_subject") return { ok: true };
 
   const insertRule = async (permissionKey: OrthoPermissionKey, effect: OrthoPermissionEffect) => {
-    await createOrthoPermissionRuleDb({
-      subjectType: input.subjectType,
-      subjectKey: input.subjectKey,
-      permissionKey,
-      effect,
-      scopeType: "global",
-      scopeValue: null,
-      expiresAt: null,
-      reason: input.reason,
-      createdBy: input.session.username,
-      grantedByIsOwner: true,
-    });
+    await createOrthoPermissionRuleDb(
+      {
+        subjectType: input.subjectType,
+        subjectKey: input.subjectKey,
+        permissionKey,
+        effect,
+        scopeType: "global",
+        scopeValue: null,
+        expiresAt: null,
+        reason: input.reason,
+        createdBy: input.session.username,
+        grantedByIsOwner: true,
+      },
+      db,
+    );
   };
 
   if (input.preset === "hide_ortho_module") {
@@ -648,32 +703,35 @@ export async function applyOrthoPrivacyPresetDb(input: {
   return { ok: true };
 }
 
-export async function createOrthoDelegationDb(input: {
-  delegateUserId: string;
-  allowedPermissionKeys: OrthoPermissionKey[];
-  allowedBranches: string[];
-  allowedDoctors?: string[];
-  allowedCases?: string[];
-  expiresAt?: string | null;
-  reason: string;
-  session: SessionInfo;
-}): Promise<{ ok: true; id: string } | { ok: false; status: number; message: string }> {
-  await ensureOrthoPrivacySchema();
-  const isOwner = await isSessionTrueOwner(input.session);
+export async function createOrthoDelegationDb(
+  input: {
+    delegateUserId: string;
+    allowedPermissionKeys: OrthoPermissionKey[];
+    allowedBranches: string[];
+    allowedDoctors?: string[];
+    allowedCases?: string[];
+    expiresAt?: string | null;
+    reason: string;
+    session: OrthoActorSession;
+  },
+  q?: OrthoPrivacyQueryable,
+): Promise<{ ok: true; id: string } | { ok: false; status: number; message: string }> {
+  const db = await resolveDb(q);
+  if (!db) return { ok: false, status: 503, message: "قاعدة البيانات غير متاحة." };
+  const isOwner = await isSessionTrueOwner(input.session, db);
   if (!isOwner) {
     return { ok: false, status: 403, message: "إنشاء التفويضات الإدارية محصور بالمالك الحقيقي فقط ولا يملكه المدير." };
   }
-  const targetUser = await lookupUserOwnership(input.delegateUserId);
+  const targetUser = await lookupUserOwnership(input.delegateUserId, db);
   if (targetUser.isOwner) {
     return { ok: false, status: 400, message: "المالك الحقيقي يملك كامل الصلاحيات أصلًا ولا يُفوَّض." };
   }
-  const pool = dbMod.getPool();
   const safeKeys = input.allowedPermissionKeys.filter((k) => !OWNER_ONLY_PERMISSIONS.has(k));
   if (safeKeys.length === 0) {
     return { ok: false, status: 400, message: "لا توجد صلاحيات قابلة للتفويض بعد استبعاد الصلاحيات الحصرية بالمالك." };
   }
   const id = `opd-${crypto.randomUUID()}`;
-  await pool.query(
+  await db.query(
     `INSERT INTO ortho_permission_delegations
        (id, delegate_user_id, allowed_permission_keys_json, allowed_branches_json, allowed_doctors_json, allowed_cases_json, expires_at, reason, granted_by, created_by_is_owner)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE)`,
@@ -694,15 +752,16 @@ export async function createOrthoDelegationDb(input: {
 
 export async function revokeOrthoDelegationDb(
   id: string,
-  session: SessionInfo,
+  session: OrthoActorSession,
+  q?: OrthoPrivacyQueryable,
 ): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
-  await ensureOrthoPrivacySchema();
-  const isOwner = await isSessionTrueOwner(session);
+  const db = await resolveDb(q);
+  if (!db) return { ok: false, status: 503, message: "قاعدة البيانات غير متاحة." };
+  const isOwner = await isSessionTrueOwner(session, db);
   if (!isOwner) {
     return { ok: false, status: 403, message: "إلغاء التفويضات الإدارية محصور بالمالك الحقيقي فقط." };
   }
-  const pool = dbMod.getPool();
-  const res = await pool.query(
+  const res = await db.query(
     `UPDATE ortho_permission_delegations SET revoked_at = NOW(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL`,
     [id, session.username],
   );

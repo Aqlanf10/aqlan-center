@@ -9,9 +9,10 @@ import { authedMutation, harness } from "./_server";
 let h: Awaited<ReturnType<typeof harness>>;
 const date = "2026-08-12";
 
-async function book(time: string, durationMinutes = 30) {
+async function book(time: string, durationMinutes = 30, nearbyAppointmentConfirmation?: string) {
   return authedMutation("/api/appointments", h.sessions.reception, "POST", JSON.stringify({
     patientId: h.seeded.patientAId, date, time, durationMinutes, appointmentType: "consultation",
+    nearbyAppointmentConfirmation,
   }));
 }
 
@@ -33,6 +34,11 @@ describe("P2-3 — same-patient overlap guard", () => {
   });
 
   it("back-to-back is allowed", async () => {
-    expect((await book("11:00")).status).toBe(201);
+    const response = await book("11:00");
+    expect(response.status).toBe(409);
+    const warning = await response.json() as { kind: string; confirmationToken: string };
+    expect(warning.kind).toBe("nearby_patient_appointments");
+    expect(warning.confirmationToken).toBeTruthy();
+    expect((await book("11:00", 30, warning.confirmationToken)).status).toBe(201);
   });
 });

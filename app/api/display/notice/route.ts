@@ -3,6 +3,21 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { getSettings, recordAudit, saveSettings } from "@/lib/db";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { commandCanonicalDisplayNotice, readCanonicalDisplayNotice } from "@/lib/canonical-display-notice";
+import { CanonicalSettingsRefusal } from "@/lib/canonical-settings";
+import { staffAdmissionRefusal } from "@/lib/staff-capability-editor";
+const NO_STORE = { "Cache-Control": "private, no-store" } as const;
+
+const denied = () => NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+
+function canonicalFailure(error: unknown) {
+  if (error instanceof CanonicalSettingsRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+  const refusal = staffAdmissionRefusal(error);
+  if (refusal) return NextResponse.json({ code: refusal.code, message: refusal.message }, { status: refusal.status, headers: NO_STORE });
+  return NextResponse.json({ message: "تعذّر تحديث حالة رسالة التأخير." }, { status: 500, headers: NO_STORE });
+}
+
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +32,19 @@ export const dynamic = "force-dynamic";
  * لذلك هذا المسار لأي طاقم مسجَّل، بعكس تعديل الإعدادات العام (للمدير وحده).
  */
 export async function PATCH(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") {
+    let body: unknown;
+    try { body = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); }
+    catch (error) {
+      const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    try { return NextResponse.json(await commandCanonicalDisplayNotice(selected.handle, body), { headers: NO_STORE }); }
+    catch (error) { return canonicalFailure(error); }
+  }
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -47,6 +75,13 @@ export async function PATCH(request: Request) {
 }
 
 export async function GET() {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") {
+    try { return NextResponse.json(await readCanonicalDisplayNotice(selected.handle), { headers: NO_STORE }); }
+    catch (error) { return canonicalFailure(error); }
+  }
+
   if (!(await requireSession())) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }

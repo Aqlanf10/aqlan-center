@@ -1,3 +1,4 @@
+import { labBootstrapQuery } from "./fixtures/lab-bootstrap-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LabClinicalSnapshot } from "../lib/lab-clinical-edit";
 import type { SessionPayload } from "../lib/auth";
@@ -25,8 +26,9 @@ beforeEach(async () => {
   vi.stubEnv("DATABASE_URL", "postgresql://synthetic@127.0.0.1:54329/aqlan_p1_test?sslmode=disable");
   vi.stubEnv("USE_LOCAL_DB", undefined); vi.stubEnv("RAILWAY_PROJECT_ID", undefined); vi.stubEnv("SKIP_SEED", "true");
   boundary.end.mockResolvedValue(undefined); await resetPoolForTesting();
-  boundary.poolQuery.mockResolvedValue({ rows: [], rowCount: 0 });
-  boundary.query.mockImplementation(async (sql: string) => ({ rows: sql.includes("AS present") ? [{ present: false }] : [] }));
+  boundary.poolQuery.mockImplementation(async (sql: string) => ({ rows: sql.includes("AS markers")
+    ? [{ markers: "0", users_kind: null, parties_kind: null }] : [], rowCount: 0 }));
+  boundary.query.mockImplementation(labBootstrapQuery());
   boundary.connect.mockResolvedValue({ query: boundary.query, release: boundary.release });
   await ensureSchema();
   boundary.poolQuery.mockClear(); boundary.query.mockClear(); boundary.connect.mockClear(); boundary.release.mockClear();

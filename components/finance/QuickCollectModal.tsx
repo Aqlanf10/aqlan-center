@@ -48,9 +48,9 @@ export function QuickCollectModal({
   const [generation, setGeneration] = useState(0);
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [result, setResult] = useState<{
-    query: string; principalKey: string; generation: number; request: number; rows: PatientResult[];
+    query: string; principalKey: string; generation: number; request: number;
+    phase: "ready" | "unavailable"; rows: PatientResult[];
   } | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const lifetime = useRef({ open: false, principalKey: "", generation: 0, request: 0, awaitClosed: false });
   const closeCallback = useRef(onClose);
@@ -70,7 +70,6 @@ export function QuickCollectModal({
     setOpenFor(owner.open ? principalKey : null);
     setQuery("");
     setResult(null);
-    setIsSearching(false);
     if (isOpen && (principalChanged || !canCollect)) closeCallback.current();
     const focus = owner.open ? setTimeout(() => inputRef.current?.focus(), 60) : null;
     return () => {
@@ -90,21 +89,22 @@ export function QuickCollectModal({
     const current = () => !retired && owner.open && owner.principalKey === principalKey
       && owner.generation === generation && owner.request === request;
     setResult(null);
-    setIsSearching(true);
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/patients?q=${encodeURIComponent(trimmedQuery)}`, { cache: "no-store" });
-        if (!res.ok || !current()) return;
+        if (!current()) return;
+        if (!res.ok) throw new Error("Patient search unavailable");
         const data = await res.json();
         // A response/body can finish after an edit, close or principal change.
         // Logical retirement, not transport cancellation, owns its authority.
-        if (!current() || !Array.isArray(data)) return;
-        setResult({ query: trimmedQuery, principalKey, generation, request, rows: data.slice(0, 10) });
+        if (!current()) return;
+        if (!Array.isArray(data)) throw new Error("Invalid patient search response");
+        setResult({ query: trimmedQuery, principalKey, generation, request, phase: "ready", rows: data.slice(0, 10) });
       } catch {
-        // A rejected/aborted retired request must not erase a newer result.
-        if (current()) setResult(null);
-      } finally {
-        if (current()) setIsSearching(false);
+        // A retired failure must not replace newer results or disclose response details.
+        if (current()) {
+          setResult({ query: trimmedQuery, principalKey, generation, request, phase: "unavailable", rows: [] });
+        }
       }
     }, 200);
 
@@ -124,7 +124,6 @@ export function QuickCollectModal({
     setGeneration(lifetime.current.generation);
     lifetime.current.request += 1;
     setResult(null);
-    setIsSearching(false);
   };
   const retireModal = () => {
     lifetime.current.open = false;
@@ -133,8 +132,10 @@ export function QuickCollectModal({
     withdrawSearch();
   };
   const close = () => { if (currentOwner()) { retireModal(); onClose(); } };
-  const searchResults = result && result.query === trimmedQuery && result.principalKey === principalKey
-    && result.generation === generation ? result.rows : [];
+  const currentResult = result && result.query === trimmedQuery && result.principalKey === principalKey
+    && result.generation === generation ? result : null;
+  const isSearching = trimmedQuery.length >= 2 && currentResult === null;
+  const searchResults = currentResult?.rows ?? [];
 
   if (!isOpen || !principalKey || !canCollect || openFor !== principalKey) return null;
 
@@ -182,10 +183,10 @@ export function QuickCollectModal({
                 setQuery(e.target.value);
               }}
               placeholder="ابحث بالاسم أو رقم الهاتف أو الملف…"
-              className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm font-bold text-navy-900 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100"
+              className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 py-3 ps-4 pe-9 text-sm font-bold text-navy-900 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-100"
             />
             {isSearching ? (
-              <span className="absolute left-3.5 top-3.5 text-xs text-slate-400 animate-spin">
+              <span aria-hidden="true" className="absolute end-3.5 top-3.5 text-xs text-slate-400 animate-spin">
                 ⏳
               </span>
             ) : null}
@@ -196,8 +197,25 @@ export function QuickCollectModal({
         {query.trim().length >= 2 ? (
           <div className="mb-3 max-h-60 overflow-y-auto space-y-1.5">
             <p className="text-[11px] font-black text-slate-400 mb-1">نتائج البحث:</p>
-            {searchResults.length === 0 && !isSearching ? (
-              <p className="p-4 text-center text-xs text-slate-400">لا توجد نتائج مطابقة للبحث.</p>
+            {isSearching ? (
+              <p role="status" className="p-4 text-center text-xs text-slate-500">جارٍ البحث عن المريض…</p>
+            ) : currentResult?.phase === "unavailable" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+                <p role="status">تعذّر البحث الآن. أعد المحاولة.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentOwner()) return;
+                    withdrawSearch();
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 font-bold hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-700"
+                >
+                  إعادة البحث
+                </button>
+              </div>
+            ) : searchResults.length === 0 ? (
+              <p role="status" className="p-4 text-center text-xs text-slate-500">لا توجد نتائج مطابقة للبحث.</p>
             ) : (
               searchResults.map((p) => {
                 const debtor = visibleDebtors.find((d) => d.patientId === p.id);

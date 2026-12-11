@@ -10,6 +10,7 @@ import {
 import { PrintFooter, PrintHeader } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 import { friendlyDateLong } from "@/lib/reminders";
 
@@ -74,28 +75,47 @@ export default async function CephPrintReportPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await requireSession();
-  // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.
-  // Deny nonclinical roles before any cephalometric study/analysis or patient data is read.
-  if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
-  const [study, settings] = await Promise.all([
-    getCephStudy(id),
-    getSettingsSafe(),
-  ]);
+  let study: NonNullable<Awaited<ReturnType<typeof getCephStudy>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let patient: Awaited<ReturnType<typeof getPatient>>;
+  let refSet: Awaited<ReturnType<typeof getCephReferenceSet>>;
+  let actorUsername = "";
 
-  if (!study) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, study.analysis.patientId, "canViewXrays").catch(() => false))) notFound();
-
-
-  const patient = await getPatient(study.analysis.patientId);
-  const refSet = await getCephReferenceSet(study.analysis.refSet);
+  if (selected.kind === "canonical") {
+    const { readCanonicalCephStudyPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalCephStudyPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    study = canonical.study as unknown as NonNullable<Awaited<ReturnType<typeof getCephStudy>>>;
+    settings = canonical.settings;
+    patient = canonical.patient;
+    refSet = canonical.refSet;
+    actorUsername = canonical.actorUsername;
+  } else {
+    const session = await requireSession();
+    // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.
+    // Deny nonclinical roles before any cephalometric study/analysis or patient data is read.
+    if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+    actorUsername = session.username;
+    const [foundStudy, foundSettings] = await Promise.all([
+      getCephStudy(id),
+      getSettingsSafe(),
+    ]);
+    if (!foundStudy) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, foundStudy.analysis.patientId, "canViewXrays").catch(() => false))) notFound();
+    study = foundStudy;
+    settings = foundSettings;
+    patient = await getPatient(study.analysis.patientId);
+    refSet = await getCephReferenceSet(study.analysis.refSet);
+  }
 
   const points: LandmarkMap = {};
   for (const lm of study.landmarks) {
@@ -108,7 +128,7 @@ export default async function CephPrintReportPage({
     ? (() => {
         const snap = new Map(study.measurements.map((s) => [s.code, s.value]));
         return rawResults.map((r) => {
-          const v = snap.get(r.code);
+          const v = r.code === "EXT_INDEX" ? null : snap.get(r.code);
           if (v == null || !Number.isFinite(v)) return { ...r, value: null, display: "—", status: null, severityStars: "", interpretationEn: "", interpretationAr: "" };
           const def = MEASUREMENTS.find((d) => d.code === r.code);
           const interp = getClinicalInterpretation(r.code, v);
@@ -540,7 +560,7 @@ export default async function CephPrintReportPage({
         {/* سطر التوقيع والاعتماد */}
         <div className="sign-row" style={{ marginTop: "6mm" }}>
           <div>
-            <p><b>حرر واعُتمد بواسطة: </b>{study.analysis.completedBy || study.diagnosis?.createdBy || session.username}</p>
+            <p><b>حرر واعُتمد بواسطة: </b>{study.analysis.completedBy || study.diagnosis?.createdBy || actorUsername}</p>
             <p style={{ color: "#64748b", fontSize: "7pt" }}>
               تاريخ الاعتماد: {study.analysis.completedAt ? friendlyDateLong(study.analysis.completedAt.split("T")[0]) : "مسودة قيد المراجعة"}
             </p>

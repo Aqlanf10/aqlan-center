@@ -252,3 +252,32 @@ describe("debt movement calendar and request budget", () => {
     expect(harness.listParties).toHaveBeenCalled();
   });
 });
+
+describe("unified report currency filters stay narrow through API and print", () => {
+  it.each([
+    ["collections", ["EUR"], "اختر عملة صحيحة."],
+    ["debt", [""], "اختر عملة صحيحة."],
+    ["monthly", ["SAR", "USD"], "الفلاتر المكررة غير صالحة."],
+    ["daily-outflow", ["SAR", "USD"], "الفلاتر المكررة غير صالحة."],
+  ] as const)("rejects %s invalid/ambiguous currency values %j without querying finance", async (report, values, message) => {
+    const params = new URLSearchParams({ report, preset: "today" });
+    for (const value of values) params.append("currency", value);
+    expect(() => parseFilters(params, "2026-12-10")).toThrow(message);
+    const response = await GET(new Request(`http://localhost/api/reports?${params}`));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ message });
+    await expect(printReport({
+      searchParams: Promise.resolve({ report, preset: "today", currency: values.length === 1 ? values[0] : [...values] }),
+    })).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;404" });
+    expectNoFinancialLoad();
+    expect(harness.getSettingsSafe).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "all", "YER", "SAR", "USD"] as const)("preserves a valid or omitted currency: %s", (currency) => {
+    const params = new URLSearchParams({ report: "collections", preset: "today" });
+    if (currency !== undefined) params.set("currency", currency);
+    const parsed = parseFilters(params, "2026-12-10");
+    expect(parsed.currency).toBe(currency ?? "all");
+    expectNoFinancialLoad();
+  });
+});

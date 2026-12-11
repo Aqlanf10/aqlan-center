@@ -86,7 +86,31 @@ it("real signed sessions enforce owner/all-patient policy, assistant read-only a
   await pool.query("UPDATE users SET role='assistant',permissions=NULL WHERE id=$1", [userId]); sign("assistant");
   expect((await get()).status).toBe(403);
   await pool.query("INSERT INTO visits(patient_name,patient_id,status) VALUES('Synthetic appointment patient',$1,'waiting')", [patientId]);
+  expect((await get()).status).toBe(403);
+  await pool.query("INSERT INTO staff_access_profiles(user_id,grants_json,appointment_scope) VALUES ($1,$2,'own')",
+    [userId, JSON.stringify({ "appointments.view": true })]);
   const assistant = await get(); expect(assistant.status).toBe(200); expect((await assistant.json()).canRemind).toBe(false);
+  await pool.query("DELETE FROM staff_access_profiles WHERE user_id=$1", [userId]);
   for (const role of ["cashier", "accountant"] as const) { await pool.query("UPDATE users SET role=$2 WHERE id=$1", [userId, role]); sign(role); expect((await get()).status).toBe(404); }
   await pool.query("UPDATE users SET role='doctor',is_active=false WHERE id=$1", [userId]); sign(); expect((await get()).status).toBe(401);
+});
+it("filters the clinician before pagination across foreign and unassigned rows, including the next cursor", async () => {
+  const pool = getPool();
+  const { rows: [otherDoctor] } = await pool.query<{id: number}>("INSERT INTO parties(kind,name) VALUES('doctor','Synthetic second appointment doctor') RETURNING id");
+  await pool.query(`INSERT INTO appointments(patient_id, doctor_id, scheduled_date, scheduled_time, duration_minutes, status)
+    SELECT $1, CASE WHEN n%2=0 THEN $2::int ELSE NULL END, '2026-10-22'::date + n / 3, '07:00', 15, 'booked'
+    FROM generate_series(0,65) n`, [patientId, otherDoctor.id]);
+  const { rows: expected } = await pool.query<{id:number}>(`SELECT id FROM appointments WHERE patient_id=$1 AND doctor_id=$2
+    AND status IN ('booked','arrived') AND scheduled_date >= '2026-10-22' ORDER BY scheduled_date,scheduled_time,id`, [patientId, doctorId]);
+  const seen: number[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await readPatientAppointments(patientId, query("upcoming", cursor ?? undefined), "2026-10-22", doctorId);
+    expect(page).not.toBeNull();
+    expect(page!.appointments.every(a => a.patientId === patientId && a.doctorId === doctorId)).toBe(true);
+    seen.push(...page!.appointments.map(a => a.id));
+    cursor = page!.nextCursor;
+  } while (cursor);
+  expect(expected).toHaveLength(65);
+  expect(seen).toEqual(expected.map(a => a.id));
 });

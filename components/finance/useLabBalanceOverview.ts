@@ -3,24 +3,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LAB_BALANCE_VIEW, readLabBalanceOverview, type LabBalanceOverview, type LabBalanceReadState } from "@/lib/lab-balance-overview";
 
-type Owner = { key: string | null; active: boolean; sequence: number; controller: AbortController | null; snapshot: LabBalanceOverview | null };
+import { LabReadLifetime } from "@/lib/lab-read-lifetime";
+
+type Owner = LabReadLifetime<LabBalanceOverview>;
 type Snapshot = { owner: Owner; phase: "loading" | "ready" | "error"; data: LabBalanceOverview | null };
 
 /** The page calls reload with its refresh workflow. A new principal creates a
  * new owner even for A → B → A; stale completions never recover old money. */
 export function useLabBalanceOverview(authorityKey: string | null) {
-  const owner = useMemo<Owner>(() => ({ key: authorityKey, active: false, sequence: 0, controller: null, snapshot: null }), [authorityKey]);
+  const owner = useMemo<Owner>(() => new LabReadLifetime<LabBalanceOverview>(authorityKey), [authorityKey]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   useEffect(() => {
-    owner.active = true;
-    return () => { owner.active = false; owner.sequence++; owner.snapshot = null; owner.controller?.abort(); };
+    owner.activate();
+    return () => owner.retire();
   }, [owner]);
   const reload = useCallback(async () => {
-    if (!owner.active || !owner.key) return;
-    const sequence = ++owner.sequence;
-    owner.controller?.abort(); owner.snapshot = null;
-    const controller = new AbortController(); owner.controller = controller;
-    const current = () => owner.active && owner.sequence === sequence && !controller.signal.aborted;
+    if (!owner.active || !owner.scope) return;
+    const { controller, current } = owner.begin();
     setSnapshot({ owner, phase: "loading", data: null });
     try {
       const response = await fetch(`/api/finance/lab-reconciliation?view=${LAB_BALANCE_VIEW}`, { cache: "no-store", signal: controller.signal });
@@ -29,7 +28,7 @@ export function useLabBalanceOverview(authorityKey: string | null) {
       const payload: unknown = await response.json();
       if (!current()) return;
       const data = readLabBalanceOverview(payload);
-      owner.snapshot = data; setSnapshot({ owner, phase: "ready", data });
+      owner.accept(data); setSnapshot({ owner, phase: "ready", data });
     } catch {
       if (current()) setSnapshot({ owner, phase: "error", data: null });
     }

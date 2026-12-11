@@ -1,3 +1,5 @@
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalInvoicePrint } from "@/lib/canonical-invoice-reads";
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { notFound } from "next/navigation";
 import { CLINIC_TIME_ZONE, getInvoice, getPatient, getSettingsSafe, printCount } from "@/lib/db";
@@ -13,21 +15,15 @@ export const dynamic = "force-dynamic";
 
 /** الفاتورة — ورقة A4 كاملة لأنها تحمل بنودًا وقد تُحفظ في ملف المريض. */
 export default async function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
-  // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
-  // مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session || !(await hasLiveCapability(session, "finance.invoices.view"))) notFound();
-
-  const { id: rawId } = await params;
-  const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0) notFound();
-
-  const [invoice, settings] = await Promise.all([getInvoice(id), getSettingsSafe()]);
-  const printed = await printCount("invoice", id);
-  if (!invoice) notFound();
-
-  const patient = await getPatient(invoice.patientId);
-
+  const id = Number((await params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+  const document = selected.kind === "canonical"
+    ? await readCanonicalInvoicePrint(selected.handle, id).catch(() => null)
+    : await readLegacyInvoicePrint(id);
+  if (!document) notFound();
+  const { invoice, settings, patient, printed } = document;
   const base = isCurrency(invoice.baseCurrency) ? invoice.baseCurrency : "YER";
   const net = Math.max(0, invoice.totalMinor - invoice.discountMinor);
   const waNumber = patient?.phone ? toWhatsAppNumber(patient.phone) : null;
@@ -150,4 +146,13 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
       </div>
     </>
   );
+}
+
+async function readLegacyInvoicePrint(id: number) {
+  const session = await requireSession();
+  if (!session || session.role === "reception" || !(await hasLiveCapability(session, "finance.invoices.view"))) return null;
+  const invoice = await getInvoice(id);
+  if (!invoice) return null;
+  const [settings, patient, printed] = await Promise.all([getSettingsSafe(), getPatient(invoice.patientId), printCount("invoice", id)]);
+  return { invoice, settings, patient, printed };
 }

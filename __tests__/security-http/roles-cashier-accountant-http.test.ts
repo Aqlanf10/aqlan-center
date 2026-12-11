@@ -10,6 +10,8 @@ import { authedGet, authedMutation, baseUrl, harness, loginStaff } from "./_serv
 
 let h: Awaited<ReturnType<typeof harness>>;
 let db: Client;
+let scopedCashier: Awaited<ReturnType<typeof loginStaff>>;
+let scopedCashierId = 0;
 const mediaIds: number[] = [];
 const arabic = /[؀-ۿ]/;
 
@@ -17,9 +19,18 @@ beforeAll(async () => {
   h = await harness();
   db = new Client({ connectionString: h.seeded.dbUrl, ssl: false });
   await db.connect();
+  const { hashPassword } = await import("../../lib/auth");
+  const username = `secscopedcash${Date.now()}`;
+  ({ rows: [{ id: scopedCashierId }] } = await db.query<{ id: number }>(
+    "INSERT INTO users(username,display_name,password_hash,role) VALUES($1,'صندوق اصطناعي',$2,'cashier') RETURNING id",
+    [username, await hashPassword("SyntheticCash#Pass1")],
+  ));
+  await db.query("INSERT INTO staff_access_profiles(user_id,patient_scope) VALUES($1,'all')", [scopedCashierId]);
+  scopedCashier = await loginStaff(username, "SyntheticCash#Pass1");
 });
 afterAll(async () => {
   if (db && mediaIds.length) await db.query(`DELETE FROM messages WHERE id = ANY($1::int[])`, [mediaIds]);
+  if (db && scopedCashierId) await db.query("DELETE FROM users WHERE id=$1", [scopedCashierId]);
   await db?.end();
 });
 
@@ -86,9 +97,12 @@ describe("cashier", () => {
     }
   });
   it("reaches the cash desk: shifts, payments, the patient's ledger", async () => {
-    for (const path of ["/api/shifts", "/api/payments", `/api/patients/${h.seeded.patientAId}/ledger`]) {
+    for (const path of ["/api/shifts", "/api/payments"]) {
       expect((await authedGet(path, h.sessions.cashier)).status, path).toBe(200);
     }
+    const ledger = `/api/patients/${h.seeded.patientAId}/ledger`;
+    expect((await authedGet(ledger, h.sessions.cashier)).status).toBe(403);
+    expect((await authedGet(ledger, scopedCashier)).status).toBe(200);
   });
 
   it("never sees the clinical file, the schedule, reports or settings (Arabic 403)", async () => {
@@ -197,6 +211,9 @@ describe("per-user finance permissions", () => {
       [username, await hashPassword("FinFlags#Pass1")],
     );
     try {
+      const unscopedSession = await loginStaff(username, "FinFlags#Pass1");
+      expect((await authedGet(`/api/patients/${h.seeded.patientAId}/ledger`, unscopedSession)).status).toBe(403);
+      await db.query("INSERT INTO staff_access_profiles(user_id,patient_scope) VALUES($1,'all')", [user.id]);
       const oldSession = await loginStaff(username, "FinFlags#Pass1");
       expect((await authedGet(`/api/patients/${h.seeded.patientAId}/ledger`, oldSession)).status).toBe(200);
       const changed = await authedMutation(`/api/users/${user.id}`, h.sessions.admin, "PATCH", JSON.stringify({
@@ -208,7 +225,7 @@ describe("per-user finance permissions", () => {
       expect((await authedGet(`/api/patients/${h.seeded.patientAId}/ledger`, updatedSession)).status).toBe(403);
       expect((await authedMutation("/api/payments", updatedSession, "POST", JSON.stringify({}))).status).toBe(403);
       expect((await authedGet("/api/payments", updatedSession)).status).toBe(200);
-      expect((await authedGet(`/api/patients/${h.seeded.patientAId}/ledger`, h.sessions.cashier)).status).toBe(200);
+      expect((await authedGet(`/api/patients/${h.seeded.patientAId}/ledger`, scopedCashier)).status).toBe(200);
     } finally {
       await db.query(`DELETE FROM users WHERE id = $1`, [user.id]);
     }
