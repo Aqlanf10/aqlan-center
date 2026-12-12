@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
 import { Icon } from "@/components/Icon";
+import { LabAgreementModal } from "@/components/lab/LabAgreementModal";
 import { type Currency, CURRENCIES } from "@/lib/money";
 
 interface Laboratory {
@@ -45,6 +46,7 @@ export default function LaboratoriesSettingsPage() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLab, setEditingLab] = useState<Laboratory | null>(null);
+  const [agreementLab, setAgreementLab] = useState<{ id: number; name: string } | null>(null);
   const [deleteConfirmLab, setDeleteConfirmLab] = useState<Laboratory | null>(null);
 
   // Form State
@@ -659,6 +661,14 @@ export default function LaboratoriesSettingsPage() {
                   </button>
 
                   <button
+                    type="button"
+                    onClick={() => setAgreementLab({ id: lab.id, name: lab.name })}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100"
+                  >
+                    <span>اتفاقية المعمل</span>
+                  </button>
+
+                  <button
                     onClick={() => setDeleteConfirmLab(lab)}
                     className="rounded-lg p-1.5 text-slate-400 transition hover:bg-danger-50 hover:text-danger-600"
                     title="حذف المختبر"
@@ -921,6 +931,14 @@ export default function LaboratoriesSettingsPage() {
           </div>
         </div>
       )}
+      {agreementLab ? (
+        <LabAgreementModal
+          partyId={agreementLab.id}
+          labName={agreementLab.name}
+          onClose={() => setAgreementLab(null)}
+          onSaved={() => void loadLaboratories()}
+        />
+      ) : null}
     </main>
   );
 }

@@ -1441,6 +1441,7 @@ export async function readCanonicalLabReconciliation(session: VerifiedDurableSes
       const partyOrders = allOrders.filter((o) => o.partyId === targetPartyId || o.labName === party.name);
       const orders = partyOrders.map((o) => ({
         orderId: o.id,
+        orderReference: `RX-${o.id}`,
         patientName: o.patientName,
         patientNumber: o.patientNumber,
         workType: o.workType,
@@ -1453,8 +1454,11 @@ export async function readCanonicalLabReconciliation(session: VerifiedDurableSes
         financialStatus: o.financialStatus || "pending_delivery",
         notes: o.details,
       }));
+      const { getLabAgreementOn } = await import("./lab-operations-custody");
+      const agreement = await getLabAgreementOn(query, targetPartyId, { includeCurrency: canViewCosts });
       return {
         party,
+        agreement,
         orders,
         unsettledCount: orders.filter((i) => i.financialStatus !== "paid").length,
         risks: risks.filter((r) => r.labName === party.name),

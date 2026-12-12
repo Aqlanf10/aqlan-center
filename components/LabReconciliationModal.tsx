@@ -7,10 +7,14 @@ import { isAdmin } from "@/lib/roles";
 
 interface LabIdentity { partyId: number; partyName: string }
 interface ClinicalOrder {
-  orderId: number; patientName: string; workType: string; teeth: string | null;
+  orderId: number; orderReference?: string; patientName: string; workType: string; teeth: string | null;
   dueDate: string; status: string; financialStatus: string;
 }
-interface ComparisonSnapshot { party: { id: number; name: string }; orders: ClinicalOrder[] }
+interface AgreementSummary {
+  workTurnaroundDays: number; tryInTurnaroundDays: number; adjustmentTurnaroundDays: number;
+  glazeTurnaroundDays: number; remakePolicy: string; statementCadence: string;
+}
+interface ComparisonSnapshot { party: { id: number; name: string }; orders: ClinicalOrder[]; agreement?: AgreementSummary | null }
 interface LabReconciliationModalProps {
   initialPartyId?: number | null;
   onClose: () => void;
@@ -41,10 +45,24 @@ function readComparison(value: unknown, partyId: number | null): ComparisonSnaps
     ids.add(row.orderId);
     // Legacy GET substitutes zero/preferred currency for missing originals. It cannot
     // prove original cost or payable remaining; never carry its money into this UI.
-    return { orderId: row.orderId, patientName: row.patientName, workType: row.workType,
+    return { orderId: row.orderId,
+      ...(typeof row.orderReference === "string" ? { orderReference: row.orderReference } : {}),
+      patientName: row.patientName, workType: row.workType,
       teeth: row.teeth ?? null, dueDate: row.dueDate, status: row.status, financialStatus: row.financialStatus };
   });
-  return { party: { id: value.party.id, name: value.party.name }, orders };
+  const agreement = object(value.agreement)
+    && typeof value.agreement.workTurnaroundDays === "number"
+    && typeof value.agreement.statementCadence === "string"
+    ? {
+      workTurnaroundDays: value.agreement.workTurnaroundDays,
+      tryInTurnaroundDays: typeof value.agreement.tryInTurnaroundDays === "number" ? value.agreement.tryInTurnaroundDays : 3,
+      adjustmentTurnaroundDays: typeof value.agreement.adjustmentTurnaroundDays === "number" ? value.agreement.adjustmentTurnaroundDays : 2,
+      glazeTurnaroundDays: typeof value.agreement.glazeTurnaroundDays === "number" ? value.agreement.glazeTurnaroundDays : 2,
+      remakePolicy: typeof value.agreement.remakePolicy === "string" ? value.agreement.remakePolicy : "free_if_lab_fault",
+      statementCadence: value.agreement.statementCadence,
+    }
+    : null;
+  return { party: { id: value.party.id, name: value.party.name }, orders, ...(agreement ? { agreement } : {}) };
 }
 
 type ReadOwner<T> = LabReadLifetime<T>;
@@ -152,6 +170,16 @@ export function LabReconciliationModal({ initialPartyId, onClose }: LabReconcili
         {selectedPartyId && detail.phase === "error" ? <div role="alert"><p>تعذّر التحقق من أوامر المختبر؛ لا يمكن استنتاج عدم وجود أوامر أو ديون.</p>
           <button type="button" onClick={() => void detail.reload()}>إعادة تحميل أوامر المختبر</button></div> : null}
         {snapshot ? <>
+          {snapshot.agreement ? (
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950">
+              <p className="font-bold">
+                شروط اتفاقية {snapshot.party.name}: العمل {snapshot.agreement.workTurnaroundDays} أيام · التجربة {snapshot.agreement.tryInTurnaroundDays} · التعديل {snapshot.agreement.adjustmentTurnaroundDays} · التلميع {snapshot.agreement.glazeTurnaroundDays} · دورية الكشف: {snapshot.agreement.statementCadence === "weekly" ? "أسبوعي" : "شهري"}
+              </p>
+              <p className="mt-1 text-[11px] text-indigo-800">
+                إيصال نقل القطعة وتوقيعات الحيازة غير مالية — الترحيل والمطابقة على أرقام أوامر RX والفواتير والسندات الأصلية فقط بدون قيود مكررة عند الاستلام أو التعديل.
+              </p>
+            </div>
+          ) : null}
           <div className="space-y-2 text-xs text-slate-600">
             <h3 className="font-bold text-slate-900">الأوامر المحمّلة للمقارنة: {snapshot.orders.length}</h3>
             <p>القائمة مأخوذة من نافذة تصل إلى 300 أمر على مستوى المركز، وليست كامل سجل المختبر أو كشفاً شهرياً.</p>

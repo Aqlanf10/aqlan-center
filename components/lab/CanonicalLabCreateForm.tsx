@@ -31,6 +31,7 @@ export function CanonicalLabCreateForm({ directory, onCreated }: { directory: Di
   const [sentDate, setSentDate] = useState(today);
   const [dueDate, setDueDate] = useState(addDays(today, DEFAULT_LAB_DAYS));
   const [priority, setPriority] = useState<"normal" | "urgent" | "rush">("normal");
+  const [requiresTryIn, setRequiresTryIn] = useState(true);
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
@@ -62,7 +63,9 @@ export function CanonicalLabCreateForm({ directory, onCreated }: { directory: Di
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
         body: JSON.stringify({
           requestKey, patientId: patient.id, partyId: partyId ? Number(partyId) : undefined, doctorId: doctorId ? Number(doctorId) : undefined,
-          workType: workType.trim(), toothNumbers: teeth.trim() || undefined, sentDate, dueDate, priority, details: details.trim() || undefined,
+          workType: workType.trim(), toothNumbers: teeth.trim() || undefined, sentDate, dueDate, priority,
+          ...(requiresTryIn ? {} : { requiresTryIn: false }),
+          details: details.trim() || undefined,
         }),
       });
       const payload = await response.json().catch(() => null);
@@ -144,6 +147,16 @@ export function CanonicalLabCreateForm({ directory, onCreated }: { directory: Di
           <input type="date" dir="ltr" className={field} value={dueDate} min={sentDate} onChange={event => edit(setDueDate)(event.target.value)} required data-testid="lab-create-due" />
         </label>
       </div>
+      <label className="flex items-center gap-2 text-xs font-bold text-slate-700">
+        <input
+          type="checkbox"
+          checked={requiresTryIn}
+          onChange={event => edit(setRequiresTryIn)(event.target.checked)}
+          data-testid="lab-create-requires-try-in"
+          className="h-4 w-4 rounded border-slate-300"
+        />
+        <span>يتطلب تجربة في العيادة قبل التركيب النهائي (تظهر مرحلتا التجربة في سجل الحيازة)</span>
+      </label>
       <label className="block text-xs text-slate-700">تفاصيل للمختبر
         <input className={field} value={details} maxLength={300} onChange={event => edit(setDetails)(event.target.value)} />
       </label>

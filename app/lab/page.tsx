@@ -42,6 +42,9 @@ import { hasPostedLabPayable } from "@/lib/lab-prescription-input";
 import { LabPrescriptionModal } from "@/components/LabPrescriptionModal";
 import { LabDeliveryAppointmentModal } from "@/components/LabDeliveryAppointmentModal";
 import { LabOrderAccountingModal, type ExpenseCategoryOption } from "@/components/LabOrderAccountingModal";
+import { LabOperationsQueuesPanel } from "@/components/lab/LabOperationsQueuesPanel";
+import { LabCustodyOperationsDrawer } from "@/components/lab/LabCustodyOperationsDrawer";
+import { LAB_PIECE_LOCATION_LABEL, type LabPieceLocation } from "@/lib/lab-operations-custody-types";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 /**
@@ -123,6 +126,7 @@ export default function LabPage() {
   const [doctors, setDoctors] = useState<Array<{ id: number; name: string }>>([]);
   const effectiveDoctorId = session?.role === "doctor" ? "self" : doctorId;
   const [priority, setPriority] = useState<"normal" | "urgent" | "rush">("normal");
+  const [requiresTryIn, setRequiresTryIn] = useState(true);
   const [impressionType, setImpressionType] = useState<"physical" | "digital_scan" | "other">("physical");
   const [sentDate, setSentDate] = useState(today);
   const [dueDate, setDueDate] = useState(() => addDays(today, labDays));
@@ -156,6 +160,9 @@ export default function LabPage() {
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryOption[]>([]);
   const [formExpenseCategoryId, setFormExpenseCategoryId] = useState<string>("");
   const [autoPostExpense, setAutoPostExpense] = useState<boolean>(true);
+  const [custodyOrderId, setCustodyOrderId] = useState<number | null>(null);
+  const [opsStaff, setOpsStaff] = useState<Array<{ id: number; displayName: string; role: string; partyId: number | null }>>([]);
+  const [opsRefresh, setOpsRefresh] = useState(0);
 
   const load = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -369,6 +376,7 @@ export default function LabPage() {
             shade: shade || undefined,
             shadeSpecification,
             priority,
+            requiresTryIn,
             impressionType,
             sentDate,
             dueDate,
@@ -547,6 +555,20 @@ export default function LabPage() {
         <Stat label="تستحق اليوم" value={summary.dueToday} tone={summary.dueToday > 0 ? "warn" : "calm"} />
         <Stat label="وصلت بالعيادة جاهزة للتركيب" value={summary.waitingFitting} tone={summary.waitingFitting > 0 ? "warn" : "calm"} />
       </section>
+
+      <div className="mb-5">
+        <LabOperationsQueuesPanel
+          onOpenCustodyDrawer={(orderId, staffDirectory) => {
+            setOpsStaff(staffDirectory);
+            setCustodyOrderId(orderId);
+          }}
+          onBookAppointmentOrderId={(orderId) => {
+            const found = feed.orders.find((o) => o.id === orderId) ?? null;
+            if (found) setDeliveryAppointmentOrder(found);
+          }}
+          refreshSignal={opsRefresh}
+        />
+      </div>
 
       {error ? (
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700">
@@ -836,6 +858,16 @@ export default function LabPage() {
             </div>
           </div>
 
+          <label className="mt-3 flex items-center gap-2 text-xs font-bold text-navy-900">
+            <input
+              type="checkbox"
+              checked={requiresTryIn}
+              onChange={(e) => setRequiresTryIn(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            <span>يتطلب تجربة في العيادة قبل التركيب النهائي</span>
+          </label>
+
           {/* التسعير والتكلفة مع إشعار السعر التلقائي */}
           <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
             {selectedService ? (
@@ -1059,6 +1091,9 @@ export default function LabPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-navy-950 px-2 py-0.5 font-mono text-[11px] font-black text-white">
+                        RX-{order.id}
+                      </span>
                       <a
                         href={`/patients/${order.patientId}`}
                         className="text-sm font-black text-navy-900 hover:underline underline-offset-4"
@@ -1133,6 +1168,13 @@ export default function LabPage() {
                       معمل: <span className="font-bold text-navy-800">{order.labName}</span>
                       {order.details ? ` · ${order.details}` : ""}
                     </p>
+                    {order.pieceLocation ? (
+                      <p className="mt-1 text-[11px] font-bold text-sky-900">
+                        الموقع: {LAB_PIECE_LOCATION_LABEL[order.pieceLocation as LabPieceLocation] ?? order.pieceLocation}
+                        {order.storageDrawer ? ` · درج ${order.storageDrawer}${order.storageSlot ? ` / خانة ${order.storageSlot}` : ""}` : ""}
+                        {order.nextActionOwnerName ? ` · المسؤول: ${order.nextActionOwnerName}` : ""}
+                      </p>
+                    ) : null}
 
                     {/* عرض تفاصيل الأسنان والأدوار التعويضية إن وجدت */}
                     {order.toothNumbers && (
@@ -1224,6 +1266,33 @@ export default function LabPage() {
                     {session && ["admin", "doctor", "reception"].includes(session.role) && <button type="button" onClick={() => setClinicalOrder(order)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">تصحيح الإرسالية</button>}
                     {session && ["admin", "doctor", "reception"].includes(session.role) && <button type="button"
                       onClick={() => setShadeOrder(order)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">تعديل ألوان الأسنان</button>}
+                    <button
+                      type="button"
+                      onClick={() => setCustodyOrderId(order.id)}
+                      className="flex items-center gap-1 rounded-xl border border-navy-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 hover:bg-navy-50 shadow-2xs"
+                      title="سلسلة الحيازة والأدراج والتواصل والمطابقة اليومية"
+                    >
+                      <span>🔒</span>
+                      <span>الحيازة والأدراج ({order.currentCycleNo ?? 1})</span>
+                    </button>
+                    <a
+                      href={`/print/lab/${order.id}?mode=label`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      title="ملصق الكيس برقم RX"
+                    >
+                      🏷 ملصق
+                    </a>
+                    <a
+                      href={`/print/lab/${order.id}?mode=handover`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      title="إيصال نقل القطعة وتوقيعات التسليم (غير مالي)"
+                    >
+                      📦 إيصال حيازة
+                    </a>
                     <button
                       type="button"
                       onClick={() => setPrescriptionOrder(order)}
@@ -1425,9 +1494,22 @@ export default function LabPage() {
           onClose={() => setDeliveryAppointmentOrder(null)}
           onAppointmentBooked={() => {
             void load(false);
+            setOpsRefresh((v) => v + 1);
           }}
         />
       )}
+
+      {custodyOrderId !== null ? (
+        <LabCustodyOperationsDrawer
+          orderId={custodyOrderId}
+          staffDirectory={opsStaff}
+          onClose={() => setCustodyOrderId(null)}
+          onMutated={() => {
+            void load(false);
+            setOpsRefresh((v) => v + 1);
+          }}
+        />
+      ) : null}
 
       {/* نافذة الربط المحاسبي لتكلفة أمر المعمل ببنود المصروفات والترحيل النهائي */}
       {accountingOrder && (

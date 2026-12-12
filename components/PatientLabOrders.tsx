@@ -21,6 +21,8 @@ import {
 import { LabDentalChart } from "./LabDentalChart";
 import { LabPrescriptionModal } from "./LabPrescriptionModal";
 import { LabDeliveryAppointmentModal } from "./LabDeliveryAppointmentModal";
+import { LabCustodyOperationsDrawer } from "./lab/LabCustodyOperationsDrawer";
+import { LAB_PIECE_LOCATION_LABEL, type LabPieceLocation } from "@/lib/lab-operations-custody-types";
 import { useClinicName, useSetting } from "./SettingsProvider";
 import { useSession } from "./SessionProvider";
 import { isAdmin } from "@/lib/roles";
@@ -121,6 +123,8 @@ export function PatientLabOrders({
   const [doctors, setDoctors] = useState<Array<{ id: number; name: string }>>([]);
   const effectiveDoctorId = session?.role === "doctor" ? "self" : doctorId;
   const [priority, setPriority] = useState<"normal" | "urgent" | "rush">("normal");
+  const [requiresTryIn, setRequiresTryIn] = useState(true);
+  const [custodyOrderId, setCustodyOrderId] = useState<number | null>(null);
   const [details, setDetails] = useState("");
   const [showChart, setShowChart] = useState(false);
   const [sentDate, setSentDate] = useState(initialSentDate);
@@ -284,6 +288,7 @@ export function PatientLabOrders({
           shade: shade.trim() || undefined,
           shadeSpecification,
           priority,
+          ...(requiresTryIn ? {} : { requiresTryIn: false }),
           details: details.trim() || null,
           sentDate,
           dueDate,
@@ -584,6 +589,16 @@ export function PatientLabOrders({
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
               />
             </label>
+
+            <label className="flex items-center gap-2 text-xs font-bold text-navy-900 sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={requiresTryIn}
+                onChange={(e) => setRequiresTryIn(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              <span>يتطلب تجربة في العيادة قبل التركيب النهائي</span>
+            </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
@@ -635,7 +650,8 @@ export function PatientLabOrders({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-navy-900 px-1.5 py-0.5 font-mono text-[10px] font-black text-white">RX-{order.id}</span>
                       <span className="font-extrabold text-navy-900">{order.workType}</span>
                       <span className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${statusConf.bg} ${statusConf.text}`}>
                         {statusConf.label}
@@ -645,6 +661,12 @@ export function PatientLabOrders({
                       المختبر: <span className="font-bold text-navy-800">{order.labName}</span>
                       {order.details ? ` · التفاصيل: ${order.details}` : ""}
                     </p>
+                    {order.pieceLocation ? (
+                      <p className="mt-1 text-[11px] font-bold text-sky-900">
+                        الموقع: {LAB_PIECE_LOCATION_LABEL[order.pieceLocation as LabPieceLocation] ?? order.pieceLocation}
+                        {order.storageDrawer ? ` · درج ${order.storageDrawer}${order.storageSlot ? ` / خانة ${order.storageSlot}` : ""}` : ""}
+                      </p>
+                    ) : null}
 
                     {labToothInputProblem(order.toothNumbers, order.workType) && <p role="status" className="my-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
                       مراجعة بيانات الإرسالية: {labToothInputProblem(order.toothNumbers, order.workType)} لم تُغيّر الأدوار المحفوظة تلقائيًا.
@@ -758,6 +780,30 @@ export function PatientLabOrders({
                       </>
                     ) : null}
 
+                    <button
+                      type="button"
+                      onClick={() => setCustodyOrderId(order.id)}
+                      className="rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-bold text-navy-900 hover:bg-navy-50"
+                      title="عرض وتسجيل سلسلة الحيازة والأدراج"
+                    >
+                      🔒 الحيازة
+                    </button>
+                    <a
+                      href={`/print/lab/${order.id}?mode=label`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      🏷 ملصق
+                    </a>
+                    <a
+                      href={`/print/lab/${order.id}?mode=handover`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      📦 إيصال حيازة
+                    </a>
                     <a
                       href={`/lab`}
                       className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50"
@@ -803,6 +849,14 @@ export function PatientLabOrders({
           }}
         />
       )}
+
+      {custodyOrderId !== null ? (
+        <LabCustodyOperationsDrawer
+          orderId={custodyOrderId}
+          onClose={() => setCustodyOrderId(null)}
+          onMutated={() => void load()}
+        />
+      ) : null}
     </div>
   );
 }

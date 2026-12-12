@@ -1,6 +1,7 @@
 import "server-only";
-import { CLINIC_TIME_ZONE, labCountsWith, listLabNamesWith, listLabOrdersWith, listLabServicesWith } from "./db";
-import type { LabOrder, LabOrderClinicalDTO } from "./lab";
+import { CLINIC_TIME_ZONE, getLabOrderWith, getSettingsWith, labCountsWith, listLabNamesWith, listLabOrdersWith, listLabServicesWith, patientInDoctorScopeWith } from "./db";
+import { toLabDispatchExternal, type LabOrder, type LabOrderClinicalDTO } from "./lab";
+import { getLabOrderCustodyDetailOn, type LabOrderCustodyDetail } from "./lab-operations-custody";
 import type { LabBacklogFilter } from "./lab-backlog";
 import { readLabBacklogWith } from "./lab-backlog-db";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
@@ -33,6 +34,9 @@ const CLINICAL_KEYS = Object.freeze([
   "workType", "details", "toothNumbers", "shade", "shadeSpecification", "shadeSpecificationWarning", "stumpShade", "priority", "impressionType",
   "sentDate", "dueDate", "status", "receivedAt", "deliveredAt", "doctorId", "doctorName", "visitId", "toothCode", "source",
   "qualityCheck", "qualityNotes", "remakeOriginalId", "remakeReason", "technicianName", "note", "createdAt",
+  "requiresTryIn", "pieceLocation", "storageDrawer", "storageSlot", "currentCycleNo",
+  "tryInReadyAt", "finalReadyAt", "doctorClosedAt", "custodyNurseUserId", "coordinatorUserId",
+  "closingDoctorUserId", "nextActionCode", "nextActionDueAt", "nextActionOwnerUserId", "openExceptionCount",
 ] as const satisfies readonly (keyof LabOrderClinicalDTO)[]);
 
 /** The clinical projection of an order: only allowlisted fields, never the money group. */
@@ -83,5 +87,29 @@ export async function readCanonicalLabBacklog(session: VerifiedDurableSession, i
     // The whole clinic's open work: a clinician's own scope is not enough.
     if (scope.patientScope.kind !== "all") throw new Error("STAFF_READ_RECORD_SCOPE_DENIED");
     return readLabBacklogWith(query, input, CLINIC_TIME_ZONE, { userId: scope.userId, tasks: scope.granted("tasks.use") });
+  }, { errorPrefix: "STAFF_READ", maxBytes: 1024 * 1024 });
+}
+
+export async function readCanonicalLabPrintContext(
+  session: VerifiedDurableSession,
+  orderId: number,
+  options: { readonly includeCustody?: boolean; readonly requireClinicalSheet?: boolean } = {},
+) {
+  return runCanonicalReadSnapshot(session, "read:lab.orders", async (query, scope) => {
+    if (scope.patientScope.kind === "none") throw new Error("STAFF_READ_RECORD_SCOPE_DENIED");
+    if (options.requireClinicalSheet && !scope.granted("clinical.lab.order") && !scope.granted("clinical.visits.document")) {
+      throw new Error("STAFF_READ_RECORD_SCOPE_DENIED");
+    }
+    const order = await getLabOrderWith(query, orderId);
+    if (!order) return null;
+    if (scope.patientScope.kind === "own" && scope.patientScope.clinicianPartyId !== null) {
+      const ok = await patientInDoctorScopeWith(query, scope.patientScope.clinicianPartyId, order.patientId);
+      if (!ok) return null;
+    }
+    const settings = await getSettingsWith(query);
+    const custody: LabOrderCustodyDetail | null = options.includeCustody
+      ? await getLabOrderCustodyDetailOn(query, orderId)
+      : null;
+    return { order: toLabDispatchExternal(order, settings), settings, custody };
   }, { errorPrefix: "STAFF_READ", maxBytes: 1024 * 1024 });
 }

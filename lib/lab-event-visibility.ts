@@ -8,6 +8,9 @@ const CLINICAL_EVENTS: ReadonlySet<string> = new Set([
   "create", "status_change", "due_date_change", "quality_check",
   "marked_for_remake", "created_as_remake", "prescription_completed",
   "prescription_draft_saved", "work_intent_materialized",
+  "custody_handoff", "responsibility_assigned", "responsibility_handover",
+  "contact_attempt", "appointment_linked", "daily_piece_audit",
+  "exception_opened", "exception_resolved",
 ]);
 const ACCOUNTING_EVENTS: ReadonlySet<string> = new Set(["accounting_posted", "accounting_updated"]);
 const SETTLEMENT_EVENTS: ReadonlySet<string> = new Set(["financial_settlement", "financial_settlement_reversed"]);

@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "7ed9435a07046fa88896b43e43d196f51edd3e59b063aad0e9d8d5439f5cedee",
+  "sourceDigest": "0e24eda4bd3f798dea36bcd12f7cd2f45be075f3043b8fc8ba87176d05abe946",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -117,7 +117,7 @@
     "staff.accounts.create"
   ],
   "summary": {
-    "routeMethods": 473,
+    "routeMethods": 477,
     "routeClassifications": {
       "canonical-ready": 0,
       "canonical-staff-administration": 3,
@@ -126,7 +126,7 @@
       "public": 8,
       "public-app-manifest": 2,
       "shared-authorized-media": 2,
-      "staff-canonical-done": 381,
+      "staff-canonical-done": 385,
       "staff-entry": 5,
       "staff-excluded": 16,
       "staff-owner-only": 36,
@@ -144,7 +144,7 @@
       "staff-page": 70,
       "unknown": 0
     },
-    "legacyReferenceFiles": 284,
+    "legacyReferenceFiles": 286,
     "canonicalDirectReferences": 0
   },
   "sourceEntries": [
@@ -255,12 +255,14 @@
     "app/api/invoices/route.ts",
     "app/api/lab/[id]/route.ts",
     "app/api/lab/backlog/route.ts",
+    "app/api/lab/operations/route.ts",
     "app/api/lab/pricing/[id]/route.ts",
     "app/api/lab/pricing/route.ts",
     "app/api/lab/route.ts",
     "app/api/lab/services/[id]/route.ts",
     "app/api/lab/services/route.ts",
     "app/api/lab/work-intents/capability/route.ts",
+    "app/api/laboratories/[id]/agreement/route.ts",
     "app/api/laboratories/[id]/route.ts",
     "app/api/laboratories/route.ts",
     "app/api/messages/file/[id]/route.ts",
@@ -1286,7 +1288,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 166
+          "line": 171
         }
       ]
     },
@@ -2025,11 +2027,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 91
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 350
+          "line": 365
         }
       ]
     },
@@ -2047,6 +2049,31 @@
         {
           "symbol": "requireSession",
           "line": 34
+        }
+      ]
+    },
+    {
+      "file": "app/api/lab/operations/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 64
+        },
+        {
+          "symbol": "requireSession",
+          "line": 119
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 132
         }
       ]
     },
@@ -2157,6 +2184,31 @@
         {
           "symbol": "revalidateSessionInTransaction",
           "line": 49
+        }
+      ]
+    },
+    {
+      "file": "app/api/laboratories/[id]/agreement/route.ts",
+      "evidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 48
+        },
+        {
+          "symbol": "requireSession",
+          "line": 106
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 113
         }
       ]
     },
@@ -4938,7 +4990,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 76
         }
       ]
     },
@@ -8405,7 +8457,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 166
+          "line": 171
         }
       ]
     },
@@ -8451,7 +8503,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 166
+          "line": 171
         }
       ]
     },
@@ -12159,11 +12211,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 91
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 350
+          "line": 365
         }
       ]
     },
@@ -12205,11 +12257,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 91
+          "line": 94
         },
         {
           "symbol": "requireSession",
-          "line": 350
+          "line": 365
         }
       ]
     },
@@ -12259,6 +12311,124 @@
         {
           "symbol": "requireSession",
           "line": 34
+        }
+      ]
+    },
+    {
+      "route": "/api/lab/operations",
+      "method": "GET",
+      "file": "app/api/lab/operations/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor",
+        "assistant"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "patient-clinical",
+      "guard": {
+        "legacyRoles": [
+          "admin",
+          "reception",
+          "doctor",
+          "assistant"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "clinical.lab.view"
+        ],
+        "anyOf": []
+      },
+      "scope": "patient",
+      "data": {
+        "resource": "/api/lab/operations",
+        "operation": "GET",
+        "projection": {
+          "legacy": "admin/reception/doctor with lab.orders.view (or assistant for custody operations) read non-financial custody state inside patient scope.",
+          "groups": {
+            "custody": "location, drawer/slot, 8+1 handoffs, linked appointments, contact attempts, exceptions, handovers"
+          },
+          "rows": "patient scope own/all; none refused"
+        }
+      },
+      "boundary": "read",
+      "reason": "Read-only lab custody detail, queues, open exceptions, daily drawer pieces, and shift summary within patient scope; zero cost/money fields.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 64
+        },
+        {
+          "symbol": "requireSession",
+          "line": 119
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 132
+        }
+      ]
+    },
+    {
+      "route": "/api/lab/operations",
+      "method": "POST",
+      "file": "app/api/lab/operations/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor",
+        "assistant"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "patient-clinical",
+      "guard": {
+        "legacyRoles": [
+          "admin",
+          "reception",
+          "doctor",
+          "assistant"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "clinical.lab.order"
+        ],
+        "anyOf": []
+      },
+      "scope": "patient",
+      "data": {
+        "resource": "/api/lab/operations",
+        "operation": "POST",
+        "projection": "Atomic custody handoffs (8+1 with doctor_close role check), responsibility assignments/handovers, readiness-gated appointment booking (appointments.create), manual contact attempts, daily drawer piece audit, and owner-escalated exception resolution."
+      },
+      "boundary": "command or external effect",
+      "reason": "Atomic custody handoffs (8+1 with doctor_close role check), responsibility assignments/handovers, readiness-gated appointment booking (appointments.create), manual contact attempts, daily drawer piece audit, and owner-escalated exception resolution.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 64
+        },
+        {
+          "symbol": "requireSession",
+          "line": 119
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 132
         }
       ]
     },
@@ -12978,6 +13148,117 @@
         {
           "symbol": "requireSession",
           "line": 216
+        }
+      ]
+    },
+    {
+      "route": "/api/laboratories/[id]/agreement",
+      "method": "GET",
+      "file": "app/api/laboratories/[id]/agreement/route.ts",
+      "httpAccess": [
+        "admin",
+        "reception",
+        "doctor"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin",
+          "reception",
+          "doctor"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "clinical.lab.view"
+        ],
+        "anyOf": []
+      },
+      "scope": "Read lab agreement turnaround SLAs, remake policy, and statement cadence; currency projected only with finance.cost-prices.view or finance.payables.record.",
+      "data": {
+        "resource": "/api/laboratories/[id]/agreement",
+        "operation": "GET",
+        "projection": {
+          "legacy": "roles with lab.orders.view read agreement SLAs; currency gated on lab.pricing.view or admin.",
+          "groups": {
+            "agreement": "every clinical.lab.view holder",
+            "currency": "only with finance.cost-prices.view or finance.payables.record"
+          },
+          "rows": "one lab agreement"
+        }
+      },
+      "boundary": "read",
+      "reason": "Read lab agreement turnaround SLAs, remake policy, and statement cadence; currency projected only with finance.cost-prices.view or finance.payables.record.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 48
+        },
+        {
+          "symbol": "requireSession",
+          "line": 106
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 113
+        }
+      ]
+    },
+    {
+      "route": "/api/laboratories/[id]/agreement",
+      "method": "PUT",
+      "file": "app/api/laboratories/[id]/agreement/route.ts",
+      "httpAccess": [
+        "admin"
+      ],
+      "classification": "staff-canonical-done",
+      "workflow": "other-review-required",
+      "guard": {
+        "legacyRoles": [
+          "admin"
+        ],
+        "canonical": "canonical-done",
+        "requires": [
+          "clinical.laboratories.manage"
+        ],
+        "anyOf": []
+      },
+      "scope": "Update lab agreement SLAs, remake policy, and statement cadence atomically (finance.lab-prices.edit required if currency or remake policy changes) without repricing historical orders.",
+      "data": {
+        "resource": "/api/laboratories/[id]/agreement",
+        "operation": "PUT",
+        "projection": "Update lab agreement SLAs, remake policy, and statement cadence atomically (finance.lab-prices.edit required if currency or remake policy changes) without repricing historical orders."
+      },
+      "boundary": "command or external effect",
+      "reason": "Update lab agreement SLAs, remake policy, and statement cadence atomically (finance.lab-prices.edit required if currency or remake policy changes) without repricing historical orders.",
+      "directHelperEvidence": [
+        {
+          "symbol": "requireSession",
+          "line": 5
+        },
+        {
+          "symbol": "requireSession",
+          "line": 48
+        },
+        {
+          "symbol": "requireSession",
+          "line": 106
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 5
+        },
+        {
+          "symbol": "revalidateSessionInTransaction",
+          "line": 113
         }
       ]
     },
@@ -26816,6 +27097,7 @@
         ],
         "pageChecks": [
           "selectRequestStaffEnvelope",
+          "readCanonicalLabPrintContext",
           "requireSession",
           "canAccessPatient"
         ]
@@ -26830,7 +27112,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 49
+          "line": 76
         }
       ]
     },

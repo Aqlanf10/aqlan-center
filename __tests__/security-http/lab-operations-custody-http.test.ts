@@ -1,0 +1,161 @@
+/**
+ * Built-app HTTP + Browser (Playwright RTL 390px) tests for Lab Operations,
+ * Custody Handover Receipts/Bag Labels, Lab Agreements, and RBAC Boundaries.
+ * Synthetic data only.
+ */
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
+
+const ACCOUNTS = {
+  owner: { username: "canon-lops-owner", role: "admin", display: "المالك التجريبي" },
+  coordinator: {
+    username: "canon-lops-coord",
+    role: "reception",
+    display: "منسق المختبر",
+    patientScope: "all",
+    appointmentScope: "all",
+    grants: { "clinical.lab.view": true, "clinical.lab.order": true, "appointments.create": true },
+  },
+  doctor: {
+    username: "canon-lops-doc",
+    role: "doctor",
+    display: "د. معمل تجريبي",
+    doctor: true,
+    patientScope: "all",
+    grants: { "clinical.lab.view": true, "clinical.lab.order": true, "clinical.visits.document": true },
+  },
+  cashier: {
+    username: "canon-lops-cashier",
+    role: "cashier",
+    display: "أمين الصندوق",
+    patientScope: "all",
+    grants: {},
+  },
+} as const;
+
+type Key = keyof typeof ACCOUNTS;
+let journey: CanonicalJourney<Key>;
+const ids = { patientId: 0, labPartyId: 0, orderId: 0 };
+
+beforeAll(async () => {
+  journey = await openCanonicalJourney({
+    portOffset: 158,
+    accounts: ACCOUNTS,
+    ownerKey: "owner",
+    async seed(db, _userIds, parties) {
+      ids.patientId = (
+        await db.query<{ id: number }>(
+          `INSERT INTO patients (patient_number, full_name, phone, primary_doctor_id)
+           VALUES ('SYN-LOPS-HTTP-1', 'مريض تشغيل معمل اصطناعي', '0500001850', $1)
+           RETURNING id`,
+          [parties.doctor!],
+        )
+      ).rows[0].id;
+      ids.labPartyId = (
+        await db.query<{ id: number }>(
+          `INSERT INTO parties (name, kind, currency, delivery_days)
+           VALUES ('مختبر التشغيل التجريبي', 'lab', 'YER', 6)
+           RETURNING id`,
+        )
+      ).rows[0].id;
+      ids.orderId = (
+        await db.query<{ id: number }>(
+          `INSERT INTO lab_orders (patient_id, party_id, doctor_id, lab_name, work_type, status, sent_date, due_date, cost_minor, cost_currency, base_amount_minor, requires_try_in, piece_location, try_in_ready_at)
+           VALUES ($1, $2, $3, 'مختبر التشغيل التجريبي', 'تاج خزفي مع تجربة', 'sent', '2030-05-01', '2030-05-06', 88000, 'YER', 88000, TRUE, 'clinic_drawer', NOW())
+           RETURNING id`,
+          [ids.patientId, ids.labPartyId, parties.doctor!],
+        )
+      ).rows[0].id;
+    },
+  });
+}, 300_000);
+
+afterAll(async () => {
+  await journey?.close();
+}, 60_000);
+
+it("HTTP: /api/lab/operations enforces role gates, try-in gating, owner-only escalation resolution, and lab agreement protection", async () => {
+  const cashier = await journey.login("cashier");
+  const coord = await journey.login("coordinator");
+  const owner = await journey.login("owner");
+
+  // Cashier cannot read or mutate lab operations
+  expect((await journey.api("/api/lab/operations", cashier.cookie)).status).toBe(403);
+  expect(
+    (await journey.api("/api/lab/operations", cashier.cookie, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "sync_exceptions" }),
+    })).status,
+  ).toBe(403);
+
+  // Coordinator reads dashboard cleanly with zero DDL
+  const dashRes = await journey.api("/api/lab/operations", coord.cookie);
+  expect(dashRes.status).toBe(200);
+  const dash = await dashRes.json();
+  expect(dash.queues.arrivedWithoutAppointment.some((r: { orderId: number }) => r.orderId === ids.orderId)).toBe(true);
+
+  // Coordinator blocked from booking final_delivery when only try_in_ready_at is set
+  const finalRefusal = await journey.api("/api/lab/operations", coord.cookie, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "book_lab_appointment",
+      orderId: ids.orderId,
+      purpose: "final_delivery",
+      date: "2030-05-09",
+      time: "14:00",
+    }),
+  });
+  expect(finalRefusal.status).toBe(409);
+
+  // Lab agreement currency hidden for coordinator, visible for owner, PUT blocked for coordinator
+  const coordAg = await (await journey.api(`/api/laboratories/${ids.labPartyId}/agreement`, coord.cookie)).json();
+  expect(coordAg.agreement.currency).toBeUndefined();
+  expect(
+    (await journey.api(`/api/laboratories/${ids.labPartyId}/agreement`, coord.cookie, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ workTurnaroundDays: 8 }),
+    })).status,
+  ).toBe(403);
+
+  const ownerPut = await journey.api(`/api/laboratories/${ids.labPartyId}/agreement`, owner.cookie, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workTurnaroundDays: 7, statementCadence: "weekly", remakePolicy: "free_if_lab_fault" }),
+  });
+  expect(ownerPut.status).toBe(200);
+
+  // Non-financial label & custody handover prints work for coordinator without exposing 88000 cost; default dispatch stays 404 for reception
+  const labelRes = await journey.api(`/print/lab/${ids.orderId}?mode=label`, coord.cookie);
+  expect(labelRes.status).toBe(200);
+  const labelHtml = await labelRes.text();
+  expect(labelHtml).toContain(`RX-${ids.orderId}`);
+  expect(labelHtml).not.toContain("88000");
+
+  const handoverRes = await journey.api(`/print/lab/${ids.orderId}?mode=handover`, coord.cookie);
+  expect(handoverRes.status).toBe(200);
+  const handoverHtml = await handoverRes.text();
+  expect(handoverHtml).toContain(`RX-${ids.orderId}`);
+  expect(handoverHtml).not.toContain("88000");
+
+  const defaultDispatchRes = await journey.api(`/print/lab/${ids.orderId}`, coord.cookie);
+  expect(defaultDispatchRes.status).toBe(404);
+
+  expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("browser RTL 390px: opens lab operations panel and custody drawer on /lab without horizontal overflow", async () => {
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar", timezoneId: "Asia/Aden" });
+  const page = await context.newPage();
+  await journey.browserLogin(page, "coordinator");
+  await page.goto(`${journey.baseUrl}/lab`);
+
+  const board = page.getByTestId("canonical-lab-board");
+  await board.getByTestId("lab-operations-toggle").click();
+  await board.getByText(/ملخص نهاية الدوام والمناوبة/).waitFor();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  await context.close();
+  expect(await journey.ddlLog()).toEqual([]);
+});

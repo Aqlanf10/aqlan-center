@@ -16,13 +16,16 @@ import {
   updateLabOrderShades,
   updateLabOrderClinical,
 } from "@/lib/db";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
+import { canHandleMoney, canViewFinancialReports, isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canAccessPatient } from "@/lib/patient-access";
+import { canDoctorViewCostPrices } from "@/lib/doctor-permissions";
+import { visibleLabOrderEvents } from "@/lib/lab-event-visibility";
 import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/lib/money";
 import { rateFromSettings } from "@/lib/settings";
 import type { LabOrderStatus } from "@/lib/lab";
 import { isLabAccountingRate } from "@/lib/lab-accounting-edit";
-import { hasLiveCapability } from "@/lib/staff-access-server";
+import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
 
 import { completeLabPrescription, LabPrescriptionError } from "@/lib/lab-prescription-write";
 import { validateLabPrescription } from "@/lib/lab-prescription-input";
@@ -152,7 +155,19 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     /* سجل أحداث الطلب (المختبرات V2) — قبل أي تغيير أو بدونه عند الطلب المجرد. */
     if (source.action === "events") {
-      const events = await labOrderEvents(id);
+      const order = await getLabOrderById(id);
+      if (!order) return NextResponse.json({ message: "الإرسالية غير موجودة." }, { status: 404 });
+      if (!await canAccessPatient(session, order.patientId)) {
+        return NextResponse.json({ message: "غير مصرح لهذا المريض." }, { status: 403 });
+      }
+      const rawEvents = await labOrderEvents(id);
+      const access = await resolveLiveStaffAccess(session);
+      const canSeeDoctorCosts = session.role !== "doctor" || access?.overrides["lab.pricing.view"] === true || await canDoctorViewCostPrices();
+      const events = visibleLabOrderEvents(rawEvents, {
+        costs: Boolean(access?.effective["lab.pricing.view"]) && canSeeDoctorCosts,
+        expenses: canViewFinancialReports(session.role),
+        allPatients: access?.patientScope === "all",
+      });
       return NextResponse.json({ events });
     }
 

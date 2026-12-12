@@ -85,6 +85,9 @@ export type AuditAction =
   | "inventory.item" | "inventory.move"
   | "lab.create" | "lab.update" | "lab.delete"
   | "lab_order.cancel" | "lab_order.delete" | "lab_order.shade" | "lab_order.clinical" | "lab_order.accounting"
+  | "lab_order.custody_handoff" | "lab_order.responsibility_assign" | "lab_order.responsibility_handover"
+  | "lab_order.contact_attempt" | "lab_order.appointment_link" | "lab_order.daily_piece_audit" | "lab_order.exception_resolve"
+  | "lab.agreement.update"
   | "lab_service.create" | "lab_service.update" | "lab_service.delete" | "lab_service.deactivate" | "lab_services.seed"
   | "lab_pricing.create" | "lab_pricing.update" | "lab_pricing.delete"
   | "lab.accounting.update"
@@ -364,6 +367,14 @@ export const AUDIT_LABEL: Record<AuditAction, string> = {
   "lab_order.clinical": "تصحيح بيانات إرسالية المعمل",
   "lab_order.shade": "تعديل ألوان إرسالية المعمل",
   "lab.accounting.update": "تعديل الربط المحاسبي لمختبر",
+  "lab_order.custody_handoff": "توثيق حركة حيازة قطعة معمل",
+  "lab_order.responsibility_assign": "تعيين مسؤولي طلب المعمل",
+  "lab_order.responsibility_handover": "تحويل مسؤولية متابعة المعمل",
+  "lab_order.contact_attempt": "توثيق محاولة تواصل لعمل معمل",
+  "lab_order.appointment_link": "ربط وحجز موعد مرتبط بأمر معمل",
+  "lab_order.daily_piece_audit": "مطابقة يومية لقطع المعامل في الأدراج",
+  "lab_order.exception_resolve": "إغلاق استثناء تشغيلي في المعمل",
+  "lab.agreement.update": "تحديث اتفاقية وشروط مختبر",
   "portal.login": "دخول مريض إلى البوابة",
   "portal.confirm": "تأكيد حضور موعد (بوابة)",
   "portal.intake": "استمارة صحية من البوابة",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LabAgreementModal } from "./LabAgreementModal";
 
 /**
  * دليل المختبرات للجلسة الموحّدة (M2 slice 70a) — لمن يملك clinical.laboratories.manage.
@@ -21,6 +22,7 @@ export function CanonicalLaboratoriesDirectory() {
   const [labs, setLabs] = useState<Lab[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [agreementLab, setAgreementLab] = useState<{ id: number; name: string } | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,6 +97,7 @@ export function CanonicalLaboratoriesDirectory() {
               <p className="mt-1 text-xs text-slate-700">{[lab.contactPerson, lab.phone, lab.whatsapp].filter(Boolean).join(" · ") || "بلا بيانات تواصل"}</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={() => { setEditing(lab.id); setDraft(draftOf(lab)); setMessage(null); }} className="min-h-10 rounded-xl border border-slate-300 px-3 text-xs font-bold">تعديل</button>
+                <button type="button" onClick={() => setAgreementLab({ id: lab.id, name: lab.name })} data-testid="laboratory-agreement" className="min-h-10 rounded-xl border border-indigo-300 bg-indigo-50 px-3 text-xs font-bold text-indigo-900">اتفاقية العمل</button>
                 {lab.isActive ? null : <button type="button" disabled={busy} onClick={() => void send(`/api/laboratories/${lab.id}`, "PATCH", { isActive: true }).then(ok => { if (ok) void load(); })} className="min-h-10 rounded-xl border border-slate-300 px-3 text-xs font-bold">إعادة التفعيل</button>}
                 {lab.isActive ? (confirmDelete === lab.id
                   ? <button type="button" disabled={busy} data-testid="laboratory-confirm-delete" onClick={() => void send(`/api/laboratories/${lab.id}`, "DELETE").then(ok => { setConfirmDelete(null); if (ok) void load(); })} className="min-h-10 rounded-xl bg-red-700 px-3 text-xs font-bold text-white">تأكيد {lab.totalOrdersCount ? "التعطيل" : "الحذف"}</button>
@@ -105,6 +108,14 @@ export function CanonicalLaboratoriesDirectory() {
           ))}
         </ul>
       ) : error ? null : <p role="status" className="text-sm text-slate-600">جارٍ التحميل…</p>}
+      {agreementLab ? (
+        <LabAgreementModal
+          partyId={agreementLab.id}
+          labName={agreementLab.name}
+          onClose={() => setAgreementLab(null)}
+          onSaved={() => void load()}
+        />
+      ) : null}
     </section>
   );
 }

@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { type LabOrder, type LabOrderClinicalDTO } from "@/lib/lab";
 import { APPOINTMENT_TYPES, type AppointmentTypeOption } from "@/lib/schedule";
 import { toWhatsAppNumber } from "@/lib/reminders";
 import { useSetting } from "./SettingsProvider";
+
+type LabBookingPurpose = "try_in" | "final_delivery" | "adjustment_check";
+type AvailabilitySlot = { time: string; status: string; label?: string };
 
 interface LabDeliveryAppointmentModalProps {
   order: LabOrder | LabOrderClinicalDTO;
@@ -26,10 +29,15 @@ export function LabDeliveryAppointmentModal({
   // تصل جوّال المريض يُسقط ثقته بالمركز كله.
   const settingsName = useSetting("clinic.name");
   const resolvedName = clinicName ?? settingsName;
-  // Appointment Form State
+  const onlyTryInArrived = Boolean(order.tryInReadyAt) && !order.finalReadyAt;
+  const defaultPurpose: LabBookingPurpose = order.finalReadyAt || order.requiresTryIn === false
+    ? "final_delivery"
+    : order.tryInReadyAt
+    ? "try_in"
+    : "final_delivery";
+  const [purpose, setPurpose] = useState<LabBookingPurpose>(defaultPurpose);
   const [date, setDate] = useState(() => {
     const d = new Date();
-    // Default to today or tomorrow
     const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
     return local.toISOString().slice(0, 10);
   });
@@ -38,23 +46,59 @@ export function LabDeliveryAppointmentModal({
   const [duration, setDuration] = useState("30");
   const [note, setNote] = useState(
     () =>
-      `تسليم وتركيب عمل المعمل: ${order.workType}${
+      `${defaultPurpose === "try_in" ? "تجربة عمل المعمل" : "تسليم وتركيب عمل المعمل"}: ${order.workType}${
         order.toothNumbers ? ` [سن ${order.toothNumbers}]` : ""
-      } - طلب معمل #${order.id} من مختبر ${order.labName}`,
+      } - RX-${order.id} من مختبر ${order.labName}`,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bookedSuccess, setBookedSuccess] = useState(false);
+  const [idempotencyKey] = useState(
+    () => `lab_appt_${order.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const [doctorSlots, setDoctorSlots] = useState<AvailabilitySlot[] | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !order.doctorId || !date) {
+      setDoctorSlots(null);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const params = new URLSearchParams({
+          date,
+          doctorId: String(order.doctorId),
+          durationMinutes: String(Number(duration) || 30),
+          appointmentType: appointmentType || "prosthetics",
+        });
+        const res = await fetch(`/api/appointments/availability?${params.toString()}`, { cache: "no-store" });
+        const payload = await res.json().catch(() => null);
+        if (active && res.ok && Array.isArray(payload?.slots)) {
+          setDoctorSlots(payload.slots as AvailabilitySlot[]);
+        } else if (active) {
+          setDoctorSlots(null);
+        }
+      } catch {
+        if (active) setDoctorSlots(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, order.doctorId, date, duration, appointmentType]);
 
   if (!isOpen) return null;
+
+  const finalBlockedByTryInOnly = purpose === "final_delivery" && onlyTryInArrived;
 
   /* رقم واتساب معياري: الأرقام المحلية القصيرة تُسبق ببادئة الدولة كما في بقية
      النظام — الرقم الخام كان يولّد رابطًا لا يفتح محادثة. */
   const patientWa = toWhatsAppNumber(order.patientPhone || "");
 
-  const patientMsg = `مرحباً ${order.patientName}،\nيسرنا إعلامكم في ${resolvedName} بوصول تركيبتكم السنية (${order.workType}${
+  const patientMsg = `مرحباً ${order.patientName}،\nيسرنا إعلامكم في ${resolvedName} بوصول ${purpose === "try_in" ? "تجربة التركيبة" : "تركيبتكم السنية"} (${order.workType}${
     order.toothNumbers ? ` - أسنان ${order.toothNumbers}` : ""
-  }) من المختبر، وأصبحت جاهزة للتركيب والتسليم.\nنرجو تأكيد موعد زيارتكم لمطابقة وتركيب العمل في أقرب وقت يناسبكم.`;
+  }) رقم RX-${order.id} من المختبر.\nنرجو تأكيد موعد زيارتكم في أقرب وقت يناسبكم.`;
 
   const handleTypeChange = (typeId: string) => {
     setAppointmentType(typeId);
@@ -67,21 +111,29 @@ export function LabDeliveryAppointmentModal({
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !date || !time) return;
+    if (finalBlockedByTryInOnly) {
+      setError("وصلت التجربة فقط — لا يُحجز موعد التركيب النهائي قبل استلام القطعة النهائية.");
+      return;
+    }
 
     setBusy(true);
     setError(null);
 
     try {
-      const res = await fetch("/api/appointments", {
+      const res = await fetch("/api/lab/operations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          patientId: order.patientId,
+          action: "book_lab_appointment",
+          orderId: order.id,
+          purpose,
           date,
           time,
           durationMinutes: Number(duration) || 30,
           appointmentType: appointmentType || "prosthetics",
+          doctorId: order.doctorId ?? undefined,
           note: note.trim() || undefined,
+          idempotencyKey,
         }),
       });
 
@@ -202,6 +254,70 @@ export function LabDeliveryAppointmentModal({
 
             <div>
               <label className="mb-1 block text-xs font-black text-navy-950">
+                غرض الموعد المرتبط بأمر RX-{order.id}
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([
+                  ["try_in", "تجربة", "مؤهل عند وصول التجربة"],
+                  ["adjustment_check", "فحص تعديل", "متابعة بعد تعديل"],
+                  ["final_delivery", "تركيب نهائي", "يتطلب وصول النهائي"],
+                ] as const).map(([key, label, hint]) => {
+                  const selected = purpose === key;
+                  const blocked = key === "final_delivery" && onlyTryInArrived;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => { setPurpose(key); setError(null); }}
+                      className={`rounded-xl border p-2 text-right text-xs font-bold transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                        selected
+                          ? "border-navy-900 bg-navy-950 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
+                      }`}
+                    >
+                      <div className="font-black">{label}</div>
+                      <div className={`text-[10px] ${selected ? "text-slate-300" : "text-slate-500"}`}>{hint}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              {onlyTryInArrived ? (
+                <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
+                  وصلت التجربة فقط — التركيب النهائي مقفول حتى تأكيد استلام القطعة النهائية.
+                </p>
+              ) : null}
+            </div>
+
+            {doctorSlots && doctorSlots.length > 0 ? (
+              <div>
+                <p className="mb-1 text-[11px] font-bold text-slate-600">
+                  أوقات الطبيب المتاحة في {date}:
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {doctorSlots
+                    .filter((slot) => slot.status === "available")
+                    .slice(0, 8)
+                    .map((slot) => (
+                      <button
+                        key={slot.time}
+                        type="button"
+                        onClick={() => setTime(slot.time)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-mono font-bold ${
+                          time === slot.time
+                            ? "border-navy-900 bg-navy-900 text-white"
+                            : "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        }`}
+                      >
+                        {slot.time}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div>
+              <label className="mb-1 block text-xs font-black text-navy-950">
                 نوع الموعد في الجدول
               </label>
               <div className="grid grid-cols-3 gap-1.5">
@@ -289,10 +405,10 @@ export function LabDeliveryAppointmentModal({
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || finalBlockedByTryInOnly}
                 className="flex-1 rounded-xl bg-navy-950 py-2 text-xs font-black text-white shadow-xs hover:bg-navy-900 disabled:opacity-50"
               >
-                {busy ? "جارٍ الحجز…" : "📅 تأكيد حجز موعد التسليم"}
+                {busy ? "جارٍ الحجز…" : purpose === "try_in" ? "📅 تأكيد موعد التجربة" : purpose === "adjustment_check" ? "📅 تأكيد موعد فحص التعديل" : "📅 تأكيد موعد التركيب النهائي"}
               </button>
             </div>
           </form>

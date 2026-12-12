@@ -108,6 +108,7 @@ export interface CanonicalLabCreateRequest {
   readonly impressionType: "physical" | "digital_scan" | "alginate" | "silicone" | "other";
   readonly technicianName: string | null;
   readonly source: "auto" | "manual";
+  readonly requiresTryIn?: boolean | null;
 }
 
 /** Validate and normalise the body (no database). The fingerprint covers every field
@@ -158,6 +159,7 @@ export function parseCanonicalLabCreate(body: Record<string, unknown>): Canonica
     stumpShade: typeof body.stumpShade === "string" && body.stumpShade ? body.stumpShade.slice(0, 30) : null,
     priority, impressionType, technicianName: text(body.technicianName, 80),
     source: body.source === "auto" ? "auto" : "manual",
+    ...(typeof body.requiresTryIn === "boolean" ? { requiresTryIn: body.requiresTryIn } : {}),
   } as const;
   const fingerprint = createHash("sha256").update(stableJson(request)).digest("hex");
   return { requestKey, fingerprint, ...request };
@@ -249,6 +251,7 @@ export async function commandCanonicalLabCreate(session: VerifiedDurableSession,
         labServiceId: request.labServiceId, doctorId, toothNumbers: request.toothNumbers,
         shadeSpecification: request.shadeSpecification, shade: request.shade, stumpShade: request.stumpShade,
         priority: request.priority, impressionType: request.impressionType, technicianName: request.technicianName,
+        ...(request.requiresTryIn !== undefined ? { requiresTryIn: request.requiresTryIn } : {}),
       });
     } catch (error) {
       if (error instanceof LabOrderPricingConflict) throw new CanonicalLabCreateRefusal("lab_pricing_conflict", 409, error.message);

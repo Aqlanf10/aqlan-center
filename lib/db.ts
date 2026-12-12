@@ -9,6 +9,7 @@ import { STUDIO_NUMBERING_HANDOFF_SQL } from "./studio-numbering-handoff-schema"
 import { SUPPLIER_ADVANCES_AND_OPENING_IMPORT_SQL } from "./supplier-advances-and-opening-import-schema";
 import { OWNER_SETUP_TOKENS_SQL } from "./owner-setup-schema";
 import { HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL } from "./hr-person-identity-lifecycle-schema";
+import { LAB_OPERATIONS_CUSTODY_AND_AGREEMENTS_SQL } from "./lab-operations-custody-schema";
 import { SUPPLIER_PARTIAL_RETURNS_SQL } from "./supplier-partial-returns-schema";
 import { LAB_DISPATCH_AND_UNITS_SQL } from "./lab-dispatch-and-units-schema";
 import { assertStudioOwnerFlagForArchive } from "./experimental-migration-lineage";
@@ -2272,6 +2273,7 @@ export function ensureSchema(): Promise<void> {
       await applyOrthoAssessmentRuntime(getPool());
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0067", name: "patient_appointment_history_index", filename: "0067_patient_appointment_history_index.sql", sql: PATIENT_APPOINTMENT_HISTORY_SQL, checksum: checksumOf(PATIENT_APPOINTMENT_HISTORY_SQL) }]);
       await applyRuntimeMigrationFiles(getPool(), [{ version: "0107", name: "hr_person_identity_and_lifecycle", filename: "0107_hr_person_identity_and_lifecycle.sql", sql: HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL, checksum: checksumOf(HR_PERSON_IDENTITY_AND_LIFECYCLE_SQL) }]);
+      await applyRuntimeMigrationFiles(getPool(), [{ version: "0108", name: "lab_operations_custody_and_agreements", filename: "0108_lab_operations_custody_and_agreements.sql", sql: LAB_OPERATIONS_CUSTODY_AND_AGREEMENTS_SQL, checksum: checksumOf(LAB_OPERATIONS_CUSTODY_AND_AGREEMENTS_SQL) }]);
 
 
 
@@ -7614,6 +7616,21 @@ interface LabOrderRow {
   is_posted: boolean | null;
   posted_at: Date | null;
   created_at: Date;
+  requires_try_in?: boolean | null;
+  piece_location?: string | null;
+  storage_drawer?: string | null;
+  storage_slot?: string | null;
+  current_cycle_no?: number | null;
+  try_in_ready_at?: Date | null;
+  final_ready_at?: Date | null;
+  doctor_closed_at?: Date | null;
+  custody_nurse_user_id?: number | null;
+  coordinator_user_id?: number | null;
+  closing_doctor_user_id?: number | null;
+  next_action_code?: string | null;
+  next_action_due_at?: Date | null;
+  next_action_owner_user_id?: number | null;
+  open_exception_count?: number | string | null;
 }
 
 /** التاريخ من مكوّناته المحلية لا بـ toISOString — نفس فخ اليوم السابق. */
@@ -7666,6 +7683,21 @@ function toLabOrder(row: LabOrderRow): LabOrder {
     technicianName: row.technician_name ?? null,
     note: row.note,
     createdAt: row.created_at.toISOString(),
+    requiresTryIn: row.requires_try_in ?? null,
+    pieceLocation: row.piece_location ?? null,
+    storageDrawer: row.storage_drawer ?? null,
+    storageSlot: row.storage_slot ?? null,
+    currentCycleNo: row.current_cycle_no ?? 1,
+    tryInReadyAt: row.try_in_ready_at ? row.try_in_ready_at.toISOString() : null,
+    finalReadyAt: row.final_ready_at ? row.final_ready_at.toISOString() : null,
+    doctorClosedAt: row.doctor_closed_at ? row.doctor_closed_at.toISOString() : null,
+    custodyNurseUserId: row.custody_nurse_user_id ?? null,
+    coordinatorUserId: row.coordinator_user_id ?? null,
+    closingDoctorUserId: row.closing_doctor_user_id ?? null,
+    nextActionCode: row.next_action_code ?? null,
+    nextActionDueAt: row.next_action_due_at ? row.next_action_due_at.toISOString() : null,
+    nextActionOwnerUserId: row.next_action_owner_user_id ?? null,
+    openExceptionCount: row.open_exception_count != null ? Number(row.open_exception_count) : 0,
     costMinor: row.cost_minor !== null ? Number(row.cost_minor) : null,
     costCurrency: (row.cost_currency as LabOrder["costCurrency"]) ?? null,
     baseAmountMinor: row.base_amount_minor !== null ? Number(row.base_amount_minor) : null,
@@ -7702,7 +7734,12 @@ const LAB_SELECT = `
          COALESCE(l.expense_account_code, ec.account_code, lp.expense_account_code, '5101') AS expense_account_code,
          COALESCE(l.payable_account_code, lp.payable_account_code, '2101') AS payable_account_code,
          COALESCE(l.is_posted, TRUE) AS is_posted,
-         l.posted_at, l.created_at
+         l.posted_at, l.created_at,
+         l.requires_try_in, l.piece_location, l.storage_drawer, l.storage_slot,
+         l.current_cycle_no, l.try_in_ready_at, l.final_ready_at, l.doctor_closed_at,
+         l.custody_nurse_user_id, l.coordinator_user_id, l.closing_doctor_user_id,
+         l.next_action_code, l.next_action_due_at, l.next_action_owner_user_id,
+         (SELECT COUNT(*)::int FROM lab_exceptions ex WHERE ex.lab_order_id = l.id AND ex.status IN ('open','acknowledged')) AS open_exception_count
     FROM lab_orders l
     JOIN patients p ON p.id = l.patient_id
     LEFT JOIN lab_services ls ON ls.id = l.lab_service_id
@@ -8398,6 +8435,12 @@ export type LabOrderCreateInput = {
   expenseAccountCode?: string | null;
   payableAccountCode?: string | null;
   isPosted?: boolean;
+  requiresTryIn?: boolean | null;
+  custodyNurseUserId?: number | null;
+  coordinatorUserId?: number | null;
+  closingDoctorUserId?: number | null;
+  storageDrawer?: string | null;
+  storageSlot?: string | null;
 };
 
 /**
@@ -8519,8 +8562,43 @@ export async function createLabOrderOn(client: DbClient, input: LabOrderCreateIn
 
     // سنّ واحد في الزيارة طلبٌ واحد: الفهرس الفريد حارس التكرار، والطلب المتكرر
     // يُلغى بصمت لا يفشل الطلب — الزر مضغوط مرتين لا يعني عملًا اثنين للمختبر.
-    // (معاملات الترقيم: 1-8 بيانات الطلب، 9-11 المختبر والتكلفة، 12-15 السياق
-    // والحالة، 16-23 الحقول السريرية، 24-25 المالية، 26-29 الربط المحاسبي.)
+    let agreementSnapshot: Record<string, unknown> | null = null;
+    if (resolvedPartyId) {
+      const { rows: [ag] } = await client.query<{
+        work_turnaround_days: number;
+        try_in_turnaround_days: number;
+        adjustment_turnaround_days: number;
+        glaze_turnaround_days: number;
+        remake_policy: string;
+        remake_warranty_days: number;
+        statement_cadence: string;
+        statement_day: number;
+        currency: string;
+      }>(
+        `SELECT work_turnaround_days, try_in_turnaround_days, adjustment_turnaround_days,
+                glaze_turnaround_days, remake_policy, remake_warranty_days, statement_cadence,
+                statement_day, currency
+           FROM lab_agreements
+          WHERE party_id = $1`,
+        [resolvedPartyId],
+      );
+      if (ag) {
+        agreementSnapshot = {
+          workTurnaroundDays: ag.work_turnaround_days,
+          tryInTurnaroundDays: ag.try_in_turnaround_days,
+          adjustmentTurnaroundDays: ag.adjustment_turnaround_days,
+          glazeTurnaroundDays: ag.glaze_turnaround_days,
+          remakePolicy: ag.remake_policy,
+          remakeWarrantyDays: ag.remake_warranty_days,
+          statementCadence: ag.statement_cadence,
+          statementDay: ag.statement_day,
+          currency: ag.currency,
+        };
+      }
+    }
+    const orderStatus = input.status === "needed" ? "needed" : "sent";
+    const initialLocation = orderStatus === "needed" ? "clinic_prep" : "in_transit_to_lab";
+    const initialNextAction = orderStatus === "needed" ? "prepare_dispatch" : "confirm_lab_receipt";
     await assertPatientNotTrashedOn(client, input.patientId);
     const { rows } = await client.query<{ id: number }>(
       `INSERT INTO lab_orders (patient_id, lab_name, lab_phone, work_type, details, sent_date,
@@ -8530,14 +8608,19 @@ export async function createLabOrderOn(client: DbClient, input: LabOrderCreateIn
                                priority, impression_type, technician_name,
                                base_amount_minor, exchange_rate, financial_status,
                                expense_category_id, expense_account_code, payable_account_code,
-                               is_posted, posted_at, shade_specification)
+                               is_posted, posted_at, shade_specification,
+                               requires_try_in, piece_location, storage_drawer, storage_slot,
+                               custody_nurse_user_id, coordinator_user_id, closing_doctor_user_id,
+                               next_action_code, agreement_snapshot)
        VALUES ($1, $2, $3::text, $4, $5::text, $6::date, $7::date, $15, $8::text, $9::int, $10::bigint, $11::text,
                $12::int, $13::int, $14,
                $16::int, $17::int, $18::text, $19::text, $20::text,
                $21::text, $22::text, $23::text,
                $24::bigint, $25::numeric,
                CASE WHEN $29 = FALSE THEN 'pending_post' ELSE 'pending_delivery' END,
-               $26::int, $27::text, $28::text, $29, CASE WHEN $29 THEN NOW() ELSE NULL END, $30::jsonb)
+               $26::int, $27::text, $28::text, $29, CASE WHEN $29 THEN NOW() ELSE NULL END, $30::jsonb,
+               $31::boolean, $32::text, $33::text, $34::text,
+               $35::int, $36::int, $37::int, $38::text, $39::jsonb)
        ON CONFLICT DO NOTHING
        RETURNING id`,
       [
@@ -8545,7 +8628,7 @@ export async function createLabOrderOn(client: DbClient, input: LabOrderCreateIn
         input.details, input.sentDate, input.dueDate, input.note,
         resolvedPartyId, resolvedCost, resolvedCurrency,
         input.visitId ?? null, input.toothCode ?? null, input.source === "auto" ? "auto" : "manual",
-        input.status === "needed" ? "needed" : "sent",
+        orderStatus,
         input.labServiceId ?? null, input.doctorId ?? null,
         input.toothNumbers ?? null, input.shade ?? null, input.stumpShade ?? null,
         input.priority ?? "normal", input.impressionType ?? "physical",
@@ -8553,12 +8636,35 @@ export async function createLabOrderOn(client: DbClient, input: LabOrderCreateIn
         baseAmount, resolvedExchangeRate,
         expenseCatId, expenseAccCode, payableAccCode, isPosted,
         parsedShade.value === null ? null : JSON.stringify(parsedShade.value),
+        input.requiresTryIn ?? null,
+        initialLocation,
+        input.storageDrawer ?? null,
+        input.storageSlot ?? null,
+        input.custodyNurseUserId ?? null,
+        input.coordinatorUserId ?? null,
+        input.closingDoctorUserId ?? null,
+        initialNextAction,
+        agreementSnapshot ? JSON.stringify(agreementSnapshot) : null,
       ],
     );
     if (!rows[0]) {
       return null;
     }
     const orderId = rows[0].id;
+
+    if (orderStatus === "sent") {
+      await client.query(
+        `INSERT INTO lab_exceptions (lab_order_id, exception_code, severity, assigned_user_id, summary, details)
+         VALUES ($1, 'dispatched_unconfirmed_by_lab', 'warning', $2, $3, $4::jsonb)
+         ON CONFLICT DO NOTHING`,
+        [
+          orderId,
+          input.coordinatorUserId ?? input.custodyNurseUserId ?? null,
+          `القطعة RX-${orderId} خرجت إلى المعمل ولم يؤكد المعمل أو المندوب استلامها بعد.`,
+          JSON.stringify({ stageCode: "clinic_dispatch", cycleNo: 1 }),
+        ],
+      );
+    }
 
     // سجل التتبع: الطلب يُولد بأثره الأول (المختبرات V2).
     await client.query(
@@ -8834,10 +8940,11 @@ export async function updateLabOrderAccountingOn(
       expense_category_id: number | null;
       expense_account_code: string | null;
       payable_account_code: string | null;
+      remake_original_id: number | null;
     }>(
       `SELECT id, patient_id, party_id, lab_name, work_type, details, tooth_numbers, due_date, sent_date,
               cost_minor, cost_currency, base_amount_minor, exchange_rate, payable_id, is_posted, status, lab_work_intent_id,
-              financial_status, expense_category_id, expense_account_code, payable_account_code
+              financial_status, expense_category_id, expense_account_code, payable_account_code, remake_original_id
          FROM lab_orders WHERE id = $1 FOR UPDATE`,
       [orderId],
     );
@@ -8884,6 +8991,9 @@ export async function updateLabOrderAccountingOn(
     const hasMoneyUpdate = input.costMinor !== undefined
       || input.costCurrency != null || input.exchangeRate != null;
     const hasPositiveMoneyUpdate = hasMoneyUpdate && resolvedCost != null && resolvedCost > 0;
+    if (order.remake_original_id !== null && order.financial_status === "exempt" && hasPositiveMoneyUpdate) {
+      throw new LabFinancialBoundaryError("lab_order_remake_exempt", "طلب الإعادة المعفى لا يولّد التزامًا ماليًا مكررًا.");
+    }
     {
       // Validate both edges for every edit, including metadata-only commands.
       // Missing forward pointers require explicit reconciliation, never an upsert.
@@ -9219,9 +9329,12 @@ export async function setLabOrderStatusOn(
       cost_currency: string | null; base_amount_minor: string | null;
       payable_id: number | null; work_type: string; details: string | null;
       due_date: Date; patient_id: number; exchange_rate: string | null; lab_work_intent_id: string | null;
+      remake_original_id: number | null; financial_status: string | null;
+      expense_category_id: number | null; expense_account_code: string | null; payable_account_code: string | null; is_posted: boolean | null;
     }>(
       `SELECT status, party_id, cost_minor, cost_currency, base_amount_minor, payable_id,
-              work_type, details, due_date, patient_id, exchange_rate, lab_work_intent_id
+              work_type, details, due_date, patient_id, exchange_rate, lab_work_intent_id,
+              remake_original_id, financial_status, expense_category_id, expense_account_code, payable_account_code, is_posted
          FROM lab_orders WHERE id = $1 FOR UPDATE`,
       [id],
     );
@@ -9255,7 +9368,15 @@ export async function setLabOrderStatusOn(
          delivered_at = CASE WHEN $2 = 'delivered' THEN NOW() ELSE delivered_at END,
          quality_check   = COALESCE($3, quality_check),
          quality_notes   = CASE WHEN $4::boolean THEN $5::text ELSE quality_notes END,
-         technician_name = CASE WHEN $6::boolean THEN $7::text ELSE technician_name END
+         technician_name = CASE WHEN $6::boolean THEN $7::text ELSE technician_name END,
+         piece_location  = CASE
+           WHEN $2 = 'sent' THEN 'in_transit_to_lab'
+           WHEN $2 = 'in_progress' THEN 'at_lab'
+           WHEN $2 = 'received' THEN 'clinic_drawer'
+           WHEN $2 = 'delivered' THEN 'delivered_to_patient'
+           WHEN $2 = 'cancelled' THEN 'cancelled'
+           ELSE piece_location
+         END
        WHERE id = $1
        RETURNING id`,
       [
@@ -9327,14 +9448,17 @@ export async function setLabOrderStatusOn(
       (status === "received" || status === "delivered") &&
       !current.payable_id &&
       current.party_id &&
+      current.remake_original_id === null &&
+      current.financial_status !== "exempt" &&
       current.cost_minor != null && Number(current.cost_minor) !== 0
     ) {
       const savedMoney = savedLabPayableSnapshot(current);
       const { costMinor, currency: costCurrency, baseAmountMinor: baseAmount, exchangeRate } = savedMoney;
       const { rows: payRows } = await client.query<{ id: number }>(
         `INSERT INTO payables (party_id, category, description, amount_minor, currency,
-                               exchange_rate, base_amount_minor, base_currency, lab_order_id, due_date, created_by)
-         VALUES ($1, 'lab', $2, $3, $4, $9, $5, 'YER', $6, $7::date, $8)
+                               exchange_rate, base_amount_minor, base_currency, lab_order_id, due_date, created_by,
+                               expense_category_id, expense_account_code, payable_account_code, is_posted)
+         VALUES ($1, 'lab', $2, $3, $4, $9, $5, 'YER', $6, $7::date, $8, $10, COALESCE($11,'5101'), COALESCE($12,'2101'), COALESCE($13,TRUE))
          ON CONFLICT (lab_order_id) WHERE lab_order_id IS NOT NULL DO NOTHING
          RETURNING id`,
         [
@@ -9343,6 +9467,7 @@ export async function setLabOrderStatusOn(
           costMinor, costCurrency, baseAmount,
           id, dateText(current.due_date),
           authority.actor.username, exchangeRate,
+          current.expense_category_id, current.expense_account_code, current.payable_account_code, current.is_posted,
         ],
       );
       if (!payRows[0]) {
@@ -9350,7 +9475,7 @@ export async function setLabOrderStatusOn(
       }
       if (payRows[0]) {
         await client.query(
-          `UPDATE lab_orders SET payable_id = $1, financial_status = 'payable_created' WHERE id = $2`,
+          `UPDATE lab_orders SET payable_id = $1, financial_status = CASE WHEN COALESCE(is_posted, TRUE) THEN 'payable_created' ELSE 'pending_post' END WHERE id = $2`,
           [payRows[0].id, id],
         );
       }

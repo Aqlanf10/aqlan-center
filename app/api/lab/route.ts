@@ -270,6 +270,10 @@ export async function POST(request: Request) {
       expenseAccountCode,
       payableAccountCode,
       isPosted,
+      requiresTryIn: typeof source.requiresTryIn === "boolean" ? source.requiresTryIn : null,
+      custodyNurseUserId: Number.isSafeInteger(Number(source.custodyNurseUserId)) && Number(source.custodyNurseUserId) > 0 ? Number(source.custodyNurseUserId) : null,
+      coordinatorUserId: Number.isSafeInteger(Number(source.coordinatorUserId)) && Number(source.coordinatorUserId) > 0 ? Number(source.coordinatorUserId) : null,
+      closingDoctorUserId: Number.isSafeInteger(Number(source.closingDoctorUserId)) && Number(source.closingDoctorUserId) > 0 ? Number(source.closingDoctorUserId) : null,
     });
     if (!created) {
       // الفهرس الفريد: سنّ واحد في الزيارة طلبٌ واحد — سؤال ثانٍ للسنّ نفسه ليس خطأ

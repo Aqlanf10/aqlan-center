@@ -17,6 +17,7 @@ import {
   labDispatchQrPayload,
   labDispatchShadeLines,
 } from "@/lib/lab";
+import type { LabOrderCustodyDetail } from "@/lib/lab-operations-custody-types";
 
 export const dynamic = "force-dynamic";
 
@@ -31,29 +32,70 @@ export default async function LabOrderPrintPage({
   params, searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ task?: string | string[] }>;
+  searchParams?: Promise<{ task?: string | string[]; mode?: string | string[] }>;
 }) {
   const {id: rawId} = await params;
   const orderId = Number(rawId);
   if (!Number.isSafeInteger(orderId) || orderId <= 0) notFound();
-  const task = (await searchParams)?.task;
-  async function readPrint() {
+  const resolvedSearch = await searchParams;
+  const task = resolvedSearch?.task;
+  const rawMode = typeof resolvedSearch?.mode === "string" ? resolvedSearch.mode : "";
+  const mode: "dispatch" | "label" | "handover" = rawMode === "label" ? "label" : rawMode === "handover" ? "handover" : "dispatch";
+
+  type PrintContext = {
+    order: ReturnType<typeof toLabDispatchExternal>;
+    settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+    custody: LabOrderCustodyDetail | null;
+  };
+  async function readPrint(): Promise<PrintContext> {
     if (task !== undefined) {
       if (typeof task !== "string" || !/^[1-9][0-9]{0,9}$/.test(task) || Number(task)>2147483647) notFound();
       const {selectRequestStaffEnvelope} = await import("@/lib/staff-session-admission");
       const selected = await selectRequestStaffEnvelope();
       if (selected.kind !== "canonical") notFound();
       const {readTaskDispatch} = await import("@/lib/lab-task-dispatch");
-      return await readTaskDispatch(selected.handle,Number(task),orderId).catch(()=>notFound());
+      const res = await readTaskDispatch(selected.handle,Number(task),orderId).catch(()=>notFound());
+      return { order: res.order, settings: res.settings, custody: null };
+    }
+    try {
+      const {selectRequestStaffEnvelope} = await import("@/lib/staff-session-admission");
+      const selected = await selectRequestStaffEnvelope();
+      if (selected.kind === "denied") notFound();
+      if (selected.kind === "canonical") {
+        const {readCanonicalLabPrintContext} = await import("@/lib/canonical-lab-reads");
+        const ctx = await readCanonicalLabPrintContext(selected.handle, orderId, {
+          includeCustody: mode !== "dispatch",
+          requireClinicalSheet: mode === "dispatch",
+        }).catch(() => null);
+        if (!ctx) notFound();
+        return ctx;
+      }
+    } catch {
+      // Unit tests without Next.js request context fall through cleanly to legacy mock session.
     }
     const session = await requireSession();
-    if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+    const allowedLegacy = mode === "dispatch"
+      ? Boolean(session && (session.role === "admin" || session.role === "doctor"))
+      : Boolean(session && ["admin", "doctor", "reception", "assistant"].includes(session.role));
+    if (!allowedLegacy || !session) notFound();
     const internalOrder = await getLabOrderById(orderId);
     if (!internalOrder || !(await canAccessPatient(session, internalOrder.patientId).catch(() => false))) notFound();
     const settings = await getSettingsSafe();
-    return { order: toLabDispatchExternal(internalOrder,settings), settings };
+    let custody: LabOrderCustodyDetail | null = null;
+    if (mode !== "dispatch") {
+      try {
+        const [{ getPool }, { getLabOrderCustodyDetailOn }] = await Promise.all([
+          import("@/lib/db"),
+          import("@/lib/lab-operations-custody"),
+        ]);
+        custody = await getLabOrderCustodyDetailOn(getPool(), orderId);
+      } catch {
+        custody = null;
+      }
+    }
+    return { order: toLabDispatchExternal(internalOrder,settings), settings, custody };
   }
-  const {order,settings} = await readPrint();
+  const {order, settings, custody} = await readPrint();
   const toothMap = Object.fromEntries(order.teeth.map(({ code, role }) => [code, role]));
   const selectedTeethCodes = order.teeth.map(({ code }) => code);
   const qrPayload = labDispatchQrPayload(order);
@@ -81,6 +123,120 @@ export default async function LabOrderPrintPage({
     { label: "الأسنان اللبنية — الفك السفلي", teeth: PRIMARY_LOWER },
   ];
   const hasPrimaryTeeth = primaryArches.some((arch) => arch.teeth.some((code) => selectedTeethCodes.includes(code)));
+
+  if (mode === "label") {
+    const stageSummary = custody?.requiresTryIn === false
+      ? "بدون تجربة (نهائي مباشر)"
+      : custody?.finalReadyAt
+        ? "نهائي جاهز للتركيب"
+        : custody?.tryInReadyAt
+          ? "قطعة تجربة"
+          : "قيد التجهيز / عند المعمل";
+    return (
+      <>
+        <PrintButton />
+        <div className={`sheet sheet-a4 ${styles.sheet}`} dir="rtl" data-testid="lab-bag-label-print">
+          <div style={{ maxWidth: "105mm", margin: "8mm auto", border: "2px solid #0f172a", borderRadius: "4mm", padding: "5mm", backgroundColor: "#ffffff" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px dashed #cbd5e1", paddingBottom: "3mm", marginBottom: "3mm" }}>
+              <div>
+                <div style={{ fontSize: "9pt", color: "#475569", fontWeight: "bold" }}>ملصق كيس وحقيبة عمل المعمل</div>
+                <div dir="ltr" style={{ fontSize: "20pt", fontWeight: 900, color: "#0f172a", fontFamily: "monospace" }}>{order.reference}</div>
+              </div>
+              {qrCodeDataUrl ? <img className="print-watermark-protected" src={qrCodeDataUrl} alt={order.reference} style={{ width: "22mm", height: "22mm" }} /> : null}
+            </div>
+            <div style={{ display: "grid", gap: "1.8mm", fontSize: "9.5pt", color: "#1e293b" }}>
+              <div><strong>العمل:</strong> {order.workType}</div>
+              <div><strong>المختبر:</strong> {order.labName}</div>
+              <div><strong>الطبيب:</strong> {order.doctorName || "غير محدد"}</div>
+              <div><strong>المرحلة / الدورة:</strong> {stageSummary} (دورة #{custody?.currentCycleNo ?? 1})</div>
+              <div><strong>مكان الحفظ (الدرج/الخانة):</strong> {custody?.storageDrawer && custody?.storageSlot ? `${custody.storageDrawer} / ${custody.storageSlot}` : custody?.pieceLocationLabel ?? "لم يُخزّن بعد"}</div>
+              <div><strong>الأولوية:</strong> {priorityInfo.label} · <strong>الاستحقاق:</strong> <span dir="ltr">{order.dueDate}</span></div>
+              {order.patientName ? <div><strong>المريض:</strong> {order.patientName}</div> : null}
+            </div>
+            <div style={{ marginTop: "3mm", paddingTop: "2mm", borderTop: "1px solid #e2e8f0", fontSize: "7.5pt", color: "#64748b", textAlign: "center" }}>
+              يُلصق على كيس القطعة ويُطابق رقمه عند كل تسليم — لا يحتوي بيانات مالية
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (mode === "handover") {
+    return (
+      <>
+        <PrintButton />
+        <div className={`sheet sheet-a4 ${styles.sheet}`} dir="rtl" data-testid="lab-handover-receipt-print">
+          <PrintHeader settings={settings} title={`إيصال تسليم حيازة قطعة معمل — ${order.reference}`} />
+          <div style={{ margin: "2mm 0 3mm", padding: "2.5mm 3mm", border: "1px solid #f59e0b", backgroundColor: "#fffbeb", borderRadius: "2mm", fontSize: "8.5pt", fontWeight: "bold", color: "#92400e", textAlign: "center" }}>
+            إيصال تسليم حيازة فني — لا يُعدّ سند قبض أو صرف مالي ولا ينشئ قيدًا محاسبيًا
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4mm", marginBottom: "3mm", fontSize: "8.5pt" }}>
+            <div style={{ display: "grid", gap: "1mm" }}>
+              <div><strong>رقم الطلب:</strong> <span dir="ltr" style={{ fontFamily: "monospace", fontWeight: 900 }}>{order.reference}</span> · <strong>المعمل:</strong> {order.labName}</div>
+              <div><strong>العمل:</strong> {order.workType} · <strong>الطبيب:</strong> {order.doctorName || "غير محدد"}</div>
+              <div><strong>المكان الحالي:</strong> {custody?.pieceLocationLabel ?? "سجل تاريخي"}{custody?.storageDrawer ? ` (${custody.storageDrawer}/${custody.storageSlot})` : ""}</div>
+              <div>
+                <strong>المسؤولون:</strong> الممرضة: {custody?.responsibilities.custodyNurse.effectiveName || "غير محدد"} ·
+                المنسّق: {custody?.responsibilities.coordinator.effectiveName || "غير محدد"} ·
+                الطبيب: {custody?.responsibilities.closingDoctor.effectiveName || "غير محدد"}
+              </div>
+            </div>
+            {qrCodeDataUrl ? <img className="print-watermark-protected" src={qrCodeDataUrl} alt={order.reference} style={{ width: "22mm", height: "22mm" }} /> : null}
+          </div>
+
+          <PrintTableFrame>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "8pt" }}>
+              <thead>
+                <tr style={{ backgroundColor: "#f1f5f9" }}>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>الدورة</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>المرحلة</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>الحالة / الإثبات</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>المسلّم ← المستلم</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>وثّقه في العيادة</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>التاريخ / الملاحظات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(custody?.handoffs ?? []).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ border: "1px solid #cbd5e1", padding: "3mm", textAlign: "center", color: "#64748b" }}>
+                      لا توجد حركات حيازة مسجّلة بعد لهذا الطلب.
+                    </td>
+                  </tr>
+                ) : (
+                  custody!.handoffs.map((h) => (
+                    <tr key={h.id}>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm", textAlign: "center" }}>#{h.cycleNo}</td>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm", fontWeight: "bold" }}>{h.stageLabelAr}</td>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>
+                        {h.applicability === "not_applicable" ? "لا ينطبق" : `${h.proofKind}${h.paperReceiptRef ? ` (إيصال: ${h.paperReceiptRef})` : ""}${h.courierName ? ` — مندوب: ${h.courierName}` : ""}`}
+                      </td>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>{(h.handedByLabel || "—")} ← {(h.receivedByLabel || "—")}</td>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>{h.recordedByName}</td>
+                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>
+                        <span dir="ltr">{h.occurredAt.slice(0, 16).replace("T", " ")}</span>
+                        {h.notes ? ` · ${h.notes}` : ""}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </PrintTableFrame>
+          <div style={{ marginTop: "6mm", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6mm", fontSize: "8.5pt" }}>
+            <div style={{ border: "1px solid #cbd5e1", borderRadius: "2mm", padding: "3mm" }}>
+              توقيع المسلّم (العيادة / الممرضة): ...............................
+            </div>
+            <div style={{ border: "1px solid #cbd5e1", borderRadius: "2mm", padding: "3mm" }}>
+              توقيع المستلم / مندوب المعمل: ...............................
+            </div>
+          </div>
+          <PrintFooter settings={settings} />
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

@@ -2996,6 +2996,47 @@
   }
  },
  {
+  "route": "/api/lab/operations",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor",
+   "assistant"
+  ],
+  "need": [
+   "clinical.lab.view"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Read-only lab custody detail, queues, open exceptions, daily drawer pieces, and shift summary within patient scope; zero cost/money fields.",
+  "projection": {
+   "legacy": "admin/reception/doctor with lab.orders.view (or assistant for custody operations) read non-financial custody state inside patient scope.",
+   "groups": {
+    "custody": "location, drawer/slot, 8+1 handoffs, linked appointments, contact attempts, exceptions, handovers"
+   },
+   "rows": "patient scope own/all; none refused"
+  }
+ },
+ {
+  "route": "/api/lab/operations",
+  "method": "POST",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor",
+   "assistant"
+  ],
+  "need": [
+   "clinical.lab.order"
+  ],
+  "anyOf": [],
+  "scope": "patient",
+  "status": "canonical-done",
+  "note": "Atomic custody handoffs (8+1 with doctor_close role check), responsibility assignments/handovers, readiness-gated appointment booking (appointments.create), manual contact attempts, daily drawer piece audit, and owner-escalated exception resolution."
+ },
+ {
   "route": "/api/lab/pricing",
   "method": "GET",
   "legacyRoles": [
@@ -3269,6 +3310,44 @@
   "scope": null,
   "status": "canonical-done",
   "note": "M2 slice 70a: one admitted clinical.laboratories.manage transaction; the party row locked first; contact and clinical fields only, the accounting group refused (409 lab_money_not_canonical); the audit row (with the changed fields) commits with the write."
+ },
+ {
+  "route": "/api/laboratories/[id]/agreement",
+  "method": "GET",
+  "legacyRoles": [
+   "admin",
+   "reception",
+   "doctor"
+  ],
+  "need": [
+   "clinical.lab.view"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Read lab agreement turnaround SLAs, remake policy, and statement cadence; currency projected only with finance.cost-prices.view or finance.payables.record.",
+  "projection": {
+   "legacy": "roles with lab.orders.view read agreement SLAs; currency gated on lab.pricing.view or admin.",
+   "groups": {
+    "agreement": "every clinical.lab.view holder",
+    "currency": "only with finance.cost-prices.view or finance.payables.record"
+   },
+   "rows": "one lab agreement"
+  }
+ },
+ {
+  "route": "/api/laboratories/[id]/agreement",
+  "method": "PUT",
+  "legacyRoles": [
+   "admin"
+  ],
+  "need": [
+   "clinical.laboratories.manage"
+  ],
+  "anyOf": [],
+  "scope": null,
+  "status": "canonical-done",
+  "note": "Update lab agreement SLAs, remake policy, and statement cadence atomically (finance.lab-prices.edit required if currency or remake policy changes) without repricing historical orders."
  },
  {
   "route": "/api/messages",
