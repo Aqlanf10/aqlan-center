@@ -18,7 +18,7 @@ ALTER TABLE lab_orders ADD COLUMN agreement_snapshot JSONB;
 
 CREATE INDEX lab_orders_piece_location_idx ON lab_orders (piece_location, due_date);
 
-ALTER TABLE appointments ADD COLUMN lab_order_id INTEGER REFERENCES lab_orders(id) ON DELETE SET NULL;
+ALTER TABLE appointments ADD COLUMN lab_order_id INTEGER REFERENCES lab_orders(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED;
 ALTER TABLE appointments ADD COLUMN lab_appointment_purpose TEXT CHECK (lab_appointment_purpose IS NULL OR lab_appointment_purpose IN ('try_in','final_delivery','adjustment_check'));
 ALTER TABLE appointments ADD CONSTRAINT appointments_lab_link_paired CHECK ((lab_order_id IS NULL AND lab_appointment_purpose IS NULL) OR (lab_order_id IS NOT NULL AND lab_appointment_purpose IS NOT NULL));
 

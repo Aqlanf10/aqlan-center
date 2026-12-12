@@ -76,7 +76,7 @@ export default async function LabOrderPrintPage({
     const session = await requireSession();
     const allowedLegacy = mode === "dispatch"
       ? Boolean(session && (session.role === "admin" || session.role === "doctor"))
-      : Boolean(session && ["admin", "doctor", "reception", "assistant"].includes(session.role));
+      : Boolean(session && ["admin", "doctor", "reception"].includes(session.role));
     if (!allowedLegacy || !session) notFound();
     const internalOrder = await getLabOrderById(orderId);
     if (!internalOrder || !(await canAccessPatient(session, internalOrder.patientId).catch(() => false))) notFound();

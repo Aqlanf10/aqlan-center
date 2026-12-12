@@ -97,9 +97,6 @@
  "/api/lab": [
   "role === \"doctor\""
  ],
- "/api/lab/operations": [
-  "role !== \"assistant\""
- ],
  "/api/laboratories/[id]/agreement": [
   "role === \"admin\""
  ],

@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "0e24eda4bd3f798dea36bcd12f7cd2f45be075f3043b8fc8ba87176d05abe946",
+  "sourceDigest": "718ebec20157dd87b27ece64c6d233ab273fcda727cee12517c59a9990c71f18",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -12321,8 +12321,7 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor",
-        "assistant"
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",
@@ -12383,8 +12382,7 @@
       "httpAccess": [
         "admin",
         "reception",
-        "doctor",
-        "assistant"
+        "doctor"
       ],
       "classification": "staff-canonical-done",
       "workflow": "patient-clinical",

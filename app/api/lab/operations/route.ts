@@ -23,7 +23,7 @@ import { LabFinancialBoundaryError } from "@/lib/lab-financial-boundary";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_LEGACY_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+const ALLOWED_LEGACY_ROLES = new Set(["admin", "reception", "doctor"]);
 
 function handleDomainError(error: unknown) {
   if (error instanceof LabOperationsCustodyError) {
@@ -68,11 +68,11 @@ export async function GET(request: Request) {
   }
   const pool = getPool();
   const access = await resolveLiveStaffAccess(session);
-  if (!access || (session.role !== "assistant" && !access.effective["lab.orders.view"])) {
+  if (!access || !access.effective["lab.orders.view"]) {
     return NextResponse.json({ message: "صلاحيات هذا الحساب لا تشمل متابعة طلبات المعمل." }, { status: 403, headers: NO_STORE });
   }
   const scopeDoctor = access.patientScope === "own" ? access.clinicianPartyId : null;
-  if (access.patientScope === "none" && session.role !== "assistant") {
+  if (access.patientScope === "none") {
     return NextResponse.json({ message: "صلاحيات هذا الحساب لا تشمل ملفات المرضى." }, { status: 403, headers: NO_STORE });
   }
 
@@ -121,7 +121,7 @@ export async function POST(request: Request) {
   if (!ALLOWED_LEGACY_ROLES.has(session.role)) {
     return NextResponse.json({ message: "لا تملك صلاحية تنفيذ عمليات المعمل." }, { status: 403, headers: NO_STORE });
   }
-  if (session.role !== "assistant" && !(await hasLiveCapability(session, "lab.orders.edit"))) {
+  if (!(await hasLiveCapability(session, "lab.orders.edit"))) {
     return NextResponse.json({ message: "صلاحيات هذا الحساب لا تسمح بتعديل أو متابعة أوامر المعمل." }, { status: 403, headers: NO_STORE });
   }
 
@@ -149,7 +149,7 @@ export async function POST(request: Request) {
       role: active.role,
       isOwner: active.role === "admin",
       mayCloseClinical: active.role === "admin" || active.role === "doctor",
-      mayBookAppointment: active.role !== "assistant",
+      mayBookAppointment: true,
       mayResolveOwnerExceptions: active.role === "admin",
       canAccessPatient: async (patientId) => canAccessPatient(active, patientId, undefined, client, "nowait"),
     };

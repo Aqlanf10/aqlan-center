@@ -181,7 +181,7 @@ export const HTTP_PERMISSIONS: Readonly<Record<string, Readonly<Partial<Record<H
   "/api/invoices/archive": { GET: ["admin", "reception", "cashier", "accountant"] },
   "/api/lab": { GET: CLINIC, POST: CLINIC },
   "/api/lab/backlog": { GET: ADMIN },
-  "/api/lab/operations": { GET: CLINIC_WITH_ASSISTANT, POST: CLINIC_WITH_ASSISTANT },
+  "/api/lab/operations": { GET: CLINIC, POST: CLINIC },
   "/api/lab/[id]": { PATCH: CLINIC, DELETE: ADMIN },
   "/api/lab/pricing": { GET: CLINIC, POST: ADMIN },
   "/api/lab/pricing/[id]": { PUT: ADMIN, DELETE: ADMIN },
