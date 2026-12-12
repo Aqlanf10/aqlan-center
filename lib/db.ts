@@ -20655,11 +20655,14 @@ export async function* backupSnapshotSqlLines(pool: Queryable): AsyncGenerator<s
     if (row.child === "patient_families" && row.parent === "patients") continue;
     // Historical lab members and source aliases must enter before their
     // materialized intent; the order's immediate FK needs that intent next.
-    // Ignore only these initially deferred edges in the export ordering;
-    // PostgreSQL still validates them on commit.
+    // Ignore only these initially deferred edges in the export ordering
+    // (including appointments.lab_order_id -> lab_orders, which is DEFERRABLE
+    // INITIALLY DEFERRED in 0108 so visits -> appointments -> lab_orders never cycles);
+    // PostgreSQL still validates every constraint on commit.
     if (row.initially_deferred === "YES" && (
       (row.child === "lab_work_members" && row.parent === "lab_work_intents") ||
-      (row.child === "lab_work_intents" && row.parent === "lab_orders")
+      (row.child === "lab_work_intents" && row.parent === "lab_orders") ||
+      (row.child === "appointments" && row.parent === "lab_orders")
     )) continue;
     dependsOn.get(row.child)?.add(row.parent);
   }
