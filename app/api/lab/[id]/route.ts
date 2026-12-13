@@ -403,6 +403,9 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
       if (result.reason === "source_linked") {
         return NextResponse.json({ code: "lab_source_linked", message: "الإرسالية مرتبطة بمصدر علاجي أو فاتورة؛ لا يمكن حذف هويتها. استخدم الإلغاء المسموح مع حفظ الأثر." }, { status: 409 });
       }
+      if (result.reason === "operations_linked") {
+        return NextResponse.json({ code: "lab_operations_linked", message: "لهذه الإرسالية موعد مرتبط أو سجل متابعة أو حيازة محفوظ. ألغِ الإرسالية بدل حذفها ليبقى سجلها." }, { status: 409 });
+      }
       if (result.reason === "settled") {
         return NextResponse.json(
           { message: "التزام هذا العمل مسدَّد بسند صرف — ألغِه سريريًا بدل حذفه ليبقى الأثر المالي." },

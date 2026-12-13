@@ -43,7 +43,7 @@ import {
 export class CanonicalLabOrderRefusal extends Error {
   constructor(
     readonly code: "invalid_lab_order" | "lab_order_not_found" | "lab_status_changed" | "lab_action_not_canonical"
-      | "lab_reason_required" | "lab_source_linked" | "lab_settled" | "lab_due_date_closed",
+      | "lab_reason_required" | "lab_source_linked" | "lab_operations_linked" | "lab_settled" | "lab_due_date_closed",
     readonly status: 400 | 404 | 409,
     message: string,
   ) {
@@ -197,6 +197,7 @@ export async function commandCanonicalLabDelete(session: VerifiedDurableSession,
     const result = await deleteLabOrderOn(client, id, reason, patientId => inScope(client, scope, patientId));
     if (!result.ok) {
       if (result.reason === "source_linked") throw new CanonicalLabOrderRefusal("lab_source_linked", 409, "الإرسالية مرتبطة بمصدر علاجي أو فاتورة؛ لا يمكن حذف هويتها. استخدم الإلغاء المسموح مع حفظ الأثر.");
+      if (result.reason === "operations_linked") throw new CanonicalLabOrderRefusal("lab_operations_linked", 409, "لهذه الإرسالية موعد مرتبط أو سجل متابعة أو حيازة محفوظ. ألغِ الإرسالية بدل حذفها ليبقى سجلها.");
       if (result.reason === "settled") throw new CanonicalLabOrderRefusal("lab_settled", 409, "التزام هذا العمل مسدَّد بسند صرف — ألغِه سريريًا بدل حذفه ليبقى الأثر المالي.");
       if (result.reason === "reason_required") throw new CanonicalLabOrderRefusal("lab_reason_required", 400, "اكتب سبب الحذف النهائي — يُسجَّل في التدقيق.");
       throw notFound();

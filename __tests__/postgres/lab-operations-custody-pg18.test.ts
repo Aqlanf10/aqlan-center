@@ -178,6 +178,13 @@ describe("Lab Operations Custody on Real PG18", () => {
       }, coordActor)),
     ]);
     expect(b1.appointmentId).toBe(b2.appointmentId);
+    const beforeOrder = await q("SELECT id, status, payable_id FROM lab_orders WHERE id = $1", [ctx.orderId]);
+    expect(await withTx((client) => db.deleteLabOrderOn(client, ctx.orderId, "synthetic correction")))
+      .toEqual({ ok: false, reason: "operations_linked" });
+    expect(await q("SELECT id, status, payable_id FROM lab_orders WHERE id = $1", [ctx.orderId])).toEqual(beforeOrder);
+    expect(await q("SELECT id FROM appointments WHERE id = $1 AND lab_order_id = $2", [b1.appointmentId, ctx.orderId])).toHaveLength(1);
+    expect(await q("SELECT id FROM lab_custody_handoffs WHERE id = $1", [handoffId])).toHaveLength(1);
+
 
     // Repeatable adjustment cycle leaves payable count unchanged
     const payablesBefore = (await q<{ id: number }>(`SELECT id FROM payables WHERE lab_order_id = $1`, [ctx.orderId])).length;

@@ -9689,7 +9689,7 @@ export async function setLabOrderDueDateOn(
 export async function deleteLabOrder(
   id: number,
   context: { actor: string; actorRole?: string | null; reason?: string | null },
-): Promise<{ ok: boolean; reason?: "not_found" | "settled" | "reason_required" | "source_linked" }> {
+): Promise<{ ok: boolean; reason?: "not_found" | "settled" | "reason_required" | "source_linked" | "operations_linked" }> {
   await ensureSchema();
   const client = await getPool().connect();
   let snapshot: Record<string, unknown> | null = null;
@@ -9722,7 +9722,7 @@ export async function deleteLabOrder(
 
 export type LabOrderDeleteOutcome =
   | { ok: true; patientId: number; snapshot: Record<string, unknown> }
-  | { ok: false; reason: "not_found" | "settled" | "reason_required" | "source_linked" };
+  | { ok: false; reason: "not_found" | "settled" | "reason_required" | "source_linked" | "operations_linked" };
 
 /**
  * The permanent delete inside the CALLER's transaction (M2 slice 67): the row locked,
@@ -9754,6 +9754,23 @@ export async function deleteLabOrderOn(
     }
     if (current.lab_work_intent_id) {
       return { ok: false, reason: "source_linked" };
+    }
+    // A custody, appointments, or operations record is history, not a
+    // disposable child. Keep the lock until the check and delete are both
+    // resolved so a concurrent foreign-key attachment cannot race the check.
+    const { rows: [links] } = await client.query<{ present: boolean }>(
+      `SELECT (
+         EXISTS (SELECT 1 FROM appointments WHERE lab_order_id = $1)
+         OR EXISTS (SELECT 1 FROM lab_custody_handoffs WHERE lab_order_id = $1)
+         OR EXISTS (SELECT 1 FROM lab_responsibility_handovers WHERE lab_order_id = $1)
+         OR EXISTS (SELECT 1 FROM lab_contact_attempts WHERE lab_order_id = $1)
+         OR EXISTS (SELECT 1 FROM lab_daily_piece_audit_items WHERE lab_order_id = $1)
+         OR EXISTS (SELECT 1 FROM lab_exceptions WHERE lab_order_id = $1)
+       ) AS present`,
+      [id],
+    );
+    if (links?.present) {
+      return { ok: false, reason: "operations_linked" };
     }
     const snapshot = {
       patientId: current.patient_id,
