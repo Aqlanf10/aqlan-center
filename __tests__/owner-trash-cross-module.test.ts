@@ -659,12 +659,18 @@ describe("Cross-Module Protected Owner Soft-Trash, Alternatives, Stale Preview &
     );
     const uc = await pool.connect();
     try {
+      const { rows: [previous] } = await uc.query<{ updated_at: Date }>(
+        "SELECT updated_at FROM hr_contracts WHERE id = $1",
+        [fx.draftContractId],
+      );
       await hrContracts.updateContractOn(
         uc,
         fx.draftContractId,
         { title: "عنوان محدّث بعد المعاينة" },
         { userId: fx.ownerUserId, username: "syn.owner.trash", role: "admin" },
       );
+      // The new label must invalidate the preview even when timestamps are indistinguishable.
+      await uc.query("UPDATE hr_contracts SET updated_at = $1 WHERE id = $2", [previous.updated_at, fx.draftContractId]);
     } finally {
       uc.release();
     }

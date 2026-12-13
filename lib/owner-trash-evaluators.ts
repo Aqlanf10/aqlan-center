@@ -230,6 +230,9 @@ export async function evaluateOwnerEntityImpactOn(
       },
       blockers,
       digestState: {
+        contractNumber: contract.contract_number,
+        title: contract.title,
+        staffName: staff?.full_name ?? null,
         status: contract.status,
         approvedAt: contract.approved_at ? String(contract.approved_at) : null,
         signedAt: contract.signed_at ? String(contract.signed_at) : null,
