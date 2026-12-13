@@ -15,6 +15,8 @@ import { ConsentModal } from "./ConsentModal";
 import { BeforeAfterSlider } from "./BeforeAfterSlider";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import type { MediaRecord } from "@/lib/orthocore/types";
+import { PhotoEditorModal } from "./orthocore/PhotoEditorModal";
 
 /**
  * الأشعة والمستندات.
@@ -94,6 +96,31 @@ function PatientDocumentsForPatient({
   };
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState<PatientDocument | null>(null);
+  const [editingDoc, setEditingDoc] = useState<PatientDocument | null>(null);
+
+  const toEditorMediaRecord = (doc: PatientDocument): MediaRecord => ({
+    id: `doc-${doc.id}`,
+    title: doc.title,
+    mediaKind: doc.kind === "xray" ? "radiograph" : "photo",
+    stage: "T0",
+    viewType: doc.photoView || "general",
+    captureDate: doc.takenOn || today,
+    uploadDate: doc.uploadedAt.slice(0, 10) || today,
+    source: doc.uploadedBy,
+    notes: doc.note || "",
+    originalUrl: `/api/documents/${doc.id}`,
+    mimeType: doc.mimeType,
+    calibration: { isCalibrated: false, pixelsPerMm: null, source: "none", unit: "mm" },
+    editorState: {
+      rotationDeg: 0,
+      tiltDeg: 0,
+      brightness: 100,
+      contrast: 100,
+      anonymizeBar: { enabled: false, yPct: 24, hPct: 10 },
+      annotations: [],
+    },
+    documentId: doc.id,
+  });
 
   const [showConsentModal, setShowConsentModal] = useState(false);
   const [showSliderModal, setShowSliderModal] = useState(false);
@@ -421,6 +448,15 @@ function PatientDocumentsForPatient({
                     <span>طباعة الإقرار (A4)</span>
                   </a>
                 )}
+                {document.isImage && canUpload && !document.removedAt && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingDoc(document)}
+                    className="text-[11px] font-bold text-teal-700 hover:text-teal-900"
+                  >
+                    ✏️ تحرير
+                  </button>
+                )}
                 {document.isImage && imageDocs.length >= 2 && (
                   <button
                     type="button"
@@ -474,10 +510,25 @@ function PatientDocumentsForPatient({
                   {viewing.takenOn ? ` · صُوّر ${friendlyDateLong(viewing.takenOn)}` : ""}
                 </p>
               </div>
-              <button type="button" onClick={() => setViewing(null)}
-                className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-600">
-                إغلاق
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {viewing.isImage && canUpload && !viewing.removedAt && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const doc = viewing;
+                      setViewing(null);
+                      setEditingDoc(doc);
+                    }}
+                    className="rounded-lg border border-teal-600 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100"
+                  >
+                    ✏️ تحرير الصورة
+                  </button>
+                )}
+                <button type="button" onClick={() => setViewing(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-600">
+                  إغلاق
+                </button>
+              </div>
             </div>
             {viewing.isImage ? (
               <img src={`/api/documents/${viewing.id}`} alt={viewing.title}
@@ -509,6 +560,39 @@ function PatientDocumentsForPatient({
           procedureName={sliderTitle}
         />
       )}
+
+      <PhotoEditorModal
+        open={Boolean(editingDoc)}
+        media={editingDoc ? toEditorMediaRecord(editingDoc) : null}
+        allMedia={[]}
+        lang="ar"
+        allowCollage={false}
+        onClose={() => setEditingDoc(null)}
+        onSaveDerived={() => {}}
+        onCustomSave={async ({ blob, mimeType, filename, anonymized }) => {
+          if (!editingDoc) return;
+          const file = new File([blob], filename, { type: mimeType });
+          const form = new FormData();
+          form.set("file", file);
+          if (session?.canonical) form.set("requestKey", newRequestKey());
+          form.set("kind", editingDoc.kind);
+          form.set(
+            "title",
+            `${editingDoc.title} (${anonymized ? "نسخة مجهولة الهوية" : "نسخة معدلة"})`,
+          );
+          form.set("takenOn", editingDoc.takenOn || today);
+          if (editingDoc.kind === "photo") {
+            if (editingDoc.photoStage) form.set("photoStage", editingDoc.photoStage);
+            if (editingDoc.photoView) form.set("photoView", editingDoc.photoView);
+          }
+          const response = await fetch(`/api/patients/${patientId}/documents`, { method: "POST", body: form });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok) {
+            throw new Error(payload?.message ?? "تعذر حفظ النسخة المعدلة.");
+          }
+          await load();
+        }}
+      />
       </>}
     </div>
   );
