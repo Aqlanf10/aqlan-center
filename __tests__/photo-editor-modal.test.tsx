@@ -165,7 +165,7 @@ describe("Windows-grade PhotoEditorModal & Inspector Panels", () => {
     const retouchHtml = renderToStaticMarkup(
       <RetouchInspectorPanel
         lang="ar"
-        state={state}
+        state={{ ...state, anonymizeBar: { ...state.anonymizeBar, enabled: true } }}
         retouchTool="spot"
         brushRadius={0.03}
         brushStrength={0.85}
@@ -180,6 +180,8 @@ describe("Windows-grade PhotoEditorModal & Inspector Panels", () => {
     expect(retouchHtml).toContain("إزالة بقعة");
     expect(retouchHtml).toContain("بكسلة");
     expect(retouchHtml).toContain("تمويه الخلفية التركيزي");
-    expect(retouchHtml).toContain("شريط إخفاء الهوية للعرض التعليمي");
+    expect(retouchHtml).toContain("شريط حجب منطقة العينين");
+    expect(retouchHtml).toContain("حجب العينين لا يجعل الصورة مجهولة الهوية");
+    expect(retouchHtml).not.toContain("شريط إخفاء الهوية للعرض التعليمي");
   });
 });

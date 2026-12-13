@@ -1,5 +1,6 @@
 "use client";
 
+import { documentEditorCopyForm, isDocumentEditorCopy } from "@/lib/document-editor-copy";
 import { newRequestKey } from "@/lib/request-key";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KIND_LABEL, formatBytes, type DocumentKind } from "@/lib/storage";
@@ -214,6 +215,7 @@ function PatientDocumentsForPatient({
   };
 
   const imageDocs = documents.filter((d) => d.isImage && !d.removedAt);
+  const originalImageDocs = imageDocs.filter((d) => !isDocumentEditorCopy(d.photoView));
 
   const openComparisonSlider = (beforeDoc?: PatientDocument, afterDoc?: PatientDocument) => {
     if (beforeDoc && afterDoc) {
@@ -224,18 +226,18 @@ function PatientDocumentsForPatient({
       return;
     }
 
-    if (imageDocs.length < 2) return;
-
-    const initial = imageDocs.find((d) => d.photoStage === "initial") || imageDocs[imageDocs.length - 1];
-    const after = imageDocs.find((d) => d.photoStage === "debond" || d.photoStage === "retention" || d.photoStage === "progress") || imageDocs[0];
+    const originals = originalImageDocs;
+    if (originals.length < 2) return;
+    const initial = originals.find((d) => d.photoStage === "initial") || originals[originals.length - 1];
+    const after = originals.find((d) => d.photoStage === "debond" || d.photoStage === "retention" || d.photoStage === "progress") || originals[0];
 
     if (initial && after && initial.id !== after.id) {
       setSliderBeforeUrl(`/api/documents/${initial.id}`);
       setSliderAfterUrl(`/api/documents/${after.id}`);
       setSliderTitle("مقارنة مراحل العلاج (قبل وبعد)");
     } else {
-      setSliderBeforeUrl(`/api/documents/${imageDocs[imageDocs.length - 1].id}`);
-      setSliderAfterUrl(`/api/documents/${imageDocs[0].id}`);
+      setSliderBeforeUrl(`/api/documents/${originals[originals.length - 1].id}`);
+      setSliderAfterUrl(`/api/documents/${originals[0].id}`);
       setSliderTitle("مقارنة الصور السريرية");
     }
     setShowSliderModal(true);
@@ -276,14 +278,14 @@ function PatientDocumentsForPatient({
             <span>إقرار طبي رقمي جديد</span>
           </button>
 
-          {imageDocs.length >= 2 && (
+          {originalImageDocs.length >= 2 && (
             <button
               type="button"
               onClick={() => openComparisonSlider()}
               className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 active:scale-95 transition-all"
             >
               <span>✨</span>
-              <span>مقارنة قبل / بعد ({imageDocs.length} صور)</span>
+              <span>مقارنة قبل / بعد ({originalImageDocs.length} صور)</span>
             </button>
           )}
         </div>
@@ -569,22 +571,11 @@ function PatientDocumentsForPatient({
         allowCollage={false}
         onClose={() => setEditingDoc(null)}
         onSaveDerived={() => {}}
-        onCustomSave={async ({ blob, mimeType, filename, anonymized }) => {
+        onCustomSave={async ({ blob, mimeType, filename, eyeAreaMasked }) => {
           if (!editingDoc) return;
           const file = new File([blob], filename, { type: mimeType });
-          const form = new FormData();
-          form.set("file", file);
-          if (session?.canonical) form.set("requestKey", newRequestKey());
-          form.set("kind", editingDoc.kind);
-          form.set(
-            "title",
-            `${editingDoc.title} (${anonymized ? "نسخة مجهولة الهوية" : "نسخة معدلة"})`,
-          );
-          form.set("takenOn", editingDoc.takenOn || today);
-          if (editingDoc.kind === "photo") {
-            if (editingDoc.photoStage) form.set("photoStage", editingDoc.photoStage);
-            if (editingDoc.photoView) form.set("photoView", editingDoc.photoView);
-          }
+          const form = documentEditorCopyForm(file, editingDoc, eyeAreaMasked, today,
+            session?.canonical ? newRequestKey() : undefined);
           const response = await fetch(`/api/patients/${patientId}/documents`, { method: "POST", body: form });
           const payload = await response.json().catch(() => null);
           if (!response.ok) {

@@ -795,10 +795,14 @@ export const RetouchInspectorPanel: React.FC<RetouchPanelProps> = ({
         }`}
       >
         <EyeOff className="w-3.5 h-3.5" />
-        <span>{tr(lang, "شريط إخفاء الهوية للعرض التعليمي", "Anonymize Eye-Bar Mask")}</span>
+        <span>{tr(lang, "شريط حجب منطقة العينين", "Cover the eye area")}</span>
       </button>
       {state.anonymizeBar.enabled && (
         <div className="space-y-2">
+          <p className="text-xs text-amber-200">
+            {tr(lang, "حجب العينين لا يجعل الصورة مجهولة الهوية. تحقق من كامل الصورة قبل مشاركتها.",
+              "Covering eyes does not de-identify a photo. Check the whole image before sharing.")}
+          </p>
           <SliderRow
             label={tr(lang, "موضع الشريط %", "Mask Y %")}
             value={state.anonymizeBar.yPct}

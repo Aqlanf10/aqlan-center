@@ -61,7 +61,7 @@ export interface CustomSavePayload {
   blob: Blob;
   mimeType: string;
   filename: string;
-  anonymized: boolean;
+  eyeAreaMasked: boolean;
   state: PhotoEditorState;
 }
 
@@ -648,7 +648,7 @@ const PhotoEditorWorkspace: React.FC<{
       // Fallback to currently rendered preview canvas (e.g. headless test mock)
       const dataUrl = canvasRef.current.toDataURL(state.exportFormat, state.exportQuality);
       const ext = exportExtensionFor(state.exportFormat);
-      const safeName = `${(media.title || "photo").replace(/[^\w\u0600-\u06FF-]+/g, "_")}-edited.${ext}`;
+      const safeName = `${((state.anonymizeBar.enabled ? "eye-area-masked" : media.title) || "photo").replace(/[^\w\u0600-\u06FF-]+/g, "_")}-edited.${ext}`;
       return { dataUrl, blob: dataUrlToBlob(dataUrl), mimeType: state.exportFormat, filename: safeName };
     }
 
@@ -666,7 +666,7 @@ const PhotoEditorWorkspace: React.FC<{
       }
     });
     const ext = exportExtensionFor(mimeType);
-    const safeName = `${(media.title || "photo").replace(/[^\w\u0600-\u06FF-]+/g, "_")}-edited.${ext}`;
+    const safeName = `${((state.anonymizeBar.enabled ? "eye-area-masked" : media.title) || "photo").replace(/[^\w\u0600-\u06FF-]+/g, "_")}-edited.${ext}`;
     return { dataUrl, blob, mimeType, filename: safeName };
   }, [media.title, state]);
 
@@ -697,21 +697,24 @@ const PhotoEditorWorkspace: React.FC<{
       if (onCustomSave) {
         await onCustomSave({
           ...exported,
-          anonymized: state.anonymizeBar.enabled,
+          eyeAreaMasked: state.anonymizeBar.enabled,
           state,
         });
         onClose();
         return;
       }
 
-      const res = await api.saveDerivedImage(exported.dataUrl, media.title, {
+      const savedTitle = state.anonymizeBar.enabled
+        ? tr(lang, "نسخة معدلة مع حجب العينين", "Edited with eyes covered")
+        : media.title;
+      const res = await api.saveDerivedImage(exported.dataUrl, savedTitle, {
         parentMediaId: media.id,
         adjustmentId: media.sessionId ?? null,
       });
       const derivedRecord: MediaRecord = {
         ...media,
         id: `doc-${res.documentId}`,
-        title: `${media.title} (${state.anonymizeBar.enabled ? tr(lang, "نسخة مجهولة الهوية", "Anonymized") : tr(lang, "نسخة معدلة", "Edited")})`,
+        title: state.anonymizeBar.enabled ? savedTitle : `${savedTitle} (${tr(lang, "نسخة معدلة", "Edited")})`,
         originalUrl: res.url,
         uploadDate: clinicTodayYmd(),
         isDerivedCopy: true,
