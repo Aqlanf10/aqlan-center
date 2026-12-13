@@ -1,4 +1,5 @@
 import { CLINIC_TIME_ZONE } from "@/lib/db";
+import { canonicalTaskGet, canonicalTaskPatch } from "@/lib/canonical-tasks";
 import { parseTaskDeadline } from "@/lib/hr-task-time";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -13,6 +14,8 @@ const denied = () =>
 
 /** تفاصيل المهمة: غير المرئي 404 لا 403 — لا إفشاء بوجود ملفٍ خاص. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskGet((await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {
@@ -34,6 +37,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
 /** تحديث مهمة: الحالة للمسؤول والإدارة، والبيانات للإدارة والصاحب، والتحويل فعلٌ صريح. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskPatch(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {

@@ -1,5 +1,7 @@
 "use client";
 
+import { clinicDateString } from "@/lib/schedule";
+import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CURRENCIES, CURRENCY_LABEL, formatMoney, type Currency,
@@ -292,7 +294,7 @@ function OwnedTodayVisitTab({
     () => inlineSource && checkout?.invoiceId && checkout.remainingMinor > 0
       ? { id: checkout.invoiceId, baseCurrency: invoiceCurrency }
       : null,
-    [checkout?.invoiceId, checkout?.remainingMinor, invoiceCurrency, inlineSource],
+    [checkout, invoiceCurrency, inlineSource],
   );
   const todayInvoice = presetInvoice && checkout ? [{
     id: checkout.invoiceId as number,
@@ -640,7 +642,7 @@ function OwnedTodayVisitTab({
             {previousVisits.map((visit) => (
               <li key={visit.id} className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 px-3 py-2">
                 <span className="text-xs font-bold text-navy-900">
-                  {friendlyDateLong(visit.arrivedAt.slice(0, 10))}
+                  {friendlyDateLong(clinicDateString(new Date(visit.arrivedAt), summary?.timeZone ?? CLINIC_ZONE_FALLBACK))}
                 </span>
                 {/* (LIVE-1) سجل الزيارة (ولو قديمة) في صفحتها السريرية — لوحة اليوم لا تعرض إلا زيارات اليوم. */}
                 <a

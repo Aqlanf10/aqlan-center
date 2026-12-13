@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
 import { createHash } from "node:crypto";
 import { IMPORT_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -101,7 +102,9 @@ export async function POST(request: Request) {
       created: result.created,
       summary: importSummary(result.rows),
     }, { status: 201 });
-  } catch {
+  } catch (error) {
+    const held = patientNumberIssuanceHeldResponse(error);
+    if (held) return held;
     return NextResponse.json({ message: "تعذّر الاستيراد. لم يُحفظ شيء — أعد المحاولة." }, { status: 500 });
   }
 }

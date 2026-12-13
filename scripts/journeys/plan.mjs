@@ -20,7 +20,8 @@ import { isLoopbackHost, validateLocalVerificationTarget } from "../../lib/verif
 const OUT = process.argv[2] ?? ".";
 const BASE = process.env.JOURNEY_BASE ?? "http://127.0.0.1:3000";
 const USER = process.env.JOURNEY_USER ?? "shots";
-const PASS = process.env.JOURNEY_PASS ?? "shots-only-local-1234";
+const PASS = process.env.JOURNEY_PASS ?? process.env.LOCAL_DEMO_SHOTS_PASSWORD;
+if (!PASS) throw new Error("A password for the synthetic journey account is required.");
 const target = new URL(BASE);
 assert.equal(target.protocol, "http:");
 assert.ok(isLoopbackHost(target.hostname), "Journey requires a local synthetic server");

@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   runCheck: vi.fn(),
 }));
 
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
+vi.mock("@/lib/staff-access-server", () => ({
+  hasLiveCapability: async (session: { role: string }, cap: string) => cap === "reports.financial.view" && ["admin", "accountant"].includes(session.role),
+}));
 vi.mock("@/lib/session", () => ({
   requireSession: mocks.session,
 }));
@@ -267,7 +271,7 @@ describe("مسارات API لفحص توازن الميزانية اليومي �
     expect(accPostDenied.status).toBe(403);
   });
 
-  it("يسمح للمحاسب بقراءة الحالة دون تشغيل كتابة، ويشغّل الفحص اليومي والتنبيه للمدير عند ensureDaily=1", async () => {
+  it("يقرأ المحاسب والمدير حالة الحساب بلا كتابة حتى مع معامل ensureDaily القديم", async () => {
     mocks.session.mockResolvedValueOnce({ userId: 3, username: "acc", role: "accountant" });
     mocks.readStatus.mockResolvedValueOnce({ ...sampleOutcome, trigger: "status", adminAlerted: false });
 
@@ -279,20 +283,17 @@ describe("مسارات API لفحص توازن الميزانية اليومي �
     expect(mocks.runCheck).not.toHaveBeenCalled();
 
     mocks.session.mockResolvedValueOnce({ userId: 1, username: "admin", role: "admin" });
-    mocks.runCheck.mockResolvedValueOnce({ busy: false, result: sampleOutcome });
-
-    const adminRes = await getTrialBalanceCheck(
-      new Request("http://localhost/api/accounting/trial-balance-check?ensureDaily=1"),
-    );
+    mocks.readStatus.mockResolvedValueOnce({ ...sampleOutcome, trigger: "status", adminAlerted: false });
+    const adminRes = await getTrialBalanceCheck(new Request("http://localhost/api/accounting/trial-balance-check?ensureDaily=1"));
     expect(adminRes.status).toBe(200);
-    expect(mocks.runCheck).toHaveBeenCalledWith({
-      trigger: "auto",
-      actor: "admin",
-      actorRole: "admin",
-    });
-    const body = await adminRes.json();
-    expect(body.balanced).toBe(false);
-    expect(body.adminAlerted).toBe(true);
+    expect(mocks.readStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.runCheck).not.toHaveBeenCalled();
+    expect(await adminRes.json()).toMatchObject({ balanced: false, trigger: "status", adminAlerted: false });
+
+    mocks.session.mockResolvedValueOnce({ userId: 1, username: "admin", role: "admin" });
+    mocks.runCheck.mockResolvedValueOnce({ busy: false, result: sampleOutcome });
+    expect((await postTrialBalanceCheck()).status).toBe(200);
+    expect(mocks.runCheck).toHaveBeenCalledWith({ trigger: "manual", actor: "admin", actorRole: "admin" });
   });
 
   it("يحمي نقطة المجدول اليومي /api/internal/trial-balance/run بتوكن Bearer ثابت الزمن", async () => {

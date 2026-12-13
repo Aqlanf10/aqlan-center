@@ -1,3 +1,8 @@
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalPatientRecord } from "@/lib/canonical-patient-reads";
+import { getSettingsWith, getPatientWith, patientStatementSnapshotOn, type DbClient } from "@/lib/db";
+import { buildReportWith } from "@/lib/reports";
+import { canViewPatientMoney } from "@/lib/patient-access";
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import labelStyles from "./labels.module.css";
 import { statementAgreementsRequireReview } from "@/lib/statement-lines";
@@ -42,12 +47,14 @@ export default async function StatementPage({ params, searchParams }: {
 }) {
   // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
   // مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session || !canViewMoney(session.role)) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+  const session = selected.kind === "canonical" ? null : await requireSession();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
+  if (selected.kind !== "canonical" && (!session || !canViewMoney(session.role) || session.role === "reception" || !await canViewPatientMoney(session, id))) notFound();
 
   const query = await searchParams ?? {};
   // The path remains the patient authority; a copied/tampered query cannot retarget it.
@@ -60,28 +67,48 @@ export default async function StatementPage({ params, searchParams }: {
       report: "patient-statement", patientId: String(id), preset: "custom", from, to: query.to,
     }), query.to);
     let result;
+    let settings;
+    let generatedBy;
     try {
-      result = await buildReport("patient-statement", filters);
+      if (selected.kind === "canonical") {
+        const document = await readCanonicalPatientRecord(selected.handle, "read:finance.debts", id, async (q, scope) => {
+          if (scope.role === "reception" && !scope.isProtectedOwner()) return null;
+          return { result: await buildReportWith(q, "patient-statement", filters), settings: await getSettingsWith(q), generatedBy: scope.username };
+        }).catch(() => null);
+        if (!document) notFound();
+        ({ result, settings, generatedBy } = document);
+      } else {
+        result = await buildReport("patient-statement", filters);
+        settings = await getSettingsSafe();
+        generatedBy = session!.username;
+      }
     } catch (error) {
       if (error instanceof ReportInputError) notFound();
       throw error;
     }
-    const settings = await getSettingsSafe();
     const generatedAt = new Intl.DateTimeFormat("ar-YE", {
       timeZone: CLINIC_TIME_ZONE, dateStyle: "medium", timeStyle: "short",
     }).format(new Date());
     return <><PrintButton /><PrintableReportDocument result={result} settings={settings}
-      generatedAt={generatedAt} generatedBy={session.username} /></>;
+      generatedAt={generatedAt} generatedBy={generatedBy} /></>;
   }
 
   // The existing no-query print remains the current, all-history ledger and plan agreement view.
   // Its ledger, plan currencies and agreement progress come from one read-only snapshot, so the
   // receipts, balances and agreement on one sheet always describe the same committed state.
-  const [patient, settings, { ledger, planCurrencies, plans, historicalAgreements }, insurance] = await Promise.all([
-    getPatient(id), getSettingsSafe(),
-    patientStatementSnapshot(id, clinicDateString(new Date(), CLINIC_TIME_ZONE), { historicalAgreements: true }),
-    readPatientInsuranceSummary(id),
-  ]);
+  const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  const document = selected.kind === "canonical"
+    ? await readCanonicalPatientRecord(selected.handle, "read:finance.debts", id, async (q, scope) => {
+        if (scope.role === "reception" && !scope.isProtectedOwner()) return null;
+        const patient = await getPatientWith(q, id);
+        const settings = await getSettingsWith(q);
+        const snapshot = await patientStatementSnapshotOn(q as DbClient, id, today, { historicalAgreements: true, patientFacing: true });
+        return { patient, settings, snapshot, insurance: await readPatientInsuranceSummary(id, q) };
+      }, 8 * 1024 * 1024).catch(() => null)
+    : await Promise.all([getPatient(id), getSettingsSafe(), patientStatementSnapshot(id, today, { historicalAgreements: true }), readPatientInsuranceSummary(id)])
+      .then(([patient, settings, snapshot, insurance]) => ({ patient, settings, snapshot, insurance }));
+  if (!document) notFound();
+  const { patient, settings, snapshot: { ledger, planCurrencies, plans, historicalAgreements }, insurance } = document;
   if (!patient) notFound();
   const activeApprovals = insurance.approvals.filter((a) => a.status === "active");
 

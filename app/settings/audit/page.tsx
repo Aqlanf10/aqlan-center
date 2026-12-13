@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AUDIT_LABEL, isSensitive, type AuditAction, type AuditEntry } from "@/lib/audit";
 import { PageHeader } from "@/components/PageHeader";
 import { Icon } from "@/components/Icon";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { clinicDateString } from "@/lib/schedule";
 import { friendlyDateLong } from "@/lib/reminders";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
@@ -146,9 +147,10 @@ export default function AuditPage() {
               <li key={entry.id} className={`rounded-xl border ${
                 sensitive ? "border-warning-300 bg-warning-50" : "border-slate-200 bg-white"
               }`}>
+                <div className="flex w-full items-center gap-2 px-3 py-2.5">
                 <button
                   onClick={() => setOpenId(open ? null : entry.id)}
-                  className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-right"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-right"
                 >
                   {sensitive ? <Icon name="alert" className="h-4 w-4 shrink-0 text-warning-700" /> : null}
                   <span className="text-xs font-bold text-navy-900">{entry.summary}</span>
@@ -160,6 +162,12 @@ export default function AuditPage() {
                     })}
                   </span>
                 </button>
+                <OwnerRecordActionMenu
+                  entityKind="audit_log"
+                  entityId={entry.id}
+                  entityLabel={entry.summary}
+                />
+                </div>
                 {open && entry.details ? (
                   <dl className="border-t border-black/5 px-3 py-2 text-[11px]">
                     {Object.entries(entry.details).map(([key, value]) => (

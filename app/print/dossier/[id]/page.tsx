@@ -6,6 +6,7 @@ import { PrintButton } from "@/components/PrintButton";
 import { PatientDossierEndo } from "@/components/PatientDossierEndo";
 import { listPatientEndo } from "@/lib/endodontics-db";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 import { clinicDateString } from "@/lib/schedule";
 import { friendlyDateLong } from "@/lib/reminders";
@@ -90,25 +91,47 @@ export default async function PatientDossierPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await requireSession();
-  if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
-  if (!(await canAccessPatient(session, id))) notFound();
-  const showFinance = await canAccessPatient(session, id, "canViewPatientPayments");
 
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
+  let showFinance: boolean;
+  let patientData: Awaited<ReturnType<typeof getPatientFile>>;
+  let chartData: Awaited<ReturnType<typeof patientChart>> | null;
+  let ledgerData: Awaited<ReturnType<typeof patientLedger>> | null;
+  let planCurrencies: Awaited<ReturnType<typeof patientPlanCurrencies>> | null;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let endoTreatments: Awaited<ReturnType<typeof listPatientEndo>> | null;
 
-  const [patientData, chartData, ledgerData, planCurrencies, settings, endoTreatments] = await Promise.all([
-    getPatientFile(id).catch(() => null),
-    patientChart(id).catch(() => null),
-    showFinance ? patientLedger(id).catch(() => null) : Promise.resolve(null),
-    showFinance ? patientPlanCurrencies(id).catch(() => null) : Promise.resolve(null),
-    getSettingsSafe(),
-    listPatientEndo(id).catch(() => null),
-  ]);
+  if (selected.kind === "canonical") {
+    const { readCanonicalDossierPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalDossierPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    patientData = canonical.patientData;
+    chartData = canonical.chartData;
+    ledgerData = canonical.ledgerData;
+    planCurrencies = canonical.planCurrencies;
+    settings = canonical.settings;
+    endoTreatments = canonical.endoTreatments;
+    showFinance = canonical.showFinance;
+  } else {
+    const session = await requireSession();
+    if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+    if (!(await canAccessPatient(session, id))) notFound();
+    showFinance = await canAccessPatient(session, id, "canViewPatientPayments");
+    [patientData, chartData, ledgerData, planCurrencies, settings, endoTreatments] = await Promise.all([
+      getPatientFile(id).catch(() => null),
+      patientChart(id).catch(() => null),
+      showFinance ? patientLedger(id).catch(() => null) : Promise.resolve(null),
+      showFinance ? patientPlanCurrencies(id).catch(() => null) : Promise.resolve(null),
+      getSettingsSafe(),
+      listPatientEndo(id).catch(() => null),
+    ]);
+  }
   /* (P1-5ب) الموقف المالي بعملاته — بقاعدة كشف الحساب نفسها: الدين بالسعودي يبقى
      سعوديًّا ودفعته تُسوّيه هو، لا رصيدًا يمنيًّا سالبًا. وأي فسادٍ في العملة يُخفي
      الملخص (فشلٌ مغلق) بدل رقمٍ خاطئ مطبوع. */

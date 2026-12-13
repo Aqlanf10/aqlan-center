@@ -12,6 +12,7 @@ import { FOLLOWUP_SERVICE_REVIEW_MESSAGE, isPeriodicFollowupService } from "@/li
 import type { DoctorSlot } from "@/lib/appointment-availability";
 import { parseDoctorAvailabilityResponse } from "@/lib/appointment-availability-contract";
 import { useReturnBookingContext } from "./useReturnBookingContext";
+import { useNearbyBooking } from "./useNearbyBooking";
 import type { ReturnBookingSource } from "@/lib/return-booking-source";
 
 function tomorrow() {
@@ -91,14 +92,14 @@ export function QuickAppointmentModal({
   const [selectedServiceId, setSelectedServiceId] = useState<number | undefined>();
   const [chairs, setChairs] = useState(0);
   const [chairNo, setChairNo] = useState<string>("");
-  const hasReturnSource = Boolean(returnBookingSource);
+  const isReturnBooking = Boolean(returnBookingSource) || appointmentType === "follow_up" || services.some(service => service.id === selectedServiceId && isPeriodicFollowupService(service));
   const returnCtx = useReturnBookingContext({
     patientId: selectedPatientId,
     source: returnBookingSource ?? null,
-    enabled: Boolean(hasReturnSource && isOpen),
+    enabled: Boolean(isReturnBooking && isOpen),
     locked: busy,
   });
-  const effectiveDoctorId = hasReturnSource ? returnCtx.verified?.doctorId : selectedDoctorId;
+  const effectiveDoctorId = isReturnBooking ? returnCtx.verified?.doctorId : selectedDoctorId;
   const chairForAvailability = services.find((service) => service.id === selectedServiceId)?.requiresChair === false
     ? "" : chairNo;
   const isNewPatientForBooking = !selectedPatientId || newPatientCreated;
@@ -108,6 +109,7 @@ export function QuickAppointmentModal({
     isOpen, effectiveDoctorId ?? null, date, duration, selectedServiceId ?? null,
     appointmentType, chairForAvailability, isNewPatientForBooking,
   ]);
+
   const ownsSlots = slotsContext === availabilityContext;
   const visibleDoctorSlots = ownsSlots ? doctorSlots : null;
   /* التجاوز لا يُطلب قبل الرفض: يظهر الحقل حين يقول الخادم إن الوقت ممتلئ وإن
@@ -116,6 +118,7 @@ export function QuickAppointmentModal({
     { message: string; reasons: string[]; overrideHint: string; canOverride: boolean } | null
   >(null);
   const [overrideReason, setOverrideReason] = useState("");
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, isOpen, newPatientCreated || !selectedPatientId ? patientQuery : selectedPatientId, date, time, duration, appointmentType, note, selectedDoctorId, selectedServiceId, chairNo, overrideReason, returnCtx.fingerprint]));
   /* الرفض بلا وجهةٍ يعني مريضًا ضاع. فمن رُدّ يُكتب في قائمة الانتظار من
      اللوحة نفسها التي ردّته — لا من شاشةٍ أخرى يُنسى الانتقال إليها. */
   const [waitingBusy, setWaitingBusy] = useState(false);
@@ -334,7 +337,7 @@ export function QuickAppointmentModal({
       setError(FOLLOWUP_SERVICE_REVIEW_MESSAGE);
       return;
     }
-    if (hasReturnSource && (!returnCtx.ready || !returnCtx.isCurrent())) {
+    if (isReturnBooking && (!returnCtx.ready || !returnCtx.isCurrent())) {
       setError("يرجى التحقق من الطبيب المسؤول الحالي للحالة قبل تأكيد الموعد.");
       return;
     }
@@ -365,7 +368,12 @@ export function QuickAppointmentModal({
             body: JSON.stringify({ fullName: name, phone: phone.trim() }),
           });
           if (!pRes.ok) {
-            setError("تعذّر إنشاء ملف للمريض الجديد.");
+            const pPayload = await pRes.json().catch(() => null);
+            setError(
+              pPayload?.code === "patient_number_issuance_held" && typeof pPayload?.message === "string"
+                ? pPayload.message
+                : "تعذّر إنشاء ملف للمريض الجديد."
+            );
             return;
           }
           const newP = await pRes.json();
@@ -393,15 +401,15 @@ export function QuickAppointmentModal({
         serviceId: selectedServiceId || undefined,
         appointmentType: appointmentType || undefined,
         bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
-        ...(hasReturnSource ? {} : { doctorId: selectedDoctorId || undefined }),
+        ...(isReturnBooking ? {} : { doctorId: selectedDoctorId || undefined }),
         note: note.trim() || undefined,
         chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
         isNewPatient,
         overrideReason: overrideReason.trim() || undefined,
-        ...(hasReturnSource ? returnCtx.payload : {}),
+        ...(isReturnBooking ? returnCtx.payload : {}),
       };
 
-      const res = await fetch("/api/appointments", {
+      const res = await bookingFetch("/api/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(appointmentBody),
@@ -411,7 +419,7 @@ export function QuickAppointmentModal({
       if (res.status === 409 && data) {
         const code = typeof data.code === "string" ? data.code : "";
         const isResponsibilityConflict =
-          hasReturnSource &&
+          isReturnBooking &&
           (code.startsWith("return_source_") ||
             code.startsWith("responsibility_") ||
             code === "ortho_booking_source_changed" ||
@@ -475,6 +483,7 @@ export function QuickAppointmentModal({
 
   return (
     <Modal onClose={onClose} labelledBy={`${formId}-title`} busy={busy} initialFocus="input">
+      {nearbyBookingDialog}
       {/* Include conflict/override and search-result controls as well as the form.
           Native disabling prevents pointer and keyboard edits during both writes. */}
       <fieldset
@@ -855,7 +864,7 @@ export function QuickAppointmentModal({
             </select>
           </div>
 
-          {hasReturnSource ? (
+          {isReturnBooking ? (
             <div>
               {returnCtx.view}
               {onOpenCaseResponsibility && !returnCtx.verified && returnCtx.verified === null && returnBookingSource?.kind === "ortho_case" ? (
@@ -982,7 +991,7 @@ export function QuickAppointmentModal({
             </button>
             <button
               type="submit"
-              disabled={busy || needsFollowupService || (hasReturnSource && !returnCtx.ready)}
+              disabled={busy || needsFollowupService || (isReturnBooking && !returnCtx.ready)}
               className="flex-1 rounded-xl bg-navy-800 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50"
             >
               {busy ? "جارٍ الحجز…" : "تأكيد الحجز"}

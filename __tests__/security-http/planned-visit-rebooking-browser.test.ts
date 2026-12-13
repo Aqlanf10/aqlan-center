@@ -25,7 +25,8 @@ const untouchedTables = ["invoices", "invoice_items", "payments", "cashier_shift
   "visits", "visit_procedures", "plan_installments"] as const;
 type Role = "admin" | "reception";
 type Result = { appointmentId: number; title: string; replayed: boolean };
-type Intent = { expectedAppointmentId: number; expectedGeneration: string; date: string; time: string; reason: string; requestId: string };
+type Intent = { expectedAppointmentId: number; expectedGeneration: string; date: string; time: string; reason: string; requestId: string;
+  returnBookingSource: { kind: "planned_visit"; id: number }; returnBookingFingerprint: string };
 type Write = { raw: string; body: Intent; status?: number; result?: Result; delivered: boolean };
 
 beforeAll(async () => {
@@ -58,8 +59,11 @@ async function fixture(status: "no_show" | "cancelled") {
     (patient_number, full_name, primary_doctor_id) VALUES ($1, $2, $3) RETURNING id`, [unique, name, doctorId])).rows[0].id;
   const plan = (await db.query<{ id: number }>(`INSERT INTO treatment_plans
     (patient_id, title, total_minor, status) VALUES ($1, 'خطة إعادة حجز اصطناعية', 1200, 'active') RETURNING id`, [patient])).rows[0].id;
+  const clinicalCase = (await db.query<{ id: number }>(`INSERT INTO clinical_cases
+    (patient_id, specialty, title, responsible_party_id, created_by)
+    VALUES ($1, 'endodontics', 'حالة إعادة حجز اصطناعية', $2, 'secadmin') RETURNING id`, [patient, doctorId])).rows[0].id;
   const item = (await db.query<{ id: number }>(`INSERT INTO plan_items
-    (plan_id, service_name, unit_price_minor) VALUES ($1, 'بند علاجي اصطناعي محفوظ', 1200) RETURNING id`, [plan])).rows[0].id;
+    (plan_id, service_name, unit_price_minor, case_id) VALUES ($1, 'بند علاجي اصطناعي محفوظ', 1200, $2) RETURNING id`, [plan, clinicalCase])).rows[0].id;
   const old = (await db.query<{ id: number }>(`INSERT INTO appointments
     (patient_id, scheduled_date, scheduled_time, duration_minutes, status, ended_at, cancel_reason, doctor_id)
     VALUES ($1, $2::date - 1, '10:00', 30, $3, NOW(), 'سبب تاريخي اصطناعي محفوظ', $4) RETURNING id`,
@@ -88,8 +92,13 @@ async function fixture(status: "no_show" | "cancelled") {
   const projected = workflow.plannedVisits.find(row => row.id === planned)!;
   expect(projected.canRebook).toBe(true);
   expect(projected.rebookGeneration).toMatch(/^[a-f0-9]{32}$/);
+  const context = await authedGet(`/api/patients/${patient}/return-booking-context?kind=planned_visit&sourceId=${planned}`, h.sessions.admin);
+  expect(context.status).toBe(200);
+  const responsibility = await context.json() as { source: Intent["returnBookingSource"]; fingerprint: string; doctorId: number; doctorName: string };
+  expect(responsibility).toMatchObject({ source: { kind: "planned_visit", id: planned }, doctorId });
+  expect(responsibility.fingerprint).toMatch(/^[a-f0-9]{64}$/);
   return { patient, name, number: unique, title, old, planned, status, date: addDays(today, 950 + serial), time: "10:00",
-    generation: projected.rebookGeneration };
+    generation: projected.rebookGeneration, responsibility };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -135,7 +144,8 @@ async function verifySaved(f: Fixture, write: Write, role: Role) {
     actorUserId: actorId, patientId: f.patient, requestId: write.body.requestId,
     oldAppointmentId: f.old, newAppointmentId: saved.appointmentId,
     intent: { plannedVisitId: f.planned, expectedAppointmentId: f.old, expectedGeneration: f.generation,
-      date: f.date, time: f.time, reason },
+      date: f.date, time: f.time, reason, returnBookingSource: JSON.stringify(f.responsibility.source),
+      returnBookingFingerprint: f.responsibility.fingerprint },
     response: { appointmentId: saved.appointmentId, title: f.title },
     oldAppointment: { id: f.old, status: f.status, planned_visit_id: f.planned },
     newAppointment: { id: saved.appointmentId, patient_id: f.patient, status: "booked", planned_visit_id: f.planned },
@@ -175,8 +185,10 @@ async function connected(f: Fixture, session: Session, width: number) {
       armed = null; // One deliberate click admits exactly one real mutation.
       const raw = request.postData()!;
       const body = request.postDataJSON() as Intent;
-      expect(Object.keys(body).sort()).toEqual(["date", "expectedAppointmentId", "expectedGeneration", "reason", "requestId", "time"]);
-      expect(body).toMatchObject({ expectedAppointmentId: f.old, expectedGeneration: f.generation, date: f.date, time: f.time, reason });
+      expect(Object.keys(body).sort()).toEqual(["date", "expectedAppointmentId", "expectedGeneration", "reason", "requestId",
+        "returnBookingFingerprint", "returnBookingSource", "time"]);
+      expect(body).toMatchObject({ expectedAppointmentId: f.old, expectedGeneration: f.generation, date: f.date, time: f.time, reason,
+        returnBookingSource: f.responsibility.source, returnBookingFingerprint: f.responsibility.fingerprint });
       expect(body.requestId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
       if (writes.length) expect(raw).toBe(writes[0].raw);
       const write: Write = { raw, body, delivered: false };
@@ -232,17 +244,19 @@ async function openPatient(page: Page, f: Fixture) {
 }
 async function bounds(control: Locator, width: number) {
   await control.scrollIntoViewIfNeeded();
+  await control.evaluate(element => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
   const box = await control.evaluate(element => {
     const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     return { left: rect.left, right: rect.right, width: rect.width, height: rect.height,
       top: rect.top, bottom: rect.bottom, viewportHeight: innerHeight, pageWidth: document.documentElement.scrollWidth,
-      hit: element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+      hit: element.contains(hit), hitTag: hit?.tagName, hitClass: hit?.className,
       direction: getComputedStyle(element).direction };
   });
   expect(box.width).toBeGreaterThan(0); expect(box.height).toBeGreaterThan(0);
   expect(box.left).toBeGreaterThanOrEqual(0); expect(box.right).toBeLessThanOrEqual(width);
   expect(box.top).toBeGreaterThanOrEqual(0); expect(box.bottom).toBeLessThanOrEqual(box.viewportHeight);
-  expect(box.pageWidth).toBeLessThanOrEqual(width); expect(box.hit).toBe(true);
+  expect(box.pageWidth).toBeLessThanOrEqual(width); expect(box.hit, JSON.stringify(box)).toBe(true);
   return box;
 }
 async function fillForm(page: Page, f: Fixture) {

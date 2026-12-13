@@ -22,6 +22,8 @@ beforeAll(async () => {
   const add = async (key: string, sql: string, params: unknown[]) => {
     ids[key] = (await pool.query<{ id: number }>(sql, params)).rows[0].id;
   };
+  await add("legacyNumber", "INSERT INTO patients(patient_number,full_name) VALUES('P-40001','Synthetic legacy series') RETURNING id", []);
+  await add("otherNumber", "INSERT INTO patients(patient_number,full_name) VALUES('OP-40001','Synthetic second series') RETURNING id", []);
   await add("ahmad", `INSERT INTO patients (patient_number, full_name, phone) VALUES ('PS-1', 'أحمد عبدالله الشرعبي', '967770111222') RETURNING id`, []);
   await add("fatima", `INSERT INTO patients (patient_number, full_name, phone) VALUES ('PS-2', 'فاطمة مصطفى', '0733444555') RETURNING id`, []);
   await add("child", `INSERT INTO patients (patient_number, full_name, guardian_name, guardian_phone, national_id)
@@ -37,6 +39,13 @@ describe("(PAT-1) smart patient search", () => {
     expect(await found("فاطمه")).toContain(ids.fatima);
     expect(await found("مصطفي")).toContain(ids.fatima);
     expect(await found("محمد")).toContain(ids.child);
+  });
+
+  it("keeps explicit series distinct with Latin, Arabic and Persian digits", async () => {
+    for (const digits of ["40001", "٤٠٠٠١", "۴۰۰۰۱"]) {
+      expect(await found(`P-${digits}`)).toEqual([ids.legacyNumber]);
+      expect(await found(`OP-${digits}`)).toEqual([ids.otherNumber]);
+    }
   });
 
   it("matches words in any order", async () => {

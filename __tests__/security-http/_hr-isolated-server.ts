@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import {spawn,type ChildProcess} from "node:child_process";
 import {Pool} from "pg";
 import {mkdtempSync,rmSync} from "node:fs";
@@ -38,7 +39,7 @@ export async function openHrJourneyServer(shared:Harness){
    await db.query(`SELECT setval(pg_get_serial_sequence($1,'id'),COALESCE((SELECT MAX(id) FROM ${table}),1),EXISTS(SELECT 1 FROM ${table}))`,[table]);
   }
   // Seeded sessions retain exact password/permission versions; only the known test secret is used.
-  server=spawn(process.execPath,[".next/standalone/server.js"],{cwd:process.cwd(),env:{...process.env,DATABASE_URL:dbUrl,TEST_DATABASE_URL:dbUrl,APP_ORIGIN:`http://127.0.0.1:${port}`,CI:"false",DOCUMENTS_DIR:join(storage,"documents"),DURABLE_STORAGE_ROOT:storage,USE_LOCAL_DB:"false",NODE_ENV:"production",PORT:String(port),HOSTNAME:"127.0.0.1",SESSION_SECRET:"security-http-test-secret-0123456789abcdef"},stdio:["ignore","pipe","pipe"]});
+  server=spawn(process.execPath,[".next/standalone/server.js"],{cwd:process.cwd(),env:{...process.env,DATABASE_URL:dbUrl,TEST_DATABASE_URL:dbUrl,APP_ORIGIN:`http://127.0.0.1:${port}`,CI:"false",DOCUMENTS_DIR:join(storage,"documents"),DURABLE_STORAGE_ROOT:storage,USE_LOCAL_DB:"false",NODE_ENV:"production",PORT:String(port),HOSTNAME:"127.0.0.1",SESSION_SECRET:httpTestCredential("session")},stdio:["ignore","pipe","pipe"]});
   server.stdout?.resume();server.stderr?.resume();
   const baseUrl=`http://127.0.0.1:${port}`;
   const deadline=Date.now()+120000;

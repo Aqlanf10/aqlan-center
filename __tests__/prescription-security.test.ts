@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   recordAudit: vi.fn(),
 }));
 
+vi.mock("@/lib/staff-session-admission", () => ({
+  selectRequestStaffEnvelope: async () => await mocks.requireSession() ? { kind: "legacy" } : { kind: "none" },
+}));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: mocks.canAccessPatient }));
 vi.mock("@/lib/db", async (importOriginal) => {

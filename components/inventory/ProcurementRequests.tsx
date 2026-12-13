@@ -7,6 +7,8 @@ import { convertQuantity, type UnitConversionSnapshot } from "@/lib/inventory-do
 import type { RequestRevision } from "@/lib/inventory-domain/procurement";
 import styles from "./inventory.module.css";
 import { useInventoryCommand } from "./useInventoryCommand";
+import { inventoryCan } from "@/lib/inventory-ui-access";
+import { inventoryRecoveryEnglish } from "@/lib/inventory-command-recovery";
 
 interface Catalog {
   items: { itemId: number; name: string; conversion: UnitConversionSnapshot }[];
@@ -27,6 +29,7 @@ const labels: Record<string, string> = {
 };
 
 const english: Record<string, string> = {
+  ...inventoryRecoveryEnglish,
   "بانتظار الاعتماد": "Awaiting approval",
   "معتمد": "Approved",
   "معتمد جزئيًا": "Partially approved",
@@ -97,7 +100,7 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
   const [failed, setFailed] = useState<{ owner: string; message: string } | null>(null);
   const [lines, setLines] = useState<{ id: string; catalogIndex: string; quantity: string }[]>([]);
   const [reason, setReason] = useState("");
-  const command = useInventoryCommand();
+  const command = useInventoryCommand("requests");
   const busy = command.locked;
   const [feedback, setFeedback] = useState("");
   const [fieldError, setFieldError] = useState("");
@@ -241,18 +244,25 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
           <Languages size={16} aria-hidden="true" />
           {locale === "ar" ? "English" : "العربية"}
         </button>
-        <Link className={styles.button} href="/inventory/review">
-          {text("التقييم والطباعة")}
-        </Link>
-        {session?.role === "admin" ? (
-          <>
-            <Link className={styles.button} href="/inventory/procurement/review">
-              {text("مراجعة واعتماد الطلبات")}
-            </Link>
-            <Link className={styles.button} href="/inventory/procurement/operations">
-              {text("أوامر الشراء والاستلام والمطابقة")}
-            </Link>
-          </>
+        {inventoryCan(session, "inventory.references.view") ? (
+          <Link className={styles.button} href="/inventory/procurement/setup">
+            {locale === "ar" ? "تهيئة المواد والمواقع" : "Materials and locations setup"}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.costs.view") ? (
+          <Link className={styles.button} href="/inventory/review">
+            {text("التقييم والطباعة")}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.requests.approve") ? (
+          <Link className={styles.button} href="/inventory/procurement/review">
+            {text("مراجعة واعتماد الطلبات")}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.orders.view") ? (
+          <Link className={styles.button} href="/inventory/procurement/operations">
+            {text("أوامر الشراء والاستلام والمطابقة")}
+          </Link>
         ) : null}
         <button className={styles.button} type="button" onClick={() => setReload((value) => value + 1)} disabled={busy}>
           <RefreshCw size={16} aria-hidden="true" />
@@ -380,6 +390,9 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                   {command.busy ? text("جارٍ تقديم الطلب…") : text("تقديم طلب الشراء")}
                 </button>
               </div>
+              {command.describe(locale) ? (
+                <p className="text-sm" data-testid="inventory-saved-command">{command.describe(locale)}</p>
+              ) : null}
               {command.message ? (
                 <p role="alert" className="text-sm text-red-800">
                   {text(command.message)}
@@ -412,7 +425,7 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
             <div className={styles.panelHeading}>
               <span className="flex items-center gap-2">
                 <ClipboardCheck size={18} aria-hidden="true" />
-                {session?.role === "admin" ? text("طلبات للمراجعة") : text("طلباتي")}
+                {inventoryCan(session, "inventory.requests.approve", "inventory.orders.manage") ? text("طلبات للمراجعة") : text("طلباتي")}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <select

@@ -5,6 +5,12 @@ import { deleteDisplayAnnouncement, recordAudit, updateDisplayAnnouncement } fro
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { parseAnnouncementId, validateAnnouncementPatch } from "@/lib/waiting-room";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalDisplayAnnouncementsIdDelete,
+  canonicalDisplayAnnouncementsIdPatch,
+} from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +31,13 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalDisplayAnnouncementsIdPatch(request, (await params).id, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) return adminOnly();
@@ -76,6 +89,13 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalDisplayAnnouncementsIdDelete((await params).id, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) return adminOnly();

@@ -1,77 +1,46 @@
 import { NextResponse } from "next/server";
-import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
-import { contentMatchesMimeType } from "@/lib/magic-bytes";
-import { requireSession } from "@/lib/session";
-import { canAccessPatient } from "@/lib/patient-access";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalOrthoMediaPost,
+  detectVerifiedOrthoMediaExtension,
+} from "@/lib/canonical-orthocore";
 import { CLINIC_TIME_ZONE, getOrthoCase, recordAudit, recordDocument } from "@/lib/db";
 import { putFile } from "@/lib/files";
-import { clinicDateString } from "@/lib/schedule";
-import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { bodyErrorResponse, readBoundedFormData } from "@/lib/http-body";
 import { resolveActiveVisitIdForPatient } from "@/lib/ortho-adjustment-photos-db";
+import { resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { canAccessPatient } from "@/lib/patient-access";
+import { clinicDateString } from "@/lib/schedule";
+import { UPLOAD_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-function isValidStlSignature(bytes: Buffer): boolean {
-  if (bytes.length >= 84) {
-    const triCount = bytes.readUInt32LE(80);
-    if (triCount > 0 && triCount <= 1_000_000 && 84 + triCount * 50 === bytes.length) {
-      return true;
-    }
-  }
-  const head = bytes.subarray(0, Math.min(bytes.length, 4096)).toString("utf8").trimStart();
-  return /^solid\b/i.test(head) && /\bfacet\s+normal\b/i.test(head) && /\bvertex\b/i.test(head);
-}
-
-function isValidObjSignature(bytes: Buffer): boolean {
-  if (bytes.length < 12) return false;
-  const sample = bytes.subarray(0, Math.min(bytes.length, 32768)).toString("utf8");
-  return /^v\s+[-+]?\d/m.test(sample) && /^f\s+\d/m.test(sample);
-}
-
-function isValidPlySignature(bytes: Buffer): boolean {
-  if (bytes.length < 16) return false;
-  const head = bytes.subarray(0, Math.min(bytes.length, 512)).toString("ascii");
-  return /^ply\r?\n/.test(head) && /\bend_header\r?\n/.test(head);
-}
-
-export function detectVerifiedOrthoMediaExtension(filename: string, mime: string, bytes: Buffer): string | null {
-  if (bytes.length === 0) return null;
-  // Strict magic-byte verification for images & PDF
-  if (contentMatchesMimeType(bytes, "image/jpeg")) return "jpg";
-  if (contentMatchesMimeType(bytes, "image/png")) return "png";
-  if (contentMatchesMimeType(bytes, "image/webp")) return "webp";
-  if (contentMatchesMimeType(bytes, "application/pdf")) return "pdf";
-
-  // Strict Part-10 DICOM preamble + DICM magic at offset 128
-  if (bytes.length >= 132 && bytes.subarray(128, 132).toString("ascii") === "DICM") {
-    return "dcm";
-  }
-
-  const ext = (filename.split(".").pop() || "").toLowerCase();
-  if (ext === "stl" && isValidStlSignature(bytes)) return "stl";
-  if (ext === "obj" && isValidObjSignature(bytes)) return "obj";
-  if (ext === "ply" && isValidPlySignature(bytes)) return "ply";
-
-  // Never trust bare extension or declared MIME without verified binary/ASCII signature
-  void mime;
-  return null;
-}
+const UPLOAD_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
   const { id } = await context.params;
+  const canonical = await canonicalOrthoMediaPost(request, id);
+  if (canonical) return canonical;
+
+  const session = await requireSession();
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!UPLOAD_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "لا تملك صلاحية رفع الصور أو الأشعة." }, { status: 403, headers: NO_STORE });
+  }
+
   const caseId = Number(id);
   if (!Number.isInteger(caseId) || caseId <= 0) {
-    return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const orthoCase = await getOrthoCase(caseId, today);
-  if (!orthoCase) return NextResponse.json({ message: "الحالة غير موجودة." }, { status: 404 });
+  if (!orthoCase) return NextResponse.json({ message: "الحالة غير موجودة." }, { status: 404, headers: NO_STORE });
   if (!(await canAccessPatient(session, orthoCase.patientId))) {
-    return NextResponse.json({ message: "غير مصرّح لك برفع ملفات لهذا المريض." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك برفع ملفات لهذا المريض." }, { status: 403, headers: NO_STORE });
   }
 
   const perms = await resolveSessionOrthoPermissions(session, {
@@ -88,31 +57,31 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     (!perms.permissions["ortho.module.access"] ||
       (!perms.permissions["ortho.photo.upload"] && !perms.permissions["ortho.photo.capture"]))
   ) {
-    return NextResponse.json({ message: "لا تملك صلاحية رفع الصور أو الأشعة." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية رفع الصور أو الأشعة." }, { status: 403, headers: NO_STORE });
   }
 
   let form: FormData;
   try {
     form = await readBoundedFormData(request, UPLOAD_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
   }
   const file = form.get("file");
   if (!(file instanceof File)) {
-    return NextResponse.json({ message: "الملف مطلوب." }, { status: 400 });
+    return NextResponse.json({ message: "الملف مطلوب." }, { status: 400, headers: NO_STORE });
   }
   if (file.size === 0 || file.size > 24 * 1024 * 1024) {
-    return NextResponse.json({ message: "حجم الملف يتجاوز الحد المسموح (24MB)." }, { status: 400 });
+    return NextResponse.json({ message: "حجم الملف يتجاوز الحد المسموح (24MB)." }, { status: 400, headers: NO_STORE });
   }
 
   const bytes = Buffer.from(await file.arrayBuffer());
   const ext = detectVerifiedOrthoMediaExtension(file.name, file.type, bytes);
   if (!ext) {
-    return NextResponse.json({ message: "نوع الملف غير مدعوم أو التوقيع الثنائي للملف غير صالح." }, { status: 415 });
+    return NextResponse.json({ message: "نوع الملف غير مدعوم أو التوقيع الثنائي للملف غير صالح." }, { status: 415, headers: NO_STORE });
   }
 
   if ((ext === "dcm" || ext === "stl" || ext === "obj" || ext === "ply") && !perms.isOwner && !perms.permissions["ortho.tab.models3d"]) {
-    return NextResponse.json({ message: "لا تملك صلاحية رفع ملفات النماذج ثلاثية الأبعاد أو CBCT." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية رفع ملفات النماذج ثلاثية الأبعاد أو CBCT." }, { status: 403, headers: NO_STORE });
   }
 
   const stored = await putFile(bytes, ext);
@@ -197,10 +166,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       visitId: resolvedVisitId,
       url: `/api/documents/${doc.id}`,
       originalName: file.name,
-      mimeType: doc.mimeType,
+      mimeType: canonicalMime,
       size: stored.sizeBytes,
+      sizeBytes: stored.sizeBytes,
       deduplicated: stored.deduplicated,
     },
-    { status: 201 },
+    { status: 201, headers: NO_STORE },
   );
 }

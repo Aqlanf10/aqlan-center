@@ -1,3 +1,4 @@
+import { readExplicitOwner } from "./verified-owner-binding";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -284,28 +285,21 @@ function computeRevision(input: {
     .slice(0, 24);
 }
 
-/**
- * Verifies sovereign independent Owner status (`users.role = 'admin'` AND `users.is_owner = TRUE`).
- * A regular `admin` without `is_owner = TRUE` is strictly denied.
- */
+/** Verify an active admin against independent identity evidence, never the historical inferred flag. */
 export async function verifySovereignOwnerOnClient(
   client: MinimalDbClient,
   session: Pick<SessionPayload, "role" | "username" | "userId"> | null | undefined,
 ): Promise<boolean> {
   if (!session || session.role !== "admin") return false;
-  const userIdNum = typeof session.userId === "number" && Number.isInteger(session.userId)
-    ? session.userId
-    : -1;
-  const { rows } = await client.query<{ is_owner: boolean }>(
-    `SELECT COALESCE(is_owner, FALSE) AS is_owner
-       FROM users
-      WHERE (id = $1 OR LOWER(username) = LOWER($2))
-        AND role = 'admin'
-        AND is_active = TRUE
-      LIMIT 1`,
-    [userIdNum, session.username],
+  if (!Number.isSafeInteger(session.userId) || Number(session.userId) <= 0) return false;
+  const binding = await readExplicitOwner(client);
+  if (!binding || binding.ownerUserId !== session.userId) return false;
+  const { rows } = await client.query<{ id: number }>(
+    `SELECT id FROM users WHERE id = $1 AND LOWER(username) = LOWER($2)
+       AND role = 'admin' AND is_active = TRUE LIMIT 1`,
+    [session.userId, session.username],
   );
-  return Boolean(rows[0]?.is_owner);
+  return rows[0]?.id === binding.ownerUserId;
 }
 
 /**
@@ -843,4 +837,274 @@ export async function reconcileRestoredPatientNumbering(
     protectedThrough: summary.protectedThrough,
     nextIssuable: summary.nextIssuable,
   };
+}
+
+export interface StudioNumberingWitness {
+  lineage: string;
+  generation: string;
+  /** SHA-256 of JSON.stringify on the final Studio lineage record, captured from the stopped source. */
+  sha256: string;
+}
+
+interface StudioSeal {
+  transferredTo: string;
+  historicRecord: StoredLineageAuthority;
+}
+
+export interface StudioAuthorityInspection {
+  readonly status: "present" | "missing_file" | "missing_lineage" | "invalid";
+  readonly authorityDirConfigured: boolean;
+  readonly entryStatus: "unsealed" | "sealed" | "absent" | "invalid";
+  readonly transferredTo: string | null;
+  readonly record: {
+    readonly lineage: string;
+    readonly generation: string;
+    readonly activePrefix: string;
+    readonly startNumbers: Record<string, string>;
+    readonly reservedThrough: Record<string, string>;
+    readonly updatedAt: string;
+  } | null;
+  readonly witness: StudioNumberingWitness | null;
+  readonly mirrorMatches: boolean | null;
+}
+
+/** Read-only inspection of external Studio numbering state without creating directories or mutating files. */
+export async function inspectStudioNumberingAuthority(
+  lineage: string,
+  mirror: string | null = null,
+): Promise<StudioAuthorityInspection> {
+  const authorityDirConfigured = Boolean(process.env.PATIENT_NUMBERING_AUTHORITY_DIR?.trim());
+  if (!validIdentifier(lineage)) {
+    return {
+      status: "invalid",
+      authorityDirConfigured,
+      entryStatus: "invalid",
+      transferredTo: null,
+      record: null,
+      witness: null,
+      mirrorMatches: false,
+    };
+  }
+  const filePath = path.join(resolveAuthorityDir(), AUTHORITY_STATE_FILENAME);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return {
+        status: "missing_file",
+        authorityDirConfigured,
+        entryStatus: "absent",
+        transferredTo: null,
+        record: null,
+        witness: null,
+        mirrorMatches: null,
+      };
+    }
+    return {
+      status: "invalid",
+      authorityDirConfigured,
+      entryStatus: "invalid",
+      transferredTo: null,
+      record: null,
+      witness: null,
+      mirrorMatches: false,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {
+      status: "invalid",
+      authorityDirConfigured,
+      entryStatus: "invalid",
+      transferredTo: null,
+      record: null,
+      witness: null,
+      mirrorMatches: false,
+    };
+  }
+  if (
+    !parsed
+    || typeof parsed !== "object"
+    || (parsed as { version?: unknown }).version !== 1
+    || !(parsed as { lineages?: unknown }).lineages
+    || typeof (parsed as { lineages: unknown }).lineages !== "object"
+    || Array.isArray((parsed as { lineages: unknown }).lineages)
+  ) {
+    return {
+      status: "invalid",
+      authorityDirConfigured,
+      entryStatus: "invalid",
+      transferredTo: null,
+      record: null,
+      witness: null,
+      mirrorMatches: false,
+    };
+  }
+
+  const entries = (parsed as { lineages: Record<string, StoredLineageAuthority | StudioSeal> }).lineages;
+  const entry = entries[lineage];
+  if (!entry || typeof entry !== "object") {
+    return {
+      status: "missing_lineage",
+      authorityDirConfigured,
+      entryStatus: "absent",
+      transferredTo: null,
+      record: null,
+      witness: null,
+      mirrorMatches: null,
+    };
+  }
+
+  const isSealed = "transferredTo" in entry;
+  const transferredTo = isSealed && typeof entry.transferredTo === "string" ? entry.transferredTo : null;
+  const record = "historicRecord" in entry ? entry.historicRecord : entry;
+  const map = (value: unknown): value is Record<string, string> =>
+    Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+  if (
+    !record
+    || typeof record !== "object"
+    || record.lineage !== lineage
+    || !validIdentifier(record.generation)
+    || !map(record.startNumbers)
+    || !map(record.reservedThrough)
+    || !PATIENT_PREFIX_PATTERN.test(record.activePrefix)
+    || !Object.hasOwn(record.startNumbers, record.activePrefix)
+  ) {
+    return {
+      status: "invalid",
+      authorityDirConfigured,
+      entryStatus: "invalid",
+      transferredTo,
+      record: null,
+      witness: null,
+      mirrorMatches: false,
+    };
+  }
+
+  for (const [prefix, start] of Object.entries(record.startNumbers)) {
+    if (!PATIENT_PREFIX_PATTERN.test(prefix) || typeof start !== "string" || !/^[1-9][0-9]{0,17}$/.test(start)) {
+      return {
+        status: "invalid",
+        authorityDirConfigured,
+        entryStatus: "invalid",
+        transferredTo,
+        record: null,
+        witness: null,
+        mirrorMatches: false,
+      };
+    }
+  }
+  for (const [prefix, issued] of Object.entries(record.reservedThrough)) {
+    if (
+      !Object.hasOwn(record.startNumbers, prefix)
+      || typeof issued !== "string"
+      || !/^(0|[1-9][0-9]{0,17})$/.test(issued)
+    ) {
+      return {
+        status: "invalid",
+        authorityDirConfigured,
+        entryStatus: "invalid",
+        transferredTo,
+        record: null,
+        witness: null,
+        mirrorMatches: false,
+      };
+    }
+  }
+
+  let mirrorMatches: boolean | null = null;
+  if (mirror !== null) {
+    try {
+      const policy = JSON.parse(mirror) as { prefix?: unknown; startNumber?: unknown };
+      mirrorMatches =
+        policy?.prefix === record.activePrefix
+        && String(policy?.startNumber ?? "") === record.startNumbers[record.activePrefix];
+    } catch {
+      mirrorMatches = false;
+    }
+  }
+
+  const sha256 = createHash("sha256").update(JSON.stringify(record)).digest("hex");
+  return {
+    status: "present",
+    authorityDirConfigured,
+    entryStatus: isSealed ? "sealed" : "unsealed",
+    transferredTo,
+    record: {
+      lineage: record.lineage,
+      generation: record.generation,
+      activePrefix: record.activePrefix,
+      startNumbers: { ...record.startNumbers },
+      reservedThrough: { ...record.reservedThrough },
+      updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",
+    },
+    witness: {
+      lineage: record.lineage,
+      generation: record.generation,
+      sha256,
+    },
+    mirrorMatches,
+  };
+}
+
+/** Explicit operator handoff only. A sealed lineage has no writable Studio record:
+ * even the immutable old allocator refuses it. Retain all original data for an
+ * interrupted database transaction to resume against the exact same writer. */
+export async function sealStudioNumberingSource(
+  expected: StudioNumberingWitness,
+  writerId: string,
+  mirror: string | null,
+): Promise<StoredLineageAuthority> {
+  if (!validIdentifier(expected.lineage) || !validIdentifier(expected.generation) ||
+      !/^[0-9a-f]{64}$/.test(expected.sha256) || !/^[0-9a-f-]{36}$/.test(writerId)) {
+    throw new Error("STUDIO_NUMBERING_WITNESS_INVALID");
+  }
+  return withAuthorityLock(async directory => {
+    const document = await readAuthorityDoc(directory);
+    const entries = document.lineages as Record<string, StoredLineageAuthority | StudioSeal>;
+    const entry = entries[expected.lineage];
+    if (!entry) throw new Error("STUDIO_NUMBERING_SOURCE_MISSING");
+    const previous = "transferredTo" in entry ? entry : null;
+    if (previous && previous.transferredTo !== writerId) throw new Error("STUDIO_NUMBERING_ALREADY_TRANSFERRED");
+    const record = "historicRecord" in entry ? entry.historicRecord : entry;
+    if (record.lineage !== expected.lineage || record.generation !== expected.generation ||
+        createHash("sha256").update(JSON.stringify(record)).digest("hex") !== expected.sha256) {
+      throw new Error("STUDIO_NUMBERING_SOURCE_MISMATCH");
+    }
+    const map = (value: unknown): value is Record<string, string> =>
+      !!value && typeof value === "object" && !Array.isArray(value);
+    if (!map(record.startNumbers) || !map(record.reservedThrough) ||
+        !PATIENT_PREFIX_PATTERN.test(record.activePrefix) ||
+        !Object.hasOwn(record.startNumbers, record.activePrefix)) throw new Error("STUDIO_NUMBERING_POLICY_INVALID");
+    for (const [prefix,start] of Object.entries(record.startNumbers)) {
+      if (!PATIENT_PREFIX_PATTERN.test(prefix) || typeof start !== "string" || !/^[1-9][0-9]{0,17}$/.test(start)) {
+        throw new Error("STUDIO_NUMBERING_SERIES_INVALID");
+      }
+    }
+    for (const [prefix,issued] of Object.entries(record.reservedThrough)) {
+      if (!Object.hasOwn(record.startNumbers, prefix) || typeof issued !== "string" ||
+          !/^(0|[1-9][0-9]{0,17})$/.test(issued)) throw new Error("STUDIO_NUMBERING_WATERMARK_INVALID");
+    }
+    if (mirror !== null) {
+      const policy = JSON.parse(mirror);
+      if (policy?.prefix !== record.activePrefix || String(policy.startNumber) !== record.startNumbers[record.activePrefix]) {
+        throw new Error("STUDIO_NUMBERING_POLICY_MISMATCH");
+      }
+    }
+    if (!previous) {
+      entries[expected.lineage] = {transferredTo:writerId,historicRecord:record};
+      await writeAuthorityDocDurable(directory, document);
+    }
+    // Also sync on resume if an earlier process exited between rename and fsync.
+    if (process.platform !== "win32") {
+      const parent = await open(directory, "r");
+      try { await parent.sync(); } finally { await parent.close(); }
+    }
+    return record;
+  });
 }

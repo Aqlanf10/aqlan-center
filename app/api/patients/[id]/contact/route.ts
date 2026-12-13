@@ -7,6 +7,11 @@ import {
 } from "@/lib/patient-identity";
 import { canAccessPatient } from "@/lib/patient-access";
 import { requireSession } from "@/lib/session";
+import { canonicalPatientGet, NO_STORE, canonicalPatientWriteFailure } from "@/lib/canonical-patient-http";
+import { readCanonicalContactConsents } from "@/lib/canonical-patient-reads";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { parseContactConsentInput, commandCanonicalContactConsent } from "@/lib/canonical-patient-writes";
+
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +27,10 @@ const patientIdFrom = async (context: { params: Promise<{ id: string }> }) => {
 
 /** (PAT-3) موافقات التواصل: الحالة لكل قناة، ووضع المركز، والسجل المؤرَّخ. */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  // Canonical identity (M2 slice 4): owning snapshot, patient inside the scope, projection by grant.
+  const canonical = await canonicalPatientGet((await context.params).id, readCanonicalContactConsents, "تعذّر تحميل موافقات التواصل.");
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return denied();
   const patientId = await patientIdFrom(context);
@@ -45,6 +54,24 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  // Canonical identity (M2 slice 8): `patients.edit`, the patient inside the scope, audit atomic.
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return denied();
+  if (selected.kind === "canonical") {
+    const canonicalId = await patientIdFrom(context);
+    if (!canonicalId) return NextResponse.json({ code: "invalid_patient_input", message: "رقم الملف غير صالح." }, { status: 400, headers: NO_STORE });
+    let raw: unknown;
+    try { raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) {
+      return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    try {
+      const input = parseContactConsentInput((raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>);
+      return NextResponse.json(await commandCanonicalContactConsent(selected.handle, canonicalId, input), { status: 201, headers: NO_STORE });
+    } catch (error) {
+      return canonicalPatientWriteFailure(error, "تعذّر حفظ الموافقة.");
+    }
+  }
+
   const session = await requireSession();
   if (!session) return denied();
   if (!RECORDERS.has(session.role)) {

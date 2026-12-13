@@ -1,10 +1,11 @@
-import type { DbPool } from './db';
+import type { DbClient, DbPool } from './db';
 import { loadStaffContracts, payTermsKey, profileFromRow, governingContractOn, type ContractInput, type ProfileInput } from './hr-pay-terms';
 import { addCalendarDays, assertRange, immutableJson, selectTemporal, type TemporalTimeline } from './hr-temporal';
 import { selectHrSchedule, type HrEffectiveSchedule } from './hr-schedule-segments';
 import { selectApprovedHrPolicy, type EmploymentFact, type HrPolicyTimelines } from './hr-effective-policy';
 import { readHrTimeline } from './hr-temporal-store';
-import { readHrPolicyHistories, readHrStaffScope, withHrHistoryRead } from './hr-temporal-read';
+import { readHrPolicyHistories, readHrStaffScope, readHrStaffScopeWith, withHrHistoryRead } from './hr-temporal-read';
+import { requireHrHistorySchema } from './hr-temporal-write';
 import { historyFail, canonicalHrIntent } from './hr-temporal-request';
 import type { HrTemporalAuthority } from './hr-temporal-authority';
 
@@ -79,5 +80,15 @@ export async function readHrPayrollHistory(pool: DbPool, authority: HrTemporalAu
     const { rows: [snapshot] } = await client.query('SELECT transaction_timestamp()::text AS read_at');
     return immutableJson({ staffId, fullName: staff.full_name, readAt: snapshot.read_at, ...explainHrPayrollHistory({ from, to, employment, schedule, policies, contracts, profile: profileFromRow(staff) }) });
   });
+}
+export async function readHrPayrollHistoryWith(client: Pick<DbClient, 'query'>, staffId: number, from: string, to: string) {
+  assertRange(from, to);
+  await requireHrHistorySchema(client);
+  const staff = await readHrStaffScopeWith(client, staffId);
+  const employment = await readHrTimeline<EmploymentFact>(client, { kind: 'employment', subjectKey: String(staffId) });
+  const schedule = await readHrTimeline<HrEffectiveSchedule>(client, { kind: 'schedule', subjectKey: String(staffId) });
+  const policies = await readHrPolicyHistories(client), contracts = await loadStaffContracts(client, staffId);
+  const { rows: [snapshot] } = await client.query('SELECT transaction_timestamp()::text AS read_at');
+  return immutableJson({ staffId, fullName: staff.full_name, readAt: snapshot.read_at, ...explainHrPayrollHistory({ from, to, employment, schedule, policies, contracts, profile: profileFromRow(staff) }) });
 }
 export type HrPayrollHistoryPreview = Awaited<ReturnType<typeof readHrPayrollHistory>>;

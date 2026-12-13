@@ -1,6 +1,10 @@
 "use client";
 import { makeDraft, currentMutation, beginMutation, endMutation, beginRetryMutation, type Draft, type Mutation } from "@/lib/ortho-draft-lifetime";
 
+import { useReturnBookingContext } from "@/components/useReturnBookingContext";
+import PatientResponsibilitySettings from "./PatientResponsibilitySettings";
+import { useNearbyBooking } from "@/components/useNearbyBooking";
+import { OrthoFollowupCoveragePanel } from "./OrthoFollowupCoveragePanel";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isClinicalSignResult } from "@/lib/clinical-sign-result";
 import { LegacyOnboardingChecklist } from "./LegacyOnboardingChecklist";
@@ -231,7 +235,7 @@ function sessionScope(session: SessionInfo | null) {
   return JSON.stringify(session ? [session.username, session.role, session.permissions ?? null] : null);
 }
 function mayUpload(session: SessionInfo | null) {
-  return !!session?.username?.trim() && (session.role === "admin" || session.role === "reception"
+  return !!session?.username?.trim() && (session.role === "admin"
     || (session.role === "doctor" && session.permissions?.canUploadXrays === true));
 }
 
@@ -645,6 +649,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                   live ? "border-navy-200 bg-white" : "border-slate-200 bg-slate-50/70 opacity-80"
                 }`}
               >
+                {live ? <PatientResponsibilitySettings patientId={patientId} kind="ortho" sourceId={row.id} onSaved={refreshAfterConfirmedChange} /> : null}
                 {/* رأس الحالة التقويمية */}
                 <div className={`border-b border-slate-100 bg-slate-50/70 ${currentPillar === "prescription" ? "px-3 py-1 sm:p-4" : "p-4"}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -691,6 +696,7 @@ function PatientOrthoWorkspace({ patientId, context, onContextChange, onOpenTrea
                     <TreatmentFinancialContext patientId={patientId} authorityKey={sessionScope(session)} canView={!!session && canViewMoney(session.role)}
                       planId={context?.planId} planItemId={context?.planItemId} clinicalCaseId={context?.clinicalCaseId} orthoCaseId={row.id}
                       onOpenClinicalContext={(reference) => onContextChange?.(reference)} />
+                    <OrthoFollowupCoveragePanel patientId={patientId} orthoCaseId={row.id} onSaved={refreshAfterConfirmedChange} />
                     {(row.status === "active" || row.status === "retention")
                       ? <LegacyOnboardingChecklist patientId={patientId} caseId={row.id} planId={row.planId}
                           refreshRevision={onboardingRevision} onOpenAccount={onOpenAccount} /> : null}
@@ -1175,7 +1181,7 @@ function SignTodayVisitCard({ visitId, patientId, onError, onUncertain, onSigned
 }
 
 function NextAppointmentCard({
-  patientId, patientName, patientPhone, caseId, doneOn, nextWeeks,
+  patientId, patientName, patientPhone, caseId, adjustmentId, doneOn, nextWeeks,
   photosUploaded, onDismiss, onError, draftKey, contactReady,
 }: {
   patientId: number; patientName: string; patientPhone: string | null;
@@ -1192,6 +1198,8 @@ function NextAppointmentCard({
   const [time, setTime] = form.field("time", "16:00");
   const busy = form.draft.busy;
   const [booked] = form.field<{ date: string; time: string; doctorName: string | null } | null>("booked", null);
+  const returnContext = useReturnBookingContext({ patientId, source: { kind: "ortho_adjustment", id: adjustmentId }, enabled: contactReady && !booked, locked: busy });
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, caseId, adjustmentId, draftKey, date, time, booking, returnContext.fingerprint]));
   // The card survives Back/success, but a captured form command must not.
   // Retained draft values alone cannot distinguish two separate form openings.
   const bookingView = useMemo(() => makeViewLease(), [booking, form.draft]);
@@ -1220,22 +1228,23 @@ function NextAppointmentCard({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const operation = form.begin(currentBookingView() && contactReady && form.owner.contact);
+    const operation = form.begin(currentBookingView() && contactReady && form.owner.contact && returnContext.ready && returnContext.isCurrent());
     if (!operation) return;
     onError(null);
     try {
-      const response = await fetch("/api/appointments", {
+      const response = await bookingFetch("/api/appointments", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          patientId, date, time, durationMinutes: 15,
+          patientId, date, time, durationMinutes: 15, ...returnContext.payload,
           appointmentType: "follow_up",
           note: "جلسة شدّ تقويم — من كابينة التقويم",
         }),
-      });
+      }, () => form.current(operation) && currentBookingView() && contactReady && returnContext.isCurrent());
       if (!form.checkHeaders(response, operation)) return;
       const payload = await response.json().catch(() => null);
       if (!form.current(operation)) return;
       if (!response.ok) {
+        returnContext.handleRejection(payload);
         if (response.status >= 500) form.uncertain();
         onError(payload?.suggestionMessage || payload?.message || "تعذّر الحجز.");
         return;
@@ -1252,6 +1261,7 @@ function NextAppointmentCard({
 
   return (
     <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 shadow-xs">
+      {nearbyBookingDialog}
       <p className="mb-1 text-sm font-black text-emerald-900">
         {booked ? "تم حجز الجلسة القادمة بنجاح" : "📅 الجلسة القادمة المقترحة"}
       </p>
@@ -1267,7 +1277,7 @@ function NextAppointmentCard({
         {booked ? ` · الساعة ${friendlyTime(booked.time)}` : ""}
       </p>
 
-      {booked?.doctorName ? <p className="mb-2 text-xs font-bold text-emerald-900">الطبيب: {booked.doctorName}</p> : null}
+      {booked ? <p className="mb-2 text-xs font-bold text-emerald-900">الطبيب: {booked.doctorName ?? "راجع الطبيب المسجل في الموعد"}</p> : returnContext.view}
       {booked ? (
         <>
           {contactReady && waLink && message ? (
@@ -1318,7 +1328,7 @@ function NextAppointmentCard({
             </label>
           </div>
           <div className="flex gap-2">
-            <button type="submit" disabled={busy || form.draft.uncertain || !contactReady || !date || !time}
+            <button type="submit" disabled={busy || form.draft.uncertain || !contactReady || !returnContext.ready || !date || !time}
               className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-black text-white disabled:opacity-50">
               {busy ? "جارٍ الحجز…" : "أكّد الحجز"}
             </button>
@@ -1584,36 +1594,41 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
   }) : null;
 
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-brand-orange bg-orange-50/50 p-4 shadow-xs">
-      <p className="mb-2 text-xs font-black text-slate-800">تسجيل شدّة وتعديل جديد</p>
+    <form onSubmit={submit} data-testid="ortho-adjustment-form" className="w-full rounded-2xl border-2 border-brand-orange/80 bg-orange-50/40 p-4 sm:p-6 shadow-sm space-y-2.5 sm:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-200/70 pb-2.5 sm:pb-3">
+        <p className="text-sm font-black text-navy-950">تسجيل شدّة وتعديل جديد</p>
+        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-navy-700 border border-orange-200">
+          ضمن وحدة التقويم الموحّدة
+        </span>
+      </div>
       <UncertainWrite draft={form.draft} />
 
       {usesArchwires(caseRow.appliance) ? (
-        <div className="mb-2 flex flex-wrap gap-2">
-          <label className="min-w-[9rem] flex-1">
-            <span className="mb-1 block text-[10px] font-bold text-slate-500">
+        <div className="grid grid-cols-1 gap-2.5 sm:gap-3.5 md:grid-cols-2">
+          <label className="block rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3.5 shadow-2xs">
+            <span className="mb-1 sm:mb-1.5 block text-xs font-black text-navy-900">
               السلك العلوي {caseRow.upperWire ? `(الحالي ${caseRow.upperWire})` : ""}
             </span>
             <select disabled={removeUpperWire} value={upperWire} onChange={(event) => setUpperWire(event.target.value)}
               aria-label="السلك العلوي" dir="ltr"
-              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-mono">
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono focus:bg-white">
               <option value="">— بلا تغيير —</option>
               {options.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
-            <span className="mt-1 block text-xs"><input type="checkbox" aria-label="إزالة السلك العلوي" checked={removeUpperWire}
+            <span className="mt-1.5 sm:mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك العلوي" checked={removeUpperWire}
               onChange={(event) => setRemoveUpperWire(event.target.checked)} /> إزالة السلك العلوي صراحةً</span>
           </label>
-          <label className="min-w-[9rem] flex-1">
-            <span className="mb-1 block text-[10px] font-bold text-slate-500">
+          <label className="block rounded-xl border border-slate-200 bg-white p-2.5 sm:p-3.5 shadow-2xs">
+            <span className="mb-1 sm:mb-1.5 block text-xs font-black text-navy-900">
               السلك السفلي {caseRow.lowerWire ? `(الحالي ${caseRow.lowerWire})` : ""}
             </span>
             <select disabled={removeLowerWire} value={lowerWire} onChange={(event) => setLowerWire(event.target.value)}
               aria-label="السلك السفلي" dir="ltr"
-              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-mono">
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-slate-50/60 px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono focus:bg-white">
               <option value="">— بلا تغيير —</option>
               {options.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
-            <span className="mt-1 block text-xs"><input type="checkbox" aria-label="إزالة السلك السفلي" checked={removeLowerWire}
+            <span className="mt-1.5 sm:mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700"><input type="checkbox" aria-label="إزالة السلك السفلي" checked={removeLowerWire}
               onChange={(event) => setRemoveLowerWire(event.target.checked)} /> إزالة السلك السفلي صراحةً</span>
           </label>
         </div>
@@ -1621,21 +1636,21 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
 
       {baselineElasticNote ? (
         <p role="status" data-testid="adjustment-baseline-elastics"
-          className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           وصف المطاطات المحفوظ في خط الأساس: {baselineElasticNote}.
           اختر الصنف لهذه الجلسة، أو «بلا مطاطات» إذا لم تعد تُستخدم. لا يُستنتج الصنف من الوصف.
         </p>
       ) : null}
-      <div className="mb-2 flex flex-wrap gap-2">
-        <label className="min-w-[8rem] flex-1">
-          <span className="mb-1 block text-[10px] font-bold text-slate-500">المطاطات</span>
+      <div className="grid grid-cols-1 gap-2.5 sm:gap-3.5 md:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">المطاطات</span>
           <select value={elastics} onChange={(event) => {
             const value = event.target.value as ElasticClass | "";
             setElastics(value);
             if (value === "none") setElasticNote("");
           }}
             aria-label="صنف المطاطات" required
-            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2 text-xs sm:text-sm">
             {baselineElasticNote ? <option value="">— اختر الصنف دون تغيير الوصف المحفوظ —</option> : null}
             {(Object.keys(ELASTIC_LABEL) as ElasticClass[]).map((value) => (
               <option key={value} value={value}>{ELASTIC_LABEL[value]}</option>
@@ -1643,20 +1658,20 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
           </select>
         </label>
         {elastics !== "none" || elasticNote ? (
-          <label className="min-w-[9rem] flex-1">
-            <span className="mb-1 block text-[10px] font-bold text-slate-500">وصف المطاطات</span>
+          <label className="block">
+            <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">وصف المطاطات</span>
             <input value={elasticNote} onChange={(event) => setElasticNote(event.target.value)}
               aria-label="وصف المطاطات" placeholder="3/16 خفيفة — ليلًا"
-              className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+              className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2 text-xs sm:text-sm" />
           </label>
         ) : null}
       </div>
 
-      <label className="mb-2 block">
-        <span className="mb-1 block text-[10px] font-bold text-slate-500">ما نُفّذ</span>
+      <label className="block">
+        <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">ما نُفّذ</span>
         <input value={done} onChange={(event) => setDone(event.target.value)}
           aria-label="ما نُفّذ في الشدّة" placeholder="تبديل السلك وربط الأربطة وتثبيت المطاطات"
-          className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+          className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:py-2.5 text-xs sm:text-sm" />
       </label>
 
       {/* صور الجلسة */}
@@ -1743,29 +1758,29 @@ export function AdjustmentForm({ caseRow, today, wires, patientId, onSaved, onEr
         ) : null}
       </div>
 
-      <div className="mb-2 flex flex-wrap gap-2">
-        <label className="min-w-[9rem] flex-1">
-          <span className="mb-1 block text-[10px] font-bold text-slate-500">تاريخ الشدّة</span>
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+        <label className="block min-w-0">
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">تاريخ الشدّة</span>
           <input type="date" value={doneOn} onChange={(event) => setDoneOn(event.target.value)}
             aria-label="تاريخ الشدّة"
-            className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs" />
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm" />
         </label>
-        <label className="w-36">
-          <span className="mb-1 block text-[10px] font-bold text-slate-500">القادمة بعد (أسابيع)</span>
+        <label className="block min-w-0">
+          <span className="mb-1 sm:mb-1.5 block text-xs font-bold text-slate-700">القادمة بعد (أسابيع)</span>
           <input value={nextWeeks} onChange={(event) => setNextWeeks(event.target.value)}
             aria-label="أسابيع حتى الشدّة القادمة" inputMode="numeric" dir="ltr"
-            className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono" />
+            className="sm:min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs sm:text-sm font-mono" />
         </label>
       </div>
 
-      <p className="mb-2 text-[10px] text-slate-500">
+      <p className="text-xs font-semibold text-slate-600">
         {Number.isInteger(Number(nextWeeks)) && Number(nextWeeks) >= 1 && Number(nextWeeks) <= 52
           ? `الموعد المقترح: ${friendlyDateLong(nextAdjustmentDate(doneOn, Number(nextWeeks)))}`
           : "حدّد مدة صحيحة من أسبوع إلى 52 أسبوعًا؛ لا يوجد موعد مقترح صالح."}
       </p>
 
       <button type="submit" disabled={saving || form.draft.uncertain}
-        className="w-full rounded-xl bg-brand-orange py-2.5 text-xs font-black text-white hover:bg-amber-600 disabled:opacity-50">
+        className="sm:min-h-12 w-full rounded-xl bg-brand-orange py-2.5 sm:py-3 text-xs sm:text-sm font-black text-white shadow-xs hover:bg-amber-600 disabled:opacity-50">
         {saving ? "جارٍ الحفظ والرفع…" : "احفظ الشدّة والصور"}
       </button>
     </form>

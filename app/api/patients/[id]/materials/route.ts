@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { getPool, ensureSchema } from "@/lib/db";
 import { canAccessPatient } from "@/lib/patient-access";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
+import { readCanonicalPatientMaterials } from "@/lib/canonical-patient-reads";
+
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +15,10 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  // M2 slice 82: a clinical grant inside the patient scope (read:patients.clinical); no costs.
+  const canonical = await canonicalPatientGet((await context.params).id, readCanonicalPatientMaterials, "تعذّر تحميل سجل المستهلكات.");
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return denied();
   const { id: rawId } = await context.params;

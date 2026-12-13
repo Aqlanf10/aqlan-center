@@ -315,6 +315,12 @@ function emitDiagnosticPdf(member: DiagnosticPdf) {
 }
 
 describe("lab dispatch privacy on actual built browser and PDF outputs", () => {
+  it("a reception session cannot open the clinical dispatch print page", async () => {
+    const response = await fetch(`${baseUrl}/print/lab/${orderIds[0]}`, { headers: { Cookie: h.sessions.reception.cookie } });
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain(privateDetails);
+  });
+
   it("both entrypoints omit patient identity, isolate print, keep only the QR reference, and preserve internal records", async () => {
     const before = await snapshot();
     const context = await browser.newContext({ viewport: { width: 1280, height: 1100 }, locale: "ar-YE", timezoneId: "Asia/Aden", serviceWorkers: "block" });

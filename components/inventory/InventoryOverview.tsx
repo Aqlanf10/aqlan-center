@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { CLINIC_BASE_CURRENCY, CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -181,8 +182,12 @@ export default function InventoryOverview({ integrationEnabled = false }: { inte
 function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: boolean }) {
   const session = useSession();
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const isAdmin = session?.role === "admin";
-  const canBill = session?.role === "admin" || session?.role === "reception";
+  const isCanonical = session?.canonical === true;
+  const canonicalCaps = new Set(session?.capabilities ?? []);
+  const isAdmin = isCanonical
+    ? session?.isOwner === true || canonicalCaps.has("inventory.costs.view")
+    : session?.role === "admin";
+  const canBill = isCanonical ? false : (session?.role === "admin" || session?.role === "reception");
 
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("stock");
 
@@ -859,9 +864,18 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
           { href: "/inventory", label: "المخزون", current: true },
           ...(integrationEnabled
             ? [
-                { href: "/inventory/procurement", label: "طلبات شراء المواد" },
-                ...(["admin", "doctor"].includes(session?.role ?? "")
-                  ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                ...(!isCanonical || session?.isOwner === true || canonicalCaps.has("inventory.requests.view")
+                  ? [{ href: "/inventory/procurement", label: "طلبات شراء المواد" }]
+                  : []),
+                ...(isCanonical
+                  ? session?.isOwner === true || canonicalCaps.has("inventory.custody.view")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []
+                  : ["admin", "doctor"].includes(session?.role ?? "")
+                    ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
+                    : []),
+                ...(isCanonical && (session?.isOwner === true || canonicalCaps.has("inventory.references.view"))
+                  ? [{ href: "/inventory/procurement/setup", label: "تهيئة المواد والمواقع" }]
                   : []),
               ]
             : []),
@@ -1499,12 +1513,19 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                             {nearExp ?? "—"}
                           </td>
                           <td className="px-4 py-3 text-center">
-                            <button
-                              type="button"
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                            >
-                              سجل الحركات
-                            </button>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                سجل الحركات
+                              </button>
+                              <OwnerRecordActionMenu
+                                entityKind="inventory_item"
+                                entityId={item.id}
+                                entityLabel={item.name}
+                              />
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1573,6 +1594,13 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                           </>
                         )}
                       </button>
+                      <OwnerRecordActionMenu
+                        entityKind="inventory_item"
+                        entityId={detail.item.id}
+                        entityLabel={detail.item.name}
+                        triggerLabel="إجراء المالك"
+                        onTriggerAlternative={detail.item.isActive ? () => void toggleItemActive() : undefined}
+                      />
                     </>
                   ) : null}
                   <button

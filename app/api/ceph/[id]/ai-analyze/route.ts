@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  getCephStudy, getPatient, getSettingsSafe, updateCephDiagnosis, updateCephLandmarks,
+  getCephStudy, getPatient, updateCephDiagnosis, updateCephLandmarks,
 } from "@/lib/db";
 import {
   computeAll, generateCephExpertDiagnosis, suggestLandmarks,
   type LandmarkCode, type Pt,
 } from "@/lib/ceph";
-import { aiChat, getAiSettings } from "@/lib/ai";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 
@@ -129,51 +128,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const results = computeAll(currentPoints, study.analysis.mmPerPixel ?? NaN);
     const expert = generateCephExpertDiagnosis(results, { age, gender });
 
-    let aiEnhancedText: string | null = null;
-    /* (P2-11 — قرار المالك) وصف التحليل السيفالومتري نصٌّ سريري: لا يخرج إلى المزوّد
-       الخارجي إلا بتفعيل `ai.clinical_external` صراحةً — وإلا فالتشخيص من المحرك المحلي. */
-    const clinicalExternal = (await getSettingsSafe().catch(() => null))?.["ai.clinical_external"] === "true";
-    const shouldTryAi = body.useAiChat !== false && clinicalExternal;
-
-    if (shouldTryAi) {
-      try {
-        const aiSettings = await getAiSettings();
-        if (aiSettings.enabled && aiSettings.hasKey) {
-          const clinicalContext = `التحليل السيفالومتري:
-- التصنيف الهيكلي السهمي: ${expert.sagittalSkeletal.classification} (${expert.sagittalSkeletal.descriptionAr})
-- النمط الهيكلي العمودي: ${expert.verticalSkeletal.pattern} (${expert.verticalSkeletal.growthTendencyAr})
-- القواطع والتعويض: ${expert.dentalAnalysis.descriptionAr} — ${expert.dentalAnalysis.compensationAr}
-- الأنسجة الرخوة والبروفايل: ${expert.aestheticProfile.summaryAr}
-- العمر: ${age != null ? `${age} سنة` : "غير مسجل"} | الجنس: ${gender === "male" ? "ذكر" : gender === "female" ? "أنثى" : "غير محدد"}`;
-
-          const res = await aiChat({
-            messages: [
-              {
-                role: "system",
-                content:
-                  "أنت استشاري تقويم أسنان وخبير سيفالومتري في مركز عقلان. قدم ملخص تشخيصي تقويمي موجز وتوصيات خطة العلاج (القلع vs اللاقلاع، أجهزة تعديل النمو، التوسيع، الزرعات العظمية، أو الجراحة). التزم باللغة العربية الطبية الاحترافية واجعل الناتج لا يتجاوز 180 كلمة.",
-              },
-              { role: "user", content: clinicalContext },
-            ],
-            maxTokens: 500,
-            temperature: 0.2,
-          }, aiSettings);
-
-          if (res.ok && res.content.trim()) {
-            aiEnhancedText = res.content.trim();
-          }
-        }
-      } catch {
-        // Fallback to pure expert engine gracefully if AI is offline
-      }
-    }
-
     const suggestion = {
       skeletal: expert.formatted.skeletal,
       dental: expert.formatted.dental,
       softTissue: expert.formatted.softTissue,
       finalDx: expert.formatted.finalDx,
-      recommendationsText: aiEnhancedText || expert.formatted.recommendationsText,
+      recommendationsText: expert.formatted.recommendationsText,
     };
 
     if (body.saveToDiagnosis && study.analysis.status === "draft") {
@@ -194,7 +154,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       ok: true,
       action: "generate-diagnosis",
       expertDiagnosis: expert,
-      aiEnhancedText,
+      aiEnhancedText: null,
       suggestion,
     });
   }

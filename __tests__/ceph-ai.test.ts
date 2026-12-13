@@ -180,13 +180,13 @@ describe("محرك التشخيص التقويمي السردي والخبير g
     expect(dx.sagittalSkeletal.classification).toBe("Class I");
     expect(dx.sagittalSkeletal.severity).toBe("normal");
     expect(dx.verticalSkeletal.pattern).toBe("Normodivergent");
-    expect(dx.treatmentRecommendations.extractionDecision).toBe("non-extraction");
+    expect(dx.treatmentRecommendations.extractionDecision).toBe("not-specified");
     expect(dx.treatmentRecommendations.orthognathicSurgery).toBe(false);
     expect(dx.formatted.skeletal).toContain("صنف أول");
     expect(dx.formatted.finalDx).toContain("Class I");
   });
 
-  it("تشخيص صنف ثانٍ نموذج 1 شديد مع بروز ثنائي واستطباب قلع الضواحك", () => {
+  it("تشخيص صنف ثانٍ نموذج 1 شديد مع بروز ثنائي وإحالة قرار القلع للطبيب", () => {
     // تراجع الفك السفلي + بروز مفرط للقواطع
     const classTwoCase: LandmarkMap = {
       ...balancedCase,
@@ -203,12 +203,13 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class II div 1");
     expect(dx.sagittalSkeletal.severity).toBe("moderate");
-    expect(dx.treatmentRecommendations.extractionDecision).toBe("extraction-indicated");
-    expect(dx.treatmentRecommendations.growthModification).toBe(true);
-    expect(dx.formatted.recommendationsText).toContain("قلع");
+    expect(dx.treatmentRecommendations.extractionDecision).toBe("not-specified");
+    expect(dx.treatmentRecommendations.growthModification).toBe(false);
+    expect(dx.formatted.recommendationsText).toContain("غير مكتملين");
+    expect(dx.formatted.recommendationsText).not.toContain("Twin Block");
   });
 
-  it("تشخيص صنف ثانٍ نموذج 2 مع ارتداد القواطع العلوية وخطة غير قالعة مع توسيع", () => {
+  it("تشخيص صنف ثانٍ نموذج 2 مع ارتداد القواطع العلوية وإحالة قرار القلع للطبيب", () => {
     const classTwoDivTwoCase: LandmarkMap = {
       ...balancedCase,
       B: img(57, -80), // ANB > 4
@@ -221,11 +222,11 @@ describe("محرك التشخيص التقويمي السردي والخبير g
     const dx = generateCephExpertDiagnosis(results, { age: 12 });
 
     expect(dx.sagittalSkeletal.classification).toBe("Class II div 2");
-    expect(dx.treatmentRecommendations.extractionDecision).toBe("non-extraction");
-    expect(dx.treatmentRecommendations.expansion).toBe(true);
+    expect(dx.treatmentRecommendations.extractionDecision).toBe("not-specified");
+    expect(dx.treatmentRecommendations.expansion).toBe(false);
   });
 
-  it("تشخيص صنف ثالث مع قصور الفك العلوي في طفل صغير يستدعي Facemask", () => {
+  it("تشخيص صنف ثالث مع قصور الفك العلوي في طفل صغير مع الامتناع عن وصف جهاز عند نقص القياسات", () => {
     const classThreeChild: LandmarkMap = {
       ...balancedCase,
       A: img(57, -51.98), // SNA = 74° (تراجع فك علوي)
@@ -237,8 +238,8 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class III");
     expect(dx.sagittalSkeletal.maxilla).toBe("retrognathic");
-    expect(dx.treatmentRecommendations.growthModification).toBe(true);
-    expect(dx.treatmentRecommendations.growthModificationAr).toContain("Facemask");
+    expect(dx.treatmentRecommendations.growthModification).toBe(false);
+    expect(dx.treatmentRecommendations.growthModificationAr).toBeUndefined();
   });
 
   it("تشخيص صنف ثالث هيكلي شديد لدى شخص بالغ يستدعي جراحة تقويمية للفكين", () => {
@@ -253,8 +254,8 @@ describe("محرك التشخيص التقويمي السردي والخبير g
 
     expect(dx.sagittalSkeletal.classification).toBe("Class III");
     expect(dx.sagittalSkeletal.severity).toBe("severe");
-    expect(dx.treatmentRecommendations.orthognathicSurgery).toBe(true);
-    expect(dx.treatmentRecommendations.orthognathicSurgeryAr).toContain("جراحة تقويمية");
+    expect(dx.treatmentRecommendations.orthognathicSurgery).toBe(false);
+    expect(dx.treatmentRecommendations.orthognathicSurgeryAr).toBeUndefined();
   });
 
   it("تشخيص النمط العمودي المنفتح Hyperdivergent واستطباب زرعات TADs", () => {
@@ -269,7 +270,7 @@ describe("محرك التشخيص التقويمي السردي والخبير g
     const dx = generateCephExpertDiagnosis(results);
 
     expect(dx.verticalSkeletal.pattern).toBe("Hyperdivergent");
-    expect(dx.treatmentRecommendations.anchorageOrTADs).toBe(true);
+    expect(dx.treatmentRecommendations.anchorageOrTADs).toBe(false);
   });
 
   it("اقتراح التشخيص suggestDiagnosis يدعم قسم الأنسجة الرخوة عند توفر قياساتها", () => {
@@ -422,12 +423,12 @@ describe("معايير التحليل المتقدمة لمنصة WebCeph ونظ
 
     // EXT_INDEX
     const extInd = getClinicalInterpretation("EXT_INDEX", 145);
-    expect(extInd.en).toBe("Extraction indicated");
-    expect(extInd.ar).toContain("قلع");
+    expect(extInd.en).toBe("Pending clinical review");
+    expect(extInd.ar).toContain("مراجعة الطبيب");
 
     const nonExt = getClinicalInterpretation("EXT_INDEX", 160);
-    expect(nonExt.en).toBe("Non-Extraction preferred");
-    expect(nonExt.ar).toContain("عدم القلع");
+    expect(nonExt.en).toBe(extInd.en);
+    expect(nonExt.ar).toBe(extInd.ar);
   });
 
   it("حساب Overjet و Overbite هندسياً بإسقاط متجه القواطع على المستوى الإطباقي", () => {
@@ -447,6 +448,12 @@ describe("معايير التحليل المتقدمة لمنصة WebCeph ونظ
 
     expect(oj).toBeCloseTo(4.0, 1);
     expect(ob).toBeCloseTo(2.0, 1);
+
+    const mirrored = Object.fromEntries(Object.entries(map).map(([key, pt]) => [key, { x: -pt.x, y: pt.y }]));
+    expect(measure("OVERBITE", mirrored, 0.5)).toBeCloseTo(1);
+    expect(measure("OVERJET", mirrored, 0.5)).toBeCloseTo(2);
+    expect(measure("OVERBITE", mirrored, 0)).toBeNaN();
+    expect(generateCephExpertDiagnosis(computeAll({}, NaN)).treatmentRecommendations.extractionDecision).toBe("not-specified");
 
     const ojInterp = getClinicalInterpretation("OVERJET", oj);
     expect(ojInterp.ar).toContain("طبيعي");
@@ -493,8 +500,7 @@ describe("معايير التحليل المتقدمة لمنصة WebCeph ونظ
     expect(apdi).toBeCloseTo(90, 1);
     expect(odi).toBeCloseTo(90, 1);
     expect(cf).toBeCloseTo(180, 1);
-    // Nasolabial = 90°, nasoAdj = (90 - 95) * 0.5 = -2.5
-    expect(extIndex).toBeCloseTo(177.5, 1);
+    expect(extIndex).toBeNaN();
   });
 
   it("مدارس التحليل تضم WebCeph و Kim بجميع قياساتها وتصنيفاتها", () => {

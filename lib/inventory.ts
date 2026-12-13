@@ -146,6 +146,8 @@ export function expiryState(
 }
 
 export interface BatchLike extends MovementLike {
+  /** Local clinic day at issue time. Date-only fixtures already carry this day. */
+  movementDay?: string;
   id: number;
   createdAt: string;
   expiryDate: string | null;
@@ -181,28 +183,38 @@ export function batchRemaining(movements: BatchLike[]): BatchResult {
   const chronological = [...movements]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
 
-  let uncovered = 0;
-  let positiveAdjust = 0;
+  const round = (quantity: number) => Math.round(quantity * 1000) / 1000;
+  function consume(lots: readonly BatchRemaining[], quantity: number) {
+    for (const lot of lots) {
+      if (quantity <= 0) break;
+      const take = Math.min(lot.remaining, quantity);
+      lot.remaining = round(lot.remaining - take);
+      quantity = round(quantity - take);
+    }
+    return quantity;
+  }
+
+  let adjustTotal = 0;
   for (const movement of chronological) {
     if (movement.kind === "in") {
       pool.push({ id: movement.id, expiryDate: movement.expiryDate, inQty: Math.abs(movement.qty), remaining: Math.abs(movement.qty) });
       pool.sort((a, b) => byBatch(inputs.get(a.id)!, inputs.get(b.id)!));
       continue;
     }
-    if (movement.kind === "adjust" && movement.qty > 0) { positiveAdjust += movement.qty; continue; }
-    /* الصرف و(INV-AUDIT) تسوية النقص كلاهما يُخرج من الرف بالأقرب انتهاءً: إتلاف دفعةٍ
-       منتهية بتسوية نقصٍ يُسقطها من تنبيه «منتهية» — لا يبقى إنذارٌ عن بضاعةٍ أُتلفت. */
-    let need = Math.abs(movement.qty);
-    for (const batch of pool) {
-      if (need <= 0) break;
-      const take = Math.min(batch.remaining, need);
-      batch.remaining -= take;
-      need -= take;
+    if (movement.kind === "adjust") {
+      // A documented write-off may remove expired stock. Consume only lots already present.
+      adjustTotal = round(adjustTotal + (movement.qty < 0 ? -consume(pool, -movement.qty) : movement.qty));
+      continue;
     }
-    uncovered += need;
+    const day = movement.movementDay ?? movement.createdAt.slice(0, 10);
+    const usable = pool.filter(lot => lot.expiryDate === null || lot.expiryDate >= day);
+    let remaining = consume(usable, Math.abs(movement.qty));
+    const loose = Math.min(remaining, Math.max(0, adjustTotal));
+    adjustTotal = round(adjustTotal - loose);
+    remaining = round(remaining - loose);
+    // Old, already-recorded issues can exceed today's rules. Preserve their total in the replay.
+    if (remaining > 0) adjustTotal = round(adjustTotal - consume(pool, remaining));
   }
-
-  const adjustTotal = positiveAdjust - uncovered;
 
   return { batches: pool, adjustTotal };
 }

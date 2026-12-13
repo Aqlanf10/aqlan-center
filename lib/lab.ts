@@ -114,6 +114,24 @@ export interface LabOrderClinicalDTO {
   technicianName: string | null;
   note: string | null;
   createdAt: string;
+  requiresTryIn?: boolean | null;
+  pieceLocation?: string | null;
+  storageDrawer?: string | null;
+  storageSlot?: string | null;
+  currentCycleNo?: number;
+  tryInReadyAt?: string | null;
+  finalReadyAt?: string | null;
+  canBookTryIn?: boolean;
+  canBookFinal?: boolean;
+  doctorClosedAt?: string | null;
+  custodyNurseUserId?: number | null;
+  coordinatorUserId?: number | null;
+  closingDoctorUserId?: number | null;
+  nextActionCode?: string | null;
+  nextActionDueAt?: string | null;
+  nextActionOwnerUserId?: number | null;
+  nextActionOwnerName?: string | null;
+  openExceptionCount?: number;
   events?: LabOrderTrackingEvent[];
 }
 
@@ -1100,7 +1118,7 @@ export function toLabDispatchExternal(order: LabOrderClinicalDTO, settings: Read
     stumpShade,
     priority,
     impressionType,
-    sentDate: date(order.sentDate),
+    sentDate: order.status === "needed" ? "لم يُرسل بعد" : date(order.sentDate),
     dueDate: date(order.dueDate),
     reviewWarnings,
   };

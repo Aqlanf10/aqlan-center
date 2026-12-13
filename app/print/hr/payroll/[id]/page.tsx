@@ -2,6 +2,7 @@ import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { notFound } from "next/navigation";
 import { canManageStaff } from "@/lib/hr";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { getSettingsSafe } from "@/lib/db";
 import { PrintFooter, PrintHeader } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
@@ -19,23 +20,35 @@ export default async function PayrollPrintPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await requireSession();
-  if (!session || !canManageStaff(session.role)) {
-    return <p className="p-6 text-sm">كشف مسير الرواتب للمدير وحده.</p>;
-  }
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id } = await params;
-  // Match the payroll reader contract before calling it; malformed URLs are
-  // missing resources, not unhandled domain errors during server rendering.
-  const runId = Number(id);
-  if (!Number.isSafeInteger(runId) || runId <= 0) notFound();
-  const run = await getPayrollRunById(id);
-  if (!run) {
-    notFound();
-  }
+  let run: Awaited<ReturnType<typeof getPayrollRunById>>;
+  let items: HrPayrollItemView[];
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
 
-  const items = await listPayrollItems(id);
-  const settings = await getSettingsSafe();
+  if (selected.kind === "canonical") {
+    const { readCanonicalHrPayrollPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalHrPayrollPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    run = canonical.run;
+    items = canonical.items;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session || !canManageStaff(session.role)) {
+      return <p className="p-6 text-sm">كشف مسير الرواتب للمدير وحده.</p>;
+    }
+    const runId = Number(id);
+    if (!Number.isSafeInteger(runId) || runId <= 0) notFound();
+    run = await getPayrollRunById(id);
+    if (!run) {
+      notFound();
+    }
+    items = await listPayrollItems(id);
+    settings = await getSettingsSafe();
+  }
   const currency = run.currency as Currency;
 
   return (

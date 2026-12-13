@@ -1,7 +1,7 @@
 import path from "node:path";
 import { mkdir, rm } from "node:fs/promises";
 import { Client } from "pg";
-import { sslForConnection, parseDatabaseHost } from "../db-tls";
+import { sslForConnection, parseDatabaseHost, stripPgSslQueryParams } from "../db-tls";
 import { classifyDbTarget } from "../db-target";
 import { readBackupHistory } from "../backupHistory";
 import {
@@ -100,7 +100,7 @@ async function writeRestoreDrillState(backupDir: string, state: RestoreDrillStat
 
 /** الهدف مخصص صراحةً للـdrill؛ يمسح قبل كل تشغيل كي تبقى التجربة قابلة للتكرار. */
 async function resetDedicatedTarget(targetUrl: string): Promise<void> {
-  const client = new Client({ connectionString: targetUrl, ssl: sslForConnection(targetUrl) });
+  const client = new Client({ connectionString: stripPgSslQueryParams(targetUrl), ssl: sslForConnection(targetUrl) });
   try {
     await client.connect();
     await client.query("DROP SCHEMA IF EXISTS public CASCADE");

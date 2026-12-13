@@ -361,7 +361,7 @@ describe("HR Financial Lifecycle and Payroll on PostgreSQL 18", () => {
     // 3. Self-approval refusal: the staff user cannot approve their own leave request
     await expect(
       decideLeaveRequest(leaveReq.id, "approved", "موافقة ذاتية", staffUserSession),
-    ).rejects.toThrow("لا يجوز اعتماد طلب الإجازة ذاتيًا.");
+    ).rejects.toThrow(/لا يجوز اعتماد طلب (الإجازة ذاتيًا|الشخص نفسه عبر أي من حساباته)\./);
 
     // 4. Manager approves leave
     const approvedLeave = await decideLeaveRequest(

@@ -11,6 +11,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { PrintFooter, PrintHeader } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -95,16 +96,11 @@ export default async function CommissionStatementPrintPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, SearchValue>>;
 }) {
-  const session = await requireSession();
-  if (!session) notFound();
-  const viewer = await resolveCommissionViewer(session);
-  if (viewer.kind === "denied") notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const doctorId = Number((await params).id);
   if (!Number.isInteger(doctorId) || doctorId <= 0) notFound();
-  if (viewer.kind === "own" && viewer.partyId !== doctorId) notFound();
-  const doctor = await getParty(doctorId);
-  if (!doctor || doctor.kind !== "doctor") notFound();
 
   const query = await searchParams;
   const pick = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : "");
@@ -115,12 +111,40 @@ export default async function CommissionStatementPrintPage({
   const currency: Currency | null = isCurrency(pick("currency")) ? (pick("currency") as Currency) : null;
   const specialty = /^[a-z_]{1,40}$/.test(pick("specialty")) ? pick("specialty") : null;
 
-  const [report, cumulativeRows, settings] = await Promise.all([
-    commissionDetailReport(from, to, { doctorId, currency, category: specialty }),
-    /* المصروف والرصيد لا يقسّمهما المصدر حسب التخصص — فلا يُطلبان مع مرشّح التخصص. */
-    specialty === null && from !== COMMISSION_BALANCE_EPOCH ? commissionReport(COMMISSION_BALANCE_EPOCH, to) : Promise.resolve(null),
-    getSettingsSafe(),
-  ]);
+  let doctor: NonNullable<Awaited<ReturnType<typeof getParty>>>;
+  let report: Awaited<ReturnType<typeof commissionDetailReport>>;
+  let cumulativeRows: Awaited<ReturnType<typeof commissionReport>> | null;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let actorUsername = "";
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalCommissionStatementPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalCommissionStatementPrint(selected.handle, {
+      doctorId, from, to, currency, specialty,
+    }).catch(() => null);
+    if (!canonical) notFound();
+    doctor = canonical.doctor;
+    report = canonical.report;
+    cumulativeRows = canonical.cumulativeRows;
+    settings = canonical.settings;
+    actorUsername = canonical.actorUsername;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    actorUsername = session.username;
+    const viewer = await resolveCommissionViewer(session);
+    if (viewer.kind === "denied") notFound();
+    if (viewer.kind === "own" && viewer.partyId !== doctorId) notFound();
+    const foundDoctor = await getParty(doctorId);
+    if (!foundDoctor || foundDoctor.kind !== "doctor") notFound();
+    doctor = foundDoctor;
+    [report, cumulativeRows, settings] = await Promise.all([
+      commissionDetailReport(from, to, { doctorId, currency, category: specialty }),
+      /* المصروف والرصيد لا يقسّمهما المصدر حسب التخصص — فلا يُطلبان مع مرشّح التخصص. */
+      specialty === null && from !== COMMISSION_BALANCE_EPOCH ? commissionReport(COMMISSION_BALANCE_EPOCH, to) : Promise.resolve(null),
+      getSettingsSafe(),
+    ]);
+  }
   const lines = report.lines;
 
   /* صفوف المحرّك لهذا الطبيب: الفترة مدموجةً برصيدها التراكمي حتى نهاية الكشف. */
@@ -322,7 +346,7 @@ export default async function CommissionStatementPrintPage({
             <li>المصروف من سندات صرف العمولة في الفترة. كل عملة بمجاميعها، ولا تُجمع عملتان.</li>
           </ul>
         </div>
-        <p className="footer-note">صدر في {generatedAt} — {session.username}</p>
+        <p className="footer-note">صدر في {generatedAt} — {actorUsername}</p>
         <div className="line" style={{ marginTop: "10mm" }}>
           <span>توقيع الطبيب ____________</span><span>المحاسب ____________</span><span>المدير ____________</span>
         </div>

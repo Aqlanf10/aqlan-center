@@ -3,6 +3,8 @@ import { getExpenseAttachment } from "@/lib/db";
 import { readFileByKey } from "@/lib/files";
 import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRawRoute } from "@/lib/canonical-finance-http";
+import { readCanonicalExpenseAttachmentBinary } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,12 @@ export const dynamic = "force-dynamic";
  * المتصفّح يعرف رقم المرفق فقط، ومفتاح التخزين لا يخرج إليه.
  */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalFinanceRawRoute(async (handle) => {
+    const { id } = await context.params;
+    const download = new URL(request.url).searchParams.get("download") === "1";
+    return readCanonicalExpenseAttachmentBinary(handle, id, download);
+  }, "تعذّر فتح المرفق.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

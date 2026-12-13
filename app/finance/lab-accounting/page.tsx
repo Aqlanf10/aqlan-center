@@ -10,6 +10,8 @@ import { CLINIC_BASE_CURRENCY, formatMoney, type Currency } from "@/lib/money";
 import { useSetting } from "@/components/SettingsProvider";
 import { SETTING_DEFAULTS } from "@/lib/settings";
 import { LabAccountingAuditReportModal } from "@/components/LabAccountingAuditReportModal";
+import { LabReconciliationModal } from "@/components/LabReconciliationModal";
+import { LabAgreementModal } from "@/components/lab/LabAgreementModal";
 import {
   exportLabAccountingToExcel,
   exportLabAccountingToCsv,
@@ -87,6 +89,8 @@ export default function LabAccountingPage() {
   const [search, setSearch] = useState("");
   const [filterAccount, setFilterAccount] = useState<string>("all");
   const [previewLab, setPreviewLab] = useState<LabMapping | null>(null);
+  const [reconcilePartyId, setReconcilePartyId] = useState<number | null>(null);
+  const [agreementLab, setAgreementLab] = useState<{ id: number; name: string } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -735,6 +739,22 @@ export default function LabAccountingPage() {
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => setReconcilePartyId(lab.id)}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                            title="مطابقة أوامر المعمل RX والكشف الدوري"
+                          >
+                            مطابقة RX
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAgreementLab({ id: lab.id, name: lab.name })}
+                            className="rounded-lg border border-indigo-200 px-2 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                            title="اتفاقية العمل ودورية كشف الحساب"
+                          >
+                            الاتفاقية
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setPreviewLab(lab)}
                             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                             title="معاينة نموذج القيد المحاسبي"
@@ -871,6 +891,22 @@ export default function LabAccountingPage() {
           onClose={() => setShowAuditModal(false)}
         />
       )}
+
+      {reconcilePartyId !== null ? (
+        <LabReconciliationModal
+          initialPartyId={reconcilePartyId}
+          onClose={() => setReconcilePartyId(null)}
+        />
+      ) : null}
+
+      {agreementLab ? (
+        <LabAgreementModal
+          partyId={agreementLab.id}
+          labName={agreementLab.name}
+          onClose={() => setAgreementLab(null)}
+          onSaved={() => void loadData()}
+        />
+      ) : null}
     </main>
   );
 }

@@ -260,3 +260,51 @@ describe("cash-desk patient choices belong to the current query and open princip
     expect(onSelectPatient).toHaveBeenCalledTimes(1); expect(onSelectPatient.mock.calls[0][0].id).toBe(alice.id);
   });
 });
+
+describe("cash-desk search distinguishes service failure from no matches", () => {
+  const unavailable = "تعذّر البحث الآن. أعد المحاولة.";
+  const empty = "لا توجد نتائج مطابقة للبحث.";
+
+  it("shows an in-progress status and then no matches only for an empty success", async () => {
+    const request = await start("Alice");
+    expect(text(render().tree)).toContain("جارٍ البحث عن المريض…");
+    const next = await finish(request, []);
+    expect(text(next.tree)).toContain(empty);
+    expect(text(next.tree)).not.toContain(unavailable);
+  });
+
+  it.each([403, 503])("offers a same-query retry after HTTP %i without revealing response details", async (status) => {
+    const failed = await finish(await start("Alice"), { diagnostic: "private upstream detail" }, status);
+    expect(text(failed.tree)).toContain(unavailable);
+    expect(text(failed.tree)).not.toContain(empty);
+    expect(text(failed.tree)).not.toContain("private upstream detail");
+    click(failed.all.find((node) => node.type === "button" && text(node) === "إعادة البحث")!);
+    render();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(requests.map((request) => request.query)).toEqual(["Alice", "Alice"]);
+    await finish(requests[1], [alice]);
+    expect(names()).toEqual([expect.stringContaining("Alice synthetic")]);
+    expect(text(render().tree)).not.toContain(unavailable);
+  });
+
+  it("treats malformed success payloads and network rejection as unavailable", async () => {
+    const malformed = await finish(await start("Alice"), { unexpected: [] });
+    expect(text(malformed.tree)).toContain(unavailable);
+    const pending = await start("Bob");
+    pending.pending.reject(new Error("private transport detail"));
+    await vi.advanceTimersByTimeAsync(0);
+    const display = text(render().tree);
+    expect(display).toContain(unavailable);
+    expect(display).not.toContain("private transport detail");
+    expect(display).not.toContain(empty);
+  });
+
+  it("does not let an older failed response overwrite the new query", async () => {
+    const old = await start("Alice");
+    const latest = await start("Bob");
+    await finish(latest, [bob]);
+    const rendered = await finish(old, {}, 503);
+    expect(names()).toEqual([expect.stringContaining("Bob synthetic")]);
+    expect(text(rendered.tree)).not.toContain(unavailable);
+  });
+});

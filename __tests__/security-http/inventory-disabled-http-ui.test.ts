@@ -1,8 +1,13 @@
+import { INVENTORY_SUPPLIER_NUMBER_SQL } from "../../lib/inventory-domain/supplier-number-schema-proposal";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium, type Browser } from "playwright";
 import { Client } from "pg";
 import { INVENTORY_PROCUREMENT_SQL } from "../../lib/inventory-domain/schema-proposal";
 import { INVENTORY_CUSTODY_SQL } from "../../lib/inventory-domain/custody-schema-proposal";
+import { STAFF_AUTHORITY_SQL } from "../../lib/staff-authority-schema-proposal";
+import { INVENTORY_SUPPLIER_FINANCE_SQL } from "../../lib/inventory-domain/supplier-finance-schema-proposal";
+import { INVENTORY_COMMAND_LIFECYCLE_SQL } from "../../lib/inventory-domain/command-lifecycle-schema-proposal";
+import { INVENTORY_SUPPLIER_TRANSPORT_SQL } from "../../lib/inventory-domain/supplier-transport-schema-proposal";
 import { authedGet, authedMutation, baseUrl, harness } from "./_server";
 let h: Awaited<ReturnType<typeof harness>>, db: Client, browser: Browser;
 beforeAll(async () => {
@@ -18,20 +23,27 @@ afterAll(async () => { await browser?.close(); await db?.end(); });
 it("built main-schema application hides dormant links and rejects every new API command without proposal SQL", async () => {
   const schema = async () => (await db.query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")).rows;
   const before = await schema();
-  // Read proposal names only: never execute either SQL string in this suite.
-  const proposedTables = [...`${INVENTORY_PROCUREMENT_SQL}
-${INVENTORY_CUSTODY_SQL}`.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(match => match[1]);
-  expect(proposedTables).toHaveLength(29);
-  for (const table of proposedTables) expect(before.map(row => row.tablename)).not.toContain(table);
+  // M4 registered 0083–0086 (38 inventory tables); parallel staff authority proposal tables remain unregistered.
+  const registeredInventoryTables = [...`${INVENTORY_PROCUREMENT_SQL}
+${INVENTORY_CUSTODY_SQL}
+${INVENTORY_SUPPLIER_FINANCE_SQL}
+${INVENTORY_COMMAND_LIFECYCLE_SQL}
+${INVENTORY_SUPPLIER_TRANSPORT_SQL}
+${INVENTORY_SUPPLIER_NUMBER_SQL}`.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(match => match[1]);
+  expect(registeredInventoryTables).toHaveLength(38);
+  for (const table of registeredInventoryTables) expect(before.map(row => row.tablename)).toContain(table);
+  const unregisteredAuthorityTables = [...STAFF_AUTHORITY_SQL.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(match => match[1]);
+  expect(unregisteredAuthorityTables).toHaveLength(2);
+  for (const table of unregisteredAuthorityTables) expect(before.map(row => row.tablename)).not.toContain(table);
   const count = async () => (await db.query("SELECT (SELECT count(*) FROM inventory_movements)::int AS movements, (SELECT count(*) FROM audit_log)::int AS audit")).rows[0];
   const beforeCounts = await count();
   for (const actor of [h.sessions.admin, h.sessions.doctorA, h.sessions.reception]) {
-    for (const view of ["", "?view=catalog", "?view=workbench", "?view=custody"]) {
+    for (const view of ["", "?view=catalog", "?view=workbench", "?view=custody", "?view=supplier-finance", "?view=reference-setup", "?view=first-use-readiness"]) {
       const response = await authedGet(`/api/inventory/procurement${view}`, actor);
       expect(response.status).toBe(503);
       expect((await response.json()).code).toBe("inventory_integration_disabled");
     }
-    for (const command of ["request.submit", "request.revise", "request.approve", "order.issue", "order.amend", "receipt.post", "quarantine.resolve", "invoice.match", "custody.dispatch", "custody.acknowledge", "legacy.reconcile", "custody.return_to_store", "custody.consume", "custody.stocktake", "custody.close_package", "custody.propose_settlement", "custody.object_settlement", "custody.approve_waste"]) {
+    for (const command of ["reference.admit", "reference.execute", "reference.lookup", "reference.retire", "supplier.admit", "supplier.execute", "supplier.retire", "request.submit", "request.revise", "request.approve", "order.issue", "order.amend", "receipt.post", "quarantine.resolve", "invoice.match", "custody.dispatch", "custody.acknowledge", "legacy.reconcile", "custody.return_to_store", "custody.consume", "custody.stocktake", "custody.close_package", "custody.propose_settlement", "custody.object_settlement", "custody.approve_waste"]) {
       const response = await authedMutation("/api/inventory/procurement", actor, "POST", JSON.stringify({ command }));
       expect(response.status).toBe(503);
       expect((await response.json()).code).toBe("inventory_integration_disabled");
@@ -55,7 +67,7 @@ ${INVENTORY_CUSTODY_SQL}`.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(mat
         else await page.getByText("لا توجد مواد مسجلة بالمخزن بعد.", { exact: true }).waitFor();
         expect(await page.getByText("جارٍ التحميل…", { exact: true }).count()).toBe(0);
         expect(await page.locator('a[href^="/inventory/procurement"], a[href="/inventory/custody"]').count()).toBe(0);
-        for (const path of ["procurement", "procurement/review", "procurement/operations", "custody"]) {
+        for (const path of ["procurement/setup", "procurement", "procurement/review", "procurement/operations", "custody"]) {
           await page.goto(`${baseUrl}/inventory/${path}`);
           await page.getByTestId("inventory-integration-disabled").waitFor();
           expect(await page.locator("form").count()).toBe(0);

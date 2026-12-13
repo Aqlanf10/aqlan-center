@@ -7,20 +7,22 @@ import { parseLabShadeSpecification, type LabShadeSpecification } from "@/lib/la
 
 import { clinicDateString } from "@/lib/schedule";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
+import { LabReadLifetime } from "@/lib/lab-read-lifetime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatMoney, type Currency } from "@/lib/money";
-import { friendlyDate, friendlyDateLong } from "@/lib/reminders";
+import { friendlyDate } from "@/lib/reminders";
 import {
   type LabOrder,
   LAB_TOOTH_ROLE_META,
   parseLabTeeth,
-  LAB_PRIORITY_LABEL,
   WORK_TYPES,
   labToothInputProblem,
 } from "@/lib/lab";
 import { LabDentalChart } from "./LabDentalChart";
 import { LabPrescriptionModal } from "./LabPrescriptionModal";
 import { LabDeliveryAppointmentModal } from "./LabDeliveryAppointmentModal";
+import { LabCustodyOperationsDrawer } from "./lab/LabCustodyOperationsDrawer";
+import { LAB_PIECE_LOCATION_LABEL, type LabPieceLocation } from "@/lib/lab-operations-custody-types";
 import { useClinicName, useSetting } from "./SettingsProvider";
 import { useSession } from "./SessionProvider";
 import { isAdmin } from "@/lib/roles";
@@ -35,7 +37,7 @@ const STATUS_MAP: Record<string, { label: string; bg: string; text: string }> = 
   cancelled: { label: "ملغى", bg: "bg-slate-50 border-slate-200", text: "text-slate-500" },
 };
 
-type LabReadOwner = { active: boolean; sequence: number; controller: AbortController | null };
+type LabReadOwner = LabReadLifetime;
 type LabName = { labName: string; labPhone: string | null };
 type LabReadState =
   | { owner: LabReadOwner; status: "loading" }
@@ -80,7 +82,6 @@ function isPatientLabList(value: unknown, patientId: number): value is { orders:
 
 export function PatientLabOrders({
   patientId,
-  patientName,
   base = "YER",
 }: {
   patientId: number;
@@ -96,7 +97,7 @@ export function PatientLabOrders({
   const scope = JSON.stringify([patientId, session?.username, session?.role, session?.permissions ?? null]);
   const hasPrincipal = !!session?.username && !!session?.role;
   const hasContext = hasPrincipal && Number.isSafeInteger(patientId) && patientId > 0;
-  const owner = useMemo<LabReadOwner>(() => ({ active: false, sequence: 0, controller: null }), [scope]);
+  const owner = useMemo<LabReadOwner>(() => new LabReadLifetime(scope), [scope]);
   const [readState, setReadState] = useState<LabReadState | null>(null);
   const currentRead = readState?.owner === owner ? readState : null;
   const loading = !currentRead || currentRead.status === "loading";
@@ -122,6 +123,8 @@ export function PatientLabOrders({
   const [doctors, setDoctors] = useState<Array<{ id: number; name: string }>>([]);
   const effectiveDoctorId = session?.role === "doctor" ? "self" : doctorId;
   const [priority, setPriority] = useState<"normal" | "urgent" | "rush">("normal");
+  const [requiresTryIn, setRequiresTryIn] = useState(true);
+  const [custodyOrderId, setCustodyOrderId] = useState<number | null>(null);
   const [details, setDetails] = useState("");
   const [showChart, setShowChart] = useState(false);
   const [sentDate, setSentDate] = useState(initialSentDate);
@@ -143,7 +146,7 @@ export function PatientLabOrders({
   };
 
   useLayoutEffect(() => {
-    owner.active = hasContext;
+    owner.activate(hasContext);
     if (!hasContext) setReadState({ owner, status: "error", message: hasPrincipal
       ? "تعذّر التحقق من سياق المريض."
       : "انتهت الجلسة. سجّل الدخول من جديد." });
@@ -173,21 +176,12 @@ export function PatientLabOrders({
     setDueDate(initialDueDate());
     setCost("");
     setNote("");
-    return () => {
-      owner.active = false;
-      ++owner.sequence;
-      owner.controller?.abort();
-      owner.controller = null;
-    };
+    return () => owner.retire();
   }, [owner, hasContext, hasPrincipal]);
 
   const load = useCallback(async () => {
     if (!owner.active) return;
-    const sequence = ++owner.sequence;
-    owner.controller?.abort();
-    const controller = new AbortController();
-    owner.controller = controller;
-    const current = () => owner.active && owner.sequence === sequence && !controller.signal.aborted;
+    const { controller, current } = owner.begin();
     setReadState({ owner, status: "loading" });
     try {
       const res = await fetch(`/api/lab?patientId=${patientId}`, { cache: "no-store", signal: controller.signal });
@@ -204,10 +198,11 @@ export function PatientLabOrders({
         return;
       }
       setReadState({ owner, status: "success", orders: data.orders, labs: data.labs });
+      return data.orders;
     } catch {
       if (current()) setReadState({ owner, status: "error", message: READ_ERROR });
     } finally {
-      if (current()) owner.controller = null;
+      owner.finish(controller);
     }
   }, [owner, patientId]);
 
@@ -294,6 +289,7 @@ export function PatientLabOrders({
           shade: shade.trim() || undefined,
           shadeSpecification,
           priority,
+          ...(requiresTryIn ? {} : { requiresTryIn: false }),
           details: details.trim() || null,
           sentDate,
           dueDate,
@@ -354,9 +350,12 @@ export function PatientLabOrders({
           : message);
         return;
       }
-      await load();
+      const refreshed = await load();
+      // Open the prompt only after the scoped read confirms current receipt.
       if (owner.active && nextStatus === "received") {
-        setDeliveryAppointmentOrder({ ...target, status: "received" });
+        const confirmed = refreshed?.find(order => order.id === orderId && order.patientId === patientId &&
+          order.status === "received" && order.canBookFinal === true);
+        if (confirmed) setDeliveryAppointmentOrder(confirmed);
       }
     } catch {
       // A lost response does not establish whether the server committed.
@@ -594,6 +593,16 @@ export function PatientLabOrders({
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
               />
             </label>
+
+            <label className="flex items-center gap-2 text-xs font-bold text-navy-900 sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={requiresTryIn}
+                onChange={(e) => setRequiresTryIn(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              <span>يتطلب تجربة في العيادة قبل التركيب النهائي</span>
+            </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
@@ -645,7 +654,8 @@ export function PatientLabOrders({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-navy-900 px-1.5 py-0.5 font-mono text-[10px] font-black text-white">RX-{order.id}</span>
                       <span className="font-extrabold text-navy-900">{order.workType}</span>
                       <span className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${statusConf.bg} ${statusConf.text}`}>
                         {statusConf.label}
@@ -655,6 +665,12 @@ export function PatientLabOrders({
                       المختبر: <span className="font-bold text-navy-800">{order.labName}</span>
                       {order.details ? ` · التفاصيل: ${order.details}` : ""}
                     </p>
+                    {order.pieceLocation ? (
+                      <p className="mt-1 text-[11px] font-bold text-sky-900">
+                        الموقع: {LAB_PIECE_LOCATION_LABEL[order.pieceLocation as LabPieceLocation] ?? order.pieceLocation}
+                        {order.storageDrawer ? ` · درج ${order.storageDrawer}${order.storageSlot ? ` / خانة ${order.storageSlot}` : ""}` : ""}
+                      </p>
+                    ) : null}
 
                     {labToothInputProblem(order.toothNumbers, order.workType) && <p role="status" className="my-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
                       مراجعة بيانات الإرسالية: {labToothInputProblem(order.toothNumbers, order.workType)} لم تُغيّر الأدوار المحفوظة تلقائيًا.
@@ -744,9 +760,9 @@ export function PatientLabOrders({
                       </>
                     ) : null}
 
-                    {order.status === "received" ? (
+                    {order.status === "received" || order.canBookTryIn === true || order.canBookFinal === true ? (
                       <>
-                        <button
+                        {(order.canBookTryIn === true || order.canBookFinal === true) && <button
                           type="button"
                           onClick={() => setDeliveryAppointmentOrder(order)}
                           disabled={busy}
@@ -755,19 +771,43 @@ export function PatientLabOrders({
                         >
                           <span>📅</span>
                           <span>حجز موعد تسليم</span>
-                        </button>
+                        </button>}
 
-                        <button
+                        {order.status === "received" && order.requiresTryIn == null && order.pieceLocation == null && <button
                           type="button"
                           onClick={() => void updateStatus(order.id, "delivered")}
                           disabled={busy}
                           className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white transition-opacity hover:opacity-90"
                         >
                           ✓ تسليم وتركيب للمريض
-                        </button>
+                        </button>}
                       </>
                     ) : null}
 
+                    <button
+                      type="button"
+                      onClick={() => setCustodyOrderId(order.id)}
+                      className="rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-bold text-navy-900 hover:bg-navy-50"
+                      title="عرض وتسجيل سلسلة الحيازة والأدراج"
+                    >
+                      🔒 الحيازة
+                    </button>
+                    <a
+                      href={`/print/lab/${order.id}?mode=label`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      🏷 ملصق
+                    </a>
+                    <a
+                      href={`/print/lab/${order.id}?mode=handover`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      📦 إيصال حيازة
+                    </a>
                     <a
                       href={`/lab`}
                       className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50"
@@ -813,6 +853,14 @@ export function PatientLabOrders({
           }}
         />
       )}
+
+      {custodyOrderId !== null ? (
+        <LabCustodyOperationsDrawer
+          orderId={custodyOrderId}
+          onClose={() => setCustodyOrderId(null)}
+          onMutated={() => void load()}
+        />
+      ) : null}
     </div>
   );
 }

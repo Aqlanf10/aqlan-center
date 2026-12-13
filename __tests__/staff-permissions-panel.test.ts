@@ -53,7 +53,7 @@ import {
   STAFF_CAPABILITY_SPECS,
   computeRoleBaseline,
   type StaffModuleCapability,
-} from "@/lib/staff-modules";
+} from "@/lib/studio-staff-modules";
 import {
   canPerformLiveOwnerOperation,
   loadUserStaffAccessById,
@@ -189,32 +189,15 @@ describe("Staff Settings & Permissions Panel — End-to-End Server Governance & 
     await ensureSchema();
     const pool = getPool();
 
-    // Load earliest seeded admin — automatically bootstrapped as Verified Owner
-    const { rows: adminRows } = await pool.query<{
-      id: number;
-      username: string;
-      display_name: string;
-      password_hash: string;
-    }>(`SELECT id, username, display_name, password_hash FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1`);
-    expect(adminRows.length).toBeGreaterThan(0);
-    const ownerRow = adminRows[0];
-    const ownerToken = createSessionToken({
-      userId: Number(ownerRow.id),
-      username: ownerRow.username,
-      role: "admin",
-      expiresAt: Date.now() + SESSION_DURATION_MS,
-      partyId: null,
-      credentialVersion: sessionCredentialVersion(ownerRow.password_hash),
+    // The fixture provisions its owner explicitly; normal startup must not elect an admin.
+    expect(await resolveVerifiedOwnerUserId()).toBeNull();
+    owner = await createSyntheticUser({
+      username: "staff_owner_synthetic", displayName: "مالك اختباري", role: "admin",
     });
-    owner = {
-      id: Number(ownerRow.id),
-      username: ownerRow.username,
-      displayName: ownerRow.display_name,
-      role: "admin",
-      passwordHash: ownerRow.password_hash,
-      token: ownerToken,
-      partyId: null,
-    };
+    await pool.query(
+      `INSERT INTO staff_owner_bindings (singleton_id, owner_user_id, binding_version, verified_by)
+       VALUES (1, $1, 'owner-v1', 'operator:isolated-staff-panel')`, [owner.id],
+    );
 
     const verifiedOwnerId = await resolveVerifiedOwnerUserId();
     expect(verifiedOwnerId).toBe(owner.id);

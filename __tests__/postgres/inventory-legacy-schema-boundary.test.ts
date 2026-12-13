@@ -35,8 +35,18 @@ async function proposalSchemaAbsent() {
 beforeAll(async () => {
   vi.stubEnv("INVENTORY_INTEGRATION_ENABLED", "false");
   vi.stubEnv("SESSION_SECRET", process.env.SESSION_SECRET);
-  // The runtime baseline is deliberately installed without either proposal.
+  // Withhold the registered 0083–0086 tables on this isolated boundary DB so missing-schema refusal & recovery are proven.
   await db.ensureSchema();
+  await db.getPool().query(`DROP VIEW IF EXISTS inventory_supplier_number_sources, inventory_effective_invoice_allocations, inventory_effective_supplier_invoices CASCADE;
+    DROP TABLE IF EXISTS inventory_supplier_intent_rejections, inventory_supplier_intents, inventory_command_retirements, inventory_command_bindings,
+      supplier_invoice_number_claims, supplier_invoice_cancellations, supplier_invoice_postings, supplier_invoice_revisions, supplier_invoice_finance_roots,
+      custody_settlement_objections, custody_annual_settlements, custody_package_closures, custody_stocktakes, custody_usage_events, custody_waste_approvals,
+      inventory_transfer_ack_lines, inventory_transfer_acknowledgements, inventory_transfer_lines, inventory_transfers,
+      inventory_operations, supplier_invoice_payable_links, supplier_invoice_receipt_allocations, supplier_invoices,
+      quarantine_dispositions, inventory_movement_allocations, stock_lots, goods_receipt_lines, goods_receipts,
+      purchase_order_source_allocations, purchase_order_lines, purchase_orders, purchase_approval_events,
+      purchase_request_lines, purchase_request_revisions, purchase_requests, inventory_approval_policies,
+      inventory_item_unit_versions, inventory_locations CASCADE`);
   await proposalSchemaAbsent();
   session = await purchaseTestSession(`SYN-LEGACY-SCHEMA-${key()}`, "admin");
   doctorParty = (await db.getPool().query("INSERT INTO parties(name,kind) VALUES('Synthetic schema-boundary doctor','doctor') RETURNING id")).rows[0].id;

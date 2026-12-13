@@ -66,21 +66,22 @@ export function isExpenseCategory(value: unknown): value is ExpenseCategory {
   return /^[a-zA-Z0-9_-]{2,64}$/.test(trimmed);
 }
 
-export type PartyKind = "lab" | "supplier" | "doctor";
+export type PartyKind = "lab" | "supplier" | "doctor" | "employee";
 
 export const PARTY_KIND_LABEL: Record<PartyKind, string> = {
   lab: "مختبر",
   supplier: "مورّد",
   doctor: "طبيب",
+  employee: "موظف",
 };
 
 export function isPartyKind(value: unknown): value is PartyKind {
-  return value === "lab" || value === "supplier" || value === "doctor";
+  return value === "lab" || value === "supplier" || value === "doctor" || value === "employee";
 }
 
 /** التصنيف الذي يناسب جهةً من نوع معيّن — يُستعمل لاقتراح التصنيف عند اختيار الجهة. */
 export function categoryForParty(kind: PartyKind): ExpenseCategory {
-  return kind === "lab" ? "lab" : kind === "doctor" ? "commission" : "supplier";
+  return kind === "lab" ? "lab" : kind === "doctor" ? "commission" : kind === "employee" ? "salary" : "supplier";
 }
 
 export interface ExpenseLike {

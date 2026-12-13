@@ -1,13 +1,15 @@
 import type { ClientConfig } from 'pg';
 import { sslForConnection } from '../db-tls';
 
+export type RestoreClientTls = { rootCertPem: string };
+
 /**
  * The configuration sent to the ACTUAL pg.Client by stagedRestore.
  * A PG connection-string sslmode query can replace the ssl object passed here.
  * restore:full therefore passes a validated canonical URL with no sslmode
  * for remote staging, keeping the CA and server identity verification intact.
  */
-export function restoreClientConfigFor(url: string): ClientConfig {
+export function restoreClientConfigFor(url: string, tls?: RestoreClientTls): ClientConfig {
   const parsed = new URL(url);
   const hostname = parsed.hostname;
   const localHost = hostname === '127.0.0.1' || hostname === '[::1]' || hostname === 'localhost';
@@ -21,7 +23,8 @@ export function restoreClientConfigFor(url: string): ClientConfig {
     throw new Error('RESTORE_TLS_UNSAFE_QUERY: remote SSL options must not override verified TLS configuration.');
   }
 
-  const ssl = sslForConnection(url);
+  if (tls && !tls.rootCertPem.trim()) throw new Error("RESTORE_TLS_VERIFICATION_REQUIRED");
+  const ssl = sslForConnection(url, tls);
   // Unlike ordinary read-only connections, a medical-record restore must
   // never accept encrypted-but-unverified remote TLS.
   if (!localHost) {

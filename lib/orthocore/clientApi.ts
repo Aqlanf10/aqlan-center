@@ -403,6 +403,7 @@ export const api = {
     approvedOnly: boolean;
     selectedMediaIds?: string[];
     eyeMaskApplied?: boolean;
+    preview?: boolean;
   }) =>
     clinicFetch<{ ok: boolean; anonymizedCaseCode?: string }>("/api/settings/ortho-privacy/audit-export", {
       method: "POST",

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const boundary = vi.hoisted(() => ({
   requireSession: vi.fn(), listAppointmentsByDate: vi.fn(), findUserByUsername: vi.fn(),
-  doctorOwnedPatientIds: vi.fn(), labWorkForPatients: vi.fn(),
+  labWorkForPatients: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({ requireSession: boundary.requireSession }));
 vi.mock("@/lib/db", () => ({ ...boundary, CLINIC_TIME_ZONE: "America/Los_Angeles" }));
@@ -16,10 +16,9 @@ const get = () => GET(new Request("http://test.invalid/api/appointments?date=202
 beforeEach(() => {
   vi.resetAllMocks();
   boundary.requireSession.mockResolvedValue({ username: "synthetic-staff", role: "reception" });
-  boundary.listAppointmentsByDate.mockResolvedValue(list);
+  boundary.listAppointmentsByDate.mockImplementation(async (_date, doctor?: number) => doctor === undefined ? list : list.filter(row => row.doctorId === doctor));
   boundary.labWorkForPatients.mockResolvedValue([]);
   boundary.findUserByUsername.mockResolvedValue({ partyId: 9, permissions: {} });
-  boundary.doctorOwnedPatientIds.mockResolvedValue(new Set([33]));
 });
 
 describe("canonical zone on the unchanged appointment-list response", () => {
@@ -31,13 +30,15 @@ describe("canonical zone on the unchanged appointment-list response", () => {
     expect(await response.json()).toEqual(list);
   });
 
-  it.each(["restricted", "unlinked", "all"])("keeps %s doctor filtering unchanged while providing its display zone", async (scope) => {
+  it.each(["restricted", "unlinked", "all"])("filters %s appointments by the assigned clinician and preserves the display zone", async (scope) => {
     boundary.requireSession.mockResolvedValue({ username: "synthetic-doctor", role: "doctor" });
     boundary.findUserByUsername.mockResolvedValue(scope === "unlinked" ? null
       : { partyId: 9, permissions: { canViewAllAppointments: scope === "all" } });
     const response = await get();
     expect(response.headers.get("X-Clinic-Time-Zone")).toBe("America/Los_Angeles");
-    expect(await response.json()).toEqual(scope === "unlinked" ? [] : scope === "all" ? list : list.slice(0, 3));
+    if (scope === "restricted") expect(boundary.listAppointmentsByDate).toHaveBeenCalledWith("2026-10-22", 9);
+    if (scope === "unlinked") expect(boundary.listAppointmentsByDate).not.toHaveBeenCalled();
+    expect(await response.json()).toEqual(scope === "unlinked" ? [] : scope === "all" ? list : [list[0]]);
   });
 
   it("does not change failed-request status or expose an appointment payload", async () => {
