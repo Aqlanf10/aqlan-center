@@ -161,6 +161,7 @@ export default function LabPage() {
   const [formExpenseCategoryId, setFormExpenseCategoryId] = useState<string>("");
   const [autoPostExpense, setAutoPostExpense] = useState<boolean>(true);
   const [custodyOrderId, setCustodyOrderId] = useState<number | null>(null);
+  const [showOperationsPanel, setShowOperationsPanel] = useState(false);
   const [opsStaff, setOpsStaff] = useState<Array<{ id: number; displayName: string; role: string; partyId: number | null }>>([]);
   const [opsRefresh, setOpsRefresh] = useState(0);
 
@@ -556,18 +557,30 @@ export default function LabPage() {
         <Stat label="وصلت بالعيادة جاهزة للتركيب" value={summary.waitingFitting} tone={summary.waitingFitting > 0 ? "warn" : "calm"} />
       </section>
 
-      <div className="mb-5">
-        <LabOperationsQueuesPanel
-          onOpenCustodyDrawer={(orderId, staffDirectory) => {
-            setOpsStaff(staffDirectory);
-            setCustodyOrderId(orderId);
-          }}
-          onBookAppointmentOrderId={(orderId) => {
-            const found = feed.orders.find((o) => o.id === orderId) ?? null;
-            if (found) setDeliveryAppointmentOrder(found);
-          }}
-          refreshSignal={opsRefresh}
-        />
+      <div className="mb-5 space-y-3">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowOperationsPanel((prev) => !prev)}
+            data-testid="lab-operations-toggle"
+            className="min-h-11 rounded-xl border border-navy-200 bg-navy-50 px-3 text-xs font-bold text-navy-900 hover:bg-navy-100"
+          >
+            {showOperationsPanel ? "إخفاء لوحة الحيازة والاستثناءات" : "لوحة المتابعة اليومية والحيازة والاستثناءات"}
+          </button>
+        </div>
+        {showOperationsPanel ? (
+          <LabOperationsQueuesPanel
+            onOpenCustodyDrawer={(orderId, staffDirectory) => {
+              setOpsStaff(staffDirectory);
+              setCustodyOrderId(orderId);
+            }}
+            onBookAppointmentOrderId={(orderId) => {
+              const found = feed.orders.find((o) => o.id === orderId) ?? null;
+              if (found) setDeliveryAppointmentOrder(found);
+            }}
+            refreshSignal={opsRefresh}
+          />
+        ) : null}
       </div>
 
       {error ? (

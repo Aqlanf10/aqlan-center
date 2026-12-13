@@ -154,7 +154,8 @@ it("browser RTL 390px: opens lab operations panel and custody drawer on /lab wit
 
   const board = page.getByTestId("canonical-lab-board");
   await board.getByTestId("lab-operations-toggle").click();
-  await board.getByText(/ملخص نهاية الدوام والمناوبة/).waitFor();
+  await board.getByTestId("lab-operations-queues-panel").waitFor();
+  await board.getByText(/لوحة متابعة القطع، المواعيد والاستثناءات اليومية/).waitFor();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await context.close();
   expect(await journey.ddlLog()).toEqual([]);

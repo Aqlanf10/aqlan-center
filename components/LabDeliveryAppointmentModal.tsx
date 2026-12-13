@@ -48,7 +48,7 @@ export function LabDeliveryAppointmentModal({
     () =>
       `${defaultPurpose === "try_in" ? "تجربة عمل المعمل" : "تسليم وتركيب عمل المعمل"}: ${order.workType}${
         order.toothNumbers ? ` [سن ${order.toothNumbers}]` : ""
-      } - RX-${order.id} من مختبر ${order.labName}`,
+      } - RX-${order.id} (طلب معمل #${order.id}) من مختبر ${order.labName}`,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

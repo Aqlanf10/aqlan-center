@@ -97,7 +97,7 @@ export async function readCanonicalLabPrintContext(
 ) {
   return runCanonicalReadSnapshot(session, "read:lab.orders", async (query, scope) => {
     if (scope.patientScope.kind === "none") throw new Error("STAFF_READ_RECORD_SCOPE_DENIED");
-    if (options.requireClinicalSheet && !scope.granted("clinical.lab.order") && !scope.granted("clinical.visits.document")) {
+    if (options.requireClinicalSheet && !scope.granted("clinical.visits.document")) {
       throw new Error("STAFF_READ_RECORD_SCOPE_DENIED");
     }
     const order = await getLabOrderWith(query, orderId);
