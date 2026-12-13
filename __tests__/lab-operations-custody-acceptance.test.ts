@@ -354,8 +354,42 @@ describe("Lab Operations, Chain of Custody, Drawer Audits, and Agreements (PGlit
       date: "2030-05-10",
       time: "15:00",
       doctorId: doctorPartyId,
+      idempotencyKey: "final-return-witness",
     }, coord));
     expect(finalAppt.appointmentId).toBeGreaterThan(0);
+
+    // A second final receipt must be recorded after the previously signed piece is sent back.
+    const firstFinal = finRecv.detail.handoffs.find(h => h.stageCode === "final_receive")!;
+    const payablesAfterFirstFinal = Number((await pool.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM payables WHERE lab_order_id = $1`, [orderId])).rows[0].cnt);
+    const returned = await withTx(client => custody.recordLabCustodyHandoffOn(client, {
+      orderId, stageCode: "adjustment_dispatch", notes: "إعادة القطعة النهائية للتعديل",
+    }, doc));
+    expect(returned.detail.handoffs).toContainEqual(firstFinal);
+    expect(returned.detail.linkedAppointments.find(a => a.id === finalAppt.appointmentId))
+      .toMatchObject({ status: "booked", needsCustodyReview: true });
+    expect(returned.detail.contactAttempts).toEqual(finalAppt.detail.contactAttempts);
+    await expect(withTx(client => custody.bookLabLinkedAppointmentOn(client, {
+      orderId, purpose: "final_delivery", date: "2030-05-10", time: "15:00", doctorId: doctorPartyId,
+    }, coord))).rejects.toMatchObject({ code: "lab_piece_not_final_ready" });
+    await expect(withTx(client => custody.recordLabCustodyHandoffOn(client, {
+      orderId, stageCode: "doctor_close",
+    }, doc))).rejects.toMatchObject({ code: "lab_final_not_received" });
+    await withTx(client => custody.recordLabCustodyHandoffOn(client, { orderId, stageCode: "adjustment_receive" }, nurse));
+    await withTx(client => custody.recordLabCustodyHandoffOn(client, { orderId, stageCode: "final_dispatch" }, nurse));
+    const secondFinal = await withTx(client => custody.recordLabCustodyHandoffOn(client, {
+      orderId, stageCode: "final_receive", storageDrawer: "D1", storageSlot: "S2",
+    }, nurse));
+    expect(secondFinal.detail.handoffs).toContainEqual(firstFinal);
+    expect(secondFinal.detail.handoffs.filter(h => h.stageCode === "final_receive")).toHaveLength(2);
+    expect(secondFinal.detail.linkedAppointments.find(a => a.id === finalAppt.appointmentId))
+      .toMatchObject({ status: "booked", needsCustodyReview: false });
+    const currentAppt = await withTx(client => custody.bookLabLinkedAppointmentOn(client, {
+      orderId, purpose: "final_delivery", date: "2030-05-10", time: "15:00", doctorId: doctorPartyId, idempotencyKey: "final-return-witness",
+    }, coord));
+    expect(currentAppt.replayed).toBe(true);
+    expect(currentAppt.appointmentId).toBe(finalAppt.appointmentId);
+    expect(Number((await pool.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM payables WHERE lab_order_id = $1`, [orderId])).rows[0].cnt))
+      .toBe(payablesAfterFirstFinal);
 
     // Step 9: Doctor clinical close
     const closed = await withTx((client) => custody.recordLabCustodyHandoffOn(client, {

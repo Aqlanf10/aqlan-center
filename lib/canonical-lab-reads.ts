@@ -35,7 +35,7 @@ const CLINICAL_KEYS = Object.freeze([
   "sentDate", "dueDate", "status", "receivedAt", "deliveredAt", "doctorId", "doctorName", "visitId", "toothCode", "source",
   "qualityCheck", "qualityNotes", "remakeOriginalId", "remakeReason", "technicianName", "note", "createdAt",
   "requiresTryIn", "pieceLocation", "storageDrawer", "storageSlot", "currentCycleNo",
-  "tryInReadyAt", "finalReadyAt", "doctorClosedAt", "custodyNurseUserId", "coordinatorUserId",
+  "tryInReadyAt", "finalReadyAt", "canBookTryIn", "canBookFinal", "doctorClosedAt", "custodyNurseUserId", "coordinatorUserId",
   "closingDoctorUserId", "nextActionCode", "nextActionDueAt", "nextActionOwnerUserId", "openExceptionCount",
 ] as const satisfies readonly (keyof LabOrderClinicalDTO)[]);
 

@@ -121,6 +121,8 @@ export interface LabOrderClinicalDTO {
   currentCycleNo?: number;
   tryInReadyAt?: string | null;
   finalReadyAt?: string | null;
+  canBookTryIn?: boolean;
+  canBookFinal?: boolean;
   doctorClosedAt?: string | null;
   custodyNurseUserId?: number | null;
   coordinatorUserId?: number | null;

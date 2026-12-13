@@ -35,7 +35,7 @@ const ACCOUNTS = {
 
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
-const ids = { patientId: 0, labPartyId: 0, orderId: 0 };
+const ids = { patientId: 0, labPartyId: 0, orderId: 0, returningOrderId: 0, finalAppointmentId: 0 };
 const internalPrintCanaries = ["SYN-CUSTODY-PRIVATE-NOTE", "SYN-CUSTODY-PRIVATE-ACTOR", "SYN-CUSTODY-PRIVATE-DRAWER"];
 
 beforeAll(async () => {
@@ -61,8 +61,8 @@ beforeAll(async () => {
       ).rows[0].id;
       ids.orderId = (
         await db.query<{ id: number }>(
-          `INSERT INTO lab_orders (patient_id, party_id, doctor_id, lab_name, work_type, status, sent_date, due_date, cost_minor, cost_currency, base_amount_minor, requires_try_in, piece_location, try_in_ready_at)
-           VALUES ($1, $2, $3, 'مختبر التشغيل التجريبي', 'تاج خزفي مع تجربة', 'sent', '2030-05-01', '2030-05-06', 88000, 'YER', 88000, TRUE, 'clinic_drawer', NOW())
+          `INSERT INTO lab_orders (patient_id, party_id, doctor_id, lab_name, work_type, status, sent_date, due_date, cost_minor, cost_currency, base_amount_minor, requires_try_in, piece_location, try_in_ready_at, storage_drawer, storage_slot)
+           VALUES ($1, $2, $3, 'مختبر التشغيل التجريبي', 'تاج خزفي مع تجربة', 'sent', '2030-05-01', '2030-05-06', 88000, 'YER', 88000, TRUE, 'clinic_drawer', NOW(), 'اختبار', '01')
            RETURNING id`,
           [ids.patientId, ids.labPartyId, parties.doctor!],
         )
@@ -73,6 +73,25 @@ beforeAll(async () => {
          VALUES ($1, 1, 'try_in_receive', 'clinic_drawer', $2, $3, 'clinic_user_ack', $4, $5)`,
         [ids.orderId, userIds.coordinator, internalPrintCanaries[1], internalPrintCanaries[0], internalPrintCanaries[2]],
       );
+      ids.returningOrderId = (await db.query<{ id: number }>(
+        `INSERT INTO lab_orders (patient_id, party_id, doctor_id, lab_name, work_type, status, sent_date, due_date,
+           requires_try_in, piece_location, current_cycle_no, final_ready_at, storage_drawer, storage_slot, priority)
+           VALUES ($1, $2, $3, 'مختبر التشغيل التجريبي', 'اختبار قطعة راجعة', 'received', '2030-05-01', '2030-05-06',
+                   FALSE, 'at_lab', 2, NOW(), 'اختبار', '02', 'urgent') RETURNING id`,
+        [ids.patientId, ids.labPartyId, parties.doctor!],
+      )).rows[0].id;
+      await db.query(
+        `INSERT INTO lab_custody_handoffs
+          (lab_order_id, cycle_no, stage_code, location_after, recorded_by_user_id, recorded_by_name, proof_kind)
+          VALUES ($1, 1, 'final_receive', 'clinic_drawer', $2, 'منسق اختبار', 'clinic_user_ack')`,
+        [ids.returningOrderId, userIds.coordinator],
+      );
+      ids.finalAppointmentId = (await db.query<{ id: number }>(
+        `INSERT INTO appointments (patient_id, doctor_id, scheduled_date, scheduled_time, duration_minutes, status,
+           lab_order_id, lab_appointment_purpose)
+           VALUES ($1,$2,'2030-05-08','14:00',30,'booked',$3,'final_delivery') RETURNING id`,
+        [ids.patientId, parties.doctor!, ids.returningOrderId],
+      )).rows[0].id;
     },
   });
 }, 300_000);
@@ -169,6 +188,17 @@ it("browser RTL 390px: opens lab operations panel and custody drawer on /lab wit
   await board.getByTestId("lab-operations-toggle").click();
   await board.getByTestId("lab-operations-queues-panel").waitFor();
   await board.getByText(/لوحة متابعة القطع، المواعيد والاستثناءات اليومية/).waitFor();
+  const returningDetail = await journey.api(`/api/lab/operations?orderId=${ids.returningOrderId}`, (await journey.login("coordinator")).cookie);
+  expect(returningDetail.status).toBe(200);
+  expect((await returningDetail.json()).detail.linkedAppointments).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: ids.finalAppointmentId, status: "booked", needsCustodyReview: true }),
+  ]));
+  await board.getByRole("button", { name: /مستعجل اليوم/ }).click();
+  const returnRow = board.getByTestId("lab-operations-queues-panel").getByText("اختبار قطعة راجعة").locator("../../..");
+  await returnRow.waitFor();
+  expect(await returnRow.getByRole("button", { name: "حجز موعد", exact: true }).count()).toBe(0);
+  await returnRow.getByRole("button", { name: "سلسلة الحيازة" }).click();
+  await page.getByRole("status").filter({ hasText: "القطعة النهائية ليست في درج العيادة الآن" }).waitFor();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await context.close();
   expect(await journey.ddlLog()).toEqual([]);

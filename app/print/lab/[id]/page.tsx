@@ -125,12 +125,12 @@ export default async function LabOrderPrintPage({
   const hasPrimaryTeeth = primaryArches.some((arch) => arch.teeth.some((code) => selectedTeethCodes.includes(code)));
 
   if (mode === "label") {
-    const stageSummary = custody?.requiresTryIn === false
-      ? "بدون تجربة (نهائي مباشر)"
-      : custody?.finalReadyAt
-        ? "نهائي جاهز للتركيب"
-        : custody?.tryInReadyAt
-          ? "قطعة تجربة"
+    const stageSummary = custody?.currentFinalReceived
+      ? "نهائي جاهز للتركيب"
+      : custody?.currentTryInReceived
+        ? "قطعة تجربة"
+        : custody?.requiresTryIn === false
+          ? "بدون تجربة (نهائي مباشر)"
           : "قيد التجهيز / عند المعمل";
     return (
       <>

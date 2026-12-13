@@ -350,9 +350,7 @@ export function PatientLabOrders({
         return;
       }
       await load();
-      if (owner.active && nextStatus === "received") {
-        setDeliveryAppointmentOrder({ ...target, status: "received" });
-      }
+      // Reopen booking from the refreshed order only; the old snapshot cannot establish custody.
     } catch {
       // A lost response does not establish whether the server committed.
       if (owner.active) setStatusError("تعذّر تأكيد تحديث حالة طلب المعمل. تحقّق من حالته قبل إعادة المحاولة.");
@@ -756,9 +754,9 @@ export function PatientLabOrders({
                       </>
                     ) : null}
 
-                    {order.status === "received" ? (
+                    {order.status === "received" || order.canBookTryIn || order.canBookFinal ? (
                       <>
-                        <button
+                        {(order.canBookTryIn || order.canBookFinal) && <button
                           type="button"
                           onClick={() => setDeliveryAppointmentOrder(order)}
                           disabled={busy}
@@ -767,16 +765,16 @@ export function PatientLabOrders({
                         >
                           <span>📅</span>
                           <span>حجز موعد تسليم</span>
-                        </button>
+                        </button>}
 
-                        <button
+                        {order.status === "received" && order.requiresTryIn == null && order.pieceLocation == null && <button
                           type="button"
                           onClick={() => void updateStatus(order.id, "delivered")}
                           disabled={busy}
                           className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white transition-opacity hover:opacity-90"
                         >
                           ✓ تسليم وتركيب للمريض
-                        </button>
+                        </button>}
                       </>
                     ) : null}
 

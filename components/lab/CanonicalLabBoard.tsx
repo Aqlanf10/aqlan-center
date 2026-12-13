@@ -208,7 +208,7 @@ export function CanonicalLabBoard() {
                     </button>
                     <Link href={`/print/lab/${order.id}?mode=label`} target="_blank" className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">🏷 ملصق</Link>
                     <Link href={`/print/lab/${order.id}?mode=handover`} target="_blank" className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">📦 إيصال حيازة</Link>
-                    {(order.status === "received" || order.tryInReadyAt || order.finalReadyAt) ? (
+                    {(order.canBookTryIn || order.canBookFinal) ? (
                       <button
                         type="button"
                         onClick={() => setBookingOrder(order)}

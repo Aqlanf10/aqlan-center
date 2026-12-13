@@ -256,7 +256,7 @@ export function LabOperationsQueuesPanel({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                {onBookAppointmentOrderId && (item.tryInReadyAt || item.finalReadyAt || item.status === "received") && (
+                {onBookAppointmentOrderId && (item.canBookTryIn || item.canBookFinal) && (
                   <button
                     type="button"
                     onClick={() => onBookAppointmentOrderId(item.orderId)}

@@ -1,3 +1,4 @@
+import { labCurrentReceiptSql } from "./lab-current-receipt-sql";
 import type { AppointmentDoctorFilter } from "./studio-appointment-scope";
 import { rotateResetStaffIdentityInTransaction } from "./staff-authority-lifecycle.mjs";
 import { protectInventoryHistoryForReset } from "./inventory-domain/reset-protection";
@@ -7628,6 +7629,8 @@ interface LabOrderRow {
   current_cycle_no?: number | null;
   try_in_ready_at?: Date | null;
   final_ready_at?: Date | null;
+  can_book_try_in: boolean;
+  can_book_final: boolean;
   doctor_closed_at?: Date | null;
   custody_nurse_user_id?: number | null;
   coordinator_user_id?: number | null;
@@ -7695,6 +7698,8 @@ function toLabOrder(row: LabOrderRow): LabOrder {
     currentCycleNo: row.current_cycle_no ?? 1,
     tryInReadyAt: row.try_in_ready_at ? row.try_in_ready_at.toISOString() : null,
     finalReadyAt: row.final_ready_at ? row.final_ready_at.toISOString() : null,
+    canBookTryIn: row.can_book_try_in,
+    canBookFinal: row.can_book_final,
     doctorClosedAt: row.doctor_closed_at ? row.doctor_closed_at.toISOString() : null,
     custodyNurseUserId: row.custody_nurse_user_id ?? null,
     coordinatorUserId: row.coordinator_user_id ?? null,
@@ -7742,6 +7747,8 @@ const LAB_SELECT = `
          l.posted_at, l.created_at,
          l.requires_try_in, l.piece_location, l.storage_drawer, l.storage_slot,
          l.current_cycle_no, l.try_in_ready_at, l.final_ready_at, l.doctor_closed_at,
+         ${labCurrentReceiptSql("l", "try_in_receive")} AS can_book_try_in,
+         ${labCurrentReceiptSql("l", "final_receive")} AS can_book_final,
          l.custody_nurse_user_id, l.coordinator_user_id, l.closing_doctor_user_id,
          l.next_action_code, l.next_action_due_at, l.next_action_owner_user_id,
          (SELECT COUNT(*)::int FROM lab_exceptions ex WHERE ex.lab_order_id = l.id AND ex.status IN ('open','acknowledged')) AS open_exception_count

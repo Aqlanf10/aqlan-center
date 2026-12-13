@@ -29,12 +29,10 @@ export function LabDeliveryAppointmentModal({
   // تصل جوّال المريض يُسقط ثقته بالمركز كله.
   const settingsName = useSetting("clinic.name");
   const resolvedName = clinicName ?? settingsName;
-  const onlyTryInArrived = Boolean(order.tryInReadyAt) && !order.finalReadyAt;
-  const defaultPurpose: LabBookingPurpose = order.finalReadyAt || order.requiresTryIn === false
-    ? "final_delivery"
-    : order.tryInReadyAt
-    ? "try_in"
-    : "final_delivery";
+  const onlyTryInArrived = Boolean(order.canBookTryIn) && !order.canBookFinal;
+  const defaultPurpose: LabBookingPurpose = onlyTryInArrived ? "try_in" : "final_delivery";
+  const purposeAllowed = (value: LabBookingPurpose) => value === "try_in" ? Boolean(order.canBookTryIn)
+    : value === "final_delivery" ? Boolean(order.canBookFinal) : Boolean(order.canBookTryIn || order.canBookFinal);
   const [purpose, setPurpose] = useState<LabBookingPurpose>(defaultPurpose);
   const [date, setDate] = useState(() => {
     const d = new Date();
@@ -90,7 +88,7 @@ export function LabDeliveryAppointmentModal({
 
   if (!isOpen) return null;
 
-  const finalBlockedByTryInOnly = purpose === "final_delivery" && onlyTryInArrived;
+  const blockedPurpose = !purposeAllowed(purpose);
 
   /* رقم واتساب معياري: الأرقام المحلية القصيرة تُسبق ببادئة الدولة كما في بقية
      النظام — الرقم الخام كان يولّد رابطًا لا يفتح محادثة. */
@@ -111,8 +109,8 @@ export function LabDeliveryAppointmentModal({
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !date || !time) return;
-    if (finalBlockedByTryInOnly) {
-      setError("وصلت التجربة فقط — لا يُحجز موعد التركيب النهائي قبل استلام القطعة النهائية.");
+    if (blockedPurpose) {
+      setError("لا يمكن حجز هذا الموعد قبل تأكيد الاستلام الحالي في درج العيادة.");
       return;
     }
 
@@ -181,7 +179,7 @@ export function LabDeliveryAppointmentModal({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                وصلت التركيبة السنية من المختبر وتتطلب حجز موعد في جدول العيادة
+                سُجّل استلام قطعة من المعمل. اختر نوع الموعد حسب القطعة الموجودة.
               </p>
             </div>
           </div>
@@ -218,7 +216,7 @@ export function LabDeliveryAppointmentModal({
         </div>
 
         {/* WhatsApp Quick Patient Notification */}
-        {patientWa && (
+        {patientWa && !blockedPurpose && purpose !== "adjustment_check" && (
           <div className="mb-4 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
             <div className="flex items-center gap-2">
               <span className="text-lg">💬</span>
@@ -263,7 +261,7 @@ export function LabDeliveryAppointmentModal({
                   ["final_delivery", "تركيب نهائي", "يتطلب وصول النهائي"],
                 ] as const).map(([key, label, hint]) => {
                   const selected = purpose === key;
-                  const blocked = key === "final_delivery" && onlyTryInArrived;
+                  const blocked = !purposeAllowed(key);
                   return (
                     <button
                       key={key}
@@ -405,7 +403,7 @@ export function LabDeliveryAppointmentModal({
               </button>
               <button
                 type="submit"
-                disabled={busy || finalBlockedByTryInOnly}
+                disabled={busy || blockedPurpose}
                 className="flex-1 rounded-xl bg-navy-950 py-2 text-xs font-black text-white shadow-xs hover:bg-navy-900 disabled:opacity-50"
               >
                 {busy ? "جارٍ الحجز…" : purpose === "try_in" ? "📅 تأكيد موعد التجربة" : purpose === "adjustment_check" ? "📅 تأكيد موعد فحص التعديل" : "📅 تأكيد موعد التركيب النهائي"}

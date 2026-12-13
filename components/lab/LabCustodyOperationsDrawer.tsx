@@ -210,6 +210,11 @@ export function LabCustodyOperationsDrawer({
 
         {detail && (
           <>
+            {detail.linkedAppointments.filter((a) => a.needsCustodyReview).map((a) => (
+              <div key={a.id} role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-bold text-amber-950">
+                على منسق المعامل مراجعة موعد التركيب النهائي ({a.scheduledDate}، {a.scheduledTime}): القطعة النهائية ليست في درج العيادة الآن. الموعد لم يُلغَ ولم تُرسل رسالة.
+              </div>
+            ))}
             {/* Open Exceptions for this order */}
             {detail.exceptions.some((e) => e.status !== "resolved") && (
               <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">

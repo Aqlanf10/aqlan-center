@@ -137,6 +137,8 @@ export interface LabOrderCustodyDetail {
   readonly currentCycleNo: number;
   readonly tryInReadyAt: string | null;
   readonly finalReadyAt: string | null;
+  readonly currentFinalReceived?: boolean;
+  readonly currentTryInReceived?: boolean;
   readonly doctorClosedAt: string | null;
   readonly doctorClosedByName: string | null;
   readonly doctorClosingNotes: string | null;
@@ -179,6 +181,7 @@ export interface LabOrderCustodyDetail {
     readonly scheduledTime: string;
     readonly durationMinutes: number;
     readonly purpose: LabAppointmentPurpose;
+    readonly needsCustodyReview?: boolean;
     readonly status: string;
     readonly doctorId: number | null;
     readonly doctorName: string | null;
@@ -231,6 +234,8 @@ export interface LabOperationsQueueRow {
   readonly nextActionOwnerName: string | null;
   readonly tryInReadyAt: string | null;
   readonly finalReadyAt: string | null;
+  readonly canBookTryIn: boolean;
+  readonly canBookFinal: boolean;
   readonly doctorId: number | null;
   readonly openExceptionCount: number;
 }

@@ -1,3 +1,4 @@
+import { labCurrentReceiptSql } from "./lab-current-receipt-sql";
 import "server-only";
 import { insertAppointmentOnClient, type DbClient } from "./db";
 import { describeAudit, sanitizeDetails } from "./audit";
@@ -380,6 +381,9 @@ export async function getLabOrderCustodyDetailOn(
 
   const recordedHandoffs = handoffsRes.rows.filter((h) => h.applicability === "recorded");
   const lastHandoff = recordedHandoffs.at(-1) ?? null;
+  const currentReceived = (stage: "try_in_receive" | "final_receive") => hasPhysicalDrawer(order)
+    && recordedHandoffs.some(h => h.cycle_no === order.current_cycle_no
+      && h.stage_code === stage && h.location_after === "clinic_drawer");
 
   return {
     orderId: order.id,
@@ -404,6 +408,8 @@ export async function getLabOrderCustodyDetailOn(
     currentCycleNo: order.current_cycle_no,
     tryInReadyAt: order.try_in_ready_at ? order.try_in_ready_at.toISOString() : null,
     finalReadyAt: order.final_ready_at ? order.final_ready_at.toISOString() : null,
+    currentFinalReceived: currentReceived("final_receive"),
+    currentTryInReceived: currentReceived("try_in_receive"),
     doctorClosedAt: order.doctor_closed_at ? order.doctor_closed_at.toISOString() : null,
     doctorClosedByName: order.doctor_closed_by_name ?? null,
     doctorClosingNotes: order.doctor_closing_notes ?? null,
@@ -465,6 +471,9 @@ export async function getLabOrderCustodyDetailOn(
       durationMinutes: a.duration_minutes,
       purpose: a.lab_appointment_purpose,
       status: a.status,
+      needsCustodyReview: !isLegacyCustody(order) && !order.doctor_closed_at && order.status !== "cancelled"
+        && a.lab_appointment_purpose === "final_delivery" && ["booked", "arrived", "in_visit"].includes(a.status)
+        && !currentReceived("final_receive"),
       doctorId: a.doctor_id,
       doctorName: a.doctor_name,
     })),
@@ -544,13 +553,14 @@ export async function recordLabCustodyHandoffOn(
     custody_nurse_user_id: number | null;
     coordinator_user_id: number | null;
     closing_doctor_user_id: number | null;
-    final_ready_at: Date | null;
+    storage_drawer: string | null;
+    storage_slot: string | null;
   }>(
     `SELECT id, patient_id, status, party_id, cost_minor, cost_currency, base_amount_minor, exchange_rate,
             payable_id, financial_status, remake_original_id, work_type, details, due_date,
             expense_category_id, expense_account_code, payable_account_code, is_posted,
             requires_try_in, piece_location, current_cycle_no,
-            custody_nurse_user_id, coordinator_user_id, closing_doctor_user_id, final_ready_at
+            custody_nurse_user_id, coordinator_user_id, closing_doctor_user_id, storage_drawer, storage_slot
        FROM lab_orders
       WHERE id = $1
       FOR UPDATE`,
@@ -600,7 +610,10 @@ export async function recordLabCustodyHandoffOn(
     if (!canClose) {
       throw new LabOperationsCustodyError("lab_doctor_close_required", 403, "توقيع الإغلاق النهائي التاسع مقتصر على الطبيب أو المالك المخوّل.");
     }
-    if (!order.final_ready_at && order.status !== "received" && order.status !== "delivered") {
+    const finalReady = isLegacyCustody(order)
+      ? order.status === "received" || order.status === "delivered"
+      : await hasCurrentClinicReceipt(client, order, "final_receive");
+    if (!finalReady) {
       throw new LabOperationsCustodyError("lab_final_not_received", 409, "لا يُغلق العمل قبل استلام القطعة النهائية في العيادة.");
     }
   }
@@ -1003,8 +1016,30 @@ export async function recordLabHandoverOn(
   return { id: Number(created.id) };
 }
 
+function isLegacyCustody(order: { requires_try_in: boolean | null; piece_location: LabPieceLocation | null }) {
+  return order.requires_try_in === null && order.piece_location === null;
+}
+
+function hasPhysicalDrawer(order: { piece_location: LabPieceLocation | null; storage_drawer: string | null; storage_slot: string | null }) {
+  return order.piece_location === "clinic_drawer" && Boolean(order.storage_drawer?.trim() && order.storage_slot?.trim());
+}
+
+async function hasCurrentClinicReceipt(
+  client: DbClient,
+  order: { id: number; current_cycle_no: number; piece_location: LabPieceLocation | null; storage_drawer: string | null; storage_slot: string | null },
+  stage: "try_in_receive" | "final_receive",
+) {
+  if (!hasPhysicalDrawer(order)) return false;
+  const { rows: [receipt] } = await client.query<{ id: number }>(
+    `SELECT id FROM lab_custody_handoffs WHERE lab_order_id = $1 AND cycle_no = $2 AND stage_code = $3
+      AND applicability = 'recorded' AND location_after = 'clinic_drawer' LIMIT 1`,
+    [order.id, order.current_cycle_no, stage],
+  );
+  return Boolean(receipt);
+}
+
 /** Books an appointment directly linked to `lab_order_id` + purpose, refusing
- * `final_delivery` until `final_ready_at` exists and checking doctor slot overlap. */
+ * `final_delivery` until the current final piece is in the drawer; checks doctor slot overlap. */
 export async function bookLabLinkedAppointmentOn(
   client: DbClient,
   input: {
@@ -1034,13 +1069,14 @@ export async function bookLabLinkedAppointmentOn(
     work_type: string;
     requires_try_in: boolean | null;
     piece_location: LabPieceLocation | null;
-    try_in_ready_at: Date | null;
-    final_ready_at: Date | null;
+    current_cycle_no: number;
+    storage_drawer: string | null;
+    storage_slot: string | null;
     coordinator_user_id: number | null;
     closing_doctor_user_id: number | null;
   }>(
     `SELECT id, patient_id, doctor_id, status, work_type, requires_try_in, piece_location,
-            try_in_ready_at, final_ready_at, coordinator_user_id, closing_doctor_user_id
+            current_cycle_no, storage_drawer, storage_slot, coordinator_user_id, closing_doctor_user_id
        FROM lab_orders WHERE id = $1 FOR UPDATE`,
     [input.orderId],
   );
@@ -1053,9 +1089,9 @@ export async function bookLabLinkedAppointmentOn(
   }
 
   // Piece readiness gating: try-in arrival NEVER unlocks final_delivery.
-  const isLegacyUnmigrated = order.requires_try_in === null && order.piece_location === null;
+  const isLegacyUnmigrated = isLegacyCustody(order);
   if (input.purpose === "final_delivery") {
-    const finalReady = order.final_ready_at !== null || (isLegacyUnmigrated && order.status === "received");
+    const finalReady = isLegacyUnmigrated ? order.status === "received" : await hasCurrentClinicReceipt(client, order, "final_receive");
     if (!finalReady) {
       throw new LabOperationsCustodyError(
         "lab_piece_not_final_ready",
@@ -1064,7 +1100,7 @@ export async function bookLabLinkedAppointmentOn(
       );
     }
   } else if (input.purpose === "try_in") {
-    const tryInReady = order.try_in_ready_at !== null || order.piece_location === "clinic_drawer" || (isLegacyUnmigrated && order.status === "received");
+    const tryInReady = isLegacyUnmigrated ? order.status === "received" : await hasCurrentClinicReceipt(client, order, "try_in_receive");
     if (!tryInReady) {
       throw new LabOperationsCustodyError("lab_piece_not_try_in_ready", 409, "قطعة التجربة لم تصل إلى درج العيادة بعد.");
     }
@@ -1507,6 +1543,8 @@ export async function readLabOperationsDashboardOn(
       coordinator_user_id: number | null;
       closing_doctor_user_id: number | null;
       has_active_appt: boolean;
+      can_book_try_in: boolean;
+      can_book_final: boolean;
       open_exception_count: string;
     }>(
       `SELECT o.id, o.patient_id, p.full_name AS patient_name, p.patient_number,
@@ -1515,6 +1553,8 @@ export async function readLabOperationsDashboardOn(
               o.next_action_code, o.next_action_owner_user_id,
               COALESCE(NULLIF(TRIM(ou.display_name), ''), ou.username) AS next_action_owner_name,
               o.try_in_ready_at, o.final_ready_at, o.doctor_id,
+              ${labCurrentReceiptSql("o", "try_in_receive")} AS can_book_try_in,
+              ${labCurrentReceiptSql("o", "final_receive")} AS can_book_final,
               o.custody_nurse_user_id, o.coordinator_user_id, o.closing_doctor_user_id,
               EXISTS (
                 SELECT 1 FROM appointments a
@@ -1629,6 +1669,8 @@ export async function readLabOperationsDashboardOn(
     nextActionOwnerName: r.next_action_owner_name,
     tryInReadyAt: r.try_in_ready_at ? r.try_in_ready_at.toISOString() : null,
     finalReadyAt: r.final_ready_at ? r.final_ready_at.toISOString() : null,
+    canBookTryIn: r.can_book_try_in,
+    canBookFinal: r.can_book_final,
     doctorId: r.doctor_id,
     openExceptionCount: Number(r.open_exception_count ?? 0),
   });
@@ -1638,7 +1680,7 @@ export async function readLabOperationsDashboardOn(
     .filter((r) => ["sent", "in_progress", "remake"].includes(r.status) && dateYmd(r.due_date) < today && r.piece_location !== "clinic_drawer")
     .map(toQueueRow);
   const arrivedWithoutAppointment = rows
-    .filter((r) => (r.piece_location === "clinic_drawer" || r.status === "received") && !r.has_active_appt)
+    .filter((r) => (r.can_book_try_in || r.can_book_final) && !r.has_active_appt)
     .map(toQueueRow);
   const urgentToday = rows
     .filter((r) => r.priority === "urgent" || r.priority === "rush" || dateYmd(r.due_date) === today)
@@ -1669,7 +1711,7 @@ export async function readLabOperationsDashboardOn(
       workType: r.work_type,
       storageDrawer: r.storage_drawer,
       storageSlot: r.storage_slot,
-      stageLabel: r.final_ready_at ? "نهائي جاهز للتركيب" : r.try_in_ready_at ? "تجربة جاهزة" : "في الدرج",
+      stageLabel: r.can_book_final ? "نهائي جاهز للتركيب" : r.can_book_try_in ? "تجربة جاهزة" : "في الدرج",
     }));
 
   return {
