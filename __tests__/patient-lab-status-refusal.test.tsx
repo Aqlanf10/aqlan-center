@@ -123,7 +123,7 @@ const response = (status: number, payload: unknown) => ({
 }) as Response;
 
 const order = (id: number, status: LabOrder["status"]): LabOrder => ({
-  id, status, patientId: 82001, patientName: "Synthetic patient", patientNumber: "SYN-82001",
+  id, status, canBookFinal: status === "received", canBookTryIn: status === "received", patientId: 82001, patientName: "Synthetic patient", patientNumber: "SYN-82001",
   patientPhone: null, labName: "Synthetic lab", labPhone: null, partyId: null, labServiceId: null,
   workType: `Synthetic crown ${id}`, details: "Synthetic detail", toothNumbers: "14", shade: "A2",
   stumpShade: null, priority: "normal", impressionType: "physical", sentDate: "2026-10-01",
@@ -304,7 +304,7 @@ describe.each(actions)("patient lab status refusal: $id to $status", (action) =>
     const retry = deferred<Response>();
     write = () => retry.promise;
     read = async () => response(200, {
-      orders: originalOrders.map((item) => item.id === action.id ? { ...item, status: action.status } : item), labs: [],
+      orders: originalOrders.map((item) => item.id === action.id ? order(item.id, action.status) : item), labs: [],
     });
     invoke(action);
     expect(alerts()).toEqual([]);
@@ -317,7 +317,7 @@ describe.each(actions)("patient lab status refusal: $id to $status", (action) =>
     expect(reads()).toHaveLength(2);
     expect(alerts()).toEqual([]);
     if (action.status === "received") {
-      expect(booking()?.props.order).toEqual({ ...originalOrders.find((item) => item.id === action.id), status: "received" });
+      expect(booking()?.props.order).toEqual(order(action.id, "received"));
     } else {
       expect(booking()).toBeUndefined();
       expect(contents(card(action.id))).toContain("تم التسليم للمريض");
@@ -353,12 +353,12 @@ describe.each(actions)("patient lab status refusal: $id to $status", (action) =>
     click(); other();
     expect(writes()).toHaveLength(1);
     refresh.resolve(response(200, {
-      orders: originalOrders.map((item) => item.id === action.id ? { ...item, status: action.status } : item), labs: [],
+      orders: originalOrders.map((item) => item.id === action.id ? order(item.id, action.status) : item), labs: [],
     }));
     await flush();
     expect(alerts()).toEqual([]);
     if (action.status === "received") {
-      expect(booking()?.props.order).toEqual({ ...originalOrders.find((item) => item.id === action.id), status: "received" });
+      expect(booking()?.props.order).toEqual(order(action.id, "received"));
       (booking()!.props.onClose as () => void)();
       expect(booking()).toBeUndefined();
     } else expect(booking()).toBeUndefined();
@@ -373,7 +373,7 @@ describe.each(actions)("patient lab status refusal: $id to $status", (action) =>
     expect(writes()).toHaveLength(1);
     assertWrite(action);
     expect(reads()).toHaveLength(2);
-    expect(Boolean(booking())).toBe(action.status === "received");
+    expect(booking()).toBeUndefined(); // Refreshed status did not yet move; do not assume readiness.
   });
 
   it.each(["refusal", "network"])("retains a %s after an unrelated delayed list read completes", async (outcome) => {
@@ -468,4 +468,18 @@ it("blocks a same-tick create submission after a status command started", async 
   pending.resolve(response(409, { message: "Synthetic refusal" }));
   await flush();
   assertUnlocked();
+});
+
+it("does not reopen booking when the refreshed order has no current final receipt", async () => {
+  read = async () => response(200, {
+    orders: originalOrders.map(item => item.id === 81001
+      ? { ...item, status: "received", pieceLocation: "at_lab", canBookTryIn: false, canBookFinal: false } : item),
+    labs: [],
+  });
+  invoke(actions[0]);
+  await flush();
+  expect(writes()).toHaveLength(1);
+  expect(reads()).toHaveLength(2);
+  expect(booking()).toBeUndefined();
+  expect(contents(card(81001))).not.toContain("حجز موعد تسليم");
 });

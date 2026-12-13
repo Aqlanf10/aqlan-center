@@ -78,7 +78,7 @@ describe("actual lab document render privacy", () => {
     mocks.getSettingsSafe.mockResolvedValue({ ...settings, "lab.patient_identity_mode": identity });
     const custodySecrets = ["PRIVATE_BAG_SLOT", "PRIVATE_BAG_DRAWER", "PRIVATE_BAG_ACTOR", "PRIVATE_BAG_COURIER", "PRIVATE_BAG_RECEIPT", "PRIVATE_BAG_NOTE", "PRIVATE_BAG_NURSE"];
     mocks.custody.mockResolvedValue({
-      currentCycleNo: 2, requiresTryIn: true, tryInReadyAt: "2000-02-04T10:00:00Z",
+      currentCycleNo: 2, requiresTryIn: true, currentTryInReceived: true, currentFinalReceived: false, tryInReadyAt: "2000-02-04T10:00:00Z",
       storageSlot: custodySecrets[0], storageDrawer: custodySecrets[1],
       responsibilities: { custodyNurse: { effectiveName: custodySecrets[6] }, coordinator: {}, closingDoctor: {} },
       handoffs: [{

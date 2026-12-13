@@ -198,6 +198,7 @@ export function PatientLabOrders({
         return;
       }
       setReadState({ owner, status: "success", orders: data.orders, labs: data.labs });
+      return data.orders;
     } catch {
       if (current()) setReadState({ owner, status: "error", message: READ_ERROR });
     } finally {
@@ -349,8 +350,13 @@ export function PatientLabOrders({
           : message);
         return;
       }
-      await load();
-      // Reopen booking from the refreshed order only; the old snapshot cannot establish custody.
+      const refreshed = await load();
+      // Open the prompt only after the scoped read confirms current receipt.
+      if (owner.active && nextStatus === "received") {
+        const confirmed = refreshed?.find(order => order.id === orderId && order.patientId === patientId &&
+          order.status === "received" && order.canBookFinal === true);
+        if (confirmed) setDeliveryAppointmentOrder(confirmed);
+      }
     } catch {
       // A lost response does not establish whether the server committed.
       if (owner.active) setStatusError("تعذّر تأكيد تحديث حالة طلب المعمل. تحقّق من حالته قبل إعادة المحاولة.");
@@ -754,9 +760,9 @@ export function PatientLabOrders({
                       </>
                     ) : null}
 
-                    {order.status === "received" || order.canBookTryIn || order.canBookFinal ? (
+                    {order.status === "received" || order.canBookTryIn === true || order.canBookFinal === true ? (
                       <>
-                        {(order.canBookTryIn || order.canBookFinal) && <button
+                        {(order.canBookTryIn === true || order.canBookFinal === true) && <button
                           type="button"
                           onClick={() => setDeliveryAppointmentOrder(order)}
                           disabled={busy}
