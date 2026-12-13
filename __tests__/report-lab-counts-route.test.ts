@@ -10,13 +10,21 @@ import {
 } from "./fixtures/lab-report-counts";
 
 const boundary = vi.hoisted(() => ({
-  requireSession: vi.fn(), getSettings: vi.fn(), listVisitsByDate: vi.fn(),
+  client: { query: vi.fn() }, requireSession: vi.fn(), getSettings: vi.fn(), listVisitsByDate: vi.fn(),
   listAppointmentsByDate: vi.fn(), todayPlannedVisits: vi.fn(),
   labCounts: vi.fn(), listLabOrders: vi.fn(), listLabNames: vi.fn(), listLabServices: vi.fn(),
   createLabOrder: vi.fn(), findUserByUsername: vi.fn(), listParties: vi.fn(), recordAudit: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({ requireSession: boundary.requireSession }));
-vi.mock("@/lib/db", () => ({ ...boundary, CLINIC_TIME_ZONE: "Asia/Riyadh" }));
+vi.mock("@/lib/staff-access-server", () => ({ resolveLiveStaffAccess: async () => ({ patientScope: "all", overrides:{}, effective:{"lab.orders.view":true} }) }));
+vi.mock("@/lib/db", () => ({
+  withLabReadSnapshot: (read: (client: typeof boundary.client) => unknown) => read(boundary.client),
+  labCountsWith: (client: typeof boundary.client, options: undefined, clinician: number | null) => {
+    expect(client).toBe(boundary.client);
+    expect(options).toBeUndefined();
+    expect(clinician).toBeNull();
+    return boundary.labCounts();
+  }, ...boundary, CLINIC_TIME_ZONE: "Asia/Riyadh" }));
 import { GET as reportGET } from "../app/api/report/route";
 import { GET as labGET } from "../app/api/lab/route";
 

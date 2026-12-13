@@ -1,4 +1,5 @@
 import { CLINIC_TIME_ZONE } from "@/lib/db";
+import { canonicalTasksGet, canonicalTasksPost } from "@/lib/canonical-tasks";
 import { parseTaskDeadline } from "@/lib/hr-task-time";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -15,6 +16,8 @@ const denied = () =>
 
 /** قائمة المهام كما يراها سائلها — الخصوصية تُبنى في WHERE على الخادم. */
 export async function GET(request: Request) {
+  const canonical = await canonicalTasksGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {
@@ -46,6 +49,8 @@ export async function GET(request: Request) {
 
 /** إنشاء مهمة خاصة أو مشتركة مسندة — الخاصة لا تقبل مسؤولًا أصلًا. */
 export async function POST(request: Request) {
+  const canonical = await canonicalTasksPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {

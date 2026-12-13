@@ -33,7 +33,7 @@ import {
   MixedDentitionInputs,
   MoyersConfidence,
   ORTHO_FORMULA_VERSION,
-  computeBoltonAndSpace,
+  reportableCephMetrics, computeBoltonAndSpace,
   computeMixedDentitionSuite,
   computePermanentModelSuite,
 } from "@/lib/orthocore/orthoMath";
@@ -3535,7 +3535,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-navy-100">
-                        {cephHistory[0].metrics.map((m) => (
+                        {reportableCephMetrics(cephHistory[0].metrics).map((m) => (
                           <tr key={m.key}>
                             <td className="py-2 font-medium text-navy-900">{lang === 'ar' ? m.labelAr : m.labelEn}</td>
                             {cephHistory.map((a) => {

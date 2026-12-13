@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { listSettingHistory } from "@/lib/db";
 import { roleCan } from "@/lib/settings-permissions";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalSettingsHistoryGet } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +16,13 @@ export const dynamic = "force-dynamic";
  * `settings.update`. والسرّ يظهر بحالته المعنوية لا بقيمته — لأن قيمته لم تُكتب أصلًا.
  */
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalSettingsHistoryGet(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

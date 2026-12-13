@@ -16,6 +16,8 @@ import {
 } from "@/lib/lab-reconciliation";
 import { LAB_BALANCE_VIEW, projectLabBalanceOverview } from "@/lib/lab-balance-overview";
 import type { Currency } from "@/lib/money";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalLabReconciliationSettle, readCanonicalLabReconciliation } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -27,8 +29,14 @@ const privateJson = (body: unknown, status = 200) => NextResponse.json(body, {
 });
 
 export async function GET(request: Request) {
-  const session = await requireSession();
   const { searchParams } = new URL(request.url);
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalLabReconciliation(handle, searchParams),
+    searchParams.has("view") ? "تعذّر التحقق من أرصدة المختبرات." : "تعذّر تحميل بيانات المطابقة.",
+  );
+  if (canonical) return canonical;
+  const session = await requireSession();
   if (!session) return privateJson({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, 401);
   // Financial reconciliation includes laboratory costs, supplier balances and patient-linked
   // order details. Do not rely on the HTTP proxy: reject unauthorized roles before ANY DB read.
@@ -149,6 +157,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalLabReconciliationSettle(handle, body),
+    "تعذّر إتمام التسوية المجمعة للمختبر.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {

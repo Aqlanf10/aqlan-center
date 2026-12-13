@@ -99,6 +99,34 @@ export function readLegacyAgreements(value: unknown, patientId: number): { agree
   return { agreements, canVoid: value.access.void };
 }
 
+export interface LegacyClinicalAgreementView {
+  id: number; serviceName: string; specialtyLabel: string; toothCode: number | null; caseTitle: string | null;
+  historicalAsOf: string; coverageState: LegacyCoverageState; coverageSite: LineSite | null;
+  status: "live" | "void"; createdBy: string; voidReason: string | null;
+}
+export function readLegacyClinicalAgreements(value: unknown, patientId: number): { agreements: LegacyClinicalAgreementView[]; canVoid: boolean } | null {
+  if (!record(value) || value.financialIncluded !== false || !Array.isArray(value.agreements) || !record(value.access)
+    || typeof value.access.void !== "boolean") return null;
+  const ids = new Set<number>();
+  const agreements: LegacyClinicalAgreementView[] = [];
+  for (const row of value.agreements) {
+    if (!record(row) || !positiveId(row.id) || ids.has(row.id) || row.patientId !== patientId
+      || typeof row.serviceName !== "string" || typeof row.specialtyLabel !== "string"
+      || (row.toothCode !== null && !positiveId(row.toothCode)) || !nullableText(row.caseTitle)
+      || typeof row.historicalAsOf !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.historicalAsOf)
+      || (row.status !== "live" && row.status !== "void") || typeof row.createdBy !== "string"
+      || !nullableText(row.voidReason)) return null;
+    const coverageState = row.coverageState === undefined ? "unknown" : row.coverageState;
+    if (coverageState !== "verified" && coverageState !== "unknown" && coverageState !== "conflict") return null;
+    const coverageSite = coverageState === "verified" ? readLegacyCoverageSite(row.coverageSite) : null;
+    if ((coverageState === "verified" && coverageSite === null)
+      || (coverageState !== "verified" && row.coverageSite !== null && row.coverageSite !== undefined)) return null;
+    agreements.push({ ...row, coverageState, coverageSite } as unknown as LegacyClinicalAgreementView);
+    ids.add(row.id);
+  }
+  return { agreements, canVoid: value.access.void };
+}
+
 export interface LegacyCaseView { key: string; title: string; site: string | null }
 /** Validate the entire unified projection before exposing any patient title. */
 export function readLegacyCases(value: unknown, patientId: number, specialty: string): LegacyCaseView[] | null {

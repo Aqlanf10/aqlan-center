@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrContractAddendumPost, canonicalHrContractDetailGet, canonicalHrContractPatch } from "@/lib/canonical-hr-workforce";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { requireSession } from "@/lib/session";
@@ -26,6 +27,8 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrContractDetailGet((await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -48,6 +51,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrContractPatch(request, (await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -89,6 +94,8 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const canonical = await canonicalHrContractAddendumPost(request, (await params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

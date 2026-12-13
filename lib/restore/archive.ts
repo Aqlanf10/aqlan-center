@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 /**
@@ -25,14 +26,23 @@ export interface ParsedArchive {
   truncated: boolean;
 }
 
-export async function readTarGzEntries(gzipPath: string): Promise<ParsedArchive> {
+export async function readTarGzEntries(gzipPath: string, maxTarBytes?: number): Promise<ParsedArchive> {
   const stage = await mkdtemp(path.join(tmpdir(), "aqlan-restore-"));
   try {
     const tarPath = path.join(stage, "archive.tar");
+    let expanded = 0;
+    const limit = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        expanded += chunk.length;
+        if (maxTarBytes !== undefined && expanded > maxTarBytes) callback(new Error("Expanded backup exceeds restore limit."));
+        else callback(null, chunk);
+      },
+    });
     await pipeline(
       createReadStream(gzipPath),
       createGunzip(),
-      createWriteStream(tarPath),
+      limit,
+      createWriteStream(tarPath, { mode: 0o600 }),
     );
     const bytes = await readFile(tarPath);
     return parseTarBytes(bytes);

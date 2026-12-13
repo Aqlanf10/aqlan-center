@@ -134,7 +134,7 @@ beforeAll(async () => {
   const candidateVersion = periodontalCandidateMigrationVersion(shipped);
   // The shared validator checks exact filenames and the reviewed branch gaps.
   shippedCount = shipped.length;
-  expect(candidateVersion).toBe(["0063","0064","0065","0066","0067","0068","0069","0078","0087","0089","0095","0096","0097","0098","0099","0100"].includes(shipped.at(-1)!.version) ? "9000" : String(Number(shipped[shippedCount-1].version)+1).padStart(4,"0"));
+  expect(candidateVersion).toBe(["0063","0064","0065","0066","0067","0068","0069","0074","0078", "0079", "0080", "0081", "0082", "0083", "0084", "0085", "0086", "0087", "0089", "0095", "0096", "0097", "0098", "0099","0100","0101","0102", "0103", "0104", "0105", "0106", "0107"].includes(shipped.at(-1)!.version) ? "9000" : String(Number(shipped[shippedCount-1].version)+1).padStart(4,"0"));
   for (const file of shipped) await copyFile(path.join(defaultMigrationsDir(), file.filename), path.join(selection.directory, file.filename));
   const candidatePath = path.resolve("__tests__/postgres/fixtures/0041_periodontal_candidate.sql");
   expect(await readFile(candidatePath, "utf8")).toBe(PERIODONTAL_SQL);
@@ -219,7 +219,7 @@ describe("candidate periodontal archive compatibility on fresh owned PostgreSQL"
     expect(vi.mocked(loadMigrationFiles)).toHaveBeenCalledExactlyOnceWith();
     expect(restored.migrationsApplied).toEqual(candidateFiles.map((file) => file.version));
     expect(restored.verification).toMatchObject({ criticalProbeOk: true, migrationConsistent: true });
-    expect(restored).toMatchObject({ documentsRestored: 1, documentsVerified: 1, readyForCutover: true });
+    expect(restored).toMatchObject({ documentsRestored: 1, documentsVerified: 1, readyForCutover: false });
     expect(await readFile(path.join(stagingDir, DOCUMENT_KEY))).toEqual(documentBytes);
     expect((await pool().query("SELECT last_value::int,is_called FROM periodontal_records_id_seq")).rows)
       .toEqual([{ last_value: Math.max(...sourceState.records.map((row) => row.id)), is_called: true }]);

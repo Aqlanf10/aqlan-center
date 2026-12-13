@@ -73,7 +73,19 @@ export const HR_CONTRACT_TEMPLATE_LABEL: Record<HrContractTemplateKind, string> 
   doctor_percentage: "طبيب بالعمولة (نسبة)",
   doctor_salary: "طبيب براتب ثابت",
   doctor_hybrid: "طبيب بنظام مختلط (راتب ونسبة)",
-  support_staff: "موظف مساند (استقبال، سكرتارية، حراسة، تمريض، تنسيق، حسابات)",
+  support_staff: "عقد موظف مساند (استقبال / تمريض / إدارة)",
+  fixed_salary: "عقد براتب ثابت",
+  percentage: "عقد بنسبة عمولة",
+  hybrid: "عقد مختلط (راتب ونسبة)",
+  probation: "عقد تحت التجربة",
+  fixed: "عقد محدد المدة",
+};
+
+export const HR_CONTRACT_TEMPLATE_SHORT_LABEL: Record<HrContractTemplateKind, string> = {
+  doctor_percentage: "طبيب بالعمولة (نسبة)",
+  doctor_salary: "طبيب براتب ثابت",
+  doctor_hybrid: "طبيب مختلط (راتب ونسبة)",
+  support_staff: "موظف مساند (ثابت)",
   fixed_salary: "عقد براتب ثابت",
   percentage: "عقد بنسبة عمولة",
   hybrid: "عقد مختلط (راتب ونسبة)",
@@ -90,12 +102,161 @@ export const HR_CONTRACT_STATUS_LABEL: Record<HrContractStatus, string> = {
   terminated: "مُنهى",
 };
 
+/** الحالة التشغيلية الموحّدة للعقد وفق التاريخ المرجعي (توقيت العيادة). */
+export type HrContractOperationalState =
+  | "draft"
+  | "under_review"
+  | "approved_future"
+  | "active_now"
+  | "ended"
+  | "terminated";
+
+export const HR_CONTRACT_OPERATIONAL_STATUS_LABEL: Record<HrContractOperationalState, string> = {
+  draft: "مسودة",
+  under_review: "قيد المراجعة",
+  approved_future: "معتمد مستقبلي",
+  active_now: "سارٍ الآن",
+  ended: "منتهٍ",
+  terminated: "مُنهى",
+};
+
+/**
+ * تصنيف تشغيلي موحّد للعقد على التاريخ المرجعي (YYYY-MM-DD):
+ * - العقد «سارٍ الآن» فقط إذا كان معتمدًا أو نشطًا وبدأ سريانه ولم يتجاوز تاريخ انتهائه.
+ * - العقد المعتمد بتاريخ بداية مستقبلي يُصنّف «معتمد مستقبلي» ولا يُعدّ ساريًا بعد.
+ * - العقد الذي تجاوز تاريخ انتهائه يُصنّف «منتهٍ».
+ */
+export function classifyContractOperationalState(
+  contract: { status: HrContractStatus; startDate: string; endDate: string | null },
+  referenceDay: string,
+): HrContractOperationalState {
+  if (contract.status === "draft") return "draft";
+  if (contract.status === "under_review") return "under_review";
+  if (contract.status === "terminated") return "terminated";
+  if (contract.status === "expired") return "ended";
+  if (contract.startDate > referenceDay) return "approved_future";
+  if (contract.endDate !== null && contract.endDate < referenceDay) return "ended";
+  return "active_now";
+}
+
+export function isContractActiveOnDay(
+  contract: { status: HrContractStatus; startDate: string; endDate: string | null },
+  referenceDay: string,
+): boolean {
+  return classifyContractOperationalState(contract, referenceDay) === "active_now";
+}
+
+export type HrOfficialAddendumPhase = "effective_now" | "future_approved" | "ended";
+
+export interface HrOfficialAddendumEntry<T extends { status: HrContractStatus; startDate: string; endDate: string | null } = HrContractView> {
+  readonly addendum: T;
+  readonly phase: HrOfficialAddendumPhase;
+}
+
+/**
+ * تصفية الملاحق للطباعة الرسمية للعقد:
+ * تُستبعد الملاحق المسودة أو قيد المراجعة أو المُنهاة تمامًا من النسخة الرسمية،
+ * وتُميَّز الملاحق المعتمدة بين نافذ الآن ومعتمد مستقبلي (غير نافذ بعد) ومنتهٍ.
+ */
+export function filterOfficialContractAddenda<
+  T extends { status: HrContractStatus; startDate: string; endDate: string | null },
+>(addenda: readonly T[], referenceDay: string): HrOfficialAddendumEntry<T>[] {
+  const result: HrOfficialAddendumEntry<T>[] = [];
+  for (const addendum of addenda) {
+    if (addendum.status !== "approved" && addendum.status !== "active" && addendum.status !== "expired") continue;
+    const phase: HrOfficialAddendumPhase =
+      addendum.status === "expired" || (addendum.endDate !== null && addendum.endDate < referenceDay)
+        ? "ended"
+        : addendum.startDate > referenceDay
+          ? "future_approved"
+          : "effective_now";
+    result.push({ addendum, phase });
+  }
+  return result;
+}
+
+export interface HrContractCommissionPolicySnapshot {
+  readonly ratePercent: number;
+  readonly modeLabelAr: string;
+  readonly basis: "collected_cash" | "invoiced" | "on_collection" | "on_billing";
+  readonly basisLabelAr: string;
+  readonly deductLabCost: boolean;
+  readonly deductMaterialCost: boolean;
+  readonly effectiveFrom: string | null;
+  readonly customServiceCount?: number;
+  readonly categoryRateCount?: number;
+  readonly summaryAr: string;
+  readonly capturedAt: string;
+}
+
+/** قوالب عربية قابلة للتحرير حسب الوظيفة (بلا افتراض رواتب أو ساعات عمل). */
+export const HR_CONTRACT_ROLE_TEMPLATES = {
+  fixed: {
+    kind: "support_staff" as const,
+    title: "عقد عمل موظف مساند براتب ثابت",
+    clauses: [
+      "1. المهام والواجبات الوظيفية: يلتزم الطرف الثاني بأداء مهام وظيفته المحددة في ملفه الوظيفي وتوجيهات الإدارة بما يحقق جودة الخدمة للمرضى.",
+      "2. الدوام والانضباط: يلتزم الطرف الثاني بجدول الدوام والورديات المعتمد لدى المركز وبإثبات الحضور والانصراف وفق نظام المركز.",
+      "3. الأجر والمستحقات: يستحق الطرف الثاني الراتب الأساسي الموثّق في البند المالي من هذا العقد وفق الدورية والعملة المحددة.",
+      "4. السرية وخصوصية المرضى: يلتزم الطرف الثاني بالحفاظ التام على سرية بيانات المرضى والملفات الطبية والمالية أثناء العقد وبعد انتهائه.",
+      "5. السريان والإنهاء: يسري العقد من تاريخ البداية المحدد، ويجوز لأي من الطرفين إنهاؤه وفق فترة الإشعار المعتمدة وبموجب إشعار مكتوب.",
+    ],
+  },
+  doctor_pct: {
+    kind: "doctor_percentage" as const,
+    title: "عقد طبيب بنظام العمولة",
+    clauses: [
+      "1. النطاق السريري والمهني: يلتزم الطبيب بتقديم الرعاية الطبية السنية وفق الأصول المهنية وتوثيق الخطط والزيارات في النظام الإلكتروني للمركز.",
+      "2. السرية وملكية السجلات: تعد ملفات المرضى والأشعة والصور السريرية سجلات خاصة بالمركز ويُحظر إفشاؤها أو نسخها خارج الإطار المصرّح به.",
+      "3. ساعات التواجد والمواعيد: يلتزم الطبيب بجدول العيادة والمواعيد المنسقة مع الاستقبال وبإشعار الإدارة مسبقًا عند الاعتذار أو الإجازة.",
+      "4. احتساب العمولة والخصومات: تُحتسب عمولة الطبيب حصريًا وفق سياسة العمولة المعتمدة والمؤرخة الموثّقة في البند المالي لهذا العقد، ولا يغيّر أي تعديل لاحق في السياسة المعاملات السابقة لتاريخ سريانه.",
+      "5. السريان والإنهاء: يسري العقد اعتبارًا من تاريخ البدء المعتمد، مع تسوية المستحقات الفعلية حتى آخر يوم عمل عند الإنهاء وفق فترة الإشعار.",
+    ],
+  },
+  doctor_salary: {
+    kind: "doctor_salary" as const,
+    title: "عقد طبيب براتب ثابت",
+    clauses: [
+      "1. النطاق السريري والمهني: يلتزم الطبيب بتشخيص وعلاج الحالات المسندة إليه وتوثيق كافة الإجراءات والملاحظات الطبية في ملف المريض.",
+      "2. السرية وخصوصية المرضى: يلتزم الطبيب بالمحافظة الكاملة على سرية بيانات المرضى وخططهم العلاجية وسجلات المركز.",
+      "3. الدوام والورديات: يلتزم الطبيب بساعات العمل الأسبوعية وجدول الورديات المعتمد في المركز.",
+      "4. الراتب الثابت: يستحق الطبيب الراتب الأساسي الموثّق في البند المالي من هذا العقد دون عمولات إضافية ما لم يُبرم ملحق معتمد.",
+      "5. السريان والإنهاء: يبدأ السريان في التاريخ المحدد ويخضع التجديد أو الإنهاء لفترة الإشعار الموثقة.",
+    ],
+  },
+  hybrid: {
+    kind: "doctor_hybrid" as const,
+    title: "عقد طبيب بنظام مختلط (راتب وعمولة)",
+    clauses: [
+      "1. النطاق السريري والواجبات: يلتزم الطبيب بأداء المهام السريرية والإشرافية الموكلة إليه وتوثيق الزيارات في النظام الإلكتروني.",
+      "2. السرية وحماية البيانات: يلتزم الطبيب بالسرية التامة لسجلات المرضى والبيانات المالية والإدارية للمركز.",
+      "3. الدوام والالتزام بالمواعيد: يلتزم الطبيب بساعات التواجد والورديات المعتمدة في جدول المركز.",
+      "4. الأجر الثابت والعمولة: يستحق الطبيب الراتب الأساسي الموثّق إضافة إلى العمولة المحتسبة وفق السياسة المؤرخة المعتمدة في البند المالي، دون تطبيق رجعي لأي تعديل لاحق.",
+      "5. السريان والإنهاء: يسري العقد من تاريخ البدء المعتمد وتُسوّى المستحقات الثابتة والمحصّلة عند الإنهاء وفق فترة الإشعار.",
+    ],
+  },
+  probation: {
+    kind: "support_staff" as const,
+    title: "عقد عمل خلال فترة التجربة",
+    clauses: [
+      "1. الغرض وفترة التجربة: يعمل الطرف الثاني تحت التجربة والتقييم المهني حتى تاريخ انتهاء فترة التجربة الموضح في هذا العقد.",
+      "2. المهام والانضباط: يلتزم الطرف الثاني بأداء المهام الوظيفية المحددة والالتزام بمواعيد الدوام ولوائح المركز.",
+      "3. السرية وخصوصية المرضى: يلتزم الطرف الثاني بالسرية الكاملة لكافة بيانات المرضى والعمل منذ اليوم الأول.",
+      "4. الأجر خلال التجربة: يُصرف الأجر الموثّق في البند المالي طوال فترة التجربة وفق الدورية والعملة المحددة.",
+      "5. التثبيت أو الإنهاء: تقرر الإدارة قبل نهاية فترة التجربة تثبيت التعاقد أو إنهاءه بإشعار مكتوب مع صرف كامل المستحقات عن أيام العمل الفعلية.",
+    ],
+  },
+} as const;
+
 export interface HrContractTermsPayload {
   jobDescription?: string;
   workingHoursSummary?: string;
+  workingHoursPerWeek?: number | null;
+  hourlyRateMinor?: number | null;
   allowances?: Array<{ name: string; amountMinor: number; currency: string; period: string }>;
   clauses?: string[];
   commissionNotes?: string;
+  commissionPolicySnapshot?: HrContractCommissionPolicySnapshot | null;
   confidentialityClause?: boolean;
   administrativeDisclaimer?: string;
 }
@@ -104,6 +265,7 @@ export interface HrContractView {
   id: number;
   staffId: number;
   staffName?: string;
+  staffJobTitle?: string | null;
   staffDepartment?: HrDepartment;
   contractNumber: string;
   templateKind: HrContractTemplateKind;

@@ -16,7 +16,7 @@ import {
   TriStateField,
 } from "./types";
 import { STAGE_LABELS, VIEW_TYPE_LABELS } from "./translations";
-import { PhotoModeId, computeBoltonAndSpace } from "./orthoMath";
+import { PhotoModeId, computeBoltonAndSpace, reportableCephMetrics } from "./orthoMath";
 import { syncAutoProblems } from "./problemExtractor";
 import { scrubCaseForAnonymizedExport } from "./aqlanAiEngine";
 import {
@@ -1831,7 +1831,7 @@ export async function buildCasePresentationPptx(
       if (cephT0 && cephT0.metrics.length > 0) {
         const usedKeys = new Set<string>();
         for (const grp of CEPH_DOMAIN_GROUPS) {
-          const grpMetrics = cephT0.metrics.filter((m) => grp.keys.includes(m.key));
+          const grpMetrics = reportableCephMetrics(cephT0.metrics).filter((m) => grp.keys.includes(m.key));
           for (const m of grpMetrics) {
             usedKeys.add(m.key);
             const dev = isMetricOutOfNorm(m.value, m.normRange);
@@ -1862,7 +1862,7 @@ export async function buildCasePresentationPptx(
             allGroupedRows.push(rowCells);
           }
         }
-        for (const m of cephT0.metrics.filter((x) => !usedKeys.has(x.key))) {
+        for (const m of reportableCephMetrics(cephT0.metrics).filter((x) => !usedKeys.has(x.key))) {
           const dev = isMetricOutOfNorm(m.value, m.normRange);
           const valBg = dev === 'high' ? C.roseBg : dev === 'low' ? C.amberBg : C.white;
           const valColor = dev === 'high' ? C.rose : dev === 'low' ? C.amber : C.slate900;

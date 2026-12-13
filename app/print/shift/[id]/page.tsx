@@ -8,6 +8,7 @@ import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { canViewMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -29,16 +30,33 @@ function clockOf(iso: string): { date: string; time: string } {
 }
 
 export default async function ShiftCloseReportPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session || session.role === "reception" || !canViewMoney(session.role)) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
-  const [shift, settings] = await Promise.all([getShift(id), getSettingsSafe()]);
-  if (!shift) notFound();
-  const drawer = await shiftDrawerBreakdown(shift);
+  let shift: NonNullable<Awaited<ReturnType<typeof getShift>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let drawer: Awaited<ReturnType<typeof shiftDrawerBreakdown>>;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalShiftPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalShiftPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    shift = canonical.shift;
+    settings = canonical.settings;
+    drawer = canonical.drawer;
+  } else {
+    const session = await requireSession();
+    if (!session || session.role === "reception" || !canViewMoney(session.role)) notFound();
+    const [foundShift, foundSettings] = await Promise.all([getShift(id), getSettingsSafe()]);
+    if (!foundShift) notFound();
+    shift = foundShift;
+    settings = foundSettings;
+    drawer = await shiftDrawerBreakdown(shift);
+  }
   const expected = shift.expected;
   const opened = clockOf(shift.openedAt);
   const closed = shift.closedAt ? clockOf(shift.closedAt) : null;

@@ -6,6 +6,7 @@ import { EXPENSE_CATEGORY_LABEL, type ExpenseCategory } from "@/lib/expenses";
 import { partyStatementNetMinor, readPartyStatementTotals, type PartyCurrencyTotals } from "@/lib/party-statement";
 import { friendlyDateLong } from "@/lib/reminders";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { canHandleMoney } from "@/lib/roles";
 import PayBillForm from "@/components/finance/PayBillForm";
 
@@ -111,11 +112,19 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
       <header className="mb-4">
         <h1 className="text-xl font-extrabold leading-tight">{partyName || "كشف حساب جهة"}</h1>
         <p className="text-xs text-slate-500">ما عليها وما دُفع لها</p>
-        <nav className="mt-2 flex flex-wrap gap-1.5">
+        <nav className="mt-2 flex flex-wrap items-center gap-1.5">
           <a href="/finance/parties" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">‹ الجهات</a>
           <a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>
           <a href={`/print/party/${id}`} target="_blank" rel="noopener"
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">🖨 طباعة الكشف</a>
+          {Number.isInteger(Number(id)) && Number(id) > 0 && (
+            <OwnerRecordActionMenu
+              entityKind="party"
+              entityId={Number(id)}
+              entityLabel={partyName || `جهة #${id}`}
+              triggerLabel="سياسة المالك"
+            />
+          )}
         </nav>
       </header>
 
@@ -259,6 +268,11 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
                       className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">
                       السند
                     </a>
+                    <OwnerRecordActionMenu
+                      entityKind="expense"
+                      entityId={row.id}
+                      entityLabel={row.voucherNumber}
+                    />
                   </li>
                 ))}
               </ul>

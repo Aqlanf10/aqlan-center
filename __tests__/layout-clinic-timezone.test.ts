@@ -2,6 +2,8 @@ import { Children, isValidElement, type ReactNode } from "react";
 import { afterAll, expect, it, vi } from "vitest";
 
 vi.stubEnv("CLINIC_TIME_ZONE", "America/New_York");
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("../lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "none" }) }));
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "test-font" }) }));
 vi.mock("../lib/session", () => ({ requireSession: vi.fn(async () => null) }));
 vi.mock("../lib/db", async (importOriginal) => {

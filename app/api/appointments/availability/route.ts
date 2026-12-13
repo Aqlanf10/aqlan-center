@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalAppointmentAvailabilityGet } from "@/lib/canonical-clinical-remaining";
 import { MAX_DURATION, MIN_DURATION } from "@/lib/appointment-services";
 import { doctorAvailabilitySuggestions } from "@/lib/appointment-availability-advisory";
 import { readDoctorAvailabilityAdvisory } from "@/lib/doctor-availability-advisory";
@@ -17,6 +18,8 @@ const validDate = (date: string): boolean => {
 
 /** اقتراحات قراءة فقط؛ لا أسماء مرضى أو بيانات موارد بشرية أو ضمان حجز. */
 export async function GET(request: Request) {
+  const canonical = await canonicalAppointmentAvailabilityGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   if (session.role !== "admin" && session.role !== "reception" && session.role !== "doctor") {

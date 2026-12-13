@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalTaskChecklistPost } from "@/lib/canonical-tasks";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { canUseTasks, mutateTaskChecklist, type ChecklistOperation } from "@/lib/hr";
@@ -11,6 +12,8 @@ const denied = () =>
 
 /** قائمة التحقق: إضافة بند أو تحويله أو إزالته — العملية تُقرأ من جسم الطلب. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskChecklistPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {

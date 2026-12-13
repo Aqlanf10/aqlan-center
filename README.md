@@ -198,10 +198,11 @@ npm run dev
 للرحلات التشغيلية (postgres — كل رحلةٍ تنشئ قاعدتها المؤقتة وتهدمها):
 
 ```bash
+export LOCAL_POSTGRES_PASSWORD  # اضبط قيمة محلية خاصة بالقاعدة قبل بدء الحاوية
 docker compose up -d pg18     # قاعدة PostgreSQL 18 (المنفذ 54329)
 npx playwright install --with-deps chromium   # لرحلات المتصفح
-DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/postgres?sslmode=disable \
-TEST_DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/aqlan_p1_test?sslmode=disable \
+DATABASE_URL=postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/postgres?sslmode=disable \
+TEST_DATABASE_URL=postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/aqlan_p1_test?sslmode=disable \
   npm run verify:full
 ```
 

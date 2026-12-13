@@ -1,6 +1,8 @@
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { runCanonicalReadSnapshot } from "@/lib/canonical-read-snapshot";
 import { PrintMetadata, PrintTableFrame } from "@/components/PrintDocument";
 import { notFound } from "next/navigation";
-import { getParty, getSettingsSafe, partyStatement } from "@/lib/db";
+import { getPartyWith, getSettingsWith, partyStatementWith, getParty, getSettingsSafe, partyStatement } from "@/lib/db";
 import { EXPENSE_CATEGORY_LABEL, PARTY_KIND_LABEL } from "@/lib/expenses";
 import { CURRENCY_LABEL, formatMoney } from "@/lib/money";
 import { partyStatementNetMinor, partyStatementUnlinkedPaidMinor } from "@/lib/party-statement";
@@ -21,20 +23,20 @@ export const dynamic = "force-dynamic";
  * للطرفين. لا رقمٌ واحد يمزج الريال بالسعودي بالدولار.
  */
 export default async function PartyStatementPrintPage({ params }: { params: Promise<{ id: string }> }) {
-  // صفحة الطباعة بابٌ خلفي إلى المال لو تُركت مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session || session.role === "reception" || !canViewMoney(session.role)) notFound();
-
-  const { id: rawId } = await params;
-  const id = Number(rawId);
-  if (!Number.isInteger(id) || id <= 0) notFound();
-  // Reuse the route gate with freshly revalidated permissions before any data reads.
-  if (!restrictedRouteAllowed(session.role, `/print/party/${id}`, "GET", session.financeAccess)) notFound();
-
-  const [party, statement, settings] = await Promise.all([
-    getParty(id), partyStatement(id), getSettingsSafe(),
-  ]);
-  if (!party) notFound();
+  const id = Number((await params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
+  const document = selected.kind === "canonical"
+    ? await runCanonicalReadSnapshot(selected.handle, "read:parties.directory", async (q, scope) => {
+        if (!scope.isProtectedOwner() && (scope.role === "reception" || !scope.granted("finance.suppliers.view"))) return null;
+        const party = await getPartyWith(q, id);
+        if (!party) return null;
+        return { party, statement: await partyStatementWith(q, id), settings: await getSettingsWith(q) };
+      }, { errorPrefix: "STAFF_READ", maxBytes: 8 * 1024 * 1024 }).catch(() => null)
+    : await readLegacyPartyPrint(id);
+  if (!document) notFound();
+  const { party, statement, settings } = document;
 
   const { payables, expenses, totals } = statement;
   // الأقدم أولًا في الورقة: الكشف يُقرأ كدفترٍ من أوّله إلى رصيده.
@@ -175,4 +177,12 @@ export default async function PartyStatementPrintPage({ params }: { params: Prom
       </div>
     </>
   );
+}
+
+async function readLegacyPartyPrint(id: number) {
+  const session = await requireSession();
+  if (!session || session.role === "reception" || !canViewMoney(session.role)) return null;
+  if (!restrictedRouteAllowed(session.role, `/print/party/${id}`, "GET", session.financeAccess)) return null;
+  const [party, statement, settings] = await Promise.all([getParty(id), partyStatement(id), getSettingsSafe()]);
+  return party ? { party, statement, settings } : null;
 }

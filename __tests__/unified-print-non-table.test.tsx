@@ -77,7 +77,7 @@ beforeEach(() => {
   readers.settings.mockResolvedValue(settings); readers.patient.mockResolvedValue(patient); readers.prescription.mockResolvedValue(prescription);
   readers.referral.mockResolvedValue(referral); readers.appointment.mockResolvedValue(appointment); readers.appointments.mockResolvedValue([appointment]);
   readers.expense.mockResolvedValue(expense); readers.printCount.mockResolvedValue(1); readers.contract.mockResolvedValue(contract);
-  readers.addenda.mockResolvedValue([{ id: 99009, title: "ملحق صناعي محفوظ", contractNumber: "SYNTHETIC-ADDENDUM", startDate: "2031-02-01", addendumReason: "سبب ملحق صناعي محفوظ" }]);
+  readers.addenda.mockResolvedValue([{ id: 99009, status: "approved", endDate: null, title: "ملحق صناعي محفوظ", contractNumber: "SYNTHETIC-ADDENDUM", startDate: "2031-02-01", addendumReason: "سبب ملحق صناعي محفوظ" }]);
   readers.document.mockResolvedValue(signedDocument); readers.file.mockResolvedValue(Buffer.from("synthetic signature file exists"));
 });
 afterEach(() => { vi.useRealTimers(); });

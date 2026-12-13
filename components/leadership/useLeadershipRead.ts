@@ -9,8 +9,9 @@ export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T 
   const [revision, setRevision] = useState(0);
   const [read, setRead] = useState<{ key: string; value: T | null; error: string | null; receivedAt: string | null }>({ key: "", value: null, error: null, receivedAt: null });
   const [stale, setStale] = useState(false);
-  const sequence = useRef(0), decodeRef = useRef(decode);
-  decodeRef.current = decode;
+  const sequence = useRef(0);
+  const decodeRef = useRef(decode);
+  useEffect(() => { decodeRef.current = decode; }, [decode]);
   const key = JSON.stringify([url, revision]);
   const current = read.key === key;
   useEffect(() => {

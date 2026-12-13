@@ -3,8 +3,9 @@ import { chromium, type Browser } from "playwright";
 import { Client } from "pg";
 import { mkdir } from "node:fs/promises";
 import { formatMoney } from "../../lib/money";
+import { hashPassword } from "../../lib/auth";
 import type { ReportResult } from "../../lib/reports-types";
-import { authedGet, baseUrl, harness } from "./_server";
+import { authedGet, baseUrl, harness, loginStaff } from "./_server";
 
 // Built app, real isolated security harness DB, synthetic patient only. No API
 // interception and no Production credentials/data. Global setup owns disposal.
@@ -12,6 +13,8 @@ let h: Awaited<ReturnType<typeof harness>>;
 let db: Client;
 let browser: Browser;
 let patientId = 0;
+let scopedAccountant: { cookie: string };
+let scopedAccountantId = 0;
 const stamp = Date.now();
 const patientNumber = `ASOF-${stamp}`;
 const date = (day: string) => `${day}T10:00:00+03:00`;
@@ -27,6 +30,13 @@ beforeAll(async () => {
   const { rows: [patient] } = await db.query<{ id: number }>(
     `INSERT INTO patients (patient_number, full_name, created_at) VALUES ($1, 'مريض كشف تاريخي اصطناعي', $2) RETURNING id`, [patientNumber, date("2026-01-01")]);
   patientId = patient.id;
+  const accUser = `asofacc${stamp}`;
+  ({ rows: [{ id: scopedAccountantId }] } = await db.query<{ id: number }>(
+    `INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, 'محاسب كشف اصطناعي', $2, 'accountant') RETURNING id`,
+    [accUser, await hashPassword("SyntheticAcc#Pass1")],
+  ));
+  await db.query(`INSERT INTO staff_access_profiles (user_id, patient_scope) VALUES ($1, 'all')`, [scopedAccountantId]);
+  scopedAccountant = await loginStaff(accUser, "SyntheticAcc#Pass1");
   await db.query(`INSERT INTO patient_opening_balances (patient_id, currency, amount_minor, as_of_date, created_by)
     VALUES ($1, 'YER', 100, '2026-01-01', 'synthetic-asof'), ($1, 'SAR', 1000, '2026-01-01', 'synthetic-asof'),
            ($1, 'USD', 300, '2026-10-01', 'synthetic-asof')`, [patientId]);
@@ -56,7 +66,11 @@ beforeAll(async () => {
   [patientId, date("2026-08-15"), date("2026-10-01")]);
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
 }, 240_000);
-afterAll(async () => { await browser?.close(); await db?.end(); });
+afterAll(async () => {
+  await browser?.close();
+  if (db && scopedAccountantId) await db.query(`DELETE FROM users WHERE id = $1`, [scopedAccountantId]);
+  await db?.end();
+});
 
 function direct(path: string, who: "admin" | "doctorA" | "accountant" = "admin") {
   return fetch(`${baseUrl}${path}`, { headers: { cookie: h.sessions[who].cookie }, redirect: "manual" });
@@ -115,6 +129,7 @@ describe("patient statement cutoff on the built app", () => {
       expect((await direct(`/print/statement/${patientId}?${suffix}`)).status).toBe(404);
     }
     expect((await direct(`/print/statement/${patientId}?to=2026-09-30`, "doctorA")).status).toBe(404);
-    expect((await direct(`/print/statement/${patientId}?to=2026-09-30`, "accountant")).status).toBe(200);
+    expect((await direct(`/print/statement/${patientId}?to=2026-09-30`, "accountant")).status).toBe(404);
+    expect((await authedGet(`/print/statement/${patientId}?to=2026-09-30`, scopedAccountant)).status).toBe(200);
   });
 });

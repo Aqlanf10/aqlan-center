@@ -65,6 +65,15 @@ export function likeContains(token: string): string {
  */
 export function patientSearchCondition(tokens: readonly string[], firstParam: number): { sql: string; params: string[] } {
   if (tokens.length === 0) return { sql: "FALSE", params: [] };
-  const parts = tokens.map((_, index) => `${PATIENT_HAYSTACK_SQL} LIKE $${firstParam + index} ESCAPE '!'`);
-  return { sql: `(${parts.join(" AND ")})`, params: tokens.map(likeContains) };
+  const params: string[] = [];
+  const parts = tokens.map((token, index) => {
+    const param = `$${firstParam + index}`;
+    if (/^[a-z]+-[0-9]+$/.test(token)) {
+      params.push(token);
+      return `starts_with(${normalizedSql("patient_number")}, ${param})`;
+    }
+    params.push(likeContains(token));
+    return `${PATIENT_HAYSTACK_SQL} LIKE ${param} ESCAPE '!'`;
+  });
+  return { sql: `(${parts.join(" AND ")})`, params };
 }

@@ -7,7 +7,7 @@ import {
 
 /** Canonical appointments only. Fixed-size keyset pages avoid the patient file's last-50 cap.
  * No financial tables, schema initialization, duplicated records, or scheduling writes. */
-export async function readPatientAppointments(patientId: number, query: PatientAppointmentsQuery, today: string) {
+export async function readPatientAppointments(patientId: number, query: PatientAppointmentsQuery, today: string, doctorPartyId?: number) {
   if (patientAppointmentId(String(patientId)) !== patientId) throw new Error("Invalid patient ID");
   const pool = getPool();
   const patient = await pool.query<{ id: number }>("SELECT id FROM patients WHERE id = $1", [patientId]);
@@ -22,6 +22,7 @@ export async function readPatientAppointments(patientId: number, query: PatientA
     values.push(query.cursor.date, query.cursor.time, query.cursor.id);
     after = `AND (a.scheduled_date, a.scheduled_time, a.id) ${comparison} ($3::date, $4::time, $5::integer)`;
   }
+  const doctorFilter = doctorPartyId === undefined ? "" : `AND a.doctor_id = $${values.push(doctorPartyId)}`;
   values.push(PATIENT_APPOINTMENTS_PAGE_SIZE + 1);
   const { rows } = await pool.query<Omit<Appointment, "reminderSentAt"> & { reminderSentAt: Date | string | null; cursorTime: string }>(`
     SELECT a.id, a.patient_id AS "patientId", p.full_name AS "patientName", p.phone AS "patientPhone",
@@ -34,7 +35,7 @@ export async function readPatientAppointments(patientId: number, query: PatientA
     WHERE a.patient_id = $1 AND ${upcoming
       ? "(a.status IN ('booked', 'arrived') AND a.scheduled_date >= $2::date)"
       : "(a.status NOT IN ('booked', 'arrived') OR a.scheduled_date < $2::date)"}
-    ${after}
+    ${doctorFilter} ${after}
     ORDER BY a.scheduled_date ${direction}, a.scheduled_time ${direction}, a.id ${direction}
     LIMIT $${values.length}`, values);
   const visible = rows.slice(0, PATIENT_APPOINTMENTS_PAGE_SIZE);

@@ -1,3 +1,4 @@
+import { canonicalInsuranceReceivablesGet } from "@/lib/canonical-insurance";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
@@ -7,6 +8,9 @@ import { readInsuranceReceivablesStatement } from "@/lib/insurance-db";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  const canonical = await canonicalInsuranceReceivablesGet(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

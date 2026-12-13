@@ -2,14 +2,17 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Download, Printer, UserPlus } from "lucide-react";
+import { Download, PowerOff, Printer, UserPlus } from "lucide-react";
 import { StaffProfileModal } from "./StaffProfileModal";
+import { StaffServiceLifecycleModal } from "./StaffServiceLifecycleModal";
+import { UnifiedOnboardingModal } from "./UnifiedOnboardingModal";
 import { CurrentPaySummary } from "./CurrentPaySummary";
 import { useHrNavigation } from "./HrNavigation";
 import { hrHref } from "@/lib/hr-navigation";
 import { useHrReadEpoch } from "./useHrReadEpoch";
 import { operationalStatus, operationalStatusLabel } from "@/lib/hr-operational-employment-shared";
 import { Modal } from "@/components/Modal";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { HistoryEditor, HrHistoryLauncher } from "./HistoryEditor";
 import {
   HR_CONTRACT_KIND_LABEL, HR_DEPARTMENT_LABEL, HR_SALARY_PERIOD_LABEL, HR_WORK_STATUS_LABEL,
@@ -59,9 +62,19 @@ export function HrStaffPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ mode: "create" } | { mode: "edit"; detail: StaffDetail } | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [lifecycleTarget, setLifecycleTarget] = useState<{ id: number; fullName: string } | null>(null);
   // Refreshing the list must not detach an open history editor or its write lease.
   // The owner-scoped panel still detaches both on navigation/account changes.
   const [history, setHistory] = useState<{ id: number; label: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("onboarding") === "1") {
+      setOnboardingOpen(true);
+    }
+  }, []);
 
   const load = useCallback(async () => {
     const sequence = ++readSequence.current;
@@ -209,6 +222,15 @@ export function HrStaffPanel() {
           <Printer className="h-3.5 w-3.5" />
           طباعة السجل
         </Link>
+        <button
+          type="button"
+          data-testid="open-unified-onboarding"
+          onClick={() => setOnboardingOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-navy-900 px-4 py-2 text-sm font-bold text-white hover:bg-navy-800 whitespace-nowrap shrink-0"
+        >
+          <UserPlus className="h-4 w-4" />
+          إضافة موظف / طبيب
+        </button>
         <button onClick={() => setEditor({ mode: "create" })}
           className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-sm font-bold text-white hover:bg-accent-600 whitespace-nowrap shrink-0">
           <UserPlus className="h-4 w-4" />
@@ -235,6 +257,7 @@ export function HrStaffPanel() {
                 <th className="p-3 font-semibold">نوع التعاقد</th>
                 <th className="p-3 font-semibold">شروط الأجر</th>
                 <th className="p-3 font-semibold">الحساب</th>
+                <th className="p-3 font-semibold">الخدمة</th>
               </tr>
             </thead>
             <tbody>
@@ -262,6 +285,26 @@ export function HrStaffPanel() {
                     <CurrentPaySummary pay={member.currentPay} staffId={member.id} compact />
                   </td>
                   <td className="p-3 text-xs text-navy-600">{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
+                  <td className="p-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`staff-lifecycle-btn-${member.id}`}
+                        onClick={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-semibold text-navy-800 hover:bg-navy-50"
+                      >
+                        <PowerOff className="h-3 w-3" />
+                        إنهاء / تفعيل الخدمة
+                      </button>
+                      <OwnerRecordActionMenu
+                        entityKind="hr_staff"
+                        entityId={member.id}
+                        entityLabel={member.fullName}
+                        onCompleted={() => void load()}
+                        onTriggerAlternative={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
+                      />
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -277,6 +320,25 @@ export function HrStaffPanel() {
       )}
       {editor?.mode === "edit" && (
         <StaffEditorModal detail={editor.detail} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); void load(); }} />
+      )}
+      {onboardingOpen && (
+        <UnifiedOnboardingModal
+          onClose={() => setOnboardingOpen(false)}
+          onCompleted={() => {
+            void load();
+          }}
+        />
+      )}
+      {lifecycleTarget && (
+        <StaffServiceLifecycleModal
+          staffId={lifecycleTarget.id}
+          fullName={lifecycleTarget.fullName}
+          onClose={() => setLifecycleTarget(null)}
+          onSaved={() => {
+            setLifecycleTarget(null);
+            void load();
+          }}
+        />
       )}
     </section>
   );
@@ -316,6 +378,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   const [hireDate, setHireDate] = useState(existing?.hireDate ?? "");
   const [endDate, setEndDate] = useState(existing?.endDate ?? "");
   const [contractKind, setContractKind] = useState<HrContractKind>(existing?.contractKind ?? "commission");
+  const requiresSalary = contractKind === "salary" || contractKind === "salary_commission";
   // الإدخال بوحدات المبلغ البشرية (1,500,000 ريال) لا وحداتٍ صغرى — التحويل بأدوات
   // المال المعتمدة حسب العملة (اليمني وحدة، والسعودي والدولار هللة/سنت).
   const [amount, setAmount] = useState(existing?.payTerms ? toInputAmount(existing.payTerms.amountMinor, (isApprovedCurrency(existing.payTerms.currency) ? existing.payTerms.currency : "YER")) : "");
@@ -351,16 +414,14 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
       fullName: fullName.trim(), jobTitle: jobTitle.trim(), department,
       hireDate: hireDate || null,
       endDate: endDate || null,
-      ...(payLocked ? {} : { contractKind }),
+      ...(payLocked || (existing && contractKind === "unspecified") ? {} : { contractKind }),
       phone: phone.trim() || null, note: note.trim() || null,
     };
     // حالة العمل تُرسل دائمًا: ما اختاره المستخدم هو ما يُحفظ (وفي الإنشاء والتعديل).
     body.workStatus = workStatus;
     if (payLocked) {
       // Metadata edits must not resubmit the obsolete secondary wage snapshot.
-    } else if (contractKind === "commission") {
-      // لا مفاتيح راتب: الخادم يمسح شروط الراتب في نفس التحديث عند التحويل إلى نسبة.
-    } else {
+    } else if (requiresSalary) {
       // راتب/راتب ونسبة: الشروط الأربعة إلزامية — بالوحدات البشرية هنا وتتحول
       // إلى وحداتٍ صغرى بأدوات المال حسب العملة (لا قسمة ثابتة).
       const parsedAmount = parseAmount(amount.trim(), currency);
@@ -486,7 +547,9 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
             <legend className="px-1 text-sm font-bold text-navy-900">نوع التعاقد وشروط الأجر</legend>
             <div className="grid gap-3">
               <div className="flex flex-wrap gap-3 text-sm">
-                {(Object.keys(HR_CONTRACT_KIND_LABEL) as HrContractKind[]).map((kind) => (
+                {(Object.keys(HR_CONTRACT_KIND_LABEL) as HrContractKind[])
+                  .filter((kind) => kind !== "unspecified" || !existing || existing.contractKind === "unspecified")
+                  .map((kind) => (
                   <label key={kind} className="flex items-center gap-1.5 font-semibold text-navy-800">
                     <input type="radio" name="contractKind" checked={contractKind === kind}
                       onChange={() => setContractKind(kind)} />
@@ -496,9 +559,9 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
               </div>
               <p className="rounded-lg bg-info-50 p-2 text-xs text-info-900">
                 تعاقد «النسبة» يُقرأ من ملف الطبيب في الجهات الحالي ولا يُعدَّل من هنا — إضافة ملفٍ لا تغيّر نسبته،
-                والتحويل إلى «نسبة» يمسح شروط الراتب المحفوظة في نفس الحفظ. أما الراتب فيُحفظ بعملته ودوريته وتاريخ سريانه.
+                والتحويل إلى «نسبة» يمسح شروط الراتب المحفوظة في نفس الحفظ. شروط التعاقد غير الموثّقة لا تسجّل راتبًا، والراتب الموثّق يُحفظ بعملته ودوريته وتاريخ سريانه.
               </p>
-              {contractKind !== "commission" && (
+              {requiresSalary && (
                 <div className="grid gap-3 sm:grid-cols-4">
                   <label className="grid gap-1 text-sm font-semibold text-navy-800 sm:col-span-1">
                     المبلغ ({CURRENCY_SHORT[currency]})

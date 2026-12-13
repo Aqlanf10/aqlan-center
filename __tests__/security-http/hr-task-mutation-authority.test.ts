@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { harness } from './_server';
@@ -52,7 +53,7 @@ function expiringCookie(expiresAt: number) {
   const [name, token] = h.sessions.admin.cookie.split('=');
   const payload = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString());
   const body = Buffer.from(JSON.stringify({ ...payload, expiresAt })).toString('base64url');
-  const signature = createHmac('sha256', 'security-http-test-secret-0123456789abcdef').update(body).digest('base64url');
+  const signature = createHmac('sha256', httpTestCredential("session")).update(body).digest('base64url');
   return `${name}=${body}.${signature}`;
 }
 for (const op of operations) for (const change of ['role', 'credential', 'active', 'expiry'] as const) {

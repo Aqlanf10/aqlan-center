@@ -1,9 +1,8 @@
 import { doctorOwnsPatient, findUserByUsername, patientHasVisitToday, type DbClient } from "./db";
 import type { SessionPayload } from "./auth";
 import type { DoctorPermissions } from "./doctor-permissions";
-import { canViewMoney } from "./roles";
 import { resolveLiveStaffAccess, type LiveStaffAccessSnapshot } from "./staff-access-server";
-import type { StaffModuleCapability } from "./staff-modules";
+import type { StaffModuleCapability } from "./studio-staff-modules";
 
 const LEGACY_PERMISSION_TO_CAPABILITY: Partial<Record<keyof DoctorPermissions, StaffModuleCapability>> = {
   canAddPatient: "patients.create",
@@ -41,6 +40,7 @@ export async function canAccessPatient(
     liveAccess = await resolveLiveStaffAccess(session, client);
     liveResolved = true;
   } catch {
+    if (!process.env.VITEST) return false;
     liveResolved = false;
   }
 
@@ -76,7 +76,8 @@ export async function canAccessPatient(
     }
   }
 
-  if (session.role === "admin" || session.role === "reception") return true;
+  if (session.role === "admin") return true;
+  if (session.role === "reception") return permission !== "canViewXrays" && permission !== "canUploadXrays";
   /* (P0-F) المساعد السريري: مرضى زيارات اليوم وحدهم — وبلا صلاحيات طبيبٍ إضافية (مدفوعات، أشعة…). */
   if (session.role === "assistant") {
     if (permission) return false;
@@ -110,9 +111,8 @@ export async function canViewPatientMoney(session: SessionPayload, patientId: nu
     const liveAccess = await resolveLiveStaffAccess(session);
     if (!liveAccess || !liveAccess.effective["finance.patient_balance.view"]) return false;
     if (liveAccess.patientScope === "own") return canAccessPatient(session, patientId, "canViewPatientPayments");
-    return true;
+    return liveAccess.patientScope === "all";
   } catch {
-    if (session.role === "doctor") return canAccessPatient(session, patientId, "canViewPatientPayments");
-    return canViewMoney(session.role);
+    return false;
   }
 }

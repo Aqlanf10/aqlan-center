@@ -34,15 +34,11 @@
   },
   "exclude": [
     "node_modules",
-    ".next",
     "dist",
     ".data",
     ".preflight",
-    "scripts",
-    "vitest.config.mts",
-    "vitest.config.postgres.mts",
-    "vitest.config.print-visual.mts",
-    "vitest.config.security.mts"
+    ".historical-studio",
+    ".historical-pr53"
   ],
   "include": [
     "next-env.d.ts",

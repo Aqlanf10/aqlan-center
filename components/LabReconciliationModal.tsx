@@ -1,5 +1,6 @@
 "use client";
 
+import { LabReadLifetime } from "@/lib/lab-read-lifetime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { isAdmin } from "@/lib/roles";
@@ -46,20 +47,17 @@ function readComparison(value: unknown, partyId: number | null): ComparisonSnaps
   return { party: { id: value.party.id, name: value.party.name }, orders };
 }
 
-type ReadOwner<T> = { scope: readonly unknown[]; active: boolean; sequence: number; controller: AbortController | null; snapshot: T | null };
+type ReadOwner<T> = LabReadLifetime<T>;
 type ReadState<T> = { owner: ReadOwner<T>; phase: "loading" | "ready" | "error"; data: T | null };
 /** Owner identity, rather than a reusable party key, retires A → B → A reads. */
 function useComparisonRead<T>(url: string | null, authorityKey: string | null, decode: (value: unknown) => T) {
-  const owner = useMemo<ReadOwner<T>>(() => ({ scope: [url, authorityKey, decode], active: false, sequence: 0, controller: null, snapshot: null }), [url, authorityKey, decode]);
+  const owner = useMemo<ReadOwner<T>>(() => new LabReadLifetime<T>([url, authorityKey, decode]), [url, authorityKey, decode]);
   const [state, setState] = useState<ReadState<T> | null>(null);
-  const retire = useCallback(() => { owner.active = false; owner.sequence++; owner.snapshot = null; owner.controller?.abort(); }, [owner]);
-  useLayoutEffect(() => { owner.active = true; return retire; }, [owner, retire]);
+  const retire = useCallback(() => owner.retire(), [owner]);
+  useLayoutEffect(() => { owner.activate(); return retire; }, [owner, retire]);
   const reload = useCallback(async () => {
     if (!owner.active || !url || !authorityKey) return;
-    const sequence = ++owner.sequence;
-    owner.controller?.abort(); owner.snapshot = null;
-    const controller = new AbortController(); owner.controller = controller;
-    const current = () => owner.active && owner.sequence === sequence && !controller.signal.aborted;
+    const { controller, current } = owner.begin();
     setState({ owner, phase: "loading", data: null });
     try {
       const response = await fetch(url, { cache: "no-store", signal: controller.signal });
@@ -68,7 +66,7 @@ function useComparisonRead<T>(url: string | null, authorityKey: string | null, d
       const payload: unknown = await response.json();
       if (!current()) return;
       const data = decode(payload);
-      owner.snapshot = data; setState({ owner, phase: "ready", data });
+      owner.accept(data); setState({ owner, phase: "ready", data });
     } catch {
       if (current()) setState({ owner, phase: "error", data: null });
     }

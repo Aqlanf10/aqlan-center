@@ -6,6 +6,7 @@ import { gzipSync } from "node:zlib";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool } from "pg";
+import { expectedRestoredNumberWriter } from "./_restored-number-writer";
 import { openBackupTimestampFixture } from "./_backup-timestamp-fixture";
 import { fullBackupBlocks } from "../../lib/fullBackup";
 import { stagedRestore } from "../../lib/restore/staging";
@@ -79,14 +80,16 @@ afterAll(async () => {
 });
 
 async function verifyRestored(pool: Pool) {
-  expect(await rows(pool)).toEqual(await rows(fixture.source));
+  const expected = { ...await rows(fixture.source),
+    patient_number_writer: [{ value: await expectedRestoredNumberWriter(fixture.source, pool) }] };
+  expect(await rows(pool)).toEqual(expected);
   // All durable source witnesses, immutable recorder/patient provenance and the
   // original (now non-head) command must remain valid after physical reordering.
   expect(await appendOrthoAssessment({ ...owner, command: a })).toEqual({ ...originalAssessment, replayed: true });
   expect(await appendOrthoTreatmentStrategy({ ...owner, command: s })).toEqual({ ...originalStrategy, replayed: true });
   expect(await getOrthoAssessment({ ...owner, acceptedSchemas: [2] })).toMatchObject({ ok: true, history: [{ version: 2 }, { version: 1 }] });
   expect(await getOrthoTreatmentStrategy(owner)).toMatchObject({ ok: true, history: [{ version: 2 }, { version: 1 }] });
-  expect(await rows(pool)).toEqual(await rows(fixture.source));
+  expect(await rows(pool)).toEqual(expected);
 }
 it("supported SQL restore preserves reverse-physical revision chains and exact old-command replay", async () => {
   process.env.DATABASE_URL = fixture.sqlTarget.options.connectionString!;

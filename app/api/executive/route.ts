@@ -7,6 +7,9 @@ import { isAdmin } from "@/lib/roles";
 import { canDoctorViewClinicProfits } from "@/lib/doctor-permissions";
 import { requireSession } from "@/lib/session";
 import { clinicDateString } from "@/lib/schedule";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalExecutiveGet } from "@/lib/canonical-reports-audit-executive";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +26,13 @@ const denied = () =>
  * الصريح، وللاستقبال تبقى مقفلة كما كانت.
  */
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalExecutiveGet(request, selected.handle);
+  }
   const session = await requireSession();
   if (!session) return denied();
   if (session.role === "doctor") {
