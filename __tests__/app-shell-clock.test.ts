@@ -135,6 +135,7 @@ describe("classic layout with canonical identity", () => {
     const links = desktopLinks(html);
     expect(links.slice(0, 4)).toEqual(["/visits", "/appointments", "/patients", "/my-work"]);
     expect(links).toContain("/settings");
+    expect(links).toContain("/reports/daily-clinic");
     expect(links).not.toContain("/reports");
     expect(links).not.toContain("/settings/patient-numbering"); // deep link, not a nav item
     expect(html).toContain('data-testid="owner-role-badge"');

@@ -83,6 +83,13 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     if (!remainingPages.delete(target)) continue;
     canonicalNav.push({ href: target, icon, label, mobileLabel });
   }
+  if (remainingPages.delete("/reports/daily-clinic")) {
+    // This one reviewed report is ready; the entire legacy Reports hub is not.
+    const dailyReport: NavItem = { href: "/reports/daily-clinic", label: "كشف إقفال اليوم", icon: "chart" };
+    const near = canonicalNav.findIndex((item) => item.href === "/executive" || item.href === "/settings");
+    if (near >= 0) canonicalNav.splice(near, 0, dailyReport);
+    else canonicalNav.push(dailyReport);
+  }
   for (const page of remainingPages.values()) {
     canonicalNav.push({ href: page.href, label: page.label, icon: "settings" });
   }
