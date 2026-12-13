@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
-import { CanonicalShell } from "./CanonicalShell";
+import { CanonicalWorkspace } from "./CanonicalWorkspace";
+import { canonicalPageAllowed, canonicalPageFor, canonicalPagesFor } from "@/lib/canonical-navigation";
 import { useSessionActions } from "./SessionProvider";
 import { canHandleMoney, canUseAiChat, isAdmin, ROLE_LABEL, type Role } from "@/lib/roles";
 import { Icon, Logo, type IconName } from "./Icon";
@@ -70,7 +71,22 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const canonical = session?.canonical === true;
   const restricted = isGatedRole(session?.role);
-  const nav = NAV.filter((item) => {
+  const scopes = { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope };
+  const allowedPages = canonical ? canonicalPagesFor(session?.capabilities, session?.isOwner, scopes) : [];
+  const currentPage = canonical ? canonicalPageFor(pathname) : null;
+  const canonicalReady = currentPage !== null && canonicalPageAllowed(currentPage, session?.capabilities, session?.isOwner, scopes);
+  // Appearance and order are reused, never the legacy role gates or old shortcuts.
+  const canonicalNav: NavItem[] = [];
+  const remainingPages = new Map(allowedPages.map((page) => [page.href, page]));
+  for (const { href, icon, label, mobileLabel } of NAV) {
+    const target = href === "/" ? "/visits" : href;
+    if (!remainingPages.delete(target)) continue;
+    canonicalNav.push({ href: target, icon, label, mobileLabel });
+  }
+  for (const page of remainingPages.values()) {
+    canonicalNav.push({ href: page.href, label: page.label, icon: "settings" });
+  }
+  const nav = canonical ? canonicalNav : NAV.filter((item) => {
     // (P2-1) الكاشير والمحاسب: القائمة هي قائمة السماح نفسها التي يحرسها الباب.
     if (restricted && !pageVisibleToRole(session?.role, item.href)) return false;
     if (item.needs === "settings") return roleCan(session?.role, "settings.view");
@@ -106,7 +122,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   const [patientModalOpen, setPatientModalOpen] = useState(false);
   const [aiChatOpen, setAiChatOpen] = useState(false);
 
-  const hasAiChat = canUseAiChat(session?.role, session?.permissions);
+  const hasAiChat = !canonical && canUseAiChat(session?.role, session?.permissions);
 
   // ساعة وتاريخ لحظي
   const [clock, setClock] = useState({ date: "", time: "" });
@@ -268,8 +284,8 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     if (badges.urgentMessages === 0 && urgentDismissed) setUrgentDismissed(false);
   }, [badges.urgentMessages, urgentDismissed]);
 
-  const showUrgentBanner = badges.urgentMessages > 0 && !urgentDismissed;
-  const showTrialBalanceBanner = adminRole
+  const showUrgentBanner = !canonical && badges.urgentMessages > 0 && !urgentDismissed;
+  const showTrialBalanceBanner = !canonical && adminRole
     && trialAlert !== null
     && trialAlert.anomalyFingerprint !== dismissedTrialFingerprint;
 
@@ -279,19 +295,21 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     return <LoginPage />;
   }
 
-  if (canonical) return <CanonicalShell>{children}</CanonicalShell>;
-
   const signOut = async () => {
     await logout();
+    if (canonical) router.replace("/login");
   };
 
   const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+    canonical
+      ? href === currentPage?.href || (href === "/patients" && currentPage?.href === "/patients/[id]") ||
+        (href === "/visits" && (pathname === "/" || currentPage?.href === "/visits/[id]"))
+      : href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 
   const restActive = nav.slice(4).some((item) => isActive(item.href));
 
   return (
-    <div className="min-h-full lg:flex print:block">
+    <div className="min-h-full lg:flex print:block" data-testid={canonical ? "canonical-shell" : undefined}>
       {/* القائمة الجانبية للشاشات الكبيرة — تختفي في الطباعة: ورقة التقرير
           تحمل ترويسة المركز، لا قائمة تنقّل البرنامج. */}
       <aside className="hidden w-60 shrink-0 border-l border-slate-200 bg-white lg:flex lg:flex-col print:hidden">
@@ -302,7 +320,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             <p className="mt-0.5 text-[10px] font-semibold text-slate-600">نظام إدارة المركز الطبي</p>
           </div>
         </div>
-        <nav className="flex-1 space-y-0.5 p-3">
+        <nav aria-label={canonical ? "شاشات الهوية الموحّدة" : undefined} className="flex-1 space-y-0.5 p-3">
           {nav.map((item) => (
             <Link
               key={item.href}
@@ -321,7 +339,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             </Link>
           ))}
         </nav>
-        <div className="space-y-0.5 border-t border-slate-100 p-3">
+        {!canonical && <div className="space-y-0.5 border-t border-slate-100 p-3">
           <a href="/display" target="_blank" rel="noopener"
             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50">
             <Icon name="screen" className="h-4 w-4 shrink-0" /> شاشة الصالة
@@ -330,7 +348,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50">
             <Icon name="link" className="h-4 w-4 shrink-0" /> صفحة حجز المرضى
           </a>
-        </div>
+        </div>}
 
         {session ? (
           <div className="border-t border-slate-100 p-3 space-y-2">
@@ -339,7 +357,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                 {session.username.slice(0, 2)}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-navy-900">{session.displayName || session.username}</p>
+                <p className="truncate text-xs font-bold text-navy-900" data-testid={canonical ? "canonical-display-name" : undefined}>{session.displayName || session.username}</p>
                 <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-slate-600">
                   {session.isOwner ? (
                     <span
@@ -353,6 +371,12 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                   )}
                 </p>
               </div>
+              {canonical ? (
+                <button type="button" onClick={() => void signOut()} aria-label="تسجيل الخروج"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100">
+                  <Icon name="logout" className="h-4 w-4" />
+                </button>
+              ) : <>
               <Link href="/account" prefetch={false} aria-label="حسابي — تغيير كلمة المرور"
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="حسابي — تغيير كلمة المرور">
                 <Icon name="user" className="h-4 w-4" />
@@ -361,6 +385,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                 className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-700" title="تبديل الحساب / تسجيل الدخول">
                 <Icon name="logout" className="h-4 w-4" />
               </Link>
+              </>}
             </div>
           </div>
         ) : null}
@@ -428,7 +453,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         {/* شريط علوي موحد للشاشات الكبيرة (Desktop & Tablet Header Bar) */}
         <header className="hidden print:hidden lg:flex items-center justify-between gap-4 border-b border-slate-200 bg-white/80 px-6 py-2.5 backdrop-blur-md sticky top-0 z-30">
           {/* زر البحث الفوري الشامل */}
-          {restricted ? <span /> : (
+          {canonical ? <span className="text-xs font-bold text-slate-600">الهوية الموحّدة للطاقم</span> : restricted ? <span /> : (
           <button
             type="button"
             onClick={() => setSearchModalOpen(true)}
@@ -444,7 +469,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
           {/* الوقت والإجراء السريع وحالة الحساب */}
           <div className="flex items-center gap-3">
-            <button
+            {!canonical && <button
               type="button"
               onClick={() => setShortcutsOpen(true)}
               aria-label="دليل اختصارات لوحة المفاتيح"
@@ -452,7 +477,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               className="flex items-center rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs font-bold text-slate-500 transition-colors hover:border-navy-300 hover:bg-white hover:text-navy-900"
             >
               <kbd className="font-mono text-[10px] font-black">?</kbd>
-            </button>
+            </button>}
             {clock.date && (
               <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
                 <Icon name="clock" className="h-3.5 w-3.5 text-slate-600" />
@@ -477,7 +502,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
             )}
 
             {/* قائمة الإجراءات السريعة المنسدلة */}
-            {!restricted && (
+            {!canonical && !restricted && (
             <div className="relative">
               <button
                 type="button"
@@ -584,7 +609,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               <span className="text-base">🤖</span>
             </button>
           )}
-          {!restricted && (
+          {!canonical && !restricted && (
           <button
             onClick={() => setSearchModalOpen(true)}
             aria-label="بحث سريع"
@@ -602,10 +627,15 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           </button>
         </div>
 
-        <div className="flex-1">{children}</div>
+        {canonical && !canonicalReady ? (
+          <main dir="rtl" className="min-w-0 flex-1 p-4 lg:p-6">
+            <CanonicalWorkspace pathname={pathname} displayName={session.displayName || session.username} pages={allowedPages} />
+          </main>
+        ) : <div className="flex-1">{children}</div>}
       </div>
 
-      {/* النوافذ العائمة العالمية */}
+      {/* النوافذ القديمة لا تُركّب إطلاقًا لجلسة الهوية الموحّدة. */}
+      {!canonical && <>
       <GlobalSearchModal
         isOpen={searchModalOpen}
         onClose={() => setSearchModalOpen(false)}
@@ -643,6 +673,8 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         onClose={() => setAiChatOpen(false)}
       />
 
+      </>}
+
       {/* شريط سفلي على الهاتف */}
       {moreOpen ? (
         <button
@@ -667,6 +699,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                 <Badge item={item} badges={badges} />
               </Link>
             ))}
+            {!canonical && <>
             <a href="/display" target="_blank" rel="noopener"
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="screen" className="h-[18px] w-[18px] shrink-0" /> شاشة الصالة
@@ -679,6 +712,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
               className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-500">
               <Icon name="user" className="h-[18px] w-[18px] shrink-0" /> حسابي وكلمة المرور
             </Link>
+            </>}
           </div>
         ) : null}
 

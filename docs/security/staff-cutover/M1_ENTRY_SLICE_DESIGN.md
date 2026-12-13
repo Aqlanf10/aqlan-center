@@ -74,7 +74,7 @@ Entry requires **no capability**: the issuer does not invent a `staff.view` requ
 Callers:
 - `app/api/auth/me` answers `canonical:true` with this projection, or 401.
 - The root layout uses it for canonical envelopes and never calls `requireSession` for them.
-- `components/CanonicalShell.tsx` renders only pages listed in `lib/canonical-navigation.ts`, filtered by current grants, and calls no legacy endpoints (no badges, search or shortcuts).
+- The canonical mode of `components/AppShell.tsx` shares the classic desktop/mobile layout but renders only pages listed in `lib/canonical-navigation.ts`, filtered by current grants. It mounts no legacy badges, search or shortcuts.
 
 Any page that has not been migrated shows a workspace notice instead of its legacy UI. Revocation is effective on the next live admission: a stale cookie fails at auth/me and at every route.
 

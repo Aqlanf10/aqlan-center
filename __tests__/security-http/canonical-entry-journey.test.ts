@@ -199,7 +199,18 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
+ const desktopNav = page.getByRole("navigation", { name: "شاشات الهوية الموحّدة" });
+ await desktopNav.getByRole("link", { name: "اليوم", exact: true }).waitFor();
+ expect(await desktopNav.getByRole("link", { name: "اليوم", exact: true }).getAttribute("href")).toBe("/visits");
+ expect(await desktopNav.getByRole("link", { name: "التقارير", exact: true }).count()).toBe(0);
+ expect(await page.getByRole("button", { name: "إجراء سريع", exact: true }).count()).toBe(0);
  await expect.poll(() => page.getByTestId("canonical-display-name").textContent()).toBe(ACCOUNTS.owner.display);
+ await page.setViewportSize({ width: 390, height: 844 });
+ const more = page.getByRole("button", { name: "المزيد", exact: true });
+ await more.click();
+ expect(await more.getAttribute("aria-expanded")).toBe("true");
+ await page.getByRole("navigation").filter({ has: more }).getByRole("link", { name: "متابعة التقويم", exact: true }).waitFor();
+ await page.setViewportSize({ width: 1280, height: 900 });
  // An unmigrated screen shows the workspace notice, never its legacy UI.
  await page.goto(`${baseUrl}/reports`);
  await page.getByTestId("canonical-workspace").waitFor();

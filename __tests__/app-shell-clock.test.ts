@@ -5,6 +5,18 @@ import { AppShell } from "../components/AppShell";
 
 // Exercise the real shell's clock effect without adding a DOM test dependency.
 // Other hooks keep React's implementation; effects are mounted explicitly below.
+const view = vi.hoisted(() => ({
+  path: "/finance",
+  session: { username: "clock-test", role: "cashier" } as {
+    username: string;
+    role: string;
+    canonical?: boolean;
+    isOwner?: boolean;
+    capabilities?: string[];
+    patientScope?: "none" | "own" | "all";
+    appointmentScope?: "none" | "own" | "all";
+  },
+}));
 const clock = vi.hoisted(() => ({
   value: { date: "", time: "" },
   effects: [] as { run: EffectCallback; deps: DependencyList | undefined }[],
@@ -22,9 +34,9 @@ vi.mock("react", async (importOriginal) => {
     },
   };
 });
-vi.mock("next/navigation", () => ({ usePathname: () => "/finance", useRouter: () => ({}) }));
+vi.mock("next/navigation", () => ({ usePathname: () => view.path, useRouter: () => ({}) }));
 vi.mock("../components/SessionProvider", () => ({
-  useSessionActions: () => ({ session: { username: "clock-test", role: "cashier" }, logout: vi.fn() }),
+  useSessionActions: () => ({ session: view.session, logout: vi.fn() }),
 }));
 vi.mock("../components/GlobalSearchModal", () => ({ GlobalSearchModal: () => null }));
 vi.mock("../components/QuickAppointmentModal", () => ({ QuickAppointmentModal: () => null }));
@@ -40,11 +52,14 @@ function renderShell(clinicTimeZone: string) {
 
 beforeEach(() => {
   clock.value = { date: "", time: "" };
+  view.path = "/finance";
+  view.session = { username: "clock-test", role: "cashier" };
   vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe.each(["UTC", "America/Los_Angeles", "Asia/Tokyo"])("header clock with viewer timezone %s", (viewerZone) => {
@@ -104,4 +119,60 @@ it("restarts the clock effect when the server-supplied timezone changes", () => 
   expect(clock.value).toEqual({ date: "الخميس، ١ أكتوبر", time: "٠٦:٢٦ م" });
   expect(vi.getTimerCount()).toBe(1);
   if (typeof cleanup === "function") cleanup();
+});
+
+function desktopLinks(html: string) {
+  const nav = html.match(/<nav aria-label="شاشات الهوية الموحّدة"[^>]*>(.*?)<\/nav>/s)?.[1];
+  expect(nav).toBeDefined();
+  return Array.from(nav?.matchAll(/href="([^"]+)"/g) ?? [], ([, href]) => href);
+}
+
+describe("classic layout with canonical identity", () => {
+  it("preserves the original desktop and phone navigation and uses registered pages only", () => {
+    view.session = { username: "fixture-owner", role: "admin", canonical: true, isOwner: true };
+    view.path = "/visits";
+    const { html } = renderShell("Asia/Aden");
+    const links = desktopLinks(html);
+    expect(links.slice(0, 4)).toEqual(["/visits", "/appointments", "/patients", "/my-work"]);
+    expect(links).toContain("/settings");
+    expect(links).not.toContain("/reports");
+    expect(links).not.toContain("/settings/patient-numbering"); // deep link, not a nav item
+    expect(html).toContain('data-testid="owner-role-badge"');
+    expect(html).toContain("lg:flex-col print:hidden");
+    expect(html).toContain("fixed inset-x-0 bottom-0");
+    expect(html).toContain("المزيد");
+    expect(html).toContain("clinic content");
+    expect(html).not.toContain("بحث عن مريض أو شاشة");
+    expect(html).not.toContain("إجراء سريع");
+    expect(html).not.toContain('href="/account"');
+  });
+
+  it("uses explicit scope and capabilities even for an admin-labelled non-owner", () => {
+    view.session = {
+      username: "fixture-staff", role: "admin", canonical: true, isOwner: false,
+      capabilities: ["inventory.references.view"],
+      patientScope: "none", appointmentScope: "none",
+    };
+    view.path = "/inventory/procurement/operations";
+    const { html } = renderShell("Asia/Aden");
+    expect(desktopLinks(html)).toEqual(["/inventory", "/inventory/procurement/setup"]);
+    expect(html).toContain("هذه الشاشة لم تُنقل بعد");
+    expect(html).not.toContain("clinic content");
+    expect(html).not.toContain('data-testid="owner-role-badge"');
+  });
+
+  it("does not mount legacy shortcuts or fetch legacy badges for canonical sessions", () => {
+    view.session = { username: "fixture-owner", role: "admin", canonical: true, isOwner: true };
+    view.path = "/executive";
+    const fetch = vi.fn();
+    const addEventListener = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("window", { addEventListener });
+    renderShell("Asia/Aden");
+    const cleanups = clock.effects.map(({ run }) => run());
+    vi.advanceTimersByTime(120_000);
+    expect(addEventListener).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    cleanups.forEach((fn) => { if (typeof fn === "function") fn(); });
+  });
 });
