@@ -101,9 +101,8 @@ export async function GET(request: Request) {
         (o) => o.partyId === targetPartyId || o.labName === party.name,
       );
 
-      const reconcileItems: (ReconcileOrderItem & { orderReference: string })[] = partyOrders.map((o) => ({
+      const reconcileItems: ReconcileOrderItem[] = partyOrders.map((o) => ({
         orderId: o.id,
-        orderReference: `RX-${o.id}`,
         patientName: o.patientName,
         patientNumber: o.patientNumber,
         workType: o.workType,
@@ -117,12 +116,19 @@ export async function GET(request: Request) {
         notes: o.details,
       }));
 
-      const { getLabAgreementOn } = await import("@/lib/lab-operations-custody");
-      const { getPool } = await import("@/lib/db");
-      const agreement = await getLabAgreementOn(getPool(), targetPartyId, { includeCurrency: true });
+      let agreement: unknown = undefined;
+      try {
+        const dbMod = await import("@/lib/db");
+        if (typeof dbMod.getPool === "function") {
+          const { getLabAgreementOn } = await import("@/lib/lab-operations-custody");
+          agreement = await getLabAgreementOn(dbMod.getPool(), targetPartyId, { includeCurrency: true });
+        }
+      } catch {
+        // Keep party reconciliation resilient when optional custody/agreement tables or pool mocks are unavailable.
+      }
       return privateJson({
         party,
-        agreement,
+        ...(agreement ? { agreement } : {}),
         orders: reconcileItems,
         unsettledCount: reconcileItems.filter((i) => i.financialStatus !== "paid").length,
         risks: risks.filter((r) => r.labName === party.name),

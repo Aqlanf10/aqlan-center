@@ -1,5 +1,5 @@
 import "server-only";
-import type { DbClient } from "./db";
+import { insertAppointmentOnClient, type DbClient } from "./db";
 import { describeAudit, sanitizeDetails } from "./audit";
 import { clinicTodayYmd } from "./clinicZone";
 import { LabFinancialBoundaryError, savedLabPayableSnapshot } from "./lab-financial-boundary";
@@ -1121,14 +1121,20 @@ export async function bookLabLinkedAppointmentOn(
   const purposeLabel = input.purpose === "final_delivery" ? "تركيب نهائي" : input.purpose === "try_in" ? "تجربة معمل" : "فحص وتعديل";
   const fullNote = cleanText(input.note, 400) ?? `${purposeLabel}: ${order.work_type} — RX-${order.id}`;
 
-  const { rows: [createdAppt] } = await client.query<{ id: number }>(
-    `INSERT INTO appointments (
-       patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type,
-       note, status, doctor_id, lab_order_id, lab_appointment_purpose
-     ) VALUES ($1,$2::date,$3::time,$4,$5,$6,'booked',$7,$8,$9)
-     RETURNING id`,
-    [order.patient_id, input.date, input.time.slice(0, 5), duration, apptType, fullNote, doctorId, order.id, input.purpose],
-  );
+  const createdAppt = await insertAppointmentOnClient(client, {
+    patientId: order.patient_id,
+    date: input.date,
+    time: input.time.slice(0, 5),
+    durationMinutes: duration,
+    appointmentType: apptType,
+    note: fullNote,
+    doctorId,
+    labOrderId: order.id,
+    labAppointmentPurpose: input.purpose,
+  });
+  if (!createdAppt) {
+    throw new LabOperationsCustodyError("appointment_create_failed", 500, "تعذّر إنشاء الموعد.");
+  }
 
   if (idemKey) {
     await client.query(

@@ -5077,17 +5077,20 @@ export async function insertAppointmentOnClient(
            /* صفُّ الانتظار الذي وَلَد هذا الموعد — يُكتب **مع** الموعد في
               المعاملة نفسها، فيصير الرابط ثابتًا لحظةَ وجود الموعد لا بعده.
               وهو ما يجعل إعادةَ المحاولة تجد الموعد بدل أن تكتب ثانيًا. */
-           waitingListId?: number | null },
+           waitingListId?: number | null;
+           labOrderId?: number | null;
+           labAppointmentPurpose?: "try_in" | "final_delivery" | "adjustment_check" | null },
 ): Promise<Appointment | null> {
   await assertPatientNotTrashedOn(client, input.patientId);
   const { rows } = await client.query<{ id: number }>(
     `INSERT INTO appointments (patient_id, scheduled_date, scheduled_time, duration_minutes, appointment_type, note, doctor_id,
                                service_id, buffer_before_minutes, buffer_after_minutes, chair_no,
-                               occupies_chair, is_new_patient, waiting_list_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+                               occupies_chair, is_new_patient, waiting_list_id, lab_order_id, lab_appointment_purpose)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
     [input.patientId, input.date, input.time, input.durationMinutes, input.appointmentType ?? null, input.note, input.doctorId ?? null,
      input.serviceId ?? null, input.bufferBeforeMinutes ?? 0, input.bufferAfterMinutes ?? 0, input.chairNo ?? null,
-     input.occupiesChair ?? true, input.isNewPatient ?? false, input.waitingListId ?? null],
+     input.occupiesChair ?? true, input.isNewPatient ?? false, input.waitingListId ?? null,
+     input.labOrderId ?? null, input.labAppointmentPurpose ?? null],
   );
   const { rows: full } = await client.query<AppointmentRow>(
     `${APPOINTMENT_SELECT} WHERE a.id = $1`, [rows[0].id],
