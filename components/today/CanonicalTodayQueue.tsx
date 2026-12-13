@@ -110,9 +110,12 @@ export function CanonicalTodayQueue() {
       className="min-h-11 rounded-xl border border-navy-300 bg-white px-3 text-xs font-bold text-navy-900 disabled:opacity-50">{label}</button>
   );
   return (
-    <section aria-labelledby="today-queue-title" className="mx-auto max-w-4xl space-y-4" data-testid="canonical-today-queue">
+    <section aria-labelledby="today-queue-title" className="mx-auto max-w-5xl space-y-4 p-4 lg:pb-12" data-testid="canonical-today-queue">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 id="today-queue-title" className="text-lg font-black text-navy-900">قائمة اليوم</h1>
+        <div>
+          <h1 id="today-queue-title" className="text-xl font-extrabold leading-tight text-navy-900">قائمة اليوم</h1>
+          <p className="text-xs text-slate-500">من ينتظر، ومنذ متى، وهل الكرسي فارغ</p>
+        </div>
         <button type="button" onClick={reload} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">تحديث</button>
       </header>
       <CanonicalDisplayNotice />
@@ -121,9 +124,9 @@ export function CanonicalTodayQueue() {
         <>
           <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="queue-summary">
             {([["ينتظرون", summary.waiting], ["على الكرسي", summary.inChair], ["أطول انتظار", `${summary.longestWaitMinutes} د`], ["كراسي فارغة", summary.freeChairs]] as const).map(([label, value]) => (
-              <div key={label} className="rounded-2xl border border-slate-200 bg-white p-3">
-                <dt className="text-xs font-semibold text-slate-600">{label}</dt>
-                <dd className="text-xl font-black text-navy-900">{value}</dd>
+              <div key={label} className="flex flex-col-reverse rounded-2xl border border-slate-200 bg-white p-4 text-center shadow-card">
+                <dt className="mt-1.5 text-[11px] font-semibold text-slate-600">{label}</dt>
+                <dd className="text-2xl font-bold leading-none text-navy-900">{value}</dd>
               </div>
             ))}
           </dl>
