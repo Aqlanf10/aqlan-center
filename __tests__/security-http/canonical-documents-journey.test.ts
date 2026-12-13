@@ -16,6 +16,7 @@ const ACCOUNTS = {
   owner: { username: "canon-doc-owner", role: "admin", display: "المالك التجريبي" },
   doctor: { username: "canon-doc-doc", role: "doctor", display: "د. أشعة تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
+  desk: { username: "canon-doc-desk", role: "reception", display: "استقبال", patientScope: "all" },
   viewer: { username: "canon-doc-view", role: "reception", display: "مطّلع", patientScope: "all",
     grants: { "clinical.xrays.view": true } },
 } as const;
@@ -90,4 +91,57 @@ it("browser: the canonical patient file lists the X-ray", async () => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await context.close();
   expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("browser: saves a presentation copy without rewriting the X-ray or granting reception access", async () => {
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar", timezoneId: "Asia/Aden" });
+  try {
+    const page = await context.newPage();
+    const pngB64 = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#5a6671";
+      ctx.fillRect(0, 0, 64, 64);
+      ctx.fillStyle = "#ddd";
+      ctx.fillRect(8, 16, 18, 26);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    const bytes = Buffer.from(pngB64, "base64");
+    const owner = await journey.login("owner");
+    const title = "أشعة تحرير اصطناعية";
+    const first = await upload(ids.mine, owner.cookie, {
+      kind: "xray", title, requestKey: "journey-document-editor-0100",
+    }, bytes);
+    expect(first.status).toBe(201);
+    const originalId: number = (await first.json()).id;
+    await journey.browserLogin(page, "owner");
+    await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+    const section = page.getByTestId("canonical-documents");
+    await section.locator("summary").click();
+    await section.getByText(title, { exact: true }).first().waitFor();
+    const card = section.locator("li").filter({ hasText: title });
+    // The title contains تحرير too; select the exact editor action, not the preview.
+    await card.getByRole("button", { name: /^(?:✏️\s*)?تحرير$/ }).click();
+    const save = page.getByRole("button", { name: "حفظ كنسخة مشتقة" });
+    await save.waitFor();
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/patients/${ids.mine}/documents`),
+      save.click(),
+    ]);
+    expect(saved.status()).toBe(201);
+    const copyId: number = (await saved.json()).id;
+    expect(copyId).not.toBe(originalId);
+    await section.getByText(`${title} (نسخة معدلة)`, { exact: true }).first().waitFor();
+    const copy = (await journey.db.query("SELECT kind, photo_stage, photo_view, ortho_case_id FROM patient_documents WHERE id = $1", [copyId])).rows[0];
+    expect(copy).toEqual({ kind: "photo", photo_stage: null, photo_view: "edited_copy", ortho_case_id: null });
+    const original = await journey.api(`/api/documents/${originalId}`, owner.cookie);
+    expect(Buffer.from(await original.arrayBuffer()).equals(bytes)).toBe(true);
+    const desk = await journey.login("desk");
+    expect((await journey.api(`/api/documents/${copyId}`, desk.cookie)).status).toBe(403);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });

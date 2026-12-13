@@ -21,7 +21,7 @@ let fixture:Awaited<ReturnType<typeof openBackupTimestampFixture>>;
 let failureFixture:Awaited<ReturnType<typeof openBackupTimestampFixture>>;
 let patient:number,otherPatient:number,actor:number,service:number,doctor:number,visit:number,planItem:number;
 let sql:string,archivePath:string,directory:string,expected:Record<string,unknown[]>;
-const tables=["lab_work_intents","lab_work_members","lab_prescription_source_memberships","lab_work_commands","lab_orders"];
+const tables=["lab_work_intents","lab_work_members","lab_prescription_source_memberships","lab_work_commands","lab_orders","appointments","lab_custody_handoffs"];
 const query=(statement:string,values:unknown[]=[])=>fixture.source.query(statement,values);
 async function state(pool:Pool){const result:Record<string,unknown[]>={};for(const table of tables)result[table]=(await pool.query(`SELECT to_jsonb(t)::text AS row FROM ${table} t ORDER BY to_jsonb(t)::text`)).rows;return result;}
 async function transaction<T>(run:(c:PoolClient)=>Promise<T>,isolation="READ COMMITTED"){const c=await fixture.source.connect();try{await c.query(`BEGIN ISOLATION LEVEL ${isolation}`);const value=await run(c);await c.query("COMMIT");return value;}catch(error){await c.query("ROLLBACK");throw error;}finally{c.release();}}
@@ -63,6 +63,15 @@ beforeAll(async()=>{
    VALUES($1,'Synthetic pending','تاج',CURRENT_DATE,CURRENT_DATE,'needed','auto',$2,$3) RETURNING id`,[patient,id,visit])).rows[0].id;
   await c.query("UPDATE lab_work_intents SET revision=2,state='materialized',initial_order_id=$2 WHERE id=$1",[id,order]);
   if(cancelled){await c.query("UPDATE lab_orders SET status='cancelled' WHERE id=$1",[order]);await c.query("UPDATE lab_work_intents SET revision=3,state='cancelled' WHERE id=$1",[id]);}
+  else {
+   const appointment=(await c.query(`INSERT INTO appointments
+    (patient_id,doctor_id,scheduled_date,scheduled_time,status,lab_order_id,lab_appointment_purpose)
+    VALUES($1,$2,'2031-07-08','10:30','booked',$3,'try_in') RETURNING id`,[patient,doctor,order])).rows[0].id;
+   await c.query("UPDATE visits SET appointment_id=$1 WHERE id=$2",[appointment,visit]);
+   await c.query(`INSERT INTO lab_custody_handoffs
+    (lab_order_id,stage_code,location_after,recorded_by_user_id,recorded_by_name,proof_kind,notes)
+    VALUES($1,'try_in_receive','clinic_drawer',$2,'Synthetic actor','clinic_user_ack','synthetic restored custody note')`,[order,actor]);
+  }
  },"READ COMMITTED");
  await query("INSERT INTO lab_work_commands(actor_user_id,request_key,patient_id,source_kind,source_id,request_hash,result) VALUES($1,'restore-receipt',$2,'visit',$3,$4,'{\"outcome\":\"rejected\",\"code\":\"stale_intent\"}')",[actor,patient,visit,"a".repeat(64)]);
  expected=await state(fixture.source);sql="";for await(const line of backupSqlLines(fixture.source))sql+=line;
@@ -108,6 +117,11 @@ describe("lab historical graph restore contract",()=>{
     JOIN invoice_items line ON line.id=m.invoice_item_id
     JOIN invoices i ON i.id=line.invoice_id`);
   expect(links.rows).toEqual([{visit_id:visit,invoice_number:"synthetic-restore-invoice"}]);
+  const custody=await fixture.archiveTarget.query(`SELECT a.lab_appointment_purpose AS purpose,h.stage_code,h.notes
+    FROM visits v JOIN appointments a ON a.id=v.appointment_id
+    JOIN lab_orders o ON o.id=a.lab_order_id AND o.visit_id=v.id
+    JOIN lab_custody_handoffs h ON h.lab_order_id=o.id WHERE v.id=$1`,[visit]);
+  expect(custody.rows).toEqual([{purpose:"try_in",stage_code:"try_in_receive",notes:"synthetic restored custody note"}]);
  },180_000);
  it("occupied target refuses without changing any historical row",async()=>{const before=await state(fixture.sqlTarget);await expect(fixture.sqlTarget.query(prepareBackupSql(sql).sql)).rejects.toThrow();await fixture.sqlTarget.query("ROLLBACK");expect(await state(fixture.sqlTarget)).toEqual(before);});
  it("late orphan failure rolls back every earlier restored application row",async()=>{const parent=randomUUID(),id=randomUUID();const broken=prepareBackupSql(sql).sql.replace(/COMMIT;\s*$/,

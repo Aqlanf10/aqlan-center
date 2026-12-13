@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
 import { deriveAlerts, HISTORY_QUESTIONS } from "./medical-history";
 import { wiresFor } from "./ortho";
@@ -823,7 +824,8 @@ export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQuer
     fetchConnectedClinicSnapshot(patient, caseId, today, client),
   ]);
   // Strict per-case document isolation: never leak documents bound to another ortho_case_id!
-  const docs = allDocs.filter((d) => d.orthoCaseId == null || d.orthoCaseId === caseId);
+  const editedCopyIds = new Set(allDocs.filter((d) => isDocumentEditorCopy(d.photoView)).map((d) => d.id));
+  const docs = allDocs.filter((d) => !editedCopyIds.has(d.id) && (d.orthoCaseId == null || d.orthoCaseId === caseId));
 
   const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
@@ -844,7 +846,8 @@ export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQuer
   // 1. Authoritative Media Merge: patient_documents + ortho_adjustment_photos own storage URLs, session links, and capture phases
   const mergedMediaByUrl = new Map<string, MediaRecord>();
   for (const m of saved.media ?? []) {
-    if (m?.originalUrl) {
+    const documentId = m?.originalUrl && /^\/api\/documents\/(\d+)(?:[?#]|$)/.exec(m.originalUrl)?.[1];
+    if (m?.originalUrl && !(documentId && editedCopyIds.has(Number(documentId)))) {
       mergedMediaByUrl.set(m.originalUrl, m);
     }
   }
