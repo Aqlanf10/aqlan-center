@@ -30,10 +30,10 @@ it("a correction remains pending and leaves raw and actual punches unchanged unt
  const original=await work.recordAttendance({staffId,attendanceDate:"2026-08-01",checkIn:"2026-08-01T08:00:00+03:00",checkOut:"2026-08-01T16:00:00+03:00"},admin);
  const correction=await work.requestAttendanceCorrection({attendanceRecordId:original.id,fieldCorrected:"check_in",newCheckIn:"2026-08-01T09:00:00+03:00",reason:"Correction fixture"},admin);
  const pending=(await work.listAttendanceRecords({staffId}))[0];expect(pending.checkInActual).toBe(original.checkInActual);expect(correction).toMatchObject({status:"pending",approvedBy:null});
- await expect(work.decideAttendanceCorrection(correction.id,"approved",null,admin)).rejects.toThrow(/ذاتي/);
+ await expect(work.decideAttendanceCorrection(correction.id,"approved",null,admin)).rejects.toThrow(/ذاتي|الشخص نفسه/);
  await work.decideAttendanceCorrection(correction.id,"approved",null,reviewer);
  const approved=(await work.listAttendanceRecords({staffId}))[0];expect(approved.checkInRaw).toBe(original.checkInRaw);expect(approved.checkInActual).toBe("2026-08-01T06:00:00.000Z");
- await expect(work.decideAttendanceCorrection(correction.id,"approved",null,admin)).rejects.toThrow(/ذاتي/);
+ await expect(work.decideAttendanceCorrection(correction.id,"approved",null,admin)).rejects.toThrow(/ذاتي|الشخص نفسه/);
 });
 it("a night shift checkout joins its prior clinic date and preserves both punch events",async()=>{
  await work.createSchedule({staffId,name:"Night",scheduleType:"night",effectiveFrom:"2026-01-01",workingDays:[0,1,2,3,4,5,6],shiftStartTime:"22:00",shiftEndTime:"06:00",crossesMidnight:true},admin);

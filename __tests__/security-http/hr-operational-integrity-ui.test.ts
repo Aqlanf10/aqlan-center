@@ -4,6 +4,7 @@ import {chromium,type Browser} from 'playwright';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {harness} from './_server';
+import {httpTestCredential} from './_credentials';
 import {openHrJourneyServer} from './_hr-isolated-server';
 let h:Awaited<ReturnType<typeof harness>>,owned:Awaited<ReturnType<typeof openHrJourneyServer>>,browser:Browser;
 const evidence:Record<string,unknown>={};let staffId:number;
@@ -54,11 +55,16 @@ it('HTTP rejects invalid policies, applies a saved grace default, and requires a
  expect(schedule.status).toBe(201);expect(schedule.body.gracePeriodMins).toBe(90);
  expect((await api('admin','POST','/api/hr/leaves/balances',{staffId:String(staffId),leaveTypeId:'sick',year:2026,allocatedDays:3,reason:'Synthetic allocation'})).status).toBe(201);
  const input={staffId,leaveTypeCode:'sick',startDate:'2026-08-12',endDate:'2026-08-12',reason:'Synthetic documented leave'};
+ await owned.db.query("INSERT INTO users(username,display_name,password_hash,role) SELECT 'leave_reviewer_admin','Synthetic leave reviewer',password_hash,'admin' FROM users WHERE username='secadmin' ON CONFLICT(username) DO NOTHING");
+ const reviewerLogin=await fetch(owned.baseUrl+'/api/auth/login',{method:'POST',headers:{origin:owned.baseUrl,'content-type':'application/json'},body:JSON.stringify({username:'leave_reviewer_admin',password:httpTestCredential('admin')})});
+ expect(reviewerLogin.status).toBe(200);
+ const reviewerCookie=reviewerLogin.headers.getSetCookie().map(c=>c.split(';')[0]).find(c=>c.startsWith('aqlan_flow_session='))!;
+ const reviewerApi=async(method:string,path:string,body?:unknown)=>{const response=await fetch(owned.baseUrl+path,{method,headers:{cookie:reviewerCookie,origin:owned.baseUrl,'content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,body:await response.json()};};
  const missing=await api('admin','POST','/api/hr/leaves',input);expect(missing.status).toBe(201);
- const refused=await api('admin','PATCH',`/api/hr/leaves/${missing.body.id}`,{status:'approved',decisionNotes:'Review'});expect(refused.status).toBe(400);expect(refused.body.message).toMatch(/مرفق/);
+ const refused=await reviewerApi('PATCH',`/api/hr/leaves/${missing.body.id}`,{status:'approved',decisionNotes:'Review'});expect(refused.status).toBe(400);expect(refused.body.message).toMatch(/مرفق/);
  expect((await api('admin','PATCH',`/api/hr/leaves/${missing.body.id}`,{status:'cancelled',decisionNotes:'Replace submission'})).status).toBe(200);
  const documented=await api('admin','POST','/api/hr/leaves',{...input,attachmentRefs:[{id:'synthetic-paper-12',name:'مستند اصطناعي مقدم للمراجع'}]});expect(documented.status).toBe(201);
- expect((await api('admin','PATCH',`/api/hr/leaves/${documented.body.id}`,{status:'approved',decisionNotes:'Reviewed reference'})).status).toBe(200);
+ expect((await reviewerApi('PATCH',`/api/hr/leaves/${documented.body.id}`,{status:'approved',decisionNotes:'Reviewed reference'})).status).toBe(200);
  // Older writers admitted malformed JSON entries: the new reference display must remain readable.
  await owned.db.query("UPDATE hr_leave_requests SET attachment_refs='[null]'::jsonb WHERE id=$1",[documented.body.id]);
  const context=await browser.newContext({viewport:{width:390,height:900},locale:'ar-YE'});const [name,...value]=h.sessions.admin.cookie.split('=');await context.addCookies([{name,value:value.join('='),url:owned.baseUrl}]);

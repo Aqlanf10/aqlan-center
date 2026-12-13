@@ -6,6 +6,8 @@ import { isCurrency, parseAmount, type Currency, CLINIC_BASE_CURRENCY } from "@/
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
 import { rateFromSettings } from "@/lib/settings";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalPayableCreate, readCanonicalPayables } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +17,12 @@ const denied = () =>
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalPayables(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل المستحقات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canViewMoney(session.role)) {
@@ -57,6 +65,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalPayableCreate(handle, body),
+    "تعذّر حفظ الالتزام. تأكد من الجهة.",
+    201,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canHandleMoney(session.role)) {

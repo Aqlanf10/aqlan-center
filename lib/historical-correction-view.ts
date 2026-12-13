@@ -13,6 +13,29 @@ export type HistoricalDocumentView=HistoricalDocumentReceipt&{
   openingPrincipalMinor:number;openingCollectedMinor:number;openingRemainingMinor:number;accountDueMinor:number;scheduleVersion:number;sourceHash:string;
   correctionAvailable:boolean;correctionMessage:string|null;history:{version:number;reason:string;created_by:string}[];
 };
+export interface HistoricalClinicalDocumentView {
+  id:number;version:number;revisionId:number;patientId:number;createdBy:string;historicalAsOf:string;note:string|null;reason:string;
+  lines:{agreementId:number;planItemId:number;planId:number;caseId:number|null;serviceId:number;doctorId:number|null;description:string;toothCode:number|null;site:HistoricalDocumentReceipt["lines"][number]["site"]}[];
+  history:{version:number;reason:string;created_by:string}[];
+}
+export function readHistoricalClinicalDocuments(value:unknown,patientId:number):HistoricalClinicalDocumentView[]|null {
+  if(!record(value)||value.financialIncluded!==false||!Array.isArray(value.documents))return null;
+  for(const document of value.documents){
+    if(!record(document)||!id(document.id)||!id(document.version)||!id(document.revisionId)||document.patientId!==patientId
+      ||typeof document.historicalAsOf!=="string"||typeof document.createdBy!=="string"||typeof document.reason!=="string"
+      ||(document.note!==null&&typeof document.note!=="string")||!Array.isArray(document.lines)||!document.lines.length
+      ||!Array.isArray(document.history)||document.history.length!==document.version
+      ||!document.history.every((row,index)=>record(row)&&row.version===index+1&&typeof row.reason==="string"&&typeof row.created_by==="string"))return null;
+    const agreements=new Set<number>(),items=new Set<number>();
+    for(const line of document.lines){
+      if(!record(line)||!id(line.agreementId)||agreements.has(line.agreementId)||!id(line.planItemId)||items.has(line.planItemId)||!id(line.planId)||!id(line.serviceId)
+        ||(line.caseId!==null&&!id(line.caseId))||(line.doctorId!==null&&!id(line.doctorId))||(line.toothCode!==null&&!id(line.toothCode))
+        ||typeof line.description!=="string"||!record(line.site))return null;
+      agreements.add(line.agreementId);items.add(line.planItemId);
+    }
+  }
+  return value.documents as HistoricalClinicalDocumentView[];
+}
 function documentValue(document:unknown,patientId:number):document is HistoricalDocumentReceipt {
   if(!record(document)||!id(document.id)||!id(document.version)||!id(document.revisionId)||document.patientId!==patientId||!isCurrency(document.currency)
     ||![document.totalMinor,document.discountMinor,document.agreedMinor,document.previouslyPaidMinor,document.remainingMinor].every(minor)

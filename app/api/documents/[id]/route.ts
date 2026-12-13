@@ -1,13 +1,18 @@
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { getDocumentForDownload, getPool, recordAudit, removeDocument } from "@/lib/db";
+import { getDocumentForDownload, recordAudit, removeDocument } from "@/lib/db";
 import { readFileByKey } from "@/lib/files";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
-import { hasLiveCapability, resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { readStudioDocumentBindings } from "@/lib/ortho-document-access";
+import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { readCanonicalDocumentFile, canonicalDocumentFailure, commandCanonicalDocumentHide } from "@/lib/canonical-documents";
+
 
 export const dynamic = "force-dynamic";
 
@@ -20,108 +25,29 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
   return Number.isInteger(value) && value > 0 ? value : null;
 };
 
-interface OrthoDocBinding {
-  isOrthoBound: boolean;
-  orthoCaseId: number | null;
-  adjustmentId: number | null;
-  adjustmentLocked: boolean;
-  caseNumber: string | null;
-  doctorName: string | null;
-  branchId: string | null;
-}
-
-async function inspectOrthoDocumentBinding(docId: number): Promise<OrthoDocBinding> {
-  try {
-    const pool = getPool();
-    const { rows } = await pool.query<{
-      kind: string;
-      ortho_case_id: number | null;
-      adjustment_id: number | null;
-      linked_case_id: number | null;
-      linked_adj_id: number | null;
-      locked: boolean | null;
-      workspace_json: string | null;
-    }>(
-      `SELECT d.kind,
-              d.ortho_case_id,
-              d.adjustment_id,
-              ap.case_id AS linked_case_id,
-              ap.adjustment_id AS linked_adj_id,
-              al.locked,
-              w.workspace_json
-         FROM patient_documents d
-         LEFT JOIN ortho_adjustment_photos ap ON ap.document_id = d.id
-         LEFT JOIN ortho_adjustment_locks al ON al.adjustment_id = COALESCE(d.adjustment_id, ap.adjustment_id)
-         LEFT JOIN ortho_case_workspaces w ON w.case_id = COALESCE(d.ortho_case_id, ap.case_id)
-        WHERE d.id = $1
-        LIMIT 1`,
-      [docId],
-    );
-    const row = rows[0];
-    if (!row) {
-      return {
-        isOrthoBound: false,
-        orthoCaseId: null,
-        adjustmentId: null,
-        adjustmentLocked: false,
-        caseNumber: null,
-        doctorName: null,
-        branchId: null,
-      };
-    }
-    const orthoCaseId = row.ortho_case_id ?? row.linked_case_id ?? null;
-    const adjustmentId = row.adjustment_id ?? row.linked_adj_id ?? null;
-    const isOrthoBound =
-      orthoCaseId !== null ||
-      adjustmentId !== null ||
-      row.kind === "ceph" ||
-      row.kind === "opg";
-
-    let caseNumber: string | null = orthoCaseId ? `ORTHO-${orthoCaseId}` : null;
-    let doctorName: string | null = null;
-    let branchId: string | null = "main";
-    if (row.workspace_json) {
-      try {
-        const parsed = JSON.parse(row.workspace_json) as {
-          caseNumber?: string;
-          assignedDoctor?: string;
-          branchId?: string;
-        };
-        if (parsed.caseNumber) caseNumber = parsed.caseNumber;
-        if (parsed.assignedDoctor) doctorName = parsed.assignedDoctor;
-        if (parsed.branchId) branchId = parsed.branchId;
-      } catch {
-        // ignore invalid json
-      }
-    }
-
-    return {
-      isOrthoBound,
-      orthoCaseId,
-      adjustmentId,
-      adjustmentLocked: Boolean(row.locked),
-      caseNumber,
-      doctorName,
-      branchId,
-    };
-  } catch {
-    return {
-      isOrthoBound: false,
-      orthoCaseId: null,
-      adjustmentId: null,
-      adjustmentLocked: false,
-      caseNumber: null,
-      doctorName: null,
-      branchId: null,
-    };
-  }
-}
-
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  /* M2 slice 75: clinical.xrays.view inside the patient scope; the file read only after admission. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      const params = new URL(request.url).searchParams;
+      const download = params.get("download") === "1";
+      const { document, bytes } = await readCanonicalDocumentFile(selected.handle, (await context.params).id, {
+        download, export: params.get("export") === "1",
+      });
+      return new NextResponse(new Uint8Array(bytes), { headers: {
+        "Content-Type": document.mimeType, "Content-Length": String(bytes.length),
+        "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(document.title)}`,
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+      } });
+    } catch (error) { return canonicalDocumentFailure(error, "تعذّر فتح المستند."); }
+  }
+
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);
-  if (!liveAccess || !liveAccess.effective["patients.documents.view"]) {
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["patients.documents.view"]) {
     if (session.role === "reception") {
       return NextResponse.json(
         { message: "غير مصرّح للاستقبال بفتح صور ومستندات المرضى." },
@@ -136,7 +62,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const found = await getDocumentForDownload(id);
     if (!found) return NextResponse.json({ message: "المستند غير موجود." }, { status: 404 });
-    if (liveAccess.patientScope === "own" && !(await canAccessPatient(session, found.document.patientId))) {
+    if (liveAccess.patientScope !== "all" && !(await canAccessPatient(session, found.document.patientId))) {
       return NextResponse.json({ message: "غير مصرّح لك بعرض هذا المستند." }, { status: 403 });
     }
     if (found.document.removedAt && !isAdmin(session.role)) {
@@ -147,8 +73,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const download = searchParams.get("download") === "1";
     const exportMode = searchParams.get("export") === "1";
 
-    const orthoBinding = await inspectOrthoDocumentBinding(id);
-    if (orthoBinding.isOrthoBound) {
+    for (const orthoBinding of await readStudioDocumentBindings(id)) {
+      if (!orthoBinding.isOrthoBound) continue;
       const operation = exportMode ? "export_report" : download ? "download_media" : "view_media";
       const orthoPerms = await resolveSessionOrthoPermissions(session, {
         patientId: String(found.document.patientId),
@@ -234,9 +160,21 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
 /** إخفاء مستند — للمدير في المستندات العامة، وللمالك أو صاحب `ortho.data.delete` في مستندات التقويم (مع منع المساس بالشدّات المقفلة). */
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  /* M2 slice 75: patients.documents.delete inside the patient scope, a written reason, one transaction. */
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    let canonicalBody: Record<string, unknown> = {};
+    try { const raw = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); canonicalBody = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>; }
+    catch (error) { return bodyErrorResponse(error) ?? NextResponse.json({ message: "طلب غير صالح." }, { status: 400, headers: NO_STORE }); }
+    try { return NextResponse.json(await commandCanonicalDocumentHide(selected.handle, (await context.params).id, canonicalBody), { headers: NO_STORE }); }
+    catch (error) { return canonicalDocumentFailure(error, "تعذّر إخفاء المستند."); }
+  }
+
   const session = await requireSession();
   if (!session) return denied();
-  if (!(await hasLiveCapability(session, "patients.documents.delete"))) {
+  const liveAccess = await resolveLiveStaffAccess(session);
+  if (!liveAccess || liveAccess.patientScope === "none" || !liveAccess.effective["patients.documents.delete"]) {
     return NextResponse.json({ message: "إخفاء المستندات يتطلب صلاحية أرشفة أو حذف المستندات." }, { status: 403 });
   }
   const id = await idFrom(context);
@@ -258,8 +196,12 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     const found = await getDocumentForDownload(id);
     if (!found) return NextResponse.json({ message: "المستند غير موجود." }, { status: 404 });
 
-    const orthoBinding = await inspectOrthoDocumentBinding(id);
-    if (orthoBinding.isOrthoBound) {
+    if (liveAccess.patientScope !== "all" && !await canAccessPatient(session, found.document.patientId)) {
+      return NextResponse.json({ message: "غير مصرّح لك بإخفاء مستندات هذا المريض." }, { status: 403, headers: NO_STORE });
+    }
+
+    for (const orthoBinding of await readStudioDocumentBindings(id)) {
+      if (!orthoBinding.isOrthoBound) continue;
       if (orthoBinding.adjustmentLocked) {
         return NextResponse.json(
           { message: "لا يمكن حذف أو إخفاء صورة تابعة لشدّة معتمدة ومقفلة إلا بعد إعادة فتحها رسميًا." },

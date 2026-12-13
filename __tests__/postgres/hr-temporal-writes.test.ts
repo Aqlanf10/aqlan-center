@@ -23,7 +23,7 @@ beforeAll(async () => {
   writers = new Pool({ connectionString: fixture.source.options.connectionString, max: 8, ssl: false, application_name: 'hr-temporal-writer-tests' });
 });
 afterAll(async () => { try { await writers?.end(); await runtime?.resetPoolForTesting(); } finally { process.env.DATABASE_URL = originalDatabaseUrl; await fixture?.close(); } });
-async function staff() { return Number((await fixture.source.query("INSERT INTO hr_staff(full_name,created_by,hire_date) VALUES('Synthetic history employee','test','2020-01-01') RETURNING id")).rows[0].id); }
+async function staff() { return Number((await fixture.source.query("INSERT INTO hr_staff(full_name,work_status,contract_kind,created_by,hire_date) VALUES('Synthetic history employee','active','commission','test','2020-01-01') RETURNING id")).rows[0].id); }
 function command(id: number, requestId = `document-start-request-${id}`, expectedRevision = 0, supersedeIds: string[] = [], status = 'active') {
   return parseHrHistoryCommand({ requestId, expectedUsername: actor.username, expectedRevision, supersedeIds, reason: 'Synthetic documented decision', append: [{ id: `fact-${requestId}`, kind: 'known', from: '2026-10-01', to: null, value: { status } }] }, 'employment', id);
 }

@@ -32,7 +32,7 @@ export function currentStaffPay(staff: HrStaffView, contracts: readonly Contract
 }
 
 /** Batched, on the caller's repeatable-read snapshot and its clinic day. */
-export async function readCurrentStaffPay(client: DbClient, staff: readonly HrStaffView[], day: string): Promise<Map<number, HrCurrentPay>> {
+export async function readCurrentStaffPay(client: Pick<DbClient, 'query'>, staff: readonly HrStaffView[], day: string): Promise<Map<number, HrCurrentPay>> {
   if (!staff.length) return new Map();
   const { rows } = await client.query(`${CONTRACT_SELECT.replace('SELECT id,', 'SELECT staff_id, id,')} WHERE staff_id = ANY($1::int[])`, [staff.map(s => s.id)]);
   const grouped = new Map<number, ContractInput[]>();
@@ -40,7 +40,7 @@ export async function readCurrentStaffPay(client: DbClient, staff: readonly HrSt
   const result = new Map(staff.map(s => [s.id, currentStaffPay(s, grouped.get(s.id) ?? [], day)]));
   const commissionStaff = staff.filter(s => hasCommission(result.get(s.id)?.terms?.kind) && result.get(s.id)?.contract?.commissionRatePercent != null);
   if (commissionStaff.length) {
-    const history = await loadCommissionPolicyTimelines(client), resolve = commissionPolicyResolver(history);
+    const history = await loadCommissionPolicyTimelines(client as DbClient), resolve = commissionPolicyResolver(history);
     const { rows: [{ at }] } = await client.query('SELECT NOW() AS at');
     const { rows: links } = await client.query('SELECT s.id, u.party_id FROM hr_staff s LEFT JOIN users u ON u.id=s.user_id WHERE s.id=ANY($1::int[])', [commissionStaff.map(s => s.id)]);
     for (const s of commissionStaff) {

@@ -17,6 +17,9 @@ let planId = 0;
 let denied: { cookie: string };
 let deniedUsername = "";
 let granted: { cookie: string };
+let scopedCashier: { cookie: string };
+let scopedAccountant: { cookie: string };
+const scopedFinanceIds: number[] = [];
 let originalGlobal: string | undefined;
 const installmentIds: number[] = [];
 const stamp = Date.now();
@@ -69,6 +72,18 @@ beforeAll(async () => {
     if (permission) granted = session;
     else { denied = session; deniedUsername = username; }
   }
+  for (const role of ["cashier", "accountant"] as const) {
+    const finUser = `ppv${role}${stamp}`;
+    const { rows: [fin] } = await db.query<{ id: number }>(
+      `INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id`,
+      [finUser, `Synthetic scoped ${role}`, hash, role],
+    );
+    await db.query(`INSERT INTO staff_access_profiles (user_id, patient_scope) VALUES ($1, 'all')`, [fin.id]);
+    scopedFinanceIds.push(fin.id);
+    const finSession = await loginStaff(finUser, password);
+    if (role === "cashier") scopedCashier = finSession;
+    else scopedAccountant = finSession;
+  }
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   await mkdir(".settings-ui-artifacts", { recursive: true });
 }, 240_000);
@@ -78,6 +93,7 @@ afterAll(async () => {
   if (db) {
     if (originalGlobal === undefined) await db.query(`DELETE FROM settings WHERE key = $1`, [key]);
     else await db.query(`UPDATE settings SET value = $2 WHERE key = $1`, [key, originalGlobal]);
+    if (scopedFinanceIds.length) await db.query(`DELETE FROM users WHERE id = ANY($1::int[])`, [scopedFinanceIds]);
     await new Promise((resolve) => setTimeout(resolve, 5100));
     await db.end();
   }
@@ -154,13 +170,19 @@ describe("plan receipt visibility over actual authenticated HTTP", () => {
 
   it("keeps provider and finance-only clinical boundaries", async () => {
     for (const path of [genericPath(), patientPath()]) expect((await authedGet(path, h.sessions.doctorB)).status).toBe(403);
+    const financeSessions = {
+      admin: h.sessions.admin,
+      reception: h.sessions.reception,
+      cashier: scopedCashier,
+      accountant: scopedAccountant,
+    } as const;
     for (const who of ["admin", "reception", "cashier", "accountant"] as const) {
-      const body = await response(genericPath(), h.sessions[who]);
+      const body = await response(genericPath(), financeSessions[who]);
       expect(body).toMatchObject({ canSeeFinancial: true, plans: [{ paidMinor: 16000 }] });
       if (who === "cashier" || who === "accountant") {
         expect(body.plans[0]).not.toHaveProperty("items");
         expect(body.plans[0]).not.toHaveProperty("consentNote");
-        expect((await authedGet(patientPath(), h.sessions[who])).status).toBe(403);
+        expect((await authedGet(patientPath(), financeSessions[who])).status).toBe(403);
       }
     }
   });

@@ -9,15 +9,27 @@ const runtime = vi.hoisted(() => ({ frame: null as Frame | null }));
 vi.mock("react", async original => {
   const react = await original<typeof import("react")>();
   const slot = () => { const f = runtime.frame!; const i = f.cursor++; return f.slots[i] ?? (f.slots[i] = {}); };
+  const effect = (fn: () => void | (() => void), deps?: unknown[]) => { const s = slot();
+    if (!s.deps || !deps || deps.some((v, i) => !Object.is(v, s.deps![i]))) { s.deps = deps;
+      runtime.frame!.effects.push(() => { s.cleanup?.(); s.cleanup = fn() || undefined; }); } };
+  const memo = (fn: () => unknown, deps?: unknown[]) => { const s = slot();
+    if (!("value" in s) || !s.deps || !deps || deps.length !== s.deps.length || deps.some((v, i) => !Object.is(v, s.deps![i]))) { s.value = fn(); s.deps = deps; }
+    return s.value; };
   return { ...react,
     useState: (initial: unknown) => { const s = slot(); if (!("value" in s)) s.value = typeof initial === "function" ? initial() : initial;
       return [s.value, (next: unknown) => { s.value = typeof next === "function" ? next(s.value) : next; }]; },
     useRef: (initial: unknown) => { const s = slot(); if (!s.value) s.value = { current: initial }; return s.value; },
-    useEffect: (fn: () => void | (() => void), deps?: unknown[]) => { const s = slot();
-      if (!s.deps || !deps || deps.some((v, i) => !Object.is(v, s.deps![i]))) { s.deps = deps;
-        runtime.frame!.effects.push(() => { s.cleanup?.(); s.cleanup = fn() || undefined; }); } },
+    useMemo: memo, useCallback: (fn: unknown, deps?: unknown[]) => memo(() => fn, deps),
+    useEffect: effect,
+    useLayoutEffect: effect,
   };
 });
+// The shared context reader/selector has its own real hook tests. This suite
+// isolates rebooking idempotency after an already-verified clinical context.
+vi.mock("../components/useReturnBookingContext", () => ({ useReturnBookingContext: ({ source }: { source: unknown }) => ({
+  ready: true, verified: { doctorId: 9, doctorName: "Synthetic current owner" }, fingerprint: "b".repeat(64), view: null,
+  intrinsicPayload: { returnBookingSource: source, returnBookingFingerprint: "b".repeat(64) }, isCurrent: () => true, handleRejection: () => {},
+}) }));
 vi.mock("../components/CollectPaymentModal", () => ({ CollectPaymentModal: () => null }));
 vi.mock("../components/ReceiptCorrectionLauncher", () => ({ ReceiptCorrectionLauncher: () => null }));
 vi.mock("../components/PortalInviteRow", () => ({ PortalInviteRow: () => null }));
@@ -34,7 +46,7 @@ function words(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   return node && typeof node === "object" && "props" in node ? words((node as Element).props.children as ReactNode) : "";
 }
-const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
+const reply = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body, clone: () => ({ json: async () => body }) });
 const turns = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 const summary = (): WorkflowSummary => ({ today: "2026-10-22", timeZone: "Asia/Aden",
   openVisit: null, lastVisit: null, nextAppointment: null, activePlans: [], financial: null, canSeeFinancial: false, alerts: [],
@@ -50,9 +62,9 @@ function expand(node: ReactNode): ReactNode {
   if (typeof e.type === "function") return expand((e.type as (p: Record<string, unknown>) => ReactNode)(e.props));
   return { ...e, props: { ...e.props, children: expand(e.props.children as ReactNode) } };
 }
-function mount(timeZone = "Asia/Aden") {
+function mount(timeZone = "Asia/Aden", visits = summary().plannedVisits, action = "إعادة حجز") {
   const frame: Frame = { slots: [], cursor: 0, effects: [] };
-  const props = { summary: { ...summary(), timeZone }, patientId: 7, patientName: "اصطناعي", patientNumber: "SYNTH-7", patientPhone: null,
+  const props = { summary: { ...summary(), timeZone, plannedVisits: visits }, patientId: 7, patientName: "اصطناعي", patientNumber: "SYNTH-7", patientPhone: null,
     base: "YER" as const, onVisitStarted: vi.fn(), onChanged: vi.fn(), onGoToTab: vi.fn(), workflowIsCurrent: () => true };
   const render = () => { runtime.frame = frame; frame.cursor = 0; const tree = expand(SummaryTab(props));
     frame.effects.splice(0).forEach(fn => fn()); return tree; };
@@ -61,13 +73,38 @@ function mount(timeZone = "Asia/Aden") {
   const change = (name: string, value: string) => (field(name).props.onChange as (e: unknown) => void)({ target: { value } });
   const click = (text: string) => (find("button", text).props.onClick as () => void)();
   const submit = () => (find("form").props.onSubmit as (event: unknown) => void)({ preventDefault: vi.fn() });
-  render(); click("إعادة حجز");
+  render(); click(action);
   return { props, render, find, field, change, click, submit, unmount: () => frame.slots.forEach(s => s.cleanup?.()) };
 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T21:30:00Z")); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("explicit planned-session rebooking UI", () => {
+  it.each(["schedule", "rebook"] as const)("requires confirmation on %s without overriding the stored duration", async action => {
+    const warn = "راجع المدة الأصلية قبل الحجز";
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const fetch = vi.fn().mockResolvedValue(reply({ appointmentId: 102 }, 201));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("window", { confirm });
+    const [initial] = summary().plannedVisits;
+    const row = { ...initial, durationWarning: warn, remainingWork: "جلسة متبقية" };
+    const f = action === "schedule"
+      ? mount("Asia/Aden", [{ ...row, status: "planned", appointmentId: null, appointmentStatus: null, appointmentDate: null, appointmentTime: null }], "جدولها")
+      : mount("Asia/Aden", [row]);
+    expect(words(f.render())).toContain("جلسة متبقية");
+    expect(words(f.render())).toContain(warn);
+    if (action === "rebook") f.change("reason", "طلب المريض");
+    f.submit();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("30 دقيقة"));
+    expect(fetch).not.toHaveBeenCalled();
+    f.submit();
+    await turns();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`/api/planned-visits/71/${action}`);
+    expect(JSON.parse(request.body as string)).not.toHaveProperty("durationMinutes");
+  });
+
   it("respects a configured clinic timezone instead of the Aden fallback", () => {
     const f = mount("America/Los_Angeles");
     expect(f.field("date").props.value).toBe("2026-10-23");
@@ -111,7 +148,7 @@ describe("explicit planned-session rebooking UI", () => {
     expect(f.find("button", "إلغاء").props.disabled).toBe(true);
     const [url, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/planned-visits/71/rebook");
-    expect(JSON.parse(request.body as string)).toMatchObject({ expectedAppointmentId: 101, expectedGeneration: "a".repeat(32), date: "2026-10-24", time: "16:00", reason: "طلب المريض", requestId: expect.any(String) });
+    expect(JSON.parse(request.body as string)).toMatchObject({ expectedAppointmentId: 101, expectedGeneration: "a".repeat(32), date: "2026-10-24", time: "16:00", reason: "طلب المريض", requestId: expect.any(String), returnBookingSource: { kind: "planned_visit", id: 71 }, returnBookingFingerprint: "b".repeat(64) });
     resolve(reply({ appointmentId: 102, title: "جلسة اختبار", replayed: false }, 201)); await turns();
     expect(f.props.onChanged).toHaveBeenCalledTimes(1); expect(f.props.onVisitStarted).not.toHaveBeenCalled();
     expect(words(f.render())).toContain("تمت إعادة حجز الجلسة"); expect(f.find("form")).toBeUndefined();

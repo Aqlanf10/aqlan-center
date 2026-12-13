@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrStaffDetailGet, canonicalHrStaffPatch } from "@/lib/canonical-hr-workforce";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
@@ -17,6 +18,8 @@ const forbidden = () =>
 
 /** تفاصيل ملف موظف مع سجل تغييراته وربطه — للمدير وحده (فيها شروط الأجر). */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalHrStaffDetailGet((await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();
@@ -36,6 +39,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
 /** تعديل ملف موظف أو ربط/فكّ ربط حسابه — كل فعلٍ يسجَّل بفاعله وسببه. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalHrStaffPatch(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

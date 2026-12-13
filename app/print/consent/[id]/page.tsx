@@ -7,6 +7,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 import {
   CONSENT_TEMPLATES,
@@ -194,22 +195,83 @@ export default async function ConsentPrintPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, SearchValue>>;
 }) {
-  const session = await requireSession();
-  if (!session || session.role === "reception") notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const patientId = Number(rawId);
   if (!Number.isInteger(patientId) || patientId <= 0) notFound();
 
   const query = await searchParams;
-  const [patient, settings] = await Promise.all([getPatient(patientId), getSettingsSafe()]);
-  if (!patient) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
+  const requestedDocId = (() => {
+    if (query.docId === undefined) return null;
+    if (OVERRIDE_KEYS.some((key) => query[key] !== undefined)) return null;
+    const n = Number(typeof query.docId === "string" ? query.docId : NaN);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  })();
+
+  let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let legacySession: NonNullable<Awaited<ReturnType<typeof requireSession>>> | null = null;
+  let canonicalConsent: {
+    canViewStored: boolean;
+    docRecord: Awaited<ReturnType<typeof getDocumentForDownload>>;
+  } | null = null;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalConsentPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalConsentPrint(selected.handle, patientId, requestedDocId).catch(() => null);
+    if (!canonical) notFound();
+    patient = canonical.patient;
+    settings = canonical.settings;
+    canonicalConsent = { canViewStored: canonical.canViewStored, docRecord: canonical.docRecord };
+  } else {
+    const session = await requireSession();
+    if (!session || session.role === "reception") notFound();
+    legacySession = session;
+    const [foundPatient, foundSettings] = await Promise.all([getPatient(patientId), getSettingsSafe()]);
+    if (!foundPatient) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
+    patient = foundPatient;
+    settings = foundSettings;
+  }
 
   if (query.docId !== undefined) {
-    const resolution = await resolveSignedConsent(session, patientId, query);
+    const resolution: SignedResolution = canonicalConsent
+      ? await (async (): Promise<SignedResolution> => {
+          const docId = Number(typeof query.docId === "string" ? query.docId : NaN);
+          if (!Number.isInteger(docId) || docId <= 0) return { ok: false, reason: "رقم الإقرار في الرابط غير صالح." };
+          if (OVERRIDE_KEYS.some((key) => query[key] !== undefined)) {
+            return {
+              ok: false,
+              reason: "رابط إعادة الطباعة يحمل قيمًا (القالب أو الموقّع أو الطبيب أو التاريخ) لا تُقبل مع إقرارٍ محفوظ: الإقرار الموقّع يُطبع من سجله وحده.",
+            };
+          }
+          if (!canonicalConsent.canViewStored) {
+            return { ok: false, reason: "لا صلاحية لك للاطلاع على الإقرارات المحفوظة في ملف هذا المريض." };
+          }
+          const found = canonicalConsent.docRecord;
+          if (!found || found.document.patientId !== patientId) return { ok: false, reason: NOT_THIS_PATIENT };
+          const { document } = found;
+          if (document.kind !== "consent") return { ok: false, reason: "المستند المطلوب ليس إقرار موافقة، ولا يُعرض كتوقيع." };
+          if (document.removedAt) return { ok: false, reason: "هذا الإقرار مخفيٌّ من ملف المريض، ولا يُعاد طباعته نسخةً موقّعة." };
+          if (!document.isImage) return { ok: false, reason: "ملف هذا الإقرار ليس صورة توقيع." };
+          const stored = parseStoredConsent(document.note);
+          if (!stored) return { ok: false, reason: "سجل هذا الإقرار ناقص أو غير مقروء، فلا تُبنى منه نسخةٌ موقّعة موثوقة." };
+          const bytes = await readFileByKey(found.storageKey).catch(() => null);
+          if (!bytes) return { ok: false, reason: "ملف التوقيع لهذا الإقرار مفقود من التخزين." };
+          return {
+            ok: true,
+            documentId: document.id,
+            stored,
+            signedOn: document.takenOn ?? null,
+            recordedBy: document.uploadedBy,
+            recordedAt: document.uploadedAt,
+          };
+        })()
+      : await resolveSignedConsent(legacySession!, patientId, query);
     if (!resolution.ok) {
       return (
         <>

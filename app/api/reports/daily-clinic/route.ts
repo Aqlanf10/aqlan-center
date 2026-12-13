@@ -6,6 +6,8 @@ import { DailyClinicReportIntegrityError, isDailyClinicReportDate } from "@/lib/
 import { DailyClinicExpenseIntegrityError } from "@/lib/daily-clinic-expense-report";
 import { FinancialCurrencyIntegrityError } from "@/lib/money";
 import { ReclassificationProofError } from "@/lib/invoice-currency-reclassification";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalDailyClinicReportGet } from "@/lib/canonical-reports-audit-executive";
 
 // Only literals from this whitelist may reach server logs. Never forward an
 // exception's message/name/stack, SQL, request parameters or financial evidence.
@@ -38,6 +40,13 @@ const headers = {
 /** This combines clinical and financial details. Broader financial privileges
  * do not grant access: authorize the current authenticated admin first. */
 export async function GET(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalDailyClinicReportGet(request, selected.handle);
+  }
   try {
     const session = await requireSession();
     if (!session) {

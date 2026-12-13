@@ -10,6 +10,8 @@ type Hooks = { values: unknown[]; cursor: number; changed: boolean; mounted: boo
   effects: Map<number, { deps?: readonly unknown[]; cleanup?: () => void; layout: boolean }>;
   memos: Map<number, { deps?: readonly unknown[]; value: unknown }>; pending: Array<() => void>; layout: Array<() => void> };
 const runtime = vi.hoisted(() => ({ current: null as Hooks | null }));
+// These controls run in the unsealed Studio interface; canonical entry is covered in the browser suite.
+vi.mock("@/components/SessionProvider", () => ({ useSession: () => null }));
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
   const same = (a?: readonly unknown[], b?: readonly unknown[]) => !!a && !!b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));

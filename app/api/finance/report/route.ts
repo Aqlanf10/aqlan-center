@@ -3,12 +3,20 @@ import { CLINIC_TIME_ZONE, financeSummary, findUserByUsername } from "@/lib/db";
 import { clinicDateString } from "@/lib/schedule";
 import { financeReportAccess, projectFinanceSummary } from "@/lib/finance-report-visibility";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { readCanonicalFinanceReport } from "@/lib/canonical-accounting-commissions";
 
 export const dynamic = "force-dynamic";
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalFinanceReport(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل التقرير.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

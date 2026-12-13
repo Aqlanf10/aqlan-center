@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -39,12 +40,12 @@ function seededState(): SeededState {
 }
 
 export const TEST_USERS = {
-  admin: { username: "secadmin", password: "SecAdmin#Pass1" },
-  doctorA: { username: "secdoctora", password: "SecDocA#Pass1" },
-  doctorB: { username: "secdoctorb", password: "SecDocB#Pass1" },
-  reception: { username: "secreception", password: "SecRec#Pass11" },
-  accountant: { username: "secaccountant", password: "SecAcc#Pass1" },
-  cashier: { username: "seccashier", password: "SecCash#Pass1" },
+  admin: { username: "secadmin", password: httpTestCredential("admin") },
+  doctorA: { username: "secdoctora", password: httpTestCredential("doctorA") },
+  doctorB: { username: "secdoctorb", password: httpTestCredential("doctorB") },
+  reception: { username: "secreception", password: httpTestCredential("reception") },
+  accountant: { username: "secaccountant", password: httpTestCredential("accountant") },
+  cashier: { username: "seccashier", password: httpTestCredential("cashier") },
 } as const;
 
 export const TEST_PATIENTS = {

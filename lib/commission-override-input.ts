@@ -15,8 +15,9 @@ export interface CaseOverrideRequest {
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const POSTGRES_INTEGER_MAX = 2_147_483_647;
 const positiveInt = (value: unknown): number | null =>
-  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= POSTGRES_INTEGER_MAX ? value : null;
 
 export function parseCaseOverrideRequest(raw: unknown):
   { ok: true; value: CaseOverrideRequest } | { ok: false; message: string } {
@@ -46,6 +47,7 @@ export function parseCaseOverrideRequest(raw: unknown):
   if (input.effectiveDate != null && input.effectiveDate !== "") {
     /* Date.parse يطبّع اليوم الذي لا وجود له (٢٠٢٦-٠٢-٣١ ← ٠٣-٠٣) — فيُقارَن الناتج بالمدخل حرفًا بحرف. */
     if (typeof input.effectiveDate !== "string" || !DATE_PATTERN.test(input.effectiveDate)
+      || input.effectiveDate.startsWith("0000-") // JavaScript accepts year zero; PostgreSQL DATE does not.
       || Number.isNaN(Date.parse(`${input.effectiveDate}T00:00:00Z`))
       || new Date(`${input.effectiveDate}T00:00:00Z`).toISOString().slice(0, 10) !== input.effectiveDate) {
       return { ok: false, message: "تاريخ السريان غير صالح." };

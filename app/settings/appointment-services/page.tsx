@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { PageHeader } from "@/components/PageHeader";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import {
   MAX_BUFFER,
   MAX_DURATION,
@@ -442,6 +443,12 @@ export function ServicesTable({ services, onEdit, onToggle, busy = false }: {
               >
                 {service.isActive ? "مفعّلة — انقر للتعطيل" : "معطَّلة — انقر للتفعيل"}
               </button>
+              <OwnerRecordActionMenu
+                entityKind="appointment_service"
+                entityId={service.id}
+                entityLabel={service.nameAr}
+                onTriggerAlternative={service.isActive && onToggle ? () => onToggle(service) : undefined}
+              />
             </div>
           </div>
         </li>

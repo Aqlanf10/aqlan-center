@@ -45,7 +45,7 @@ import {
   validateAndParseObjText,
   validateAndParseStlBuffer,
 } from "../components/orthocore/Model3DViewer";
-import { detectVerifiedOrthoMediaExtension } from "../app/api/ortho/[id]/media/route";
+import { detectVerifiedOrthoMediaExtension } from "../lib/canonical-orthocore";
 import { createDemoCases } from "../lib/orthocore/seedCases";
 
 process.env.SESSION_SECRET =
@@ -379,6 +379,7 @@ describe("Deliverable #5 — Scientific Cephalometrics, Cast Analyses & Dentitio
     expect(byKey.get("ODI")?.value).not.toBeNull();
     expect(byKey.get("APDI")?.value).not.toBeNull();
     expect(byKey.get("KIM_CF")?.value).not.toBeNull();
+    expect(byKey.get("KIM_EI")?.value).toBeNull();
     expect(byKey.get("KIM_EI")?.labelAr).toContain("مؤشر استرشادي فقط");
   });
 

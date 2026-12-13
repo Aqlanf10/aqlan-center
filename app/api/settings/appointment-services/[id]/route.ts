@@ -5,6 +5,9 @@ import { getAppointmentService, updateAppointmentService } from "@/lib/db";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { readServiceInput } from "@/lib/appointment-service-input";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalAppointmentServicesIdPatch } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +21,13 @@ export const dynamic = "force-dynamic";
  * لا شيء. التعطيل يمنع الحجز الجديد ويُبقي القديم مقروءًا.
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalAppointmentServicesIdPatch(request, (await context.params).id, selected.handle);
+  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrDirectoryGet } from "@/lib/canonical-hr-workforce";
 import { listStaffDirectory } from "@/lib/hr";
 import { hasLiveCapability } from "@/lib/staff-access-server";
 import { requireSession } from "@/lib/session";
@@ -16,6 +17,8 @@ const forbidden = () =>
  * وusers الإدارية تبقى في مسارها المحروس.
  */
 export async function GET() {
+  const canonical = await canonicalHrDirectoryGet();
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "hr.directory.view"))) return forbidden();

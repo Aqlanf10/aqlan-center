@@ -17,6 +17,8 @@ import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
 import { ManualCashEntryConflictError } from "@/lib/manual-cash-entry";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalManualJournalPost, readCanonicalAccounting } from "@/lib/canonical-accounting-commissions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +30,12 @@ const forbidden = () =>
   NextResponse.json({ message: "الدفاتر المحاسبية تتطلب صلاحية إجماليات العيادة." }, { status: 403 });
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalAccounting(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل الدفاتر.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "finance.clinic_totals.view"))) return forbidden();
@@ -87,6 +95,13 @@ export async function GET(request: Request) {
 
 /** قيد يدوي — للتسويات وإعادة تقييم العملات والأرصدة الافتتاحية. */
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalManualJournalPost(handle, body),
+    "تعذّر حفظ القيد.",
+    201,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) return forbidden();

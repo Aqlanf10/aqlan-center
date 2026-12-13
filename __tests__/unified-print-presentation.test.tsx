@@ -10,6 +10,7 @@ import { formatMoney } from "../lib/money";
 import { dispatchOrder, DISPATCH_PRIVATE_CANARIES } from "./fixtures/lab-dispatch";
 
 const state = vi.hoisted(() => ({ invoice: null as Invoice | null, payment: null as Payment | null }));
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 vi.mock("@/lib/session", () => ({ requireSession: async () => ({ role: "admin", username: "synthetic", userId: 9001 }) }));
 vi.mock("@/lib/db", async importOriginal => ({ ...await importOriginal<typeof import("../lib/db")>(),
   getInvoice: async () => state.invoice, getPayment: async () => state.payment,
@@ -18,7 +19,7 @@ vi.mock("@/lib/db", async importOriginal => ({ ...await importOriginal<typeof im
   getLabOrderById: async () => dispatchOrder({ labName: "مختبر عرض صناعي", doctorName: "طبيب عرض صناعي", workType: "جسر تجريبي للاختبار فقط" }),
   patientStatementSnapshot: async () => ({ ledger: { invoices: [state.invoice!], payments: [state.payment!], openings: [] }, planCurrencies: new Map(), plans: [], historicalAgreements: [] }),
 }));
-vi.mock("@/lib/patient-access", () => ({ canAccessPatient: async () => true }));
+vi.mock("@/lib/patient-access", () => ({ canAccessPatient: async () => true, canViewPatientMoney: async (_session: unknown, patientId: number) => patientId === 9001 }));
 vi.mock("@/lib/receipt-provenance-db", () => ({ readReceiptProvenance: async () => ({}) }));
 vi.mock("@/components/PrintButton", () => ({ PrintButton: () => null, ReprintMark: () => null }));
 import InvoicePage from "../app/print/invoice/[id]/page";

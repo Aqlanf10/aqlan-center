@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.stubEnv("CLINIC_TIME_ZONE", "America/New_York");
 vi.stubEnv("USE_LOCAL_DB", "true");
@@ -13,11 +13,13 @@ vi.mock("../lib/db", async (importOriginal) => {
   return { ...db, getOpenShift: vi.fn(async () => null), listShifts: vi.fn(async () => []) };
 });
 
-const { CLINIC_TIME_ZONE, getOpenShift } = await import("../lib/db");
+const { CLINIC_TIME_ZONE, ensureSchema, getOpenShift } = await import("../lib/db");
 const { requireSession } = await import("../lib/session");
 const { GET } = await import("../app/api/shifts/route");
 const { GET: reconciliationGET } = await import("../app/api/finance/reconciliation/route");
 
+// Live authorization for a real user ID reads the isolated staff registry.
+beforeAll(async () => { await ensureSchema(); }, 120_000);
 afterAll(() => { vi.unstubAllEnvs(); });
 
 describe("shift feed clinic timezone", () => {

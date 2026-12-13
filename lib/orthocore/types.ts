@@ -150,13 +150,17 @@ export type MediaKind = 'photo' | 'radiograph' | 'dicom' | 'model3d' | 'document
 
 export interface AnnotationItem {
   id: string;
-  type: 'arrow' | 'line' | 'point' | 'angle' | 'text';
+  type: 'arrow' | 'line' | 'point' | 'angle' | 'text' | 'freehand' | 'highlighter' | 'rect' | 'ellipse';
   x1: number;
   y1: number;
   x2?: number;
   y2?: number;
   x3?: number;
   y3?: number;
+  points?: Array<{ x: number; y: number }>;
+  strokeWidth?: number;
+  opacity?: number;
+  fontSize?: number;
   text?: string;
   color: string;
 }
@@ -169,6 +173,7 @@ export interface MediaEditorState {
   crop?: { x: number; y: number; w: number; h: number };
   anonymizeBar: { enabled: boolean; yPct: number; hPct: number };
   annotations: AnnotationItem[];
+  advanced?: Record<string, unknown>;
   updatedAt?: string;
   updatedBy?: string;
 }

@@ -6,6 +6,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 
 export const dynamic = "force-dynamic";
@@ -32,10 +33,8 @@ export default async function CephComparePrintPage({
 }: {
   searchParams: Promise<{ first?: string; second?: string }>;
 }) {
-  const session = await requireSession();
-  // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.
-  // Deny nonclinical roles before any cephalometric study/analysis or patient data is read.
-  if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const params = await searchParams;
   const first = Number(params.first);
@@ -45,22 +44,41 @@ export default async function CephComparePrintPage({
     notFound();
   }
 
-  const [one, two] = await Promise.all([
-    getCephAnalysisForCompare(first), getCephAnalysisForCompare(second),
-  ]);
-  if (!one || !two || one.patientId !== two.patientId) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, one.patientId, "canViewXrays").catch(() => false))) notFound();
+  let one: NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
+  let two: NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
+  let patient: Awaited<ReturnType<typeof getPatient>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
 
+  if (selected.kind === "canonical") {
+    const { readCanonicalCephComparePrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalCephComparePrint(selected.handle, first, second).catch(() => null);
+    if (!canonical) notFound();
+    one = canonical.one as unknown as NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
+    two = canonical.two as unknown as NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
+    patient = canonical.patient;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.
+    // Deny nonclinical roles before any cephalometric study/analysis or patient data is read.
+    if (!session || (session.role !== "admin" && session.role !== "doctor")) notFound();
+    const [foundOne, foundTwo] = await Promise.all([
+      getCephAnalysisForCompare(first), getCephAnalysisForCompare(second),
+    ]);
+    if (!foundOne || !foundTwo || foundOne.patientId !== foundTwo.patientId) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, foundOne.patientId, "canViewXrays").catch(() => false))) notFound();
+    one = foundOne;
+    two = foundTwo;
+    [patient, settings] = await Promise.all([
+      getPatient(one.patientId), getSettingsSafe(),
+    ]);
+  }
 
   const [before, after] = chronologicalOrder(one, two);
   const comparison = compareAnalyses(before.measurements, after.measurements);
   const summary = comparisonSummary(comparison);
-
-  const [patient, settings] = await Promise.all([
-    getPatient(before.patientId), getSettingsSafe(),
-  ]);
 
   return (
     <>

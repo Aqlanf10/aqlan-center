@@ -1,3 +1,4 @@
+import { legacySessionEvidence } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -8,10 +9,20 @@ import { requireSession } from "@/lib/session";
 import { authorizeUserAccountMutation } from "@/lib/staff-access-server";
 import type { DoctorPermissions, DoctorCommissionConfig } from "@/lib/doctor-permissions";
 import { validateDoctorCommissionConfigInput } from "@/lib/doctor-permissions";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalUsersIdPatch } from "@/lib/canonical-settings-users";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (selected.kind === "canonical") {
+    return canonicalUsersIdPatch(request, (await context.params).id, selected.handle);
+  }
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
@@ -44,9 +55,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
     const rawParty = Number(source.partyId);
     const partyId = Number.isInteger(rawParty) && rawParty > 0 ? rawParty : null;
+    const evidence = legacySessionEvidence(session);
+    if (!evidence) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
     const updated = await linkUserDoctor(id, partyId, {
       actor: session.username, actorRole: session.role, reason: "ربط حساب الطبيب بجهته",
-    });
+    }, { evidence, studio: true });
     if (!updated) {
       return NextResponse.json(
         { message: "الجهة ليست طبيبًا فاعلًا، أو المستخدم غير موجود." },
@@ -142,9 +155,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const previous = patch.commissionConfig || patch.clearCommissionConfig
       ? (await listUsers()).find((user) => user.id === id) ?? null
       : null;
+    const evidence = legacySessionEvidence(session);
+    if (!evidence) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
     const updated = await updateUser(id, patch, {
       actor: session.username, actorRole: session.role, reason: commissionReason,
-    });
+    }, { evidence, studio: true });
     if (!updated) return NextResponse.json({ message: "المستخدم غير موجود." }, { status: 404 });
 
     /* تعديل الصلاحيات أو العمولة يُدوَّن بتدقيقٍ خاص به (صلاحيات الوكيل المساعد):

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalTaskLinksDelete, canonicalTaskLinksPost } from "@/lib/canonical-tasks";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { addTaskLink, canUseTasks, isTaskLinkKind, removeTaskLink } from "@/lib/hr";
@@ -14,6 +15,8 @@ const denied = () =>
  * هنا على الخادم بصلاحيات سجلّه الأصلي — الربط لا يمنح وصولًا ولا يفتح سجلًا.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskLinksPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {
@@ -49,6 +52,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
 /** فكّ رابطٍ بعينه عن المهمة. */
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskLinksDelete(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {

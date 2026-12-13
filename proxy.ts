@@ -286,9 +286,10 @@ function securedNext(request: NextRequest): NextResponse {
   requestHeaders.set("Content-Security-Policy", csp);
   requestHeaders.set("x-nonce", nonce);
 
+  requestHeaders.set("x-aqlan-public-display", pathname === "/display" ? "1" : "0");
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
-  if (pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
+  if (pathname === "/display" || pathname.startsWith("/api/") || pathname.startsWith("/portal/") || pathname.startsWith("/print/")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
@@ -314,7 +315,7 @@ async function restrictedRoleVerdict(request: NextRequest, bearer: string | null
   const access = (cookieToken ? await verifiedSessionAccess(cookieToken) : null)
     ?? (bearer ? await verifiedSessionAccess(bearer) : null);
   const role = access?.role;
-  const grants = new Set<string>(access?.grantedCapabilities ?? []);
+  const grants = new Set<string>(access?.kind === "legacy" ? access.grantedCapabilities ?? [] : []);
   const hasExplicitGrantForPath = (): boolean => {
     if (grants.size === 0) return false;
     if (pathname.startsWith("/api/patients") && (grants.has("patients.view") || grants.has("patients.create") || grants.has("patients.edit") || grants.has("patients.archive") || grants.has("patients.documents.view") || grants.has("patients.documents.upload") || grants.has("clinical.chart.view") || grants.has("clinical.chart.edit") || grants.has("clinical.prescriptions.create") || grants.has("finance.patient_balance.view"))) {

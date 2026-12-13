@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { afterAll,beforeAll,expect,it } from 'vitest';
 import { sessionCredentialVersion,type SessionPayload } from '../../lib/auth';
 import { readHrIdentityPreview } from '../../lib/hr-identity-read';
@@ -12,16 +11,14 @@ import { openBackupTimestampFixture } from './_backup-timestamp-fixture';
 let fixture: Awaited<ReturnType<typeof openBackupTimestampFixture>>,db: typeof import('../../lib/db'),hr: typeof import('../../lib/hr'),work: typeof import('../../lib/hr-contracts-attendance');
 let reviewer: SessionPayload,serial=0;
 const saved={url:process.env.DATABASE_URL,seed:process.env.SKIP_SEED,max:process.env.DB_POOL_MAX,secret:process.env.SESSION_SECRET};
-const sql=readFileSync(new URL('../../docs/proposals/hr-person-identity.sql',import.meta.url),'utf8');
 beforeAll(async()=>{
   fixture=await openBackupTimestampFixture({...process.env});process.env.DATABASE_URL=fixture.source.options.connectionString!;
   process.env.SKIP_SEED='false';process.env.DB_POOL_MAX='4';process.env.SESSION_SECRET='synthetic-person-identity-review-0123456789';
   db=await import('../../lib/db');hr=await import('../../lib/hr');work=await import('../../lib/hr-contracts-attendance');
   await db.resetPoolForTesting();await db.ensureSchema();reviewer=await account('admin');
-  expect(await readPersonIdentitySchema(fixture.source)).toBeNull();
+  expect(await readPersonIdentitySchema(fixture.source)).toMatch(/^[a-f0-9]{64}$/);
   const before=await identityDatabaseState(fixture.source);await readHrIdentityPreview(fixture.source,reviewer);
   expect(await identityDatabaseState(fixture.source)).toEqual(before);
-  await fixture.source.query(sql);
 });
 afterAll(async()=>{
   try{await db?.resetPoolForTesting();await fixture?.close();}

@@ -41,9 +41,12 @@ async function fixture(status: "no_show" | "cancelled" = "no_show", referral = f
   [`SYN-RB-${unique}`, doctorA])).rows[0].id;
   const plan = (await db.query<{ id: number }>(`INSERT INTO treatment_plans
     (patient_id, title, total_minor, status) VALUES ($1, 'خطة اصطناعية لإعادة الحجز', 1200, 'active') RETURNING id`, [patient])).rows[0].id;
-  const item = (await db.query<{ id: number }>(`INSERT INTO plan_items
-    (plan_id, service_name, unit_price_minor) VALUES ($1, 'بند علاجي اصطناعي', 1200) RETURNING id`, [plan])).rows[0].id;
   const doctor = referral ? doctorB : doctorA;
+  const clinicalCase = (await db.query<{ id: number }>(`INSERT INTO clinical_cases
+    (patient_id, specialty, title, responsible_party_id, created_by)
+    VALUES ($1, 'endodontics', 'حالة إعادة حجز اصطناعية', $2, 'secadmin') RETURNING id`, [patient, doctor])).rows[0].id;
+  const item = (await db.query<{ id: number }>(`INSERT INTO plan_items
+    (plan_id, service_name, unit_price_minor, case_id) VALUES ($1, 'بند علاجي اصطناعي', 1200, $2) RETURNING id`, [plan, clinicalCase])).rows[0].id;
   const old = (await db.query<{ id: number }>(`INSERT INTO appointments
     (patient_id, scheduled_date, scheduled_time, status, ended_at, cancel_reason, doctor_id)
     VALUES ($1, $2::date - 1, '10:00', $3, NOW(), 'سبب تاريخي محفوظ', $4) RETURNING id`,
@@ -75,10 +78,16 @@ async function fixture(status: "no_show" | "cancelled" = "no_show", referral = f
   const payload = await workflow.json() as { plannedVisits: { id: number; rebookGeneration: string }[] };
   const projected = payload.plannedVisits.find(visit => visit.id === planned)!;
   expect(projected.rebookGeneration).toMatch(/^[a-f0-9]{32}$/);
+  const context = await authedGet(`/api/patients/${patient}/return-booking-context?kind=planned_visit&sourceId=${planned}`, h.sessions.admin);
+  expect(context.status).toBe(200);
+  const responsibility = await context.json() as { source: { kind: "planned_visit"; id: number }; fingerprint: string; doctorId: number };
+  expect(responsibility).toMatchObject({ source: { kind: "planned_visit", id: planned }, doctorId: doctor });
+  expect(responsibility.fingerprint).toMatch(/^[a-f0-9]{64}$/);
   return { patient, plan, item, old, planned, status, referralId, body: {
     expectedAppointmentId: old, expectedGeneration: projected.rebookGeneration,
     date: addDays(today, 800 + serial), time: "10:00",
     reason: "طلب المريض موعدًا بديلًا", requestId: randomUUID(),
+    returnBookingSource: responsibility.source, returnBookingFingerprint: responsibility.fingerprint,
   } };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;

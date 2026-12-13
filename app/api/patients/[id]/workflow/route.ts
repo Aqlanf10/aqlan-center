@@ -6,6 +6,9 @@ import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import { HTTP_PERMISSIONS } from "@/lib/http-permissions";
 import { projectPlannedVisitRebooking } from "@/lib/planned-visit-projection";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
+import { readCanonicalPatientWorkflow } from "@/lib/canonical-patient-reads";
+
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +29,10 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
  * بلا أرصدة — إخفاء الزر في الشاشة ليس منعًا (المواصفة §٣٦).
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  // Canonical identity (M2 slice 6): projection by grant and scope, never by role label.
+  const canonical = await canonicalPatientGet((await context.params).id, readCanonicalPatientWorkflow, "تعذّر تحميل ملخص المريض.");
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

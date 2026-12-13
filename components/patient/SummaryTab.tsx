@@ -9,6 +9,7 @@ import { ReceiptCorrectionLauncher } from "@/components/ReceiptCorrectionLaunche
 import { CURRENCIES, CURRENCY_LABEL, formatMoney, type Currency } from "@/lib/money";
 import { friendlyDate, friendlyDateLong, friendlyTime } from "@/lib/reminders";
 import { getAppointmentTypeLabel, type AppointmentStatus } from "@/lib/schedule";
+import type { PlannedVisitContext } from "@/lib/planned-visit-context";
 import type { PlannedVisitStatus } from "@/lib/workflow";
 import { CollectPaymentModal } from "../CollectPaymentModal";
 import { PortalInviteRow } from "../PortalInviteRow";
@@ -42,13 +43,13 @@ export interface WorkflowSummary {
     baseCurrency?: "YER" | "SAR" | "USD";
     clinicalProgress?: ClinicalProgressView;
   }[];
-  plannedVisits: {
+  plannedVisits: (PlannedVisitContext & {
     id: number; planTitle: string | null; sequence: number; title: string;
     doctorName: string | null; durationMinutes: number; status: PlannedVisitStatus;
     appointmentId: number | null; appointmentStatus: AppointmentStatus | null;
     canRebook: boolean; rebookBlockedReason: string | null; rebookGeneration: string;
     appointmentDate: string | null; appointmentTime: string | null; note: string | null;
-  }[];
+  })[];
   counts: { visits: number; openLabOrders: number; documents: number; orthoCase: boolean };
   /** (INV-LINK D) حالاتٌ فتحتها فاتورة علاجية وتنتظر تقييم الطبيب. */
   assessmentCases?: AssessmentCase[];
@@ -231,6 +232,8 @@ export function SummaryTab({
               ? `${plannedStatusLabel(nextSession)} · ${nextSession.durationMinutes} دقيقة`
               : "تُقترح تلقائيًا بعد إنهاء كل زيارة"}
           </p>
+          {nextSession?.remainingWork ? <p className="mt-1 text-xs text-slate-700">العمل المتبقي: {nextSession.remainingWork}</p> : null}
+          {nextSession?.durationWarning ? <p className="mt-1 text-xs text-amber-900">{nextSession.durationWarning}</p> : null}
         </div>
       </div>
 

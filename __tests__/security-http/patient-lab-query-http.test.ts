@@ -30,6 +30,8 @@ beforeAll(async () => {
   db = new Client({ connectionString: h.seeded.dbUrl, ssl: false });
   await db.connect();
   fixture = await seedPatientLabQuery((sql, values) => db.query(sql, values), `HTTP-PATIENT-LAB-QUERY-${Date.now()}`);
+  await db.query(`UPDATE patients SET primary_doctor_id = (SELECT party_id FROM users WHERE username = $2) WHERE id = $1`,
+    [fixture.targetPatientId, TEST_USERS.doctorA.username]);
   beforeReads = await snapshot();
 }, 120_000);
 
@@ -88,11 +90,18 @@ describe("patient lab query through the built HTTP application", () => {
   it("preserves reception visibility with cost masking and default doctor cost masking", async () => {
     const path = queryPath(fixture.targetPatientId);
     const admin = await list(path);
-    const masked = { ...admin, orders: admin.orders.map((order) => ({ ...order, costMinor: null, costCurrency: null })) };
     const reception = await list(path, h.sessions.reception);
-    expect(reception).toEqual(masked);
     const doctor = await list(path, h.sessions.doctorA);
-    expect(doctor).toEqual(masked);
+    for (const result of [reception, doctor]) {
+      expect(result.orders.map((order) => order.id)).toEqual(fixture.targetOrderIds);
+      for (const [index, order] of result.orders.entries()) {
+        expect(order).toMatchObject({ id: admin.orders[index].id, status: admin.orders[index].status, costMinor: null, costCurrency: null });
+        for (const key of ["baseAmountMinor", "exchangeRate", "payableId", "expenseAccountCode", "payableAccountCode", "financialStatus", "isPosted"]) {
+          expect(order).not.toHaveProperty(key);
+        }
+      }
+    }
+    expect((await list(queryPath(fixture.otherPatientId), h.sessions.doctorA)).orders).toEqual([]);
   });
 
   it("preserves explicit doctor cost-price permission without modifying the read policy", async () => {
@@ -104,7 +113,7 @@ describe("patient lab query through the built HTTP application", () => {
       await db.query(`UPDATE users SET permissions = $2::jsonb WHERE username = $1`,
         [TEST_USERS.doctorA.username, JSON.stringify({ ...permissions, canViewCostPrices: true })]);
       const path = queryPath(fixture.targetPatientId);
-      expect(await list(path, h.sessions.doctorA)).toEqual(await list(path));
+      expect((await list(path, h.sessions.doctorA)).orders).toEqual((await list(path)).orders);
     } finally {
       await db.query(`UPDATE users SET permissions = $2::jsonb WHERE username = $1`,
         [TEST_USERS.doctorA.username, user.permissions]);

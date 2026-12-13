@@ -362,7 +362,7 @@ describe("schema ownership harness safety", () => {
       async () => { calls.push("operation"); },
     )).rejects.toThrow(/POSTGRES_MAJOR/);
     expect(calls.filter((call) => call.startsWith("CREATE DATABASE"))).toEqual([]);
-    expect(calls.filter((call) => call.startsWith("DROP DATABASE"))).toHaveLength(2);
+    expect(calls.filter((call) => call.startsWith("DROP DATABASE"))).toEqual([]);
   });
 
   it("attempts both drops and fails loudly while preserving a primary failure", async () => {
@@ -372,6 +372,7 @@ describe("schema ownership harness safety", () => {
       async connect() {},
       async query(sql: string) {
         calls.push(sql);
+        if (sql.startsWith("SELECT oid")) return {rows:[{oid:"123",owner:"1"}]};
         if (sql.startsWith("DROP DATABASE")) throw new Error(`cleanup:${sql}`);
       },
       async end() { calls.push("end"); },
@@ -390,6 +391,18 @@ describe("schema ownership harness safety", () => {
     expect((caught as AggregateError).errors[0]).toBe(primary);
     expect(calls.filter((call) => call.startsWith("DROP DATABASE"))).toHaveLength(2);
     expect(calls.at(-1)).toBe("end");
+  });
+
+  it("cleans only its newly created database when the second name already belongs to another run",async()=>{
+    const names={migrations:"aqlan_schema_ownership_first",runtime:"aqlan_schema_ownership_existing"};
+    const dropped:string[]=[];
+    const client={async connect(){},async end(){},async query(sql:string){
+      if(sql.startsWith("SELECT oid")) return {rows:[{oid:"1234",owner:"1"}]};
+      if(sql.startsWith("CREATE") && sql.includes(names.runtime)) throw new Error("database already exists");
+      if(sql.startsWith("DROP")) dropped.push(sql);
+    }};
+    await expect(withGeneratedDatabasePair(client,names,async()=>({major:18,version:"18"}),async()=>{})).rejects.toThrow("already exists");
+    expect(dropped).toEqual([`DROP DATABASE "${names.migrations}"`]);
   });
 
   it("migration provenance is byte-sensitive", () => {

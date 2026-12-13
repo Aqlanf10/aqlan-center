@@ -33,7 +33,7 @@ import {
   type StaffAccessScope,
   type StaffModuleCapability,
   type StaffModuleId,
-} from "@/lib/staff-modules";
+} from "@/lib/studio-staff-modules";
 
 export interface StaffAccessListItem {
   id: number;

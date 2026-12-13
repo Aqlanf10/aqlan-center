@@ -6,8 +6,13 @@ import { PrintHeader } from "./PrintHeader";
 import { PrintButton } from "./PrintButton";
 import { AgreementIdentitySummary, agreementDensity, AgreementInstallmentTable, AgreementTermsAndSignatures } from "./InstallmentAgreementPresentation";
 
-export async function DebtRepaymentAgreementPrint({ id, version, today }: { id: number; version: number; today: string }) {
-  const agreement = await readSavedRepaymentAgreement(id, version, today);
+export async function DebtRepaymentAgreementPrint({
+  id, version, today, preloaded,
+}: {
+  id: number; version: number; today: string;
+  preloaded?: Awaited<ReturnType<typeof readSavedRepaymentAgreement>>;
+}) {
+  const agreement = preloaded !== undefined ? preloaded : await readSavedRepaymentAgreement(id, version, today);
   if (!agreement) notFound();
   const { source, schedule, settings } = agreement;
   const currency = schedule.target.currency;

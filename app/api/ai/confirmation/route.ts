@@ -1,3 +1,4 @@
+import { isCiPlaceholderDatabase } from "@/lib/database-scope";
 import { NextResponse } from "next/server";
 import { AI_CHAT_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
     ""
   ).toLowerCase();
   const isCiPlaceholder =
-    databaseUrl.includes("ci:ci@") ||
+    isCiPlaceholderDatabase(databaseUrl) ||
     databaseUrl.includes("127.0.0.1:5432/aqlan_center_ci") ||
     databaseUrl.includes("ci-placeholder");
   const isDbConnected = !isCiPlaceholder && Boolean(databaseUrl || process.env.USE_LOCAL_DB === "true");

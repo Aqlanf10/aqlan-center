@@ -8,6 +8,7 @@ import { hasLegacyHistory } from "@/components/legacy-treatment-view";
 import { PrintButton } from "@/components/PrintButton";
 import { canHandleMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { clinicDateString } from "@/lib/schedule";
 import { buildInstallmentPlanAgreement } from "@/lib/plans";
 import { AgreementFinancialSummary, AgreementInstallmentTable, AgreementTermsAndSignatures } from "@/components/InstallmentAgreementPresentation";
@@ -22,19 +23,45 @@ export const dynamic = "force-dynamic";
  * تفصّل الاتفاق المالي، مواعيد استحقاق كل قسط، والالتزامات السريرية.
  */
 export default async function PlanAgreementPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ source?: string; version?: string }> }) {
-  const session = await requireSession();
-  if (!session || !canHandleMoney(session.role)) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
-
   const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
   const query = await searchParams;
-  if (query?.source === "debt-repayment") return <DebtRepaymentAgreementPrint id={id} version={Number(query.version)} today={today} />;
-  if (query?.source !== undefined || query?.version !== undefined) notFound();
-  const [plan, settings] = await Promise.all([getPlan(id, today), getSettingsSafe()]);
-  if (!plan) notFound();
+
+  if (selected.kind === "canonical") {
+    if (query?.source === "debt-repayment") {
+      const { readCanonicalDebtRepaymentPrint } = await import("@/lib/canonical-print-reads");
+      const preloaded = await readCanonicalDebtRepaymentPrint(selected.handle, id, Number(query.version), today).catch(() => null);
+      if (!preloaded) notFound();
+      return <DebtRepaymentAgreementPrint id={id} version={Number(query.version)} today={today} preloaded={preloaded} />;
+    }
+    if (query?.source !== undefined || query?.version !== undefined) notFound();
+  } else {
+    const session = await requireSession();
+    if (!session || !canHandleMoney(session.role)) notFound();
+    if (query?.source === "debt-repayment") return <DebtRepaymentAgreementPrint id={id} version={Number(query.version)} today={today} />;
+    if (query?.source !== undefined || query?.version !== undefined) notFound();
+  }
+
+  let plan: NonNullable<Awaited<ReturnType<typeof getPlan>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalPlanPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalPlanPrint(selected.handle, id, today).catch(() => null);
+    if (!canonical) notFound();
+    plan = canonical.plan;
+    settings = canonical.settings;
+  } else {
+    const [foundPlan, foundSettings] = await Promise.all([getPlan(id, today), getSettingsSafe()]);
+    if (!foundPlan) notFound();
+    plan = foundPlan;
+    settings = foundSettings;
+  }
 
   const base = isCurrency(plan.baseCurrency) ? plan.baseCurrency : "YER";
   const currentFinancial = plan.approvedAgreement?.available && plan.approvedAgreement.currency === base ? plan.approvedAgreement : null;

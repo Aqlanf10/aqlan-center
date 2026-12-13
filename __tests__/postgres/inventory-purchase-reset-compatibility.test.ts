@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openInventoryPurchaseFixture } from "./_inventory-purchase-fixture";
 import { purchaseTestSession } from "./_inventory-purchase-session";
 import { createInventoryPurchase } from "../../lib/inventory-purchase-db";
-import { ProtectedPurchaseHistoryError, RESET_KEEP_TABLES, RESET_WIPE_TABLES } from "../../lib/clinic-reset";
+import { ProtectedPatientNumberHistoryError, ProtectedPurchaseHistoryError, RESET_KEEP_TABLES, RESET_WIPE_TABLES } from "../../lib/clinic-reset";
 
 let fixture: Awaited<ReturnType<typeof openInventoryPurchaseFixture>>;
 let serial = 0;
@@ -68,9 +68,19 @@ describe("permanent purchase receipts contain synthetic clinic reset", () => {
     expect(await preservedState()).toEqual(before);
   });
 
-  it("permits only empty-receipt reset and reads the real SQL snapshot through its separate connection without deadlock", async () => {
+  it("refuses reset before backup when a patient file has an issued number even with no purchase receipt", async () => {
     await command();
     await q("INSERT INTO patients(patient_number,full_name) VALUES('SYN-RESET-1','Synthetic reset patient')");
+    const backup = vi.fn(async () => ({ ok: true as const, backupId: "must-not-run" }));
+    await expect(fixture.db.resetClinicData(resetInput, backup)).rejects.toBeInstanceOf(ProtectedPatientNumberHistoryError);
+    expect(backup).not.toHaveBeenCalled();
+    expect((await q("SELECT patient_number FROM patients")).rows).toEqual([{ patient_number: "SYN-RESET-1" }]);
+    expect((await q("SELECT count(*)::int AS n FROM inventory_purchase_receipts")).rows[0].n).toBe(0);
+  });
+
+  it("permits only empty-receipt reset and reads the real SQL snapshot through its separate connection without deadlock", async () => {
+    await command();
+    await q("INSERT INTO cashier_shifts(opened_by) VALUES('synthetic-reset-shift')");
     const identities = await keptIdentities();
     let sql = ""; let backupPid = 0; let freezePid = 0;
     const result = await fixture.db.resetClinicData(resetInput, async backupClient => {
@@ -86,8 +96,8 @@ describe("permanent purchase receipts contain synthetic clinic reset", () => {
     });
     expect(result.ok).toBe(true);
     expect(sql).toContain("inventory_purchase_receipts (0)");
-    expect(sql).toContain("Synthetic reset patient");
-    expect((await q("SELECT count(*)::int AS n FROM patients")).rows[0].n).toBe(0);
+    expect(sql).toContain("synthetic-reset-shift");
+    expect((await q("SELECT count(*)::int AS n FROM cashier_shifts")).rows[0].n).toBe(0);
     expect(await keptIdentities()).toEqual(identities);
     expect((await q("SELECT count(*)::int AS n FROM inventory_purchase_receipts")).rows[0].n).toBe(0);
     await expect(q("TRUNCATE inventory_purchase_receipts")).resolves.toBeDefined();

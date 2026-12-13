@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalInventoryMovementsPost } from "@/lib/canonical-inventory-remaining";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { AUTO_MATERIAL_REASON_PREFIX, createInventoryMovement, visitPatientOf } from "@/lib/db";
@@ -27,6 +28,8 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  * الدستور يمنع تسوية بلا مبرر موثَّق.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalInventoryMovementsPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const liveAccess = await resolveLiveStaffAccess(session);

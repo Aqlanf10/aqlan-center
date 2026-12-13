@@ -1,3 +1,4 @@
+import { httpTestCredential } from "./_credentials";
 import {afterAll,beforeAll,describe,expect,it} from "vitest";
 import {chromium,type APIResponse,type Browser,type BrowserContext,type Page,type Response as BrowserResponse,type CDPSession} from "playwright";
 import {Pool} from "pg";
@@ -186,11 +187,11 @@ it("actual attendance and leave APIs preserve raw events, pending decisions and 
  expect((await api("POST","/api/hr/attendance",{staffId,punchType:"check_in",punchTime:"2026-08-01T22:00:00+03:00"})).status).toBe(201);
  const out=await api("POST","/api/hr/attendance",{staffId,punchType:"check_out",punchTime:"2026-08-02T06:00:00+03:00"});expect(out.status).toBe(201);expect(out.body).toMatchObject({attendanceDate:"2026-08-01",workMinutes:480,isIncomplete:false});
  const correction=await api("POST","/api/hr/attendance/corrections",{attendanceRecordId:out.body.id,fieldCorrected:"check_in",newCheckIn:"2026-08-01T23:00:00+03:00",reason:"HTTP pending fixture"});expect(correction.status).toBe(201);expect(correction.body).toMatchObject({status:"pending",approvedBy:null});
- expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.body.id,decision:"approved"})).status).toBe(400);
+ expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.body.id,decision:"approved"})).status).toBe(403);
  expect((await api("GET",`/api/hr/attendance?staffId=${staffId}`)).body[0].checkInActual).toBe(out.body.checkInActual);
  expect((await db.query("SELECT count(*)::int AS n FROM hr_attendance_punch_events WHERE attendance_id=$1",[out.body.id])).rows[0].n).toBe(2);
  const request=await api("POST","/api/hr/leaves",{staffId,leaveTypeCode:"annual",startDate:"2026-08-10",endDate:"2026-08-10",reason:"Private HTTP reason"});expect(request.status).toBe(201);expect(request.body.daysCount).toBe(1);
- expect((await api("PATCH",`/api/hr/leaves/${request.body.id}`,{status:"approved"})).status).toBe(400);
+ expect((await api("PATCH",`/api/hr/leaves/${request.body.id}`,{status:"approved"})).status).toBe(403);
  expect((await api("GET",`/api/hr/leaves/${request.body.id}`,undefined,h.sessions.doctorA.cookie)).status).toBe(404);
  expect((await api("GET",`/api/hr/leaves?staffId=${staffId}`,undefined,h.sessions.doctorA.cookie)).body).toEqual([]);
  expect((await api("GET",`/api/hr/leaves/balances?staffId=${staffId}`,undefined,h.sessions.doctorA.cookie)).body).toEqual([]);
@@ -254,11 +255,11 @@ for(const width of [390,1280]){
    const ownCard=page.locator("div.flex.flex-wrap.items-center.justify-between").filter({hasText:`Explicit next-day synthetic ${width}`});
    const selfDecision=page.waitForResponse(r=>r.url().endsWith("/api/hr/attendance/corrections")&&r.request().method()==="POST");
    console.info(`night ${width}: checking self approval`);
-   await ownCard.getByRole("button",{name:"اعتماد التصحيح"}).click();expect((await selfDecision).status()).toBe(400);
+   await ownCard.getByRole("button",{name:"اعتماد التصحيح"}).click();expect((await selfDecision).status()).toBe(403);
    console.info(`night ${width}: self approval denied`);
    expect(await ownCard.textContent()).toContain("قيد المراجعة");
    await page.screenshot({path:join(evidence,`hr-nextday-self-denied-${width}.png`),fullPage:true});
-   expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.id,decision:"approved",requestedBy:"other-admin",staffId:999})).status).toBe(400);
+   expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.id,decision:"approved",requestedBy:"other-admin",staffId:999})).status).toBe(403);
    for(const cookie of [h.sessions.reception.cookie,h.sessions.doctorA.cookie]){
     expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.id,decision:"approved"},cookie)).status).toBe(403);
     expect((await api("POST","/api/hr/attendance/corrections",{attendanceRecordId:out.body.id,staffId,requestedBy:"secadmin",fieldCorrected:"all",newCheckIn:"2026-08-01T22:00:00+03:00",reason:"Spoofed identity"},cookie)).status).toBe(403);
@@ -267,7 +268,7 @@ for(const width of [390,1280]){
    console.info(`night ${width}: role and spoofing checks passed`);
    // An independent real admin logs in using the fixture's existing synthetic password hash.
    await db.query("INSERT INTO users(username,display_name,password_hash,role) SELECT $1,'Synthetic reviewer',password_hash,'admin' FROM users WHERE username='secadmin' ON CONFLICT(username) DO NOTHING",[`nightreviewer${width}`]);
-   const login=await fetch(`${baseUrl}/api/auth/login`,{method:"POST",headers:{origin:baseUrl,"content-type":"application/json"},body:JSON.stringify({username:`nightreviewer${width}`,password:"SecAdmin#Pass1"})});expect(login.status).toBe(200);
+   const login=await fetch(`${baseUrl}/api/auth/login`,{method:"POST",headers:{origin:baseUrl,"content-type":"application/json"},body:JSON.stringify({username:`nightreviewer${width}`,password:httpTestCredential("admin")})});expect(login.status).toBe(200);
    console.info(`night ${width}: reviewer logged in`);
    const pair=login.headers.getSetCookie().map(c=>c.split(";")[0]).find(c=>c.startsWith("aqlan_flow_session="))!;expect(pair).toBeTruthy();
    reviewerContext=await browser.newContext({viewport:{width,height:900}});const split=pair.indexOf("=");await reviewerContext.addCookies([{name:pair.slice(0,split),value:pair.slice(split+1),url:baseUrl}]);
@@ -285,7 +286,7 @@ for(const width of [390,1280]){
    await expect.poll(async()=>await correctedRow.textContent()).toContain("06:15");
    expect(await correctedRow.textContent()).toContain("22:00");expect(await correctedRow.textContent()).toContain("8.3");
    await reviewerPage.screenshot({path:join(evidence,`hr-nextday-result-${width}.png`),fullPage:true});
-   expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.id,decision:"approved"})).status).toBe(400);
+   expect((await api("POST","/api/hr/attendance/corrections",{action:"decide",id:correction.id,decision:"approved"})).status).toBe(403);
    const stored=(await db.query("SELECT * FROM hr_attendance_records WHERE id=$1",[out.body.id])).rows[0];
    expect((await db.query("SELECT requested_by,approved_by,status FROM hr_attendance_corrections WHERE id=$1",[correction.id])).rows[0]).toEqual({requested_by:"secadmin",approved_by:`nightreviewer${width}`,status:"approved"});
    expect(new Date(stored.check_in_raw).toISOString()).toBe("2026-08-01T19:00:00.000Z");
@@ -338,7 +339,10 @@ for(const change of ["role","credential"] as const){
    if(change==="role") await blocker.query("UPDATE users SET role='doctor' WHERE username='secadmin'");
    else await blocker.query("UPDATE users SET password_hash='synthetic-revoked-credential' WHERE username='secadmin'");
    await blocker.query("COMMIT");
-   const result=await pending;expect(result.status).toBe(403);
+   // WORK admission (requireSession -> findUserByUsername) holds the actor row FOR SHARE, so the
+   // queued request observes the committed revocation at admission (401) -- before the writer's
+   // own re-read would answer 403. Either way: refused, and nothing below is written.
+   const result=await pending;expect([401,403]).toContain(result.status);
    expect((await db.query("SELECT count(*)::int AS n FROM hr_payroll_disbursements WHERE item_id=$1",[item.id])).rows[0].n).toBe(0);
    expect((await db.query("SELECT count(*)::int AS n FROM expenses WHERE payable_id=$1",[item.payableId])).rows[0].n).toBe(0);
    expect((await db.query("SELECT paid_minor::text FROM hr_payroll_items WHERE id=$1",[item.id])).rows[0].paid_minor).toBe("0");

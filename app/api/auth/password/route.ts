@@ -4,11 +4,12 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { consumeStaffLoginAttempt, findUserByUsername, recordAudit, updateUser } from "@/lib/db";
 import {
-  SESSION_COOKIE, SESSION_DURATION_MS, createSessionToken, hashPassword,
+  SESSION_COOKIE, SESSION_DURATION_MS, createSessionToken, hashPassword, legacySessionEvidence,
   sessionCredentialVersion, sessionPermissionVersion, verifyPassword,
 } from "@/lib/auth";
 import { staffSessionCookieSecure } from "@/lib/sessionCookie";
 import { requireSession } from "@/lib/session";
+import { positiveOverridesForUser } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +72,9 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await hashPassword(newPassword);
-    const updated = await updateUser(user.id, { passwordHash });
+    const evidence=legacySessionEvidence(session);
+    if(!evidence)return NextResponse.json({message:"انتهت الجلسة. سجّل الدخول من جديد."},{status:401});
+    const updated = await updateUser(user.id, { passwordHash }, {actor:session.username,actorRole:session.role,reason:"تغيير كلمة المرور ذاتياً"}, {evidence,selfPassword:true});
     if (!updated) {
       return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
     }
@@ -81,12 +84,14 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     }).catch(() => {});
 
+    const grantedCapabilities = await positiveOverridesForUser(updated.id).catch(() => []);
     const token = createSessionToken({
       userId: updated.id,
       username: updated.username,
       role: updated.role,
       expiresAt: Date.now() + SESSION_DURATION_MS,
       partyId: updated.partyId,
+      ...(grantedCapabilities.length ? { grantedCapabilities } : {}),
       credentialVersion: sessionCredentialVersion(passwordHash),
       // Match login issuance, using the current permissions returned by the update.
       ...(updated.role === "cashier" || updated.role === "accountant" ? {

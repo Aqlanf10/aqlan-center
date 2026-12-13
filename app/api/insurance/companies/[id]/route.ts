@@ -1,3 +1,4 @@
+import { canonicalInsuranceCompanyPatch } from "@/lib/canonical-insurance";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
@@ -8,6 +9,9 @@ import { InsuranceError, updateInsuranceCompany } from "@/lib/insurance-db";
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalInsuranceCompanyPatch(request, (await context.params).id);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

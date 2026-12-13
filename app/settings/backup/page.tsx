@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
+import { DeviceBackupRestorePanel } from "@/components/settings/DeviceBackupRestorePanel";
 
 interface BackupRecord {
   backupId: string;
@@ -205,6 +206,8 @@ export default function BackupRecoveryPage() {
           </div>
         </div>
       </section>
+
+      <DeviceBackupRestorePanel />
 
       {data ? (
         <section className="mb-4 grid gap-3 sm:grid-cols-2">

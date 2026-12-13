@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalTaskCommentsPost } from "@/lib/canonical-tasks";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { addTaskComment, canUseTasks } from "@/lib/hr";
@@ -11,6 +12,8 @@ const denied = () =>
 
 /** تعليق على مهمة — يُنسب لصاحب الجلسة فعلًا ولو نُفّذ نيابةً عن موظفٍ بلا حساب. */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalTaskCommentsPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canUseTasks(session.role)) {
