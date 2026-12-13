@@ -256,7 +256,7 @@ describe("M4 schema registration, canonical cutover, restore hold & rollback reh
       const { rows } = await rollbackPool.query<{ c: number }>(
         "SELECT count(*)::int AS c FROM schema_migrations",
       );
-      expect(rows[0].c).toBe(88);
+      expect(rows[0].c).toBe(89);
     } finally {
       await rollbackPool.end();
     }

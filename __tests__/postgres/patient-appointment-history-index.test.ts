@@ -22,9 +22,13 @@ const rows = async (pool: Pool) => {
   return out;
 };
 function expectOnlyNumberingVersionAdded(before: Awaited<ReturnType<typeof rows>>, after: Awaited<ReturnType<typeof rows>>) {
-  const patientRows = (snapshot: Awaited<ReturnType<typeof rows>>) => snapshot.patients.map(row => JSON.parse((row as { row: string }).row));
-  expect(patientRows(after)).toEqual(patientRows(before).map(row => ({ ...row, patient_number_version: 1 })));
-  expect({ ...after, patients: [] }).toEqual({ ...before, patients: [] });
+  const parseTable = (snapshot: Awaited<ReturnType<typeof rows>>, key: string) =>
+    snapshot[key].map(row => JSON.parse((row as { row: string }).row));
+  expect(parseTable(after, "patients")).toEqual(parseTable(before, "patients").map(row => ({ ...row, patient_number_version: 1 })));
+  expect(parseTable(after, "appointments")).toEqual(
+    parseTable(before, "appointments").map(row => ({ ...row, lab_order_id: null, lab_appointment_purpose: null })),
+  );
+  expect({ ...after, patients: [], appointments: [] }).toEqual({ ...before, patients: [], appointments: [] });
 }
 const registry = async (pool: Pool) => (await pool.query("SELECT version,name,checksum,adopted FROM schema_migrations WHERE version='0067'")).rows;
 const catalog = async (pool: Pool) => (await pool.query(`SELECT pg_get_indexdef(i.indexrelid) AS definition,

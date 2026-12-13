@@ -4,11 +4,11 @@
   "generatedBy": "ensureSchema()",
   "generatedOnServerVersion": "18.6",
   "counts": {
-    "tables": 213,
-    "columns": 2444,
-    "constraints": 3189,
-    "indexes": 592,
-    "triggers": 214
+    "tables": 220,
+    "columns": 2555,
+    "constraints": 3312,
+    "indexes": 613,
+    "triggers": 215
   },
   "tables": {
     "agreement_delta_amendments": {
@@ -1380,6 +1380,14 @@
           "type": "bool",
           "nullable": false
         },
+        "lab_appointment_purpose": {
+          "type": "text",
+          "nullable": true
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": true
+        },
         "note": {
           "type": "text",
           "nullable": true
@@ -1437,13 +1445,25 @@
         "id"
       ],
       "unique": [],
-      "checks": [],
+      "checks": [
+        "appointments_lab_appointment_purpose_check",
+        "appointments_lab_link_paired"
+      ],
       "foreignKeys": [
         {
           "columns": [
             "service_id"
           ],
           "refTable": "appointment_services",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
           "refColumns": [
             "id"
           ]
@@ -1518,6 +1538,19 @@
         "appointments_doctor_idx": {
           "columns": [
             "doctor_id"
+          ],
+          "unique": false
+        },
+        "appointments_lab_order_active_uniq": {
+          "columns": [
+            "lab_order_id",
+            "lab_appointment_purpose"
+          ],
+          "unique": true
+        },
+        "appointments_lab_order_idx": {
+          "columns": [
+            "lab_order_id"
           ],
           "unique": false
         },
@@ -12254,6 +12287,566 @@
         }
       }
     },
+    "lab_agreements": {
+      "columns": {
+        "adjustment_turnaround_days": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "currency": {
+          "type": "text",
+          "nullable": false
+        },
+        "glaze_turnaround_days": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "notes": {
+          "type": "text",
+          "nullable": true
+        },
+        "party_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "remake_policy": {
+          "type": "text",
+          "nullable": false
+        },
+        "remake_warranty_days": {
+          "type": "int4",
+          "nullable": false
+        },
+        "statement_cadence": {
+          "type": "text",
+          "nullable": false
+        },
+        "statement_day": {
+          "type": "int2",
+          "nullable": false
+        },
+        "try_in_turnaround_days": {
+          "type": "int4",
+          "nullable": false
+        },
+        "updated_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "updated_by": {
+          "type": "text",
+          "nullable": true
+        },
+        "work_turnaround_days": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "party_id"
+        ]
+      ],
+      "checks": [
+        "lab_agreements_adjustment_turnaround_days_check",
+        "lab_agreements_currency_check",
+        "lab_agreements_glaze_turnaround_days_check",
+        "lab_agreements_remake_policy_check",
+        "lab_agreements_remake_warranty_days_check",
+        "lab_agreements_statement_cadence_check",
+        "lab_agreements_statement_day_check",
+        "lab_agreements_try_in_turnaround_days_check",
+        "lab_agreements_work_turnaround_days_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "party_id"
+          ],
+          "refTable": "parties",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_agreements_party_id_key": {
+          "columns": [
+            "party_id"
+          ],
+          "unique": true
+        },
+        "lab_agreements_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_contact_attempts": {
+      "columns": {
+        "appointment_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "channel": {
+          "type": "text",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "next_attempt_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "notes": {
+          "type": "text",
+          "nullable": true
+        },
+        "outcome": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_by_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "target_kind": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_contact_attempts_channel_check",
+        "lab_contact_attempts_outcome_check",
+        "lab_contact_attempts_target_kind_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "appointment_id"
+          ],
+          "refTable": "appointments",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "recorded_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_contact_attempts_idem_uniq": {
+          "columns": [
+            "lab_order_id",
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "lab_contact_attempts_order_idx": {
+          "columns": [
+            "lab_order_id",
+            "created_at"
+          ],
+          "unique": false
+        },
+        "lab_contact_attempts_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_custody_handoffs": {
+      "columns": {
+        "applicability": {
+          "type": "text",
+          "nullable": false
+        },
+        "courier_name": {
+          "type": "text",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "cycle_no": {
+          "type": "int4",
+          "nullable": false
+        },
+        "handed_by_label": {
+          "type": "text",
+          "nullable": true
+        },
+        "handed_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "location_after": {
+          "type": "text",
+          "nullable": false
+        },
+        "notes": {
+          "type": "text",
+          "nullable": true
+        },
+        "occurred_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "paper_receipt_ref": {
+          "type": "text",
+          "nullable": true
+        },
+        "proof_kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "received_by_label": {
+          "type": "text",
+          "nullable": true
+        },
+        "received_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "recorded_by_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "recorded_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "stage_code": {
+          "type": "text",
+          "nullable": false
+        },
+        "storage_drawer": {
+          "type": "text",
+          "nullable": true
+        },
+        "storage_slot": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_custody_handoffs_applicability_check",
+        "lab_custody_handoffs_cycle_no_check",
+        "lab_custody_handoffs_location_after_check",
+        "lab_custody_handoffs_proof_kind_check",
+        "lab_custody_handoffs_stage_code_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "handed_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "received_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "recorded_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_custody_handoffs_idem_uniq": {
+          "columns": [
+            "lab_order_id",
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "lab_custody_handoffs_order_cycle_stage_uniq": {
+          "columns": [
+            "lab_order_id",
+            "cycle_no",
+            "stage_code"
+          ],
+          "unique": true
+        },
+        "lab_custody_handoffs_order_idx": {
+          "columns": [
+            "lab_order_id",
+            "cycle_no",
+            "occurred_at"
+          ],
+          "unique": false
+        },
+        "lab_custody_handoffs_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {
+        "lab_custody_handoffs_append_only": {
+          "timing": "BEFORE",
+          "events": [
+            "DELETE",
+            "UPDATE"
+          ]
+        }
+      }
+    },
+    "lab_daily_piece_audit_items": {
+      "columns": {
+        "audit_id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "expected_drawer": {
+          "type": "text",
+          "nullable": true
+        },
+        "expected_slot": {
+          "type": "text",
+          "nullable": true
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "notes": {
+          "type": "text",
+          "nullable": true
+        },
+        "observed_drawer": {
+          "type": "text",
+          "nullable": true
+        },
+        "observed_slot": {
+          "type": "text",
+          "nullable": true
+        },
+        "observed_status": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_daily_piece_audit_items_observed_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "audit_id"
+          ],
+          "refTable": "lab_daily_piece_audits",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_daily_piece_audit_items_audit_idx": {
+          "columns": [
+            "audit_id"
+          ],
+          "unique": false
+        },
+        "lab_daily_piece_audit_items_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_daily_piece_audits": {
+      "columns": {
+        "audit_date": {
+          "type": "date",
+          "nullable": false
+        },
+        "conducted_by_name": {
+          "type": "text",
+          "nullable": false
+        },
+        "conducted_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "discrepancy_count": {
+          "type": "int4",
+          "nullable": false
+        },
+        "expected_count": {
+          "type": "int4",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "idempotency_key": {
+          "type": "text",
+          "nullable": true
+        },
+        "matched_count": {
+          "type": "int4",
+          "nullable": false
+        },
+        "notes": {
+          "type": "text",
+          "nullable": true
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [
+        [
+          "idempotency_key"
+        ]
+      ],
+      "checks": [],
+      "foreignKeys": [
+        {
+          "columns": [
+            "conducted_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_daily_piece_audits_idempotency_key_key": {
+          "columns": [
+            "idempotency_key"
+          ],
+          "unique": true
+        },
+        "lab_daily_piece_audits_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
     "lab_dispatch_task_grants": {
       "columns": {
         "generation_id": {
@@ -12325,6 +12918,124 @@
             "user_id"
           ],
           "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_exceptions": {
+      "columns": {
+        "assigned_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "details": {
+          "type": "jsonb",
+          "nullable": false
+        },
+        "detected_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "escalated_to_owner": {
+          "type": "bool",
+          "nullable": false
+        },
+        "exception_code": {
+          "type": "text",
+          "nullable": false
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "resolution_note": {
+          "type": "text",
+          "nullable": true
+        },
+        "resolved_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "resolved_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "severity": {
+          "type": "text",
+          "nullable": false
+        },
+        "status": {
+          "type": "text",
+          "nullable": false
+        },
+        "summary": {
+          "type": "text",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_exceptions_exception_code_check",
+        "lab_exceptions_severity_check",
+        "lab_exceptions_status_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "assigned_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "resolved_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_exceptions_open_uniq": {
+          "columns": [
+            "lab_order_id",
+            "exception_code"
+          ],
+          "unique": true
+        },
+        "lab_exceptions_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        },
+        "lab_exceptions_status_idx": {
+          "columns": [
+            "status",
+            "escalated_to_owner",
+            "detected_at"
+          ],
+          "unique": false
         }
       },
       "triggers": {}
@@ -12422,8 +13133,20 @@
     },
     "lab_orders": {
       "columns": {
+        "agreement_snapshot": {
+          "type": "jsonb",
+          "nullable": true
+        },
         "base_amount_minor": {
           "type": "int8",
+          "nullable": true
+        },
+        "closing_doctor_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "coordinator_user_id": {
+          "type": "int4",
           "nullable": true
         },
         "cost_currency": {
@@ -12438,11 +13161,31 @@
           "type": "timestamptz",
           "nullable": false
         },
+        "current_cycle_no": {
+          "type": "int4",
+          "nullable": false
+        },
+        "custody_nurse_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
         "delivered_at": {
           "type": "timestamptz",
           "nullable": true
         },
         "details": {
+          "type": "text",
+          "nullable": true
+        },
+        "doctor_closed_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "doctor_closed_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "doctor_closing_notes": {
           "type": "text",
           "nullable": true
         },
@@ -12464,6 +13207,10 @@
         },
         "expense_category_id": {
           "type": "int4",
+          "nullable": true
+        },
+        "final_ready_at": {
+          "type": "timestamptz",
           "nullable": true
         },
         "financial_status": {
@@ -12498,6 +13245,18 @@
           "type": "uuid",
           "nullable": true
         },
+        "next_action_code": {
+          "type": "text",
+          "nullable": true
+        },
+        "next_action_due_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "next_action_owner_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
         "note": {
           "type": "text",
           "nullable": true
@@ -12516,6 +13275,10 @@
         },
         "payable_id": {
           "type": "int4",
+          "nullable": true
+        },
+        "piece_location": {
+          "type": "text",
           "nullable": true
         },
         "posted_at": {
@@ -12546,6 +13309,10 @@
           "type": "text",
           "nullable": true
         },
+        "requires_try_in": {
+          "type": "bool",
+          "nullable": true
+        },
         "sent_date": {
           "type": "date",
           "nullable": false
@@ -12566,6 +13333,14 @@
           "type": "text",
           "nullable": false
         },
+        "storage_drawer": {
+          "type": "text",
+          "nullable": true
+        },
+        "storage_slot": {
+          "type": "text",
+          "nullable": true
+        },
         "stump_shade": {
           "type": "text",
           "nullable": true
@@ -12580,6 +13355,10 @@
         },
         "tooth_numbers": {
           "type": "text",
+          "nullable": true
+        },
+        "try_in_ready_at": {
+          "type": "timestamptz",
           "nullable": true
         },
         "visit_id": {
@@ -12600,6 +13379,8 @@
         ]
       ],
       "checks": [
+        "lab_orders_current_cycle_no_check",
+        "lab_orders_piece_location_check",
         "lab_orders_shade_specification_valid"
       ],
       "foreignKeys": [
@@ -12677,6 +13458,51 @@
         },
         {
           "columns": [
+            "closing_doctor_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "coordinator_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "custody_nurse_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "doctor_closed_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "next_action_owner_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
             "visit_id"
           ],
           "refTable": "visits",
@@ -12707,6 +13533,13 @@
         "lab_orders_payable_idx": {
           "columns": [
             "payable_id"
+          ],
+          "unique": false
+        },
+        "lab_orders_piece_location_idx": {
+          "columns": [
+            "piece_location",
+            "due_date"
           ],
           "unique": false
         },
@@ -12999,6 +13832,129 @@
           "unique": false
         },
         "lab_pricing_rules_pkey": {
+          "columns": [
+            "id"
+          ],
+          "unique": true
+        }
+      },
+      "triggers": {}
+    },
+    "lab_responsibility_handovers": {
+      "columns": {
+        "closed_at": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "closed_by_user_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "created_by_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "effective_from": {
+          "type": "timestamptz",
+          "nullable": false
+        },
+        "effective_to": {
+          "type": "timestamptz",
+          "nullable": true
+        },
+        "id": {
+          "type": "int8",
+          "nullable": false
+        },
+        "lab_order_id": {
+          "type": "int4",
+          "nullable": true
+        },
+        "primary_user_id": {
+          "type": "int4",
+          "nullable": false
+        },
+        "reason": {
+          "type": "text",
+          "nullable": false
+        },
+        "role_kind": {
+          "type": "text",
+          "nullable": false
+        },
+        "substitute_user_id": {
+          "type": "int4",
+          "nullable": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "unique": [],
+      "checks": [
+        "lab_responsibility_handovers_check",
+        "lab_responsibility_handovers_role_kind_check"
+      ],
+      "foreignKeys": [
+        {
+          "columns": [
+            "lab_order_id"
+          ],
+          "refTable": "lab_orders",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "closed_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "primary_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "columns": [
+            "substitute_user_id"
+          ],
+          "refTable": "users",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "lab_responsibility_handovers_active_idx": {
+          "columns": [
+            "role_kind",
+            "primary_user_id"
+          ],
+          "unique": false
+        },
+        "lab_responsibility_handovers_pkey": {
           "columns": [
             "id"
           ],

@@ -23,7 +23,10 @@ beforeAll(async () => {
   await db.ensureSchema();
 });
 beforeEach(async () => {
-  await q("TRUNCATE lab_order_tracking, lab_orders RESTART IDENTITY CASCADE");
+  await q("DELETE FROM lab_order_tracking");
+  await q("DELETE FROM lab_orders");
+  await q("ALTER SEQUENCE lab_order_tracking_id_seq RESTART WITH 1");
+  await q("ALTER SEQUENCE lab_orders_id_seq RESTART WITH 1");
 });
 afterAll(async () => { await db.resetPoolForTesting(); });
 

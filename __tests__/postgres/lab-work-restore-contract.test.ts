@@ -78,11 +78,25 @@ describe("lab historical graph restore contract",()=>{
   await target.query("INSERT INTO lab_orders(patient_id,lab_name,work_type,sent_date,due_date,status,cost_minor) VALUES($1,'Synthetic legacy lab','تاج',CURRENT_DATE,CURRENT_DATE,'needed',1234)",[owner]);
   const before=(await target.query("SELECT to_jsonb(t)::text AS row FROM lab_orders t")).rows;
   await migrate(target,{files,apply:true});
-  // Main's immutable 0089 adds a nullable clinical field alongside WORK's 0074.
-  // Neither may backfill or reinterpret the historical order or its money.
-  expect((await target.query("SELECT lab_work_intent_id,shade_specification FROM lab_orders")).rows)
-    .toEqual([{lab_work_intent_id:null,shade_specification:null}]);
-  expect((await target.query("SELECT (to_jsonb(t)-'lab_work_intent_id'-'shade_specification')::text AS row FROM lab_orders t")).rows).toEqual(before);
+  // Main's immutable 0089 and additive 0108 add clinical/custody columns alongside WORK's 0074.
+  // None may backfill or reinterpret the historical order or its money.
+  expect((await target.query(`SELECT lab_work_intent_id,shade_specification,current_cycle_no,piece_location,storage_drawer,storage_slot,
+    requires_try_in,try_in_ready_at,final_ready_at,custody_nurse_user_id,coordinator_user_id,closing_doctor_user_id,
+    doctor_closed_at,doctor_closed_by_user_id,doctor_closing_notes,next_action_code,next_action_due_at,
+    next_action_owner_user_id,agreement_snapshot FROM lab_orders`)).rows)
+    .toEqual([{
+      lab_work_intent_id:null, shade_specification:null, current_cycle_no:1, piece_location:null, storage_drawer:null,
+      storage_slot:null, requires_try_in:null, try_in_ready_at:null, final_ready_at:null, custody_nurse_user_id:null,
+      coordinator_user_id:null, closing_doctor_user_id:null, doctor_closed_at:null, doctor_closed_by_user_id:null,
+      doctor_closing_notes:null, next_action_code:null, next_action_due_at:null, next_action_owner_user_id:null,
+      agreement_snapshot:null,
+    }]);
+  expect((await target.query(`SELECT (to_jsonb(t)-ARRAY[
+    'lab_work_intent_id','shade_specification','current_cycle_no','piece_location','storage_drawer','storage_slot',
+    'requires_try_in','try_in_ready_at','final_ready_at','custody_nurse_user_id','coordinator_user_id',
+    'closing_doctor_user_id','doctor_closed_at','doctor_closed_by_user_id','doctor_closing_notes',
+    'next_action_code','next_action_due_at','next_action_owner_user_id','agreement_snapshot'
+  ])::text AS row FROM lab_orders t`)).rows).toEqual(before);
   expect((await target.query("SELECT id FROM lab_work_intents")).rows).toHaveLength(0);
  });
  it("emits a stable graph order and retains target marker ownership",()=>{expect(sql).toContain("BEGIN;");expect(sql).not.toMatch(/INSERT INTO lab_work_intent_schema/);expect(sql.indexOf("INSERT INTO lab_work_members")).toBeLessThan(sql.indexOf("INSERT INTO lab_work_intents"));expect(sql.indexOf("INSERT INTO lab_prescription_source_memberships")).toBeLessThan(sql.indexOf("INSERT INTO lab_work_intents"));expect(sql.indexOf("INSERT INTO lab_work_intents")).toBeLessThan(sql.indexOf("INSERT INTO lab_orders"));});
