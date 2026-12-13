@@ -122,7 +122,8 @@ it("browser: saves a presentation copy without rewriting the X-ray or granting r
     await section.locator("summary").click();
     await section.getByText(title, { exact: true }).first().waitFor();
     const card = section.locator("li").filter({ hasText: title });
-    await card.getByRole("button", { name: "تحرير" }).click();
+    // The title contains تحرير too; select the exact editor action, not the preview.
+    await card.getByRole("button", { name: /^(?:✏️\s*)?تحرير$/ }).click();
     const save = page.getByRole("button", { name: "حفظ كنسخة مشتقة" });
     await save.waitFor();
     const [saved] = await Promise.all([
