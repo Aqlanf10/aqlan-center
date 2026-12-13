@@ -418,11 +418,12 @@ export function LabCustodyOperationsDrawer({
                       <th className="px-2 py-1.5">المكان بعد الحركة</th>
                       <th className="px-2 py-1.5">المسلّم ← المستلم</th>
                       <th className="px-2 py-1.5">وثّقه / المرجع</th>
+                      <th className="px-2 py-1.5">الملاحظات الداخلية</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {detail.handoffs.length === 0 ? (
-                      <tr><td colSpan={5} className="px-3 py-3 text-center text-slate-400">لا توجد حركات مسجلة بعد.</td></tr>
+                      <tr><td colSpan={6} className="px-3 py-3 text-center text-slate-400">لا توجد حركات مسجلة بعد.</td></tr>
                     ) : detail.handoffs.map((h) => (
                       <tr key={h.id}>
                         <td className="px-2 py-1.5 font-mono">#{h.cycleNo}</td>
@@ -434,6 +435,7 @@ export function LabCustodyOperationsDrawer({
                         <td className="px-2 py-1.5 text-slate-600">
                           {h.recordedByName}{h.paperReceiptRef ? ` · إيصال: ${h.paperReceiptRef}` : ""}{h.courierName ? ` · مندوب: ${h.courierName}` : ""}
                         </td>
+                        <td className="max-w-64 whitespace-pre-wrap break-words px-2 py-1.5 text-slate-700">{h.notes || "—"}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTING_DEFAULTS } from "../lib/settings";
 import { DISPATCH_PRIVATE_CANARIES, dispatchOrder } from "./fixtures/lab-dispatch";
 
-const mocks = vi.hoisted(() => ({ requireSession: vi.fn(), getLabOrderById: vi.fn(), getSettingsSafe: vi.fn(), canAccessPatient: vi.fn() }));
+const mocks = vi.hoisted(() => ({ requireSession: vi.fn(), getLabOrderById: vi.fn(), getSettingsSafe: vi.fn(), canAccessPatient: vi.fn(), custody: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
 // Intentionally no getPatient export: the external page must not read demographics.
-vi.mock("@/lib/db", () => ({ getLabOrderById: mocks.getLabOrderById, getSettingsSafe: mocks.getSettingsSafe }));
+vi.mock("@/lib/db", () => ({ getLabOrderById: mocks.getLabOrderById, getSettingsSafe: mocks.getSettingsSafe, getPool: () => ({}) }));
+vi.mock("@/lib/lab-operations-custody", () => ({ getLabOrderCustodyDetailOn: mocks.custody }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: mocks.canAccessPatient }));
 vi.mock("../components/SettingsProvider", () => ({ useSetting: (key: string) => `SYNTHETIC_SETTING_${key}` }));
 import LabOrderPrintPage from "../app/print/lab/[id]/page";
@@ -71,6 +72,31 @@ describe("actual lab document render privacy", () => {
     expect(html).toContain("VITA SYSTEM 3D-MASTER");
     expect(html).toContain('dir="ltr" class=');
     expect(qr.mock.calls[0][0]).toBe('{"rx":"RX-381"}');
+  });
+
+  it.each(["code", "name"])("keeps travelling label and receipt minimal in %s mode", async (identity) => {
+    mocks.getSettingsSafe.mockResolvedValue({ ...settings, "lab.patient_identity_mode": identity });
+    const custodySecrets = ["PRIVATE_BAG_SLOT", "PRIVATE_BAG_DRAWER", "PRIVATE_BAG_ACTOR", "PRIVATE_BAG_COURIER", "PRIVATE_BAG_RECEIPT", "PRIVATE_BAG_NOTE", "PRIVATE_BAG_NURSE"];
+    mocks.custody.mockResolvedValue({
+      currentCycleNo: 2, requiresTryIn: true, tryInReadyAt: "2000-02-04T10:00:00Z",
+      storageSlot: custodySecrets[0], storageDrawer: custodySecrets[1],
+      responsibilities: { custodyNurse: { effectiveName: custodySecrets[6] }, coordinator: {}, closingDoctor: {} },
+      handoffs: [{
+        id: 1, cycleNo: 2, stageLabelAr: "استلام التجربة", applicability: "recorded",
+        receivedByLabel: custodySecrets[2], recordedByName: custodySecrets[2], courierName: custodySecrets[3],
+        paperReceiptRef: custodySecrets[4], notes: custodySecrets[5], occurredAt: "2000-02-04T10:00:00Z",
+      }],
+    });
+    const qr = vi.spyOn(QRCode, "toDataURL");
+    for (const mode of ["label", "handover"]) {
+      const html = renderToStaticMarkup(await LabOrderPrintPage({ params: Promise.resolve({ id: "381" }), searchParams: Promise.resolve({ mode }) }));
+      assertPrivateAbsent(html);
+      for (const value of custodySecrets) expect(html).not.toContain(value);
+      expect(html).toContain("RX-381");
+      expect(html).toContain(mode === "label" ? "قطعة تجربة" : "استلام التجربة");
+      expect(html).toContain(mode === "label" ? "دورة #2" : "توقيع المستلم");
+    }
+    expect(qr.mock.calls.map(([payload]) => payload)).toEqual(['{"rx":"RX-381"}', '{"rx":"RX-381"}']);
   });
 
   it.each([

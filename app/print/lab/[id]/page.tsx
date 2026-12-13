@@ -145,16 +145,11 @@ export default async function LabOrderPrintPage({
               {qrCodeDataUrl ? <img className="print-watermark-protected" src={qrCodeDataUrl} alt={order.reference} style={{ width: "22mm", height: "22mm" }} /> : null}
             </div>
             <div style={{ display: "grid", gap: "1.8mm", fontSize: "9.5pt", color: "#1e293b" }}>
-              <div><strong>العمل:</strong> {order.workType}</div>
-              <div><strong>المختبر:</strong> {order.labName}</div>
-              <div><strong>الطبيب:</strong> {order.doctorName || "غير محدد"}</div>
               <div><strong>المرحلة / الدورة:</strong> {stageSummary} (دورة #{custody?.currentCycleNo ?? 1})</div>
-              <div><strong>مكان الحفظ (الدرج/الخانة):</strong> {custody?.storageDrawer && custody?.storageSlot ? `${custody.storageDrawer} / ${custody.storageSlot}` : custody?.pieceLocationLabel ?? "لم يُخزّن بعد"}</div>
               <div><strong>الأولوية:</strong> {priorityInfo.label} · <strong>الاستحقاق:</strong> <span dir="ltr">{order.dueDate}</span></div>
-              {order.patientName ? <div><strong>المريض:</strong> {order.patientName}</div> : null}
             </div>
             <div style={{ marginTop: "3mm", paddingTop: "2mm", borderTop: "1px solid #e2e8f0", fontSize: "7.5pt", color: "#64748b", textAlign: "center" }}>
-              يُلصق على كيس القطعة ويُطابق رقمه عند كل تسليم — لا يحتوي بيانات مالية
+              نسخة للمعمل تُطابق بمرجع الطلب. تفاصيل التخزين والمريض في سجل العيادة فقط.
             </div>
           </div>
         </div>
@@ -173,14 +168,8 @@ export default async function LabOrderPrintPage({
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "4mm", marginBottom: "3mm", fontSize: "8.5pt" }}>
             <div style={{ display: "grid", gap: "1mm" }}>
-              <div><strong>رقم الطلب:</strong> <span dir="ltr" style={{ fontFamily: "monospace", fontWeight: 900 }}>{order.reference}</span> · <strong>المعمل:</strong> {order.labName}</div>
-              <div><strong>العمل:</strong> {order.workType} · <strong>الطبيب:</strong> {order.doctorName || "غير محدد"}</div>
-              <div><strong>المكان الحالي:</strong> {custody?.pieceLocationLabel ?? "سجل تاريخي"}{custody?.storageDrawer ? ` (${custody.storageDrawer}/${custody.storageSlot})` : ""}</div>
-              <div>
-                <strong>المسؤولون:</strong> الممرضة: {custody?.responsibilities.custodyNurse.effectiveName || "غير محدد"} ·
-                المنسّق: {custody?.responsibilities.coordinator.effectiveName || "غير محدد"} ·
-                الطبيب: {custody?.responsibilities.closingDoctor.effectiveName || "غير محدد"}
-              </div>
+              <div><strong>رقم الطلب:</strong> <span dir="ltr" style={{ fontFamily: "monospace", fontWeight: 900 }}>{order.reference}</span></div>
+              <div>نسخة للمعمل. تفاصيل الحيازة والملاحظات في سجل العيادة فقط.</div>
             </div>
             {qrCodeDataUrl ? <img className="print-watermark-protected" src={qrCodeDataUrl} alt={order.reference} style={{ width: "22mm", height: "22mm" }} /> : null}
           </div>
@@ -191,16 +180,14 @@ export default async function LabOrderPrintPage({
                 <tr style={{ backgroundColor: "#f1f5f9" }}>
                   <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>الدورة</th>
                   <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>المرحلة</th>
-                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>الحالة / الإثبات</th>
-                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>المسلّم ← المستلم</th>
-                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>وثّقه في العيادة</th>
-                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>التاريخ / الملاحظات</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>الحالة</th>
+                  <th style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>التاريخ (UTC)</th>
                 </tr>
               </thead>
               <tbody>
                 {(custody?.handoffs ?? []).length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ border: "1px solid #cbd5e1", padding: "3mm", textAlign: "center", color: "#64748b" }}>
+                    <td colSpan={4} style={{ border: "1px solid #cbd5e1", padding: "3mm", textAlign: "center", color: "#64748b" }}>
                       لا توجد حركات حيازة مسجّلة بعد لهذا الطلب.
                     </td>
                   </tr>
@@ -210,13 +197,10 @@ export default async function LabOrderPrintPage({
                       <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm", textAlign: "center" }}>#{h.cycleNo}</td>
                       <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm", fontWeight: "bold" }}>{h.stageLabelAr}</td>
                       <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>
-                        {h.applicability === "not_applicable" ? "لا ينطبق" : `${h.proofKind}${h.paperReceiptRef ? ` (إيصال: ${h.paperReceiptRef})` : ""}${h.courierName ? ` — مندوب: ${h.courierName}` : ""}`}
+                        {h.applicability === "not_applicable" ? "لا ينطبق" : "موثّق"}
                       </td>
-                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>{(h.handedByLabel || "—")} ← {(h.receivedByLabel || "—")}</td>
-                      <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>{h.recordedByName}</td>
                       <td style={{ border: "1px solid #cbd5e1", padding: "1.5mm" }}>
                         <span dir="ltr">{h.occurredAt.slice(0, 16).replace("T", " ")}</span>
-                        {h.notes ? ` · ${h.notes}` : ""}
                       </td>
                     </tr>
                   ))

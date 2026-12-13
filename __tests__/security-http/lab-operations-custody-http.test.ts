@@ -36,13 +36,14 @@ const ACCOUNTS = {
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
 const ids = { patientId: 0, labPartyId: 0, orderId: 0 };
+const internalPrintCanaries = ["SYN-CUSTODY-PRIVATE-NOTE", "SYN-CUSTODY-PRIVATE-ACTOR", "SYN-CUSTODY-PRIVATE-DRAWER"];
 
 beforeAll(async () => {
   journey = await openCanonicalJourney({
     portOffset: 158,
     accounts: ACCOUNTS,
     ownerKey: "owner",
-    async seed(db, _userIds, parties) {
+    async seed(db, userIds, parties) {
       ids.patientId = (
         await db.query<{ id: number }>(
           `INSERT INTO patients (patient_number, full_name, phone, primary_doctor_id)
@@ -66,6 +67,12 @@ beforeAll(async () => {
           [ids.patientId, ids.labPartyId, parties.doctor!],
         )
       ).rows[0].id;
+      await db.query(
+        `INSERT INTO lab_custody_handoffs
+           (lab_order_id, cycle_no, stage_code, location_after, recorded_by_user_id, recorded_by_name, proof_kind, notes, storage_drawer)
+         VALUES ($1, 1, 'try_in_receive', 'clinic_drawer', $2, $3, 'clinic_user_ack', $4, $5)`,
+        [ids.orderId, userIds.coordinator, internalPrintCanaries[1], internalPrintCanaries[0], internalPrintCanaries[2]],
+      );
     },
   });
 }, 300_000);
@@ -127,19 +134,25 @@ it("HTTP: /api/lab/operations enforces role gates, try-in gating, owner-only esc
   });
   expect(ownerPut.status).toBe(200);
 
-  // Non-financial label & custody handover prints work for coordinator without exposing 88000 cost; default dispatch stays 404 for reception
-  const labelRes = await journey.api(`/print/lab/${ids.orderId}?mode=label`, coord.cookie);
-  expect(labelRes.status).toBe(200);
-  const labelHtml = await labelRes.text();
-  expect(labelHtml).toContain(`RX-${ids.orderId}`);
-  expect(labelHtml).not.toContain("88000");
-
-  const handoverRes = await journey.api(`/print/lab/${ids.orderId}?mode=handover`, coord.cookie);
-  expect(handoverRes.status).toBe(200);
-  const handoverHtml = await handoverRes.text();
-  expect(handoverHtml).toContain(`RX-${ids.orderId}`);
-  expect(handoverHtml).not.toContain("88000");
-
+  // Internal register retains the trace; new travelling copies stay minimal even if name mode is selected.
+  const detail = await (await journey.api(`/api/lab/operations?orderId=${ids.orderId}`, coord.cookie)).json();
+  expect(detail.detail.handoffs).toEqual(expect.arrayContaining([expect.objectContaining({
+    notes: internalPrintCanaries[0], recordedByName: internalPrintCanaries[1], storageDrawer: internalPrintCanaries[2],
+  })]));
+  for (const identity of ["code", "name"]) {
+    await journey.db.query(`INSERT INTO settings(key, value) VALUES ('lab.patient_identity_mode',$1)
+      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [identity]);
+    for (const mode of ["label", "handover"]) {
+      const response = await journey.api(`/print/lab/${ids.orderId}?mode=${mode}`, coord.cookie);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      expect(html).toContain(`RX-${ids.orderId}`);
+      for (const value of ["مريض تشغيل معمل اصطناعي", "0500001850", "SYN-LOPS-HTTP-1", "88000", ...internalPrintCanaries]) {
+        expect(html).not.toContain(value);
+      }
+      if (mode === "handover") expect(html).toContain("موثّق");
+    }
+  }
   const defaultDispatchRes = await journey.api(`/print/lab/${ids.orderId}`, coord.cookie);
   expect(defaultDispatchRes.status).toBe(404);
 
