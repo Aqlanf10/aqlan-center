@@ -34,7 +34,9 @@ type Pending = {
 type FixtureWindow = Window & { __labStatusRefusal: Pending[] };
 const patientName = "مريض مختبر اصطناعي";
 const order = (id: number, status: LabOrder["status"]): LabOrder => ({
-  id, status, patientId: h.seeded.patientAId, patientName, patientNumber: "SYN-LAB",
+  // The refreshed summary explicitly carries this synthetic order's booking eligibility.
+  id, status, canBookFinal: status === "received",
+  patientId: h.seeded.patientAId, patientName, patientNumber: "SYN-LAB",
   patientPhone: null, labName: "مختبر اصطناعي", labPhone: null, partyId: null, labServiceId: null,
   workType: `تاج اختبار ${id}`, details: "تعليمات اصطناعية", toothNumbers: "14", shade: "A2",
   stumpShade: null, priority: "normal", impressionType: "physical", sentDate: "2026-10-01",
@@ -265,7 +267,7 @@ describe("built patient lab refusal containment", () => {
         expect(await modal(page).count()).toBe(0);
         expect(await section(page).getByText("جارٍ التحميل…", { exact: true }).isVisible()).toBe(true);
         await finish(page, index + 1, 200, {
-          orders: orders().map((item) => item.id === command.id ? { ...item, status: command.status } : item), labs: [],
+          orders: orders().map((item) => item.id === command.id ? order(item.id, command.status) : item), labs: [],
         });
         if (command.status === "received") {
           await modal(page).waitFor();
@@ -315,7 +317,7 @@ describe("built patient lab refusal containment", () => {
         expect((await requests(page)).filter((entry) => entry.method === "PATCH")).toHaveLength(1);
         await page.getByTestId("patient-tab-treatment").click();
         await waitForRequest(page, next);
-        const current = orders().map((item) => outcome === "received" && item.id === 81001 ? { ...item, status: "received" } : item);
+        const current = orders().map((item) => outcome === "received" && item.id === 81001 ? order(item.id, "received") : item);
         await finish(page, next, 200, { orders: current, labs: [] });
         await expect.poll(() => card(page, 81001).isVisible()).toBe(true);
         expect(await card(page, 81001).textContent()).toContain(outcome === "received" ? "مستلم بالعيادة" : "قيد العمل بالمختبر");
