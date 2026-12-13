@@ -684,9 +684,9 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
         />
       ) : null}
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
+      <nav aria-label="القائمة السفلية" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
         {moreOpen ? (
-          <div className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
+          <div id="app-more-navigation" className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
             {nav.slice(4).map((item) => (
               <Link
                 key={item.href}
@@ -736,6 +736,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           <button
             onClick={() => setMoreOpen((open) => !open)}
             aria-expanded={moreOpen}
+            aria-controls={moreOpen ? "app-more-navigation" : undefined}
             className={`relative flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-bold ${
               moreOpen || restActive ? "text-navy-900" : "text-slate-600"
             }`}
