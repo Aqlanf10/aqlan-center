@@ -7190,6 +7190,7 @@ export async function deletePatientCascade(
       prescriptions: Number(clinicalRows[0]?.prescriptions ?? 0),
       referrals: Number(clinicalRows[0]?.referrals ?? 0),
       medicalHistory: Number(clinicalRows[0]?.medical_history ?? 0),
+      labOperationalHistory: await patientLabHistoryOn(client, id),
     };
     if (Object.values(clinical).some((count) => count > 0)) {
       await client.query("ROLLBACK");
@@ -7471,6 +7472,7 @@ export async function deletePatientCascadeOn(
     prescriptions: Number(clinicalRows[0]?.prescriptions ?? 0),
     referrals: Number(clinicalRows[0]?.referrals ?? 0),
     medicalHistory: Number(clinicalRows[0]?.medical_history ?? 0),
+    labOperationalHistory: await patientLabHistoryOn(client, id),
   };
   if (Object.values(clinical).some((count) => count > 0)) {
     return { ok: false, reason: "has_clinical_history", counts: { ...counts, ...clinical } };
@@ -9724,6 +9726,32 @@ export type LabOrderDeleteOutcome =
   | { ok: true; patientId: number; snapshot: Record<string, unknown> }
   | { ok: false; reason: "not_found" | "settled" | "reason_required" | "source_linked" | "operations_linked" };
 
+// Both order and patient deletion use the same custody/history boundary.
+async function labOrdersHaveOperationsOn(client: DbClient, orderIds: number[]): Promise<boolean> {
+  if (orderIds.length === 0) return false;
+  const { rows: [links] } = await client.query<{ present: boolean }>(
+    `SELECT (
+       EXISTS (SELECT 1 FROM appointments WHERE lab_order_id = ANY($1::integer[]))
+       OR EXISTS (SELECT 1 FROM lab_custody_handoffs WHERE lab_order_id = ANY($1::integer[]))
+       OR EXISTS (SELECT 1 FROM lab_responsibility_handovers WHERE lab_order_id = ANY($1::integer[]))
+       OR EXISTS (SELECT 1 FROM lab_contact_attempts WHERE lab_order_id = ANY($1::integer[]))
+       OR EXISTS (SELECT 1 FROM lab_daily_piece_audit_items WHERE lab_order_id = ANY($1::integer[]))
+       OR EXISTS (SELECT 1 FROM lab_exceptions WHERE lab_order_id = ANY($1::integer[]))
+     ) AS present`,
+    [orderIds],
+  );
+  return links?.present === true;
+}
+
+async function patientLabHistoryOn(client: DbClient, patientId: number): Promise<number> {
+  // Hold the orders through delete so FK-linked history cannot attach concurrently.
+  const { rows } = await client.query<{ id: number }>(
+    "SELECT id FROM lab_orders WHERE patient_id = $1 ORDER BY id FOR UPDATE",
+    [patientId],
+  );
+  return await labOrdersHaveOperationsOn(client, rows.map(({ id }) => id)) ? 1 : 0;
+}
+
 /**
  * The permanent delete inside the CALLER's transaction (M2 slice 67): the row locked,
  * a source-linked order refused, a settled payable refused, the reason required (after
@@ -9755,23 +9783,6 @@ export async function deleteLabOrderOn(
     if (current.lab_work_intent_id) {
       return { ok: false, reason: "source_linked" };
     }
-    // A custody, appointments, or operations record is history, not a
-    // disposable child. Keep the lock until the check and delete are both
-    // resolved so a concurrent foreign-key attachment cannot race the check.
-    const { rows: [links] } = await client.query<{ present: boolean }>(
-      `SELECT (
-         EXISTS (SELECT 1 FROM appointments WHERE lab_order_id = $1)
-         OR EXISTS (SELECT 1 FROM lab_custody_handoffs WHERE lab_order_id = $1)
-         OR EXISTS (SELECT 1 FROM lab_responsibility_handovers WHERE lab_order_id = $1)
-         OR EXISTS (SELECT 1 FROM lab_contact_attempts WHERE lab_order_id = $1)
-         OR EXISTS (SELECT 1 FROM lab_daily_piece_audit_items WHERE lab_order_id = $1)
-         OR EXISTS (SELECT 1 FROM lab_exceptions WHERE lab_order_id = $1)
-       ) AS present`,
-      [id],
-    );
-    if (links?.present) {
-      return { ok: false, reason: "operations_linked" };
-    }
     const snapshot = {
       patientId: current.patient_id,
       labName: current.lab_name,
@@ -9793,6 +9804,9 @@ export async function deleteLabOrderOn(
       if (Number(paidRows[0]?.count ?? 0) > 0) {
         return { ok: false, reason: "settled" };
       }
+    }
+    if (await labOrdersHaveOperationsOn(client, [id])) {
+      return { ok: false, reason: "operations_linked" };
     }
     /* (FIA-3) الحذف النهائي يمحو أمرًا وأثره المالي غير المسدَّد — سببه إلزاميٌّ في الخادم نفسه لا
        في الشاشة وحدها (الإلغاء الطبيعي ليس حذفًا وله مساره). بعد فحص الوجود والتسوية: رسالتهما أدق. */

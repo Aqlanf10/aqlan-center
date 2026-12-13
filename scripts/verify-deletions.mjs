@@ -317,6 +317,7 @@ async function journeyDeleteLabOrder() {
     labName: "مختبر الحذف " + number(),
     labPhone: null,
     workType: "طقم",
+    status: "needed", // مسودة خاطئة قبل الإرسال؛ لا سجل حيازة لها.
     details: null,
     sentDate: TODAY,
     dueDate: TODAY,
@@ -351,6 +352,28 @@ async function journeyDeleteLabOrder() {
 
   const missing = await deleteLabOrder(999999999, { actor: "المدير", actorRole: "admin" });
   check("حذف غير الموجود يُرد بلباقة", missing.ok === false && missing.reason === "not_found");
+
+  const sent = await createLabOrder({
+    patientId: patient.id, labName: "مختبر عهدة " + number(), labPhone: null,
+    workType: "تاج", status: "sent", details: null, sentDate: TODAY, dueDate: TODAY,
+    note: null, partyId: null, costMinor: null, costCurrency: null,
+    baseCurrency: BASE, exchangeRate: 1, createdBy: "فحص", actorRole: "admin",
+  });
+  const sentRefusal = await deleteLabOrder(sent.id, {
+    actor: "المدير", actorRole: "admin", reason: "حالة اختبار حيازة",
+  });
+  check("الأمر المُرسل يبقى بسجل حيازته", sentRefusal.ok === false && sentRefusal.reason === "operations_linked");
+  const patientRefusal = await deletePatientCascade(patient.id, {
+    actor: "المدير", actorRole: "admin", reason: "حالة اختبار حيازة عبر الملف",
+  });
+  check("حذف الملف لا يمحو سجل حيازة بلا تكلفة",
+    patientRefusal.ok === false && patientRefusal.reason === "has_clinical_history"
+      && patientRefusal.counts?.labOperationalHistory === 1);
+  check("الأمر وتنبيه الاستلام باقيان بعد المحاولتين",
+    (await getLabOrderById(sent.id)) !== null && await countRows(
+      "SELECT COUNT(*)::text AS count FROM lab_exceptions WHERE lab_order_id = $1",
+      [sent.id],
+    ) > 0);
   return patient;
 }
 
@@ -674,7 +697,7 @@ async function journeyDeleteCleanPatient() {
      وحارس الأثر الماليّ يعدّها مالًا بحقّ: `cost_minor IS NOT NULL`. */
   const order = await createLabOrder({
     patientId: patient.id, labName: "مختبر الشامل " + number(), labPhone: null,
-    workType: "تاج", details: null, sentDate: TODAY, dueDate: TODAY, note: null,
+    workType: "تاج", status: "needed", details: null, sentDate: TODAY, dueDate: TODAY, note: null,
     partyId: null, costMinor: null, costCurrency: null, baseCurrency: BASE,
     exchangeRate: 1, createdBy: "فحص", actorRole: "admin",
   });
