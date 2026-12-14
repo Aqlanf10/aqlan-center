@@ -38,6 +38,7 @@ import {
   computePermanentModelSuite,
 } from "@/lib/orthocore/orthoMath";
 import { rasterForMedia, sameRaster } from '@/lib/orthocore/cephRaster';
+import { photoScope } from '@/lib/orthocore/photoImageScope';
 import { cephScope, isTrace } from '@/lib/orthocore/cephImageScope';
 import { CephTracingStudio } from '../CephTracingStudio';
 import { PhotoAnalysisStudio } from '../PhotoAnalysisStudio';
@@ -1613,6 +1614,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
 
   const upperTeeth = ['16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26'];
   const lowerTeeth = ['46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36'];
+  const photos = useMemo(() => photoScope(patient), [patient]);
   const traceScope = useMemo(() => cephScope(patient), [patient]);
   const cephHistory = patient.analyses.filter((a) => a.analysisType === 'cephalometric');
 
@@ -3305,6 +3307,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
       {/* 2. Clinical Photo Analysis Studio */}
       {subMode === 'photo' && (
         <PhotoAnalysisStudio
+          actorUserId={actorUserId}
           patient={patient}
           stage={stage}
           lang={lang}
@@ -3561,13 +3564,14 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                   <h4 className="text-xs font-bold text-navy-800">
                     {tr(lang, 'سجل جميع الدراسات والتحليلات المحفوظة (سيفالومتري / صور / 3D / CBCT)', 'All Saved Diagnostic Analyses')}
                   </h4>
-                  {patient.analyses.map((a) => {
+                  {patient.analyses.map((a, index) => {
                     const approvalStatus = getAnalysisApprovalStatus(a);
                     const approvalBadge = getAnalysisApprovalBadgeLabel(a, lang);
                     const isDistinctDoctor =
                       (!a.approvedByUserId || !actorUserId || a.approvedByUserId !== actorUserId) &&
                       a.approvedBy?.trim().toLowerCase() !== actorName.trim().toLowerCase();
-                    const unmatched = isTrace(a) && !traceScope.isLinked(a);
+                    const unmatched = (isTrace(a) && !traceScope.isLinked(a))
+                      || (a.analysisType === 'photo_analysis' && !photos.isLinked(a));
                     const legacyTrace = isTrace(a) && !unmatched && !sameRaster(a.cephRaster,
                       rasterForMedia(traceScope.images.find(m => m.id === a.linkedMediaId)));
                     const canSecondSignCeph =
@@ -3580,7 +3584,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
 
                     return (
                     <div
-                      key={a.id}
+                      key={JSON.stringify([a.id, index])}
                       className="p-3.5 bg-navy-50/60 border border-navy-200 rounded-xl space-y-2 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">

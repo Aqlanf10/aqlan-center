@@ -1012,6 +1012,18 @@ export async function canonicalOrthoWorkspacePut(
             perms.fieldMatrix.measurements_photo.canRead ||
             perms.fieldMatrix.measurements_3d.canRead ||
             perms.fieldMatrix.measurements_cast.canRead;
+          // A redacted form may include a new cast or Ceph measurement, but no
+          // photo history. Keep that hidden slice entirely server-owned.
+          const photoAccess = perms.fieldMatrix.measurements_photo;
+          let analyses = canReadAnyAnalyses
+            ? (body.workspace.analyses ?? existing.workspace.analyses)
+            : existing.workspace.analyses;
+          if (canReadAnyAnalyses && !photoAccess.canRead && !photoAccess.canWrite && Array.isArray(body.workspace.analyses)) {
+            if (analyses.some(a => a.analysisType === "photo_analysis")) {
+              throw new CanonicalOrthoCoreRefusal("ortho_write_denied", 403, "لا تملك صلاحية تعديل قياسات الصور.");
+            }
+            analyses = [...analyses, ...existing.workspace.analyses.filter(a => a.analysisType === "photo_analysis")];
+          }
           targetWorkspace = {
             ...existing.workspace,
             ...body.workspace,
@@ -1024,9 +1036,7 @@ export async function canonicalOrthoWorkspacePut(
             media: perms.fieldMatrix.media.canRead
               ? (body.workspace.media ?? existing.workspace.media)
               : existing.workspace.media,
-            analyses: canReadAnyAnalyses
-              ? (body.workspace.analyses ?? existing.workspace.analyses)
-              : existing.workspace.analyses,
+            analyses,
             problems: perms.fieldMatrix.diagnosis.canRead
               ? (body.workspace.problems ?? existing.workspace.problems)
               : existing.workspace.problems,

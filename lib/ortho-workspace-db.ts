@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { photoScope } from "./orthocore/photoImageScope";
 import { duplicateIds, isTrace } from "./orthocore/cephImageScope";
 import { originalCephRaster, rasterForMedia, rulerScale, sameRaster, unitPoint } from "./orthocore/cephRaster";
 import { isDocumentEditorCopy } from "./document-editor-copy";
@@ -1399,7 +1400,37 @@ export async function saveOrthoWorkspace(
     const newDuplicates = duplicateIds(incoming.analyses ?? []);
     const canWriteMeasurement =
       hasPerm("ortho.measurement.perform") || hasPerm("ortho.measurement.edit");
+    // Do not feed ambiguous photo snapshots through a last-row-wins approval lookup.
+    // Only a complete unchanged archive, in persisted order, can be carried forward.
+    const photosBefore = photoScope(prevWorkspace);
+    const photosAfter = photoScope({ id: prevWorkspace.id, media: incoming.media, analyses: incoming.analyses ?? [] });
+    const archivedPhotos = prevWorkspace.analyses.filter(a => a.analysisType === "photo_analysis" && !photosBefore.isLinked(a));
+    const archiveIds = new Set(archivedPhotos.map(a => a.id));
+    const isArchived = (a: MeasurementAnalysis) => a.analysisType === "photo_analysis" && archiveIds.has(a.id);
+    if (stableJson(archivedPhotos) !== stableJson((incoming.analyses ?? []).filter(isArchived))) {
+      return { ok: false, status: 409, code: "PHOTO_HISTORY_CHANGED", message: "دراسات الصور غير المرتبطة للقراءة فقط. أعد تحميل الملف." };
+    }
+    let archiveIndex = 0;
     for (const a of incoming.analyses ?? []) {
+      if (isArchived(a)) {
+        verifiedAnalyses.push(archivedPhotos[archiveIndex++]);
+        continue;
+      }
+      if (a.analysisType === "photo_analysis") {
+        const prior = prevAnalysesById.get(a.id);
+        if (prior && prior.analysisType === "photo_analysis" && stableJson(a) === stableJson(prior)
+          && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)) {
+          verifiedAnalyses.push(prior);
+          continue;
+        }
+        // Edits keep their original image and analysis view. A new snapshot must resolve
+        // against the already-authorized case as well as the submitted workspace.
+        if (!photosBefore.isLinked(a) || !photosAfter.isLinked(a) || a.id.startsWith("webceph-")
+          || (prior && (prior.analysisType !== "photo_analysis" || prior.linkedMediaId !== a.linkedMediaId
+            || prior.stage !== a.stage || prior.photoViewMode !== a.photoViewMode))) {
+          return { ok: false, status: 409, code: "PHOTO_IMAGE_MISMATCH", message: "اختر صورة محددة ضمن المرحلة الحالية وأعد المحاولة." };
+        }
+      }
       if (a.id.startsWith("webceph-")) {
         verifiedAnalyses.push(a);
         continue;
