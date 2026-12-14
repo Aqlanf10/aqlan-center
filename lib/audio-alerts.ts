@@ -10,13 +10,18 @@ class AudioAlertSystem {
   private enabled: boolean = true;
   private volume: number = 0.6;
 
-  constructor() {
-    if (typeof window !== "undefined") {
+  // The shell imports Today on every route. Read device preferences only
+  // when a sound feature is first used, never while loading an unrelated page.
+  private preferencesLoaded = false;
+  private loadPreferences(): void {
+    if (this.preferencesLoaded || typeof window === "undefined") return;
+    this.preferencesLoaded = true;
+    try {
       const stored = localStorage.getItem("clinic_sound_alerts");
       this.enabled = stored !== null ? stored === "true" : true;
       const vol = localStorage.getItem("clinic_sound_volume");
-      if (vol) this.volume = Math.max(0.1, Math.min(1, parseFloat(vol)));
-    }
+      if (vol && Number.isFinite(Number(vol))) this.volume = Math.max(0.1, Math.min(1, Number(vol)));
+    } catch { /* Storage blocked: keep the in-memory preferences. */ }
   }
 
   private getContext(): AudioContext | null {
@@ -34,24 +39,28 @@ class AudioAlertSystem {
   }
 
   public isEnabled(): boolean {
+    this.loadPreferences();
     return this.enabled;
   }
 
   public setEnabled(enabled: boolean): void {
+    this.loadPreferences();
     this.enabled = enabled;
     if (typeof window !== "undefined") {
-      localStorage.setItem("clinic_sound_alerts", enabled ? "true" : "false");
+      try { localStorage.setItem("clinic_sound_alerts", enabled ? "true" : "false"); } catch { /* Keep the in-memory preference. */ }
     }
   }
 
   public getVolume(): number {
+    this.loadPreferences();
     return this.volume;
   }
 
   public setVolume(vol: number): void {
+    this.loadPreferences();
     this.volume = Math.max(0.05, Math.min(1, vol));
     if (typeof window !== "undefined") {
-      localStorage.setItem("clinic_sound_volume", String(this.volume));
+      try { localStorage.setItem("clinic_sound_volume", String(this.volume)); } catch { /* Keep the in-memory preference. */ }
     }
   }
 
@@ -59,7 +68,7 @@ class AudioAlertSystem {
    * نغمة وصول مريض جديد — نغمة رنين ثلاثية متناغمة ومهدئة (C5 -> E5 -> G5)
    */
   public playArrival(): void {
-    if (!this.enabled) return;
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;
@@ -93,7 +102,7 @@ class AudioAlertSystem {
    * نغمة تغيير حالة موعد أو مناداة مريض للكرسي (A4 -> C#5)
    */
   public playStatusChange(): void {
-    if (!this.enabled) return;
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;
@@ -127,7 +136,7 @@ class AudioAlertSystem {
    * نغمة تنبيه الانتظار الطويل (>20 دقيقة)
    */
   public playUrgentAlert(): void {
-    if (!this.enabled) return;
+    if (!this.isEnabled()) return;
     try {
       const ctx = this.getContext();
       if (!ctx) return;

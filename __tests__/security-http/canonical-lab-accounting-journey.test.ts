@@ -58,6 +58,12 @@ it("browser: the accountant posts from the board's accounting panel — canonica
   const apiCalls: string[] = [];
   page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) apiCalls.push(`${request.method()} ${path}`); });
   await journey.browserLogin(page, "accountant");
+  // The login destination is Today. Assert its exact GETs separately, then
+  // keep the lab-only request allowlist unchanged for the actual board.
+  await page.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
+  expect(apiCalls.filter(call => !/^(GET|POST) \/api\/auth\/(login|me)$/.test(call)))
+    .toEqual(["GET /api/visits", "GET /api/visits/readiness"]);
+  apiCalls.length = 0;
   await page.goto(`${journey.baseUrl}/lab`);
   const board = page.getByTestId("canonical-lab-board");
   await board.getByRole("button", { name: /عند المختبر/ }).click();
