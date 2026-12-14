@@ -6,6 +6,7 @@ import { TABS, TREATMENT_SUBTABS } from "./PatientTabCatalog";
 import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./PatientPrescriptionHistory";
 import { canOpenGovernedCheckout } from "@/lib/reception-handoff";
 import type { CheckoutVisitRequest } from "@/lib/checkout-visit-request";
+import { PatientCockpit } from "./PatientCockpit";
 import { CanonicalPatientCheckout } from "./CanonicalPatientCheckout";
 import { PrescriptionModal } from "@/components/PrescriptionModal";
 import { ArrivalPanel } from "@/components/ArrivalPanel";
@@ -189,6 +190,8 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
   const openToday = todaysVisits.find(visit => visit.status !== "done");
   const shortcuts = checkoutVisitRequest === null && !editing && !(tab === "treatment" && orthoOpen);
   const mayArrive = shortcuts && permitted("visits.manage");
+  const showCockpit = mayArrive && (session?.isOwner === true || session?.patientScope === "all") &&
+    (tab === "summary" || tab === "today") && !writingRx && !arrivalOpen && arrival !== "pending" && arrival !== "review";
   const mayPrescribe = care && canReadRx && projection.canPrescribe === true && checkoutVisitRequest === null;
   async function arrive() {
     if (!mayArrive || arrival !== "ready" || openToday || !window.confirm("تسجيل وصول " + patient.fullName + " بدون موعد وإضافته إلى انتظار اليوم؟")) return;
@@ -210,6 +213,12 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
   }
   return (
     <main className={`mx-auto min-w-0 space-y-4 ${unifiedOrtho && orthoOpen && canViewOrtho && tab === "treatment" && sub === "ortho" ? "w-full max-w-[96rem]" : "max-w-5xl"} p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:pb-24`} data-testid="canonical-patient-profile">
+      {showCockpit && <PatientCockpit
+        patientId={patient.id} patientName={patient.fullName} patientPhone={patient.phone}
+        fallbackAlert={care ? patient.medicalAlert ?? null : null}
+        summary={null} onOpenTab={visible.has("today") ? () => { go("today"); } : undefined}
+        onChanged={() => setFileVersion(version => version + 1)}
+      />}
       <header className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">

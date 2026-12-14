@@ -22,6 +22,10 @@ const ACCOUNTS = {
   collector: { username: "canon-p-collector", role: "reception", display: "الاستقبال والتحصيل", patientScope: "all", appointmentScope: "all",
     grants: { "appointments.create": true, "visits.manage": true, "finance.patient-ledger.view": true, "finance.payments.collect": true } },
   creator: { username: "canon-p-creator", role: "reception", display: "استقبال ينشئ الملفات", patientScope: "all", grants: { "patients.create": true } },
+  limitedQueue: { username: "canon-p-limited", role: "doctor", display: "طبيب بنطاق محدود", doctor: true,
+    patientScope: "own", grants: { "visits.manage": true, "clinical.visits.document": true } },
+  deskQueue: { username: "canon-p-desk", role: "reception", display: "منسقة الانتظار", patientScope: "all",
+    grants: { "visits.manage": true, "patients.operational-summary.view": true } },
   creatorOwn: { username: "canon-p-creator-own", role: "doctor", display: "طبيب ينشئ الملفات", doctor: true, patientScope: "own", grants: { "patients.create": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
@@ -495,6 +499,13 @@ it("browser: composer follows active clinician admission, not ownership; opening
         await trigger.click();
         await page.getByRole("heading", { name: "إصدار وصفة طبية (روشتة)" }).waitFor();
         expect(await page.getByRole("button", { name: /إرسال واتساب/ }).count()).toBe(0);
+        await page.getByRole("button", { name: /إضافة دواء جديد/ }).click();
+        await page.getByPlaceholder(/^Drug name/).fill("SYNTHETIC-NONMEDICINE-DRAFT");
+        await page.getByRole("button", { name: "معاينة مسودة غير محفوظة" }).click();
+        const preview = page.getByRole("region", { name: "معاينة مسودة غير محفوظة" });
+        await preview.getByText(/SYNTHETIC-NONMEDICINE-DRAFT/).waitFor();
+        await preview.getByText(/لا تُطبع ولا تُصرف/).waitFor();
+        await preview.getByRole("button", { name: "إغلاق المعاينة" }).click();
         await page.getByRole("button", { name: "إلغاء", exact: true }).click();
         await page.getByRole("heading", { name: "إصدار وصفة طبية (روشتة)" }).waitFor({ state: "detached" });
       } else expect(await trigger.count()).toBe(0);
@@ -502,3 +513,85 @@ it("browser: composer follows active clinician admission, not ownership; opening
     } finally { await context.close(); }
   }
 }, 75_000);
+
+it("browser: saved synthetic active and void prescriptions open exact read-only print previews without issuing or sharing", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-2'");
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    await journey.browserLogin(page, "prescriber");
+    const writes: string[] = [];
+    context.on("request", request => {
+      if (!["GET", "HEAD"].includes(request.method()) || new URL(request.url()).origin !== journey.baseUrl) writes.push(new URL(request.url()).pathname);
+    });
+    for (const status of ["active", "void"]) {
+      const marker = "SYNTHETIC-NONMEDICINE-" + status;
+      const { rows: [rx] } = await journey.db.query<{ id: number }>(
+        `INSERT INTO prescriptions(patient_id,items,instructions_lang,status,void_reason,voided_by,voided_at,created_by,doctor_party_id)
+        VALUES ($1,$2::jsonb,'both',$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [patient.id, JSON.stringify([{ name: marker, dose: "TEST", frequency: "TEST", duration: "TEST" }]), status,
+          status === "void" ? "TEST" : null, status === "void" ? ACCOUNTS.prescriber.username : null,
+          status === "void" ? new Date() : null, ACCOUNTS.prescriber.username, journey.parties.prescriber]);
+      await page.goto(journey.baseUrl + "/patients/" + patient.id + "?tab=prescriptions");
+      const link = page.getByRole("link", { name: new RegExp((status === "void" ? "عرض الوصفة المبطلة" : "فتح نسخة للطباعة") + " رقم " + rx.id + " ") });
+      const [preview] = await Promise.all([context.waitForEvent("page", { timeout: 12_000 }), link.click()]);
+      await preview.waitForLoadState("domcontentloaded");
+      expect(preview.url()).toBe(journey.baseUrl + "/print/prescription/" + patient.id + "?rx=" + rx.id);
+      await preview.getByText(marker, { exact: false }).first().waitFor({ timeout: 8_000 });
+      expect((await preview.locator("body").innerText()).includes("VOIDED")).toBe(status === "void");
+      await preview.close();
+    }
+    expect(writes).toEqual([]);
+  } finally { await context.close(); }
+});
+
+it("browser: owner reviews readiness and seats the exact visit in the patient cockpit; a scoped doctor never gets a global chair map", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>(`
+    INSERT INTO patients(patient_number,full_name,primary_doctor_id,medical_alert)
+    VALUES ('SYN-COCKPIT','اختبار قمرة المريض',$1,'تنبيه القمرة التجريبي') RETURNING id`, [journey.parties.limitedQueue]);
+  const { rows: [visit] } = await journey.db.query<{ id: number }>(`
+    INSERT INTO visits(patient_name,patient_id,doctor_id,status,arrived_at)
+    VALUES ('اختبار قمرة المريض',$1,$2,'waiting',NOW()) RETURNING id`, [patient.id, journey.parties.limitedQueue]);
+  for (const role of ["limitedQueue", "deskQueue", "owner"] as const) {
+    const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await journey.browserLogin(page, role);
+      const writes: string[] = [];
+      page.on("request", request => {
+        if (request.method() !== "GET") writes.push(request.method() + " " + new URL(request.url()).pathname);
+      });
+      await page.goto(journey.baseUrl + "/patients/" + patient.id);
+      const profile = page.getByTestId("canonical-patient-profile");
+      await profile.getByRole("heading", { name: "اختبار قمرة المريض" }).waitFor();
+      const cockpit = profile.getByTestId("patient-context-strip");
+      if (role === "limitedQueue") {
+        expect(await cockpit.count()).toBe(0);
+        expect(writes).toEqual([]);
+        continue;
+      }
+      if (role === "deskQueue") {
+        await cockpit.getByRole("button", { name: /أقِرّ الجاهزية/ }).waitFor();
+        expect(await profile.getByText(/تنبيه القمرة التجريبي/).count()).toBe(0);
+        expect(await cockpit.getByRole("listitem").count()).toBe(4);
+        expect(await cockpit.getByText("دفع", { exact: true }).count()).toBe(0);
+        expect(writes).toEqual([]);
+        continue;
+      }
+      await cockpit.getByText(/تنبيه القمرة التجريبي/).waitFor();
+      await cockpit.getByRole("list", { name: "مراحل الزيارة" }).waitFor();
+      await cockpit.getByRole("button", { name: /أقِرّ الجاهزية/ }).click();
+      await cockpit.getByText("جاهز ✓").waitFor();
+      await cockpit.getByRole("button", { name: /^إدخال إلى الكرسي/ }).click();
+      await cockpit.getByText(/على الكرسي .*منذ/).waitFor();
+      expect(writes).toEqual(["PATCH /api/visits/" + visit.id, "PATCH /api/visits/" + visit.id]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    } finally { await context.close(); }
+  }
+  const { rows } = await journey.db.query("SELECT id,status,chair,cleared_by FROM visits WHERE patient_id=$1", [patient.id]);
+  expect(rows).toEqual([{ id: visit.id, status: "in_chair", chair: expect.any(Number), cleared_by: ACCOUNTS.owner.username }]);
+  expect((await journey.db.query("SELECT actor FROM audit_log WHERE entity='visit' AND entity_id=$1 AND action='visit.clear'", [String(visit.id)])).rows)
+    .toEqual([{ actor: ACCOUNTS.owner.username }]);
+}, 65_000);
