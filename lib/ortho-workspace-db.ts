@@ -3,6 +3,7 @@ import { photoScope } from "./orthocore/photoImageScope";
 import { duplicateIds, isTrace } from "./orthocore/cephImageScope";
 import { cephAnalysisIdKind, hasManualCephMetrics, MANUAL_CEPH_ID_PREFIX, isManualCephEntry, isUnlinkedManualCephDraft } from "./orthocore/manualCeph";
 import { originalCephRaster, rasterForMedia, rulerScale, sameRaster, unitPoint } from "./orthocore/cephRaster";
+import { governedCephReadinessSummary } from "./orthocore/cephReadinessSummary";
 import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
 import { deriveAlerts, HISTORY_QUESTIONS } from "./medical-history";
@@ -1624,17 +1625,35 @@ export async function saveOrthoWorkspace(
     verifiedAnalyses.push(...(prevWorkspace.analyses ?? []));
   }
 
-  const orthoCephAnalyses = verifiedAnalyses.filter(
-    (a) => a.analysisType === "cephalometric" && !a.id.startsWith("webceph-"),
-  );
-  const latestCeph = orthoCephAnalyses[orthoCephAnalyses.length - 1];
-  const landmarkCount = latestCeph ? (latestCeph.landmarkCount ?? Object.keys(latestCeph.landmarks ?? {}).length) : 0;
-  const isCalibrated = Boolean(latestCeph?.calibrationValid);
-  const isCephDualApproved = Boolean(
-    latestCeph?.approvedBy &&
-      latestCeph?.secondaryApprovedBy &&
-      latestCeph.approvedBy.trim().toLowerCase() !== latestCeph.secondaryApprovedBy.trim().toLowerCase(),
-  );
+  const cephSummary = input.requireCephRaster
+    ? governedCephReadinessSummary(input.caseId, incoming.media, verifiedAnalyses)
+    : (() => {
+        // Keep the pre-governance cache behavior on the separate legacy workspace path.
+        const orthoCephAnalyses = verifiedAnalyses.filter(
+          (a) => a.analysisType === "cephalometric" && !a.id.startsWith("webceph-"),
+        );
+        const latestCeph = orthoCephAnalyses[orthoCephAnalyses.length - 1];
+        const landmarkCount = latestCeph ? (latestCeph.landmarkCount ?? Object.keys(latestCeph.landmarks ?? {}).length) : 0;
+        const isCalibrated = Boolean(latestCeph?.calibrationValid);
+        const isCephDualApproved = Boolean(
+          latestCeph?.approvedBy &&
+            latestCeph?.secondaryApprovedBy &&
+            latestCeph.approvedBy.trim().toLowerCase() !== latestCeph.secondaryApprovedBy.trim().toLowerCase(),
+        );
+        return {
+          landmarkCount,
+          isCalibrated,
+          isCephDualApproved,
+          firstCephApprover: latestCeph?.approvedBy ?? null,
+          firstCephApprovedAt: latestCeph?.approvedAt ?? null,
+          secondCephApprover: latestCeph?.secondaryApprovedBy ?? null,
+          secondCephApprovedAt: latestCeph?.secondaryApprovedAt ?? null,
+        };
+      })();
+  const {
+    isCalibrated, landmarkCount, isCephDualApproved,
+    firstCephApprover, firstCephApprovedAt, secondCephApprover, secondCephApprovedAt,
+  } = cephSummary;
 
   // 6. Sessions / Adjustments Sync + Locked Record Protection + Real Visit Resolution + Performing Doctor
   const existingLocksRes = await pool.query<{ adjustment_id: number; locked: boolean }>(
@@ -1975,10 +1994,10 @@ export async function saveOrthoWorkspace(
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
-        latestCeph?.approvedBy ?? null,
-        latestCeph?.approvedAt ?? null,
-        latestCeph?.secondaryApprovedBy ?? null,
-        latestCeph?.secondaryApprovedAt ?? null,
+        firstCephApprover,
+        firstCephApprovedAt,
+        secondCephApprover,
+        secondCephApprovedAt,
         Boolean(nextDiagnosis?.approvedBy),
         Boolean(nextPlan?.approvedBy),
         Boolean(nextWorkspace.consents?.photoEducationalConsent),
@@ -2013,10 +2032,10 @@ export async function saveOrthoWorkspace(
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
-        latestCeph?.approvedBy ?? null,
-        latestCeph?.approvedAt ?? null,
-        latestCeph?.secondaryApprovedBy ?? null,
-        latestCeph?.secondaryApprovedAt ?? null,
+        firstCephApprover,
+        firstCephApprovedAt,
+        secondCephApprover,
+        secondCephApprovedAt,
         Boolean(nextDiagnosis?.approvedBy),
         Boolean(nextPlan?.approvedBy),
         Boolean(nextWorkspace.consents?.photoEducationalConsent),

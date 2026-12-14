@@ -240,6 +240,11 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
   const archived = async () => (await journey.db.query(
     "SELECT item FROM ortho_case_workspaces w, jsonb_array_elements(w.workspace_json->'analyses') item WHERE w.case_id=$1 AND item->>'id'=$2",
     [caseId, legacy.id])).rows[0]?.item;
+  const summary = async () => (await journey.db.query(
+    `SELECT ceph_calibrated AS calibrated, ceph_landmark_count AS marks, ceph_clinician_approved AS approved,
+            ceph_approved_by AS first, ceph_second_approved_by AS second
+       FROM ortho_case_workspaces WHERE case_id=$1`,
+    [caseId])).rows[0];
   try {
     expect(await archived()).toEqual(legacy);
     const page = await context.newPage();
@@ -320,7 +325,9 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     expect(calibrated.status()).toBe(200);
     const calBanner = unit.getByText("المعايرة: معايرة نقطتين (30 مم)", { exact: true });
     await calBanner.waitFor();
+    const beforeFirstSave = await summary();
     const savedA = await save();
+    const afterA = await summary();
     const traceA = savedA.analyses[0];
     expect(traceA).toMatchObject({ linkedMediaId: first.id, stage: "T0", approvalStatus: "draft", landmarkCount: 3, calibrationValid: true });
     expect(traceA.pixelsPerMm).toBeGreaterThan(0);
@@ -334,6 +341,7 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     await mark("A", 153, 138);
     expect(await marked()).toBe(4);
     const savedB = await save();
+    const afterB = await summary();
     expect(savedB.analyses[0]).toMatchObject({ linkedMediaId: second.id, stage: "T0", approvalStatus: "draft", landmarkCount: 4, calibrationValid: false });
     expect(savedB.analyses[1]).toEqual(traceA);
     expect(savedB.analyses[2]).toEqual(legacy);
@@ -343,6 +351,28 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     expect(await archived()).toEqual(legacy);
     await choose(first.id, "SYN-A");
     expect(await marked()).toBe(3);
+    const afterSwitch = await summary();
+    const blank = { calibrated: false, marks: 0, approved: false, first: null, second: null };
+    expect(beforeFirstSave).toEqual(blank);
+    expect(afterA).toEqual({ ...blank, calibrated: true, marks: 3 });
+    expect(afterB).toEqual({ ...blank, marks: 4 });
+    expect(afterSwitch).toEqual(afterB);
+    const stagePicker = unit.getByRole("combobox").filter({ has: page.getByRole("option", { name: "T3", exact: true }) });
+    await stagePicker.selectOption("T1");
+    expect(await summary()).toEqual(afterB);
+    await stagePicker.selectOption("T0");
+    await unit.getByRole("button", { name: "القياسات اليدوية وبولتون", exact: true }).click();
+    await unit.getByRole("button", { name: /السيفالومتري اليدوي \(16 قياساً\)/ }).click();
+    await unit.getByRole("row").filter({ hasText: "زاوية SNA (وضع الفك العلوي)" }).getByRole("spinbutton").fill("81");
+    const [manualSave] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "PUT"),
+      unit.getByRole("button", { name: "حفظ قياسات السيفالومتري اليدوية (مسودة)", exact: true }).click(),
+    ]);
+    expect(manualSave.status()).toBe(200);
+    const afterManual = (await manualSave.json()).workspace.analyses;
+    expect(afterManual[0]).toMatchObject({ isManualEntry: true, approvalStatus: "draft" });
+    expect(afterManual.slice(1)).toEqual(savedB.analyses);
+    expect(await summary()).toEqual(afterB);
     await page.reload();
     await choose(second.id, "SYN-B");
     expect(await marked()).toBe(4);
