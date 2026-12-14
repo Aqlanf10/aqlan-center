@@ -14,6 +14,7 @@ import {
   type DbClient,
 } from "./db";
 import { putFile, removeFileByKey } from "./files";
+import { imageSize } from "./imageSize";
 import {
   bodyErrorResponse,
   readBoundedBody,
@@ -457,12 +458,18 @@ export async function canonicalOrthoMediaPost(
                     ? "application/dicom"
                     : "application/octet-stream";
 
+        // Persist only byte-derived dimensions. Unsupported metadata must not enable tracing.
+        const size = kind === "ceph" && canonicalMime.startsWith("image/")
+          && !bytes.includes("Exif\0\0") && !bytes.includes("eXIf") && !bytes.includes("EXIF")
+          && !bytes.includes("acTL") && !bytes.includes("ANIM") ? imageSize(bytes) : null;
         const doc = await recordDocumentOn(client, {
           patientId: orthoCase.patientId,
           visitId: resolvedVisitId,
           kind,
           title,
           mimeType: canonicalMime,
+          width: size && size.width <= 2147483647 ? size.width : null,
+          height: size && size.height <= 2147483647 ? size.height : null,
           sizeBytes: stored.sizeBytes,
           sha256: stored.sha256,
           storageKey: stored.key,
@@ -1045,6 +1052,7 @@ export async function canonicalOrthoWorkspacePut(
           {
             caseId,
             workspace: targetWorkspace,
+            requireCephRaster: true,
             actor: identity.username,
             actorRole: identity.role,
             expectedVersion,

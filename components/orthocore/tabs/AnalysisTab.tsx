@@ -37,6 +37,7 @@ import {
   computeMixedDentitionSuite,
   computePermanentModelSuite,
 } from "@/lib/orthocore/orthoMath";
+import { rasterForMedia, sameRaster } from '@/lib/orthocore/cephRaster';
 import { cephScope, isTrace } from '@/lib/orthocore/cephImageScope';
 import { CephTracingStudio } from '../CephTracingStudio';
 import { PhotoAnalysisStudio } from '../PhotoAnalysisStudio';
@@ -3567,8 +3568,10 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                       (!a.approvedByUserId || !actorUserId || a.approvedByUserId !== actorUserId) &&
                       a.approvedBy?.trim().toLowerCase() !== actorName.trim().toLowerCase();
                     const unmatched = isTrace(a) && !traceScope.isLinked(a);
+                    const legacyTrace = isTrace(a) && !unmatched && !sameRaster(a.cephRaster,
+                      rasterForMedia(traceScope.images.find(m => m.id === a.linkedMediaId)));
                     const canSecondSignCeph =
-                      canApproveMeasurements && !unmatched &&
+                      canApproveMeasurements && !unmatched && !legacyTrace &&
                       a.analysisType === 'cephalometric' &&
                       !a.isManualEntry &&
                       a.analysisSystem !== 'manual' &&
@@ -3583,6 +3586,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="font-bold text-navy-900">{a.templateName}</span>
+                          {legacyTrace && <p className="text-amber-800">
+                            {tr(lang, 'دراسة أرشيفية للقراءة فقط: لم تُطابق أبعاد الأصل. لم تُنقل النقاط أو المعايرة.', 'Read-only history: original geometry not confirmed. No points or scale transferred.')}
+                          </p>}
                           {unmatched && <p className="text-amber-800">
                             {tr(lang, 'سجل للقراءة فقط: لم تتطابق الصورة، ولم تُنقل النقاط أو المعايرة.', 'Read-only history: no matching image. Points and calibration were not transferred.')}
                           </p>}

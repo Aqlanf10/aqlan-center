@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { duplicateIds, hasTraceImageId, isTrace } from "./orthocore/cephImageScope";
+import { duplicateIds, isTrace } from "./orthocore/cephImageScope";
+import { originalCephRaster, rasterForMedia, rulerScale, sameRaster, unitPoint } from "./orthocore/cephRaster";
 import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
 import { deriveAlerts, HISTORY_QUESTIONS } from "./medical-history";
@@ -626,11 +627,13 @@ function buildBaselinePatientCase(
 
   const media: MediaRecord[] = documents.map((doc): MediaRecord => {
     const linkedAdjPhoto = adjPhotoByDocId.get(doc.id);
+    const stage = mapPhotoStageToRecordStage(linkedAdjPhoto?.photoStage ?? doc.photoStage);
     return {
       id: `doc-${doc.id}`,
+      cephRaster: !linkedAdjPhoto?.isDerived ? originalCephRaster(orthoCase.id, doc, stage) : undefined,
       title: linkedAdjPhoto?.caption || doc.title,
       mediaKind: mapDocToMediaKind(doc.kind),
-      stage: mapPhotoStageToRecordStage(linkedAdjPhoto?.photoStage ?? doc.photoStage),
+      stage,
       capturePhase: linkedAdjPhoto?.capturePhase ?? "general",
       viewType: mapDocToViewType(doc.kind, linkedAdjPhoto?.photoView ?? doc.photoView),
       captureDate: doc.takenOn ?? doc.uploadedAt.slice(0, 10),
@@ -849,7 +852,7 @@ export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQuer
   for (const m of saved.media ?? []) {
     const documentId = m?.originalUrl && /^\/api\/documents\/(\d+)(?:[?#]|$)/.exec(m.originalUrl)?.[1];
     if (m?.originalUrl && !(documentId && editedCopyIds.has(Number(documentId)))) {
-      mergedMediaByUrl.set(m.originalUrl, m);
+      mergedMediaByUrl.set(m.originalUrl, { ...m, cephRaster: undefined });
     }
   }
   for (const dm of baseline.media) {
@@ -859,6 +862,7 @@ export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQuer
     } else {
       mergedMediaByUrl.set(dm.originalUrl, {
         ...existingMedia,
+        cephRaster: dm.cephRaster && rasterForMedia(existingMedia, dm.cephRaster),
         sessionId: dm.sessionId ?? existingMedia.sessionId,
         capturePhase: dm.capturePhase && dm.capturePhase !== "general" ? dm.capturePhase : (existingMedia.capturePhase ?? dm.capturePhase),
         visitId: dm.visitId ?? existingMedia.visitId ?? null,
@@ -1095,6 +1099,7 @@ export async function saveOrthoWorkspace(
   input: {
     caseId: number;
     workspace: PatientCase;
+    requireCephRaster?: boolean;
     actor: string;
     actorRole: string;
     expectedVersion?: number;
@@ -1362,9 +1367,32 @@ export async function saveOrthoWorkspace(
 
   // 5. Cephalometrics & Cast Analyses: Server-side recomputation + >= 24 landmarks + Dual Independent Clinician Approval
   const prevAnalysesById = new Map((prevWorkspace.analyses ?? []).map((a) => [a.id, a]));
-  const mediaById = new Map((incoming.media ?? prevWorkspace.media ?? []).map((m) => [m.id, m]));
+  incoming.media = (incoming.media ?? prevWorkspace.media ?? []).map(m => ({ ...m }));
+  const mediaById = new Map(incoming.media.map((m) => [m.id, m]));
   const verifiedAnalyses: MeasurementAnalysis[] = [];
 
+  const nativeById = new Map(prevWorkspace.media.map(m => [m.id, m]));
+  const ambiguousMedia = duplicateIds(incoming.media ?? []);
+  const previousAmbiguity = duplicateIds(prevWorkspace.media);
+  for (const m of incoming.media ?? []) {
+    const original = nativeById.get(m.id);
+    const raster = original && rasterForMedia(original);
+    if (!raster && !m.cephRaster && !m.cephRuler) continue;
+    const authoritative = raster && !ambiguousMedia.has(m.id) && !previousAmbiguity.has(m.id)
+      ? rasterForMedia(m, raster) : undefined;
+    m.cephRaster = authoritative;
+    if (!m.cephRuler && original?.cephRuler && sameRaster(authoritative, original.cephRuler.raster)) {
+      m.cephRuler = original.cephRuler;
+    }
+    if (m.cephRuler && stableJson(m.cephRuler) !== stableJson(original?.cephRuler)) {
+      if (!authoritative || !rulerScale(authoritative, m.cephRuler)) {
+        return { ok: false, status: 409, code: "CEPH_RULER_MISMATCH", message: "تغيّرت صورة المعايرة أو مقياسها. أعد فتح الصورة ومعايرتها." };
+      }
+      if (!hasPerm("ortho.measurement.perform") && !hasPerm("ortho.measurement.edit")) {
+        return { ok: false, status: 403, code: "FORBIDDEN_DOMAIN_CEPH", message: "لا تملك صلاحية معايرة الصورة." };
+      }
+    }
+  }
   const analysesChanged = stableJson(incoming.analyses) !== stableJson(prevWorkspace.analyses);
   if (analysesChanged) {
     const oldDuplicates = duplicateIds(prevWorkspace.analyses ?? []);
@@ -1416,18 +1444,30 @@ export async function saveOrthoWorkspace(
       }
 
       if (a.analysisType === "cephalometric") {
-        // Saving a different image must not recalculate an unchanged, unlinked historical trace.
+        // Never rewrite a historical draft or approval when saving a different trace or ruler.
         // Compare every field, including metrics and approvals. Never trust the submitted copy.
         if (prevA && a.id && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)
-          && isTrace(prevA) && !hasTraceImageId(prevA.linkedMediaId) && stableJson(prevA) === stableJson(a)) {
+          && isTrace(prevA) && stableJson(prevA) === stableJson(a)) {
           verifiedAnalyses.push(prevA);
           continue;
         }
         const linkedMedia = a.linkedMediaId ? mediaById.get(a.linkedMediaId) : undefined;
-        const effectivePxPerMm = linkedMedia?.calibration?.pixelsPerMm ?? null;
+        const native = isTrace(a) && (input.requireCephRaster || a.cephRaster || (typeof a.linkedMediaId === "string" && a.linkedMediaId.startsWith("doc-")));
+        const raster = native ? rasterForMedia(linkedMedia) : undefined;
+        const effectivePxPerMm = native ? rulerScale(raster, a.cephRuler) : linkedMedia?.calibration?.pixelsPerMm ?? null;
+        if (native && (!raster || !linkedMedia || !sameRaster(raster, a.cephRaster)
+          || (prevA && !sameRaster(prevA.cephRaster, raster))
+          || a.stage !== raster.stage || oldDuplicates.has(a.id) || newDuplicates.has(a.id)
+          || !a.landmarks || !Object.values(a.landmarks).every(unitPoint)
+          || (!prevA && stableJson(linkedMedia.cephRuler) !== stableJson(a.cephRuler))
+          || (a.cephRuler && !effectivePxPerMm) || !!a.calibrationValid !== !!effectivePxPerMm)) {
+          return { ok: false, status: 409, code: "CEPH_RASTER_MISMATCH", message: "تعذّر مطابقة أبعاد الصورة والمعايرة. افتح الصورة الأصلية من جديد." };
+        }
         const recomputed = validateAndRecomputeCephAnalysis({
           landmarks: a.landmarks ?? {},
-          calibrationValid: Boolean(a.calibrationValid || (effectivePxPerMm && effectivePxPerMm > 0)),
+          imgW: raster?.width,
+          imgH: raster?.height,
+          calibrationValid: native ? !!effectivePxPerMm : Boolean(a.calibrationValid || (effectivePxPerMm && effectivePxPerMm > 0)),
           pixelsPerMm: effectivePxPerMm,
           analysisSystem: a.analysisSystem ?? a.title ?? "all",
         });
@@ -1492,8 +1532,9 @@ export async function saveOrthoWorkspace(
 
         verifiedAnalyses.push({
           ...a,
+          ...(raster ? { cephRaster: raster, calibrationValid: !!effectivePxPerMm, pixelsPerMm: effectivePxPerMm ?? undefined } : {}),
           landmarkCount: recomputed.validLandmarkCount,
-          metrics: recomputed.recomputedMetrics.length > 0 ? recomputed.recomputedMetrics : a.metrics,
+          metrics: raster || recomputed.recomputedMetrics.length > 0 ? recomputed.recomputedMetrics : a.metrics,
           approvedBy,
           approvedAt,
           secondaryApprovedBy,

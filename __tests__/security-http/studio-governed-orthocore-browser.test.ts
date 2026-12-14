@@ -258,6 +258,11 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     const first = await upload("SYN-A"), second = await upload("SYN-B");
     expect(first.status).toBe(201); expect(second.status).toBe(201);
     expect(first.id).not.toBe(second.id);
+    // A prior linked square-grid approval is history, not a starting point for fresh measurement.
+    const square = { ...legacy, id: "syn-linked-square", linkedMediaId: first.id, templateName: "SYN legacy square",
+      approvalStatus: "approved", approvedBy: "SYN old 1", secondaryApprovedBy: "SYN old 2" };
+    await journey.db.query("UPDATE ortho_case_workspaces SET workspace_json=$2::jsonb WHERE case_id=$1",
+      [caseId, JSON.stringify({ analyses: [legacy, square] })]);
     const url = `${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=ceph&orthoCaseId=${caseId}`;
     await page.goto(url);
     const unit = page.getByTestId("unified-ortho-unit");
@@ -330,6 +335,9 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     expect(savedB.analyses[0]).toMatchObject({ linkedMediaId: second.id, stage: "T0", approvalStatus: "draft", landmarkCount: 4, calibrationValid: false });
     expect(savedB.analyses[1]).toEqual(traceA);
     expect(savedB.analyses[2]).toEqual(legacy);
+    expect(savedB.analyses[3]).toEqual(square);
+    const oldRow = await journey.db.query("SELECT workspace_json->'analyses'->3 AS entry FROM ortho_case_workspaces WHERE case_id=$1", [caseId]);
+    expect(oldRow.rows[0].entry).toEqual(square);
     expect(await archived()).toEqual(legacy);
     await choose(first.id, "SYN-A");
     expect(await marked()).toBe(3);
@@ -341,6 +349,8 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     await calBanner.waitFor();
     await unit.getByRole("button", { name: "المقارنة والسجل", exact: true }).click();
     await unit.getByText("SYN archived draft", { exact: true }).waitFor();
+    await unit.getByText("SYN legacy square", { exact: true }).waitFor();
+    await unit.getByText("دراسة أرشيفية للقراءة فقط:", {exact:false}).waitFor();
     await unit.getByText("سجل للقراءة فقط: لم تتطابق الصورة، ولم تُنقل النقاط أو المعايرة.", { exact: true }).waitFor();
     expect(await archived()).toEqual(legacy);
     const reader = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
@@ -358,5 +368,91 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
         expect(await mobileUnit.getByTitle("حذف المعلم", { exact: true }).count()).toBe(count);
       }
     } finally { await reader.close(); }
+  } finally { await context.close(); }
+}, 90_000);
+
+it.each([300, 600])("uses the exact synthetic 600×%i raster for angles and a horizontal ruler vs vertical segment", async height => {
+  const { patientId, caseId } = await syntheticCase("SYN-RASTER-" + height);
+  const context = await journey.browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "owner");
+    const upload = await page.evaluate(async ({ caseId, height }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 600;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#254462";
+      ctx.fillRect(0, 0, 600, height);
+      const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), "image/png"));
+      const form = new FormData();
+      form.set("file", new File([blob], "synthetic.png", { type: "image/png" }));
+      form.set("kind", "ceph"); form.set("title", "SYN-RASTER"); form.set("photoStage", "pre");
+      const res = await fetch(`/api/ortho/${caseId}/media`, { method: "POST", body: form });
+      return { status: res.status, id: "doc-" + (await res.json()).documentId };
+    }, { caseId, height });
+    expect(upload.status).toBe(201);
+    await page.goto(`${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=ceph&orthoCaseId=${caseId}`);
+    const unit = page.getByTestId("unified-ortho-unit");
+    const picker = unit.getByRole("combobox", { name: "صورة السيفالومتري" });
+    const surface = unit.getByTestId("ceph-tracing-surface");
+    const select = async () => {
+      await picker.selectOption(upload.id);
+      const image = surface.getByRole("img", { name: "SYN-RASTER" });
+      await expect.poll(() => image.evaluate(el => [(el as HTMLImageElement).naturalWidth, (el as HTMLImageElement).naturalHeight])).toEqual([600, height]);
+    };
+    await select();
+    const box = (await surface.boundingBox())!;
+    expect(Math.abs(box.width / box.height - 600 / height)).toBeLessThan(.01);
+    const put = () => page.waitForResponse(r => new URL(r.url()).pathname === `/api/ortho/${caseId}/workspace` && r.request().method() === "PUT");
+    const position = async (x: number, y: number) => {
+      await surface.scrollIntoViewIfNeeded();
+      const box = (await surface.boundingBox())!;
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+    };
+    const place = async (key: string, x: number, y: number) => {
+      await unit.getByRole("button").filter({ has: page.getByText(key, { exact: true }) }).first().click();
+      await position(x, y);
+    };
+    await unit.getByRole("button", { name: "معايرة", exact: true }).click();
+    await position(.2, .5);
+    const [cal] = await Promise.all([put(), position(.4, .5)]);
+    expect(cal.status()).toBe(200);
+    await place("S", .2, .3);
+    await place("N", .4, .3);
+    await place("A", .6, .7);
+    await place("Co", .6, .3);
+    const preview = async () => Promise.all(["زاوية SNA (وضع الفك العلوي)", "الطول الفعال للفك العلوي Co-A"].map(async label =>
+      parseFloat(await unit.locator("div[title]").filter({ has: page.getByText(label, {exact:true}) }).last().locator("span.text-sm.font-mono").first().innerText())));
+    const initial = await preview();
+    await unit.getByTitle("تكبير الصورة", { exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    expect(await preview()).toEqual(initial);
+    const [saved] = await Promise.all([put(), unit.getByRole("button", {name:"حفظ مسودة", exact:true}).click()]);
+    expect(saved.status()).toBe(200);
+    const row = (await saved.json()).workspace.analyses[0];
+    const persisted = (await journey.db.query("SELECT workspace_json->'analyses'->0 AS trace FROM ortho_case_workspaces WHERE case_id=$1", [caseId])).rows[0].trace;
+    expect(persisted).toEqual(row);
+    expect(row.linkedMediaId).toBe(upload.id);
+    expect(row.cephRaster).toEqual({version: "original-pixels-v1", width: 600, height, caseId, mediaId: upload.id, stage:"T0"});
+    expect(row.cephRuler.raster).toEqual(row.cephRaster);
+    const values = ["SNA", "CO_A"].map(key => row.metrics.find((metric: {key:string}) => metric.key === key).value);
+    expect(values).toEqual(initial);
+    await page.reload();
+    await select();
+    expect(await preview()).toEqual(initial);
+    expect(Math.abs(values[0] - (height === 300 ? 135 : 116.565))).toBeLessThan(1.5);
+    expect(Math.abs(values[1] - (height === 300 ? 30 : 60))).toBeLessThan(1);
+    expect(Math.abs(row.pixelsPerMm - 4)).toBeLessThan(.1);
+
+    // A pre-dimensions document remains viewable with its saved study; no implicit square fallback.
+    await journey.db.query("UPDATE patient_documents SET width=NULL, height=NULL WHERE patient_id=$1 AND ortho_case_id=$2 AND kind='ceph'", [patientId,caseId]);
+    await page.reload();
+    await select();
+    await unit.getByText("القياس متوقف حتى تتطابق أبعاد الصورة الأصلية.", {exact:false}).waitFor();
+    expect(await unit.getByRole("button", { name:"حفظ مسودة", exact:true }).isDisabled()).toBe(true);
+    expect(await unit.getByRole("button", { name:"معايرة", exact:true }).isDisabled()).toBe(true);
+    expect(await unit.getByTitle("حذف المعلم", { exact:true }).count()).toBe(0);
+    expect((await journey.db.query("SELECT workspace_json->'analyses'->0 AS trace FROM ortho_case_workspaces WHERE case_id=$1", [caseId])).rows[0].trace).toEqual(row);
   } finally { await context.close(); }
 }, 90_000);

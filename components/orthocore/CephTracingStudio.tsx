@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from 'react';
+import { rasterForMedia, rulerScale, sameRaster } from '@/lib/orthocore/cephRaster';
 import { cephScope, selectCephImage } from '@/lib/orthocore/cephImageScope';
 import {
   AlertTriangle,
@@ -105,8 +106,12 @@ function CaseTracing(props: CephTracingStudioProps) {
   const [selected, setSelected] = useState<Partial<Record<RecordStage, string>>>({});
   const [drafts, setDrafts] = useState(() => new Map<string, Landmarks>());
   const scope = useMemo(() => cephScope(patient), [patient]);
-  const view = selectCephImage(scope, stage, selected[stage]);
-  const imageKey = JSON.stringify([stage, view.image?.id, view.image?.originalUrl]);
+  // Keep old square-grid studies in history, never seed their marks onto a native raster.
+  const linked = scope.linked.filter(a => sameRaster(a.cephRaster,
+    rasterForMedia(scope.images.find(m => m.id === a.linkedMediaId))));
+  const view = selectCephImage({ ...scope, linked }, stage, selected[stage]);
+  const axis = rasterForMedia(view.image);
+  const imageKey = JSON.stringify([stage, view.image?.id, view.image?.originalUrl, axis?.width, axis?.height]);
   const draftKey = JSON.stringify([imageKey, view.current?.id]);
   const landmarks = drafts.get(draftKey) ?? view.current?.landmarks ?? {};
   const setLandmarks = (next: Landmarks) => {
@@ -168,13 +173,14 @@ function ImageTracing({
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const panStartRef = useRef<{ clientX: number; clientY: number; origX: number; origY: number } | null>(null);
 
-  const pixelsPerMm: number | null =
-    selectedMedia?.calibration.isCalibrated && selectedMedia.calibration.pixelsPerMm
-      ? selectedMedia.calibration.pixelsPerMm
-      : null;
-
-  const liveMetrics = computeCephalometricMetrics(landmarks, 1000, 1000, pixelsPerMm, system);
-  const allComputedMetrics = computeCephalometricMetrics(landmarks, 1000, 1000, pixelsPerMm, 'all');
+  const original = rasterForMedia(selectedMedia);
+  const [decoded, setDecoded] = useState(false);
+  const raster = decoded && original?.caseId === patient.caseNumericId ? original : undefined;
+  const ruler = selectedMedia?.cephRuler;
+  const pixelsPerMm = rulerScale(raster, ruler);
+  const calibrationSource = pixelsPerMm && ruler ? `معايرة نقطتين (${ruler.knownMm} مم)` : tr(lang, 'غير معاير', 'Uncalibrated');
+  const liveMetrics = raster ? computeCephalometricMetrics(landmarks, raster.width, raster.height, pixelsPerMm, system) : [];
+  const allComputedMetrics = raster ? computeCephalometricMetrics(landmarks, raster.width, raster.height, pixelsPerMm, 'all') : [];
 
   const superImposeRef = showSuperimpose ? view.baseline : undefined;
 
@@ -203,7 +209,7 @@ function ImageTracing({
   }, [superImposeRef, landmarks.S, landmarks.N]);
 
   const toNormalizedCoords = (clientX: number, clientY: number): Point2D | null => {
-    if (!stageRef.current) return null;
+    if (!raster || !stageRef.current) return null;
     const rect = stageRef.current.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, Number(((clientX - rect.left) / rect.width).toFixed(4))));
     const ny = Math.max(0, Math.min(1, Number(((clientY - rect.top) / rect.height).toFixed(4))));
@@ -211,6 +217,7 @@ function ImageTracing({
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!raster) return;
     if (panMode || e.button === 1) {
       panStartRef.current = { clientX: e.clientX, clientY: e.clientY, origX: pan.x, origY: pan.y };
       setCursorLoupe(null);
@@ -225,25 +232,10 @@ function ImageTracing({
     if (calibrating) {
       const next = [...calPts, pt];
       if (next.length === 2) {
-        const distPxOn1000 = Math.hypot((next[1].x - next[0].x) * 1000, (next[1].y - next[0].y) * 1000);
-        const pxPerMm = knownMm > 0 ? Number((distPxOn1000 / knownMm).toFixed(3)) : 0;
-        if (selectedMedia && pxPerMm > 0) {
-          const updatedMedia = patient.media.map((m) =>
-            m.id === selectedMedia.id
-              ? {
-                  ...m,
-                  calibration: {
-                    isCalibrated: true,
-                    pixelsPerMm: pxPerMm,
-                    source: `معايرة نقطتين (${knownMm} مم)`,
-                    unit: 'mm' as const,
-                    knownMm,
-                    p1: next[0],
-                    p2: next[1],
-                  },
-                }
-              : m,
-          );
+        const cephRuler = { raster, p1: next[0], p2: next[1], knownMm };
+        if (selectedMedia && rulerScale(raster, cephRuler)) {
+          // The separate ruler never overwrites an earlier square-grid or photo calibration.
+          const updatedMedia = patient.media.map(m => m.id === selectedMedia.id ? { ...m, cephRuler } : m);
           onChange({ ...patient, media: updatedMedia });
         }
         setCalPts([]);
@@ -303,21 +295,21 @@ function ImageTracing({
   };
 
   const placedCount = Object.keys(landmarks).length;
-  const isCalibrated = Boolean(selectedMedia?.calibration.isCalibrated && selectedMedia.calibration.pixelsPerMm && selectedMedia.calibration.pixelsPerMm > 0);
+  const isCalibrated = pixelsPerMm !== null;
   const isValidCephImage = Boolean(
     selectedMedia && (selectedMedia.mediaKind === 'radiograph' || selectedMedia.viewType === 'lateral_ceph'),
   );
   const stageMatchesMedia = Boolean(selectedMedia && selectedMedia.stage === stage);
   const canApproveMeasurements = orthoPerms ? Boolean(orthoPerms['ortho.measurement.approve']) : role === 'doctor';
-  const cephValidation = validateAndRecomputeCephAnalysis({
+  const cephValidation = raster ? validateAndRecomputeCephAnalysis({
     landmarks,
     calibrationValid: isCalibrated,
     pixelsPerMm,
     analysisSystem: system,
-    imgW: 1000,
-    imgH: 1000,
+    imgW: raster.width,
+    imgH: raster.height,
     minLandmarksForApproval: MIN_CEPH_LANDMARKS_FOR_APPROVAL,
-  });
+  }) : { validForApproval: false, validLandmarkCount: 0, missingRequiredLandmarks: [], reasonAr: '' };
   const meetsApprovalGate = cephValidation.validForApproval && isValidCephImage && stageMatchesMedia;
   const isSameDoctorAsPrimary = Boolean(
     existingCeph &&
@@ -329,7 +321,7 @@ function ImageTracing({
   );
 
   const handleSaveCeph = (approveOfficial: boolean) => {
-    if (!selectedMedia || !stageMatchesMedia) return;
+    if (!raster || !selectedMedia || !stageMatchesMedia) return;
     const validMetricsCount = allComputedMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
     if (cephValidation.validLandmarkCount === 0 || validMetricsCount === 0) {
       setSaveError(
@@ -381,7 +373,9 @@ function ImageTracing({
       scientificSource: CEPH_SCIENTIFIC_SOURCE,
       linkedMediaId: selectedMedia.id,
       calibrationValid: isCalibrated,
-      calibrationSource: selectedMedia?.calibration.source || tr(lang, 'غير معاير', 'Uncalibrated'),
+      cephRaster: raster,
+      cephRuler: ruler,
+      calibrationSource,
       pixelsPerMm: pixelsPerMm ?? undefined,
       measurementSource: 'ceph_tracing_landmarks',
       unitSystem: 'metric_mm_deg',
@@ -413,7 +407,7 @@ function ImageTracing({
 
   const handleSecondaryApprove = () => {
     if (
-      !existingCeph ||
+      !raster || !existingCeph ||
       existingCeph.isManualEntry ||
       existingCeph.analysisSystem === 'manual' ||
       !existingCeph.approvedBy ||
@@ -540,6 +534,7 @@ function ImageTracing({
             <span className="text-navy-300 text-[11px]">mm</span>
             <button
               type="button"
+              disabled={!raster}
               onClick={() => {
                 setCalibrating((v) => !v);
                 setCalPts([]);
@@ -727,7 +722,11 @@ function ImageTracing({
       </div>
 
       {/* Calibration Banner */}
-      {selectedMedia && !selectedMedia.calibration.isCalibrated ? (
+      {selectedMedia && !raster ? (
+        <p role="status" className="px-4 py-2 text-xs text-amber-800">
+          {tr(lang, 'القياس متوقف حتى تتطابق أبعاد الصورة الأصلية. إن لم تتطابق، أرفق الأصل دون تدوير. الدراسات السابقة محفوظة في السجل.', 'Measurements are paused until original dimensions match. Use an unrotated original. Previous studies remain in history.')}
+        </p>
+      ) : selectedMedia && !isCalibrated ? (
         <div className="px-4 py-2.5 bg-accent-50 border border-accent-200 rounded-xl flex items-center gap-2 text-xs text-accent-900">
           <AlertTriangle className="w-4 h-4 text-brand-orange shrink-0" />
           <span>
@@ -743,11 +742,11 @@ function ImageTracing({
           <span className="inline-flex items-center gap-1.5 font-medium">
             <CheckCircle2 className="w-4 h-4 text-brand-blue" />
             <span>
-              {tr(lang, 'المعايرة:', 'Calibration:')} {selectedMedia.calibration.source}
+              {tr(lang, 'المعايرة:', 'Calibration:')} {calibrationSource}
             </span>
           </span>
           <span className="font-mono tabular-nums text-navy-700 font-semibold">
-            {selectedMedia.calibration.pixelsPerMm} px/mm · {placedCount}/{CEPH_LANDMARKS_CATALOG.length}{' '}
+            {pixelsPerMm} px/mm · {placedCount}/{CEPH_LANDMARKS_CATALOG.length}{' '}
             {tr(lang, 'معلم محدد', 'landmarks placed')}
           </span>
         </div>
@@ -856,7 +855,10 @@ function ImageTracing({
                 ref={viewportRef}
                 dir="ltr"
                 onPointerLeave={() => setCursorLoupe(null)}
-                className="relative w-full aspect-square max-h-[560px] bg-black rounded-lg overflow-hidden select-none mx-auto border border-navy-800"
+                className="relative w-full bg-black rounded-lg overflow-hidden select-none mx-auto ring-1 ring-navy-800"
+                style={original
+                  ? { aspectRatio: `${original.width} / ${original.height}`, maxWidth: 560 * original.width / original.height }
+                  : { height: 360 }}
               >
                 <div
                   data-testid="ceph-tracing-surface"
@@ -879,14 +881,17 @@ function ImageTracing({
                   <img
                     src={selectedMedia.originalUrl}
                     alt={selectedMedia.title}
+                    onLoad={e => setDecoded(!!original && e.currentTarget.naturalWidth === original.width
+                      && e.currentTarget.naturalHeight === original.height)}
+                    onError={() => setDecoded(false)}
                     draggable={false}
                     style={{
-                      filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
+                      imageOrientation: 'none', filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
                     }}
                     className="w-full h-full object-contain pointer-events-none"
                   />
 
-                  <svg viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
+                  <svg preserveAspectRatio="none" visibility={raster ? "visible" : "hidden"} viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
                     {/* Optional Superimposition Layer (T0 reference aligned on S-N) */}
                     {showSuperimpose && alignedSuperLandmarks && (
                       <g opacity="0.7" pointerEvents="none">
@@ -1190,10 +1195,10 @@ function ImageTracing({
                             width: '100%',
                             height: '100%',
                             objectFit: 'contain',
-                            filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
+                            imageOrientation: 'none', filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
                           }}
                         />
-                        <svg viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
+                        <svg preserveAspectRatio="none" visibility={raster ? "visible" : "hidden"} viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
                           {showTracing && (
                             <g>
                               {landmarks.S && landmarks.N && (
@@ -1369,7 +1374,7 @@ function ImageTracing({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={!selectedMedia}
+                disabled={!raster}
                 onClick={() => handleSaveCeph(false)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-navy-900 text-[11px] font-semibold rounded-lg shrink-0"
               >
@@ -1479,7 +1484,7 @@ function ImageTracing({
                   </p>
                 )}
               </div>
-              {canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
+              {raster && canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
                 <button
                   type="button"
                   disabled={isSameDoctorAsPrimary}
