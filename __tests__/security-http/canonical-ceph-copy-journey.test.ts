@@ -67,7 +67,7 @@ it("HTTP: malformed copied source refuses safely without exposing values or crea
   expect((await journey.db.query("SELECT mm_per_pixel::text AS scale FROM ceph_analyses WHERE id=$1", [studyId])).rows[0].scale).toBe("NaN");
 });
 async function openCopy(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false) {
-  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click();
   const original = page.getByTestId("canonical-ceph-studies").getByRole("listitem").filter({ has: page.getByRole("heading", { name: "دراسة معتمدة — قبل العلاج", exact: true }) }).first();
   await original.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click();
@@ -89,7 +89,7 @@ it("browser: 390px analyst opens one correction with two rapid clicks and sees i
 });
 it("browser: an imaging reader can read the saved study but receives no copy control", async () => {
   const context = await journey.browser.newContext();
-  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-copy").count()).toBe(0); }
+  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-copy").count()).toBe(0); }
   finally { await context.close(); }
 });
 it("browser: committed lost response is not replayed, even after the old draft is subsequently completed", async () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { StaffGovernanceWorkspace } from "@/components/staff/StaffGovernanceWorkspace";
@@ -73,6 +74,11 @@ const EMPTY_SPECIAL_RATE = {
 export default function UsersAndDoctorsPage() {
   const session = useSession();
   const governed = session?.canonical === true;
+  const pathname = usePathname();
+  const has = (key: string) => session?.isOwner === true || session?.capabilities?.includes(key) === true;
+  const canEditGrants = has("staff.permissions.edit");
+  const canManageAccount = has("staff.profile.edit") || has("staff.accounts.disable");
+  const directoryOnly = governed && !canEditGrants && !canManageAccount && !has("audit.view");
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
   const [doctorParties, setDoctorParties] = useState<DoctorParty[]>([]);
@@ -88,6 +94,12 @@ export default function UsersAndDoctorsPage() {
   const [editingUser, setEditingUser] = useState<StaffAccount | null>(null);
   const [activeEditorTab, setActiveEditorTab] = useState<"basic" | "permissions" | "commission">("basic");
   const [permissionsPanelUserId, setPermissionsPanelUserId] = useState<number | null>(null);
+  const [directoryOpen, setDirectoryOpen] = useState(governed && pathname === "/staff-access");
+  const showingPanel = permissionsPanelUserId !== null || (governed && directoryOpen);
+  const closePanel = () => {
+    setPermissionsPanelUserId(null);
+    setDirectoryOpen(false);
+  };
 
   const editorOwner = useRef<object | null>(null);
 
@@ -162,6 +174,7 @@ export default function UsersAndDoctorsPage() {
       }
       setError(null);
     } catch (loadError) {
+      setUsers([]);
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
       setLoading(false);
@@ -264,9 +277,12 @@ export default function UsersAndDoctorsPage() {
     });
   };
 
+  // Do not load both the account list and the editor. Returning refreshes
+  // account details after an edit and avoids showing an outdated snapshot.
+  const inGovernedPanel = governed && showingPanel;
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!inGovernedPanel) void load();
+  }, [load, inGovernedPanel]);
 
   const send = useCallback(
     async (run: () => Promise<Response>) => {
@@ -452,20 +468,22 @@ export default function UsersAndDoctorsPage() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-black text-navy-900">الطاقم والصلاحيات</h1>
             <span className="text-xs font-bold tabular-nums text-slate-500">
-              · {users.length} حساب
+              {!inGovernedPanel ? `· ${users.length} حساب` : null}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            الإعدادات ← الطاقم والصلاحيات: اختر أي موظف لتعديل صلاحياته حسب الوحدات الفعلية، أو إدارة الحسابات والنِسب
+            {governed
+              ? (directoryOnly ? "عرض دليل الطاقم فقط." : "اختر موظفًا لعرض تفاصيل الحساب والصلاحيات المتاحة لك.")
+              : "الإعدادات ← الطاقم والصلاحيات: اختر أي موظف لتعديل صلاحياته حسب الوحدات الفعلية، أو إدارة الحسابات والنِسب"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a
+          {(!governed || has("settings.view")) && <a
             href="/settings"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-navy-800 transition-colors hover:bg-slate-50"
           >
             ‹ رجوع للإعدادات
-          </a>
+          </a>}
           {!governed && session?.role === "admin" && !session?.isOwner ? (
             <a
               href="/settings/owner-setup"
@@ -474,12 +492,14 @@ export default function UsersAndDoctorsPage() {
               إعداد حساب المالك
             </a>
           ) : null}
-          {users.length > 0 ? (
+          {showingPanel || (users.length > 0 && !directoryOnly) ? (
             <button
               type="button"
               onClick={() => {
-                if (permissionsPanelUserId !== null) {
-                  setPermissionsPanelUserId(null);
+                if (showingPanel) {
+                  closePanel();
+                } else if (governed) {
+                  setDirectoryOpen(true);
                 } else {
                   const firstEditable = users.find((u) => !u.isOwner) ?? users[0];
                   setPermissionsPanelUserId(firstEditable.id);
@@ -488,26 +508,26 @@ export default function UsersAndDoctorsPage() {
                 }
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors ${
-                permissionsPanelUserId !== null
+                showingPanel
                   ? "border-navy-900 bg-navy-900 text-white"
                   : "border-brand-blue/30 bg-brand-blue/5 text-brand-blue hover:bg-brand-blue/10"
               }`}
             >
               <Shield className="h-3.5 w-3.5" />
               <span>
-                {permissionsPanelUserId !== null ? "العودة لقائمة الحسابات" : "لوحة صلاحيات الوحدات"}
+                {showingPanel ? "العودة لقائمة الحسابات" : "لوحة صلاحيات الوحدات"}
               </span>
             </button>
           ) : null}
-          <a
+          {!governed && <a
             href="/hr?tab=staff&onboarding=1"
             data-testid="settings-hr-onboarding-link"
             className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
           >
             إضافة موظف / طبيب (الموارد البشرية)
-          </a>
+          </a>}
           {governed ? (
-            <p className="max-w-xs text-xs text-slate-600">إنشاء حساب دخول جديد بعد تثبيت الهوية محجوز لـ B2؛ يمكن ربط وإدارة الحسابات أدناه أو عبر الموارد البشرية.</p>
+            !showingPanel && has("staff.accounts.create") && <p className="max-w-xs text-xs text-slate-600">إنشاء حساب دخول جديد غير متاح حاليًا.</p>
           ) : (<button
             type="button"
             onClick={() => {
@@ -535,11 +555,11 @@ export default function UsersAndDoctorsPage() {
       )}
 
       {/* 10-Module Live Staff Permissions Workspace */}
-      {permissionsPanelUserId !== null && (
+      {showingPanel && (
         <div className="mb-6">
           {governed ? (
-            <StaffGovernanceWorkspace key={permissionsPanelUserId} initialUserId={permissionsPanelUserId} />
-          ) : (
+            <StaffGovernanceWorkspace key={permissionsPanelUserId} initialUserId={permissionsPanelUserId} onClose={closePanel} />
+          ) : permissionsPanelUserId !== null && (
           <StaffAccessPanel
             staffList={users.map((u) => ({
               id: u.id,
@@ -559,6 +579,7 @@ export default function UsersAndDoctorsPage() {
         </div>
       )}
 
+      {!inGovernedPanel && <>
       {/* Filter Tabs & Search */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex rounded-xl bg-slate-100 p-1">
@@ -849,7 +870,7 @@ export default function UsersAndDoctorsPage() {
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                           {ROLE_LABEL[user.role]}
                         </span>
-                        {user.isOwner ? (
+                        {user.isOwner || (governed && session?.isOwner && user.username === session.username) ? (
                           <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
                             المالك الموثّق
                           </span>
@@ -980,7 +1001,7 @@ export default function UsersAndDoctorsPage() {
                     </div>
                   )}
 
-                  {!isDoctor && user.role === "reception" && (
+                  {!governed && !isDoctor && user.role === "reception" && (
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-1.5 text-right">
                         <div className="text-[10px] font-bold text-indigo-800">المساعد الذكي</div>
@@ -993,7 +1014,7 @@ export default function UsersAndDoctorsPage() {
 
                   {/* Action Buttons */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
+                    {(!governed || canEditGrants || has("audit.view")) && <button
                       type="button"
                       onClick={() => {
                         setPermissionsPanelUserId(user.id);
@@ -1003,9 +1024,9 @@ export default function UsersAndDoctorsPage() {
                       className="inline-flex items-center gap-1 rounded-xl border border-brand-blue/30 bg-brand-blue/5 px-3 py-1.5 text-xs font-bold text-brand-blue transition-colors hover:bg-brand-blue/10"
                     >
                       <Shield className="h-3.5 w-3.5" />
-                      <span>الأذونات التفصيلية</span>
-                    </button>
-                    {isDoctor ? (
+                      <span>{governed && !canEditGrants ? "سجل الصلاحيات" : "الأذونات التفصيلية"}</span>
+                    </button>}
+                    {isDoctor && !governed ? (
                       <button
                         onClick={() => openEditor(user, "commission")}
                         className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
@@ -1014,20 +1035,20 @@ export default function UsersAndDoctorsPage() {
                       </button>
                     ) : null}
 
-                    <button
+                    {(!governed || canManageAccount) && <button
                       onClick={() => openEditor(user, "basic")}
                       className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
                     >
                       تعديل الملف
-                    </button>
-                    {!user.isOwner && (
+                    </button>}
+                    {!user.isOwner && (!governed || (session?.isOwner && session.username !== user.username)) && (
                       <UserSecuritySuspensionControl user={user} onUpdated={load} />
                     )}
-                    <OwnerRecordActionMenu
+                    {!governed && <OwnerRecordActionMenu
                       entityKind="user"
                       entityId={user.id}
                       entityLabel={`${user.displayName} (@${user.username})`}
-                    />
+                    />}
                   </div>
                 </div>
               </div>
@@ -1035,6 +1056,7 @@ export default function UsersAndDoctorsPage() {
           })}
         </div>
       )}
+      </>}
 
       {/* Doctor / User Dedicated Modal Drawer */}
       {editingUser && (

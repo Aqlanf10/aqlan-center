@@ -192,7 +192,7 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  const legacyCalls: string[] = [];
  page.on("request", request => {
   const path = new URL(request.url()).pathname;
-  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|staff-access)/.test(path)) legacyCalls.push(path);
+  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|settings|users|staff-access(?:\/.*)?)$/.test(path)) legacyCalls.push(path);
  });
  await page.goto(`${baseUrl}/login`);
  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
@@ -215,7 +215,12 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.goto(`${baseUrl}/reports`);
  await page.getByTestId("canonical-workspace").waitFor();
  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/لم تُنقل بعد/);
- await page.getByRole("link", { name: "صلاحيات الطاقم" }).first().click();
+ expect(await page.locator('a[href="/staff-access"]').count()).toBe(0);
+ await desktopNav.getByRole("link", { name: "الإعدادات", exact: true }).click();
+ await page.getByRole("link", { name: "المستخدمون والصلاحيات", exact: true }).click();
+ await page.waitForURL(/\/settings\/users$/);
+ await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
+ await page.getByRole("region", { name: "لوحة صلاحيات الطاقم", exact: true }).waitFor();
  await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
  const row = page.getByTestId("staff-directory").locator("li", { hasText: ACCOUNTS.target.username });
  await row.getByRole("button", { name: "الصلاحيات" }).click();
@@ -267,10 +272,11 @@ it("mobile shell keeps navigation usable and logout clears the browser cookie", 
  await page.getByTestId("canonical-shell").waitFor();
  const link = page.getByRole("link", { name: "صلاحيات الطاقم" }).first();
  await link.waitFor();
+ expect(await link.getAttribute("href")).toBe("/settings/users");
  const box = await link.boundingBox();
  expect(box && box.height >= 44).toBe(true);
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
- await page.getByRole("button", { name: "تسجيل الخروج" }).click();
+ await page.getByRole("button", { name: "خروج", exact: true }).click();
  await page.waitForURL(/\/login/);
  expect((await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE && cookie.value)).toBeUndefined();
  await context.close();

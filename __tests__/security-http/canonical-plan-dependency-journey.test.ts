@@ -70,7 +70,7 @@ it("HTTP: deletion requires its observed edge version and stale replay never del
   const latest=(await graph(cookie)).dependencies.find((d:{itemId:number})=>d.itemId===ids.item); expect(latest.version).not.toBe(old); expect(await auditCount()).toBe(before+2);
 });
 async function openEditor(page: import("playwright").Page,key:keyof typeof ACCOUNTS="own",signed=false){
-  page.setDefaultTimeout(10000); if(!signed) await journey.browserLogin(page,key); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  page.setDefaultTimeout(10000); if(!signed) await journey.browserLogin(page,key); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);
   await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click(); const panel=page.getByTestId("canonical-patient-cases"); await panel.getByText("SYN root case",{exact:true}).first().waitFor();
   const editor=page.getByTestId("canonical-plan-dependency-editor"); await editor.getByRole("button",{name:"إدارة اعتماديات البنود",exact:true}).click(); return {panel,editor};
 }
@@ -85,7 +85,7 @@ it("browser: 390px editor adds and removes an explicit dependency without changi
   }finally{await context.close();}
 });
 it("browser: a reader has no dependency mutation controls",async()=>{
-  const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"read");await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();await page.getByTestId("canonical-patient-cases").getByText("SYN root case",{exact:true}).first().waitFor();expect(await page.getByTestId("canonical-plan-dependency-editor").count()).toBe(0);}finally{await context.close();}
+  const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"read");await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();await page.getByTestId("canonical-patient-cases").getByText("SYN root case",{exact:true}).first().waitFor();expect(await page.getByTestId("canonical-plan-dependency-editor").count()).toBe(0);}finally{await context.close();}
 });
 it.each(["add","remove"] as const)("browser: committed %s with a lost reply is not replayed after reload or refresh",async kind=>{
   const context=await journey.browser.newContext();

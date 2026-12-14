@@ -59,15 +59,24 @@ describe("capability presentation", () => {
   expect(canonicalPageAllowed(receipt, ["finance.receipts.print-own"], false, { patientScope: "own" })).toBe(true);
   expect(canonicalPageAllowed(receipt, ["finance.receipts.print-all"], false, { patientScope: "none" })).toBe(false);
   expect(canonicalPagesFor(["finance.payments.view"], false, { patientScope: "all" }).some(page => page.href.startsWith("/print"))).toBe(false);
+  const prescription = canonicalPageFor("/print/prescription/53")!;
+  expect(canonicalPageAllowed(prescription, ["clinical.prescriptions.write"], false, { patientScope: "own" })).toBe(true);
+  expect(canonicalPageAllowed(prescription, ["clinical.prescriptions.write"], false, { patientScope: "none" })).toBe(false);
+  expect(canonicalPageAllowed(prescription, [], false, { patientScope: "all" })).toBe(false);
+  expect(isCanonicalPage("/print/prescription/0")).toBe(false);
   const studioDirectory = canonicalPageFor("/settings/users")!;
   expect(canonicalPageAllowed(studioDirectory, [], false)).toBe(false);
   expect(canonicalPageAllowed(studioDirectory, ["staff.view"], false)).toBe(true);
-  expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/staff-access"]);
-  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/executive", "/staff-access", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
+  expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/settings/users"]);
+  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/reports/daily-clinic", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
   expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance"]);
   expect(isCanonicalPage("/finance/reports")).toBe(false);
   expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/inventory/custody"]);
   expect(isCanonicalPage("/staff-access")).toBe(true);
+  expect(isCanonicalPage("/staff-access/unknown")).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor("/staff-access")!, ["settings.view"], false)).toBe(false);
+  expect(canonicalPagesFor(["staff.view", "settings.view"], false).map(p => p.href)).toEqual(["/settings"]);
+  expect(canonicalPagesFor(["settings.view"], false).map(p => p.href)).toEqual(["/settings"]);
   expect(isCanonicalPage("/patients")).toBe(true);
   expect(isCanonicalPage("/visits")).toBe(true);
   // M2 slice 84: one visit's cockpit is a pattern-matched page gated by a clinical grant;
@@ -106,7 +115,7 @@ describe("capability presentation", () => {
   expect(canonicalPageAllowed(file, [], false, { patientScope: "own" })).toBe(true);
   expect(canonicalPageAllowed(file, ["clinical.plans.view"], false, { patientScope: "none" })).toBe(false);
   expect(canonicalPageAllowed(file, [], true)).toBe(true);
-  expect(canonicalPagesFor(["staff.view"], false, { patientScope: "all" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients", "/staff-access"]);
+  expect(canonicalPagesFor(["staff.view"], false, { patientScope: "all" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients", "/settings/users"]);
   // The appointment scope opens the appointments and the waiting list, never the patient list.
   expect(canonicalPagesFor([], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list"]);
  });

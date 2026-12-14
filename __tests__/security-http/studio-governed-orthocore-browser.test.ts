@@ -33,7 +33,7 @@ async function syntheticCase(number: string) {
 }
 
 async function openStudio(page: Page, patientId: number) {
-  await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
   const studio = page.getByTestId("canonical-orthocore-studio");
   await studio.getByText("فتح استوديو OrthoCore المتقدم", { exact: true }).click();
   await studio.getByRole("button", { name: "الاستبيان", exact: true }).waitFor();

@@ -14,6 +14,7 @@ const ACCOUNTS = {
   owner: { username: "canon-p-owner", role: "admin", display: "المالك التجريبي" },
   doctor: { username: "canon-p-doctor", role: "doctor", display: "طبيب تقويم تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
   other: { username: "canon-p-other", role: "doctor", display: "طبيب آخر تجريبي", doctor: true, patientScope: "own", grants: { "clinical.plans.view": true } },
+  cashier: { username: "canon-p-cashier", role: "cashier", display: "أمين صندوق تجريبي", patientScope: "all", grants: { "finance.patient-ledger.view": true } },
   reception: { username: "canon-p-reception", role: "reception", display: "استقبال تجريبي", patientScope: "all" },
   noScope: { username: "canon-p-noscope", role: "admin", display: "حساب بلا نطاق", grants: { "clinical.plans.view": true, "finance.patient-ledger.view": true } },
   creator: { username: "canon-p-creator", role: "reception", display: "استقبال ينشئ الملفات", patientScope: "all", grants: { "patients.create": true } },
@@ -317,3 +318,116 @@ it("HTTP: the workflow summary projects by grant; identity-only gets no clinical
   expect(body.patient).not.toHaveProperty("medicalAlert");
   expect(await journey.ddlLog()).toEqual([]);
 });
+
+for (const width of [390, 1280]) {
+  it(`browser: governed owner opens all six classic tabs, eight treatment sections and scoped account at ${width}px`, async () => {
+    const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-3'");
+    const context = await journey.browser.newContext({ viewport: { width, height: 900 }, locale: "ar" });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(12_000);
+      await journey.browserLogin(page, "owner");
+      const calls: string[] = [];
+      const failures: string[] = [];
+      page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) calls.push(request.method() + " " + path); });
+      page.on("response", response => {
+        const path = new URL(response.url()).pathname;
+        if (path.startsWith("/api/patients/") && response.status() >= 400) failures.push(response.status() + " " + path);
+      });
+      page.on("pageerror", error => failures.push(error.message));
+      await page.goto(`${journey.baseUrl}/patients/${patient.id}`);
+      const file = page.getByTestId("canonical-patient-profile");
+      await file.getByTestId("patient-tab-summary").waitFor();
+      expect(await file.locator('[data-testid^="patient-tab-"]').count()).toBe(6);
+      expect(calls.some(c => /\/(ledger|prescriptions|documents|materials)$/.test(c))).toBe(false);
+      await file.getByTestId("patient-tab-treatment").click();
+      expect(await file.locator('[data-testid^="patient-subtab-"]').count()).toBe(8);
+      expect(await file.getByTestId("patient-treatment-section").locator("option").count()).toBe(8);
+      await file.getByTestId("canonical-dental-chart").waitFor();
+      for (const sub of ["plans", "cases", "endo", "ortho", "lab", "referrals", "materials"]) {
+        if (width < 640) await file.getByTestId("patient-treatment-section").selectOption(sub);
+        else await file.getByTestId(`patient-subtab-${sub}`).click();
+        expect(new URL(page.url()).searchParams.get("sub")).toBe(sub);
+        if (sub === "plans") await file.getByRole("button", { name: "عرض الخطط السريرية", exact: true }).waitFor();
+        if (sub === "cases") await file.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).waitFor();
+        if (sub === "endo") await file.getByTestId("canonical-endo").waitFor();
+        if (sub === "ortho") await file.getByRole("button", { name: "عرض حالات التقويم", exact: true }).waitFor();
+        if (sub === "lab") await file.getByTestId("canonical-invoice-lab-orders").waitFor();
+        if (sub === "referrals") await file.getByRole("heading", { name: "الإحالات", exact: true }).waitFor();
+        if (sub === "materials") await file.getByText("لا توجد مواد مسجلة مصروفة لهذا المريض بعد").waitFor();
+      }
+      await file.getByTestId("patient-tab-today").click();
+      await file.getByText("لا توجد زيارة مفتوحة اليوم.").waitFor();
+      await file.getByTestId("patient-tab-account").click();
+      await file.getByText("SYN-J-INV", { exact: true }).waitFor();
+      expect(await file.getByTestId("account-canonical-balance").getAttribute("data-currency")).toBe("YER");
+      await page.reload();
+      await file.getByText("SYN-J-INV", { exact: true }).waitFor();
+      await file.getByTestId("patient-tab-prescriptions").click();
+      await file.getByText("لا توجد روشتات محفوظة لهذا المريض.").waitFor();
+      await file.getByTestId("patient-tab-files").click();
+      await file.getByTestId("canonical-documents").waitFor();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      expect(calls.filter(c => /^(POST|PUT|PATCH|DELETE) /.test(c))).toEqual([]);
+      expect(calls.some(c => c.endsWith("/api/inventory"))).toBe(false);
+      expect(failures).toEqual([]);
+      expect(await journey.ddlLog()).toEqual([]);
+    } finally { await context.close(); }
+  }, 90_000);
+}
+
+it("browser: a reception deep link does not mount a ledger or clinical controls without grants", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-3'");
+  const context = await journey.browser.newContext();
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "reception");
+    const reads: string[] = [];
+    page.on("request", request => reads.push(new URL(request.url()).pathname));
+    for (const tab of ["account", "prescriptions", "treatment&sub=ortho", "files", "today"]) {
+      await page.goto(`${journey.baseUrl}/patients/${patient.id}?tab=${tab}`);
+      await page.getByTestId("patient-tab-summary").waitFor();
+      expect(await page.locator('[data-testid^="patient-tab-"]').count()).toBe(1);
+      expect(await page.getByText("SYN-J-INV", { exact: true }).count()).toBe(0);
+    }
+    expect(reads.filter(c => /\/(ledger|prescriptions|materials|ortho|documents|clinical)$/.test(c))).toEqual([]);
+  } finally { await context.close(); }
+}, 90_000);
+
+it("browser: cashier with patient ledger alone can read the account but not clinical tabs or invoice print", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-3'");
+  const context = await journey.browser.newContext();
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "cashier");
+    await page.goto(`${journey.baseUrl}/patients/${patient.id}?tab=account`);
+    await page.getByText("SYN-J-INV", { exact: true }).waitFor();
+    expect(await page.getByRole("link", { name: "طباعة الفاتورة" }).count()).toBe(0);
+    expect(await page.locator('[data-testid^="patient-tab-"]').count()).toBe(2);
+    expect(await page.getByTestId("patient-tab-treatment").count()).toBe(0);
+    const cashier = await journey.login("cashier");
+    for (const section of ["prescriptions", "materials"]) {
+      const denied = await journey.api(`/api/patients/${patient.id}/${section}`, cashier.cookie);
+      expect(denied.status).toBe(403);
+    }
+  } finally { await context.close(); }
+}, 75_000);
+
+it("browser: a doctor can open the current projected visit in its file without the account", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-1'");
+  await journey.db.query("INSERT INTO visits (patient_name, patient_id, doctor_id, chief_complaint) VALUES ('مريض تجريبي أول',$1,$2,'ملاحظة الزيارة التجريبية')", [patient.id, journey.parties.doctor]);
+  const context = await journey.browser.newContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    await journey.browserLogin(page, "doctor");
+    await page.goto(`${journey.baseUrl}/patients/${patient.id}?tab=today`);
+    await page.getByTestId("canonical-visit-notes").getByText("ملاحظة الزيارة التجريبية").waitFor();
+    expect(await page.getByTestId("patient-tab-account").count()).toBe(0);
+    expect(await page.getByTestId("patient-tab-prescriptions").count()).toBe(0);
+    expect(await page.getByRole("button", { name: "حفظ التوثيق", exact: true }).count()).toBe(0);
+    const doctor = await journey.login("doctor");
+    const denied = await journey.api(`/api/patients/${patient.id}/ledger`, doctor.cookie);
+    expect(denied.status).toBe(403);
+  } finally { await context.close(); }
+}, 65_000);

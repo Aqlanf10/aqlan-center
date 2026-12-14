@@ -40,7 +40,7 @@ it("HTTP: a scoped canonical editor appends its valid schema2 assessment and ret
 
 async function openAssessment(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "doctor", loggedIn = false) {
   if (!loggedIn) await journey.browserLogin(page,key);
-  await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
   await page.getByRole("button", {name:"عرض حالات التقويم",exact:true}).click();
   await page.getByRole("button", {name:"عرض تفاصيل الحالة",exact:true}).click();
   await page.getByRole("button", {name:"عرض التقييم والقياسات",exact:true}).click();
@@ -166,7 +166,7 @@ it("browser: an explicitly linked empty case starts an unfilled assessment witho
   const before = await effects(), context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
   try {
     const page = await context.newPage(); await journey.browserLogin(page, "doctor");
-    await page.goto(`${journey.baseUrl}/patients/${patient}`);
+    await page.goto(`${journey.baseUrl}/patients/${patient}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click();
     await page.getByRole("button", { name: "عرض تفاصيل الحالة", exact: true }).click();
     await page.getByRole("button", { name: "عرض التقييم والقياسات", exact: true }).click();

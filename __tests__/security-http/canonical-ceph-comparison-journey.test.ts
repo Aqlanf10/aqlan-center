@@ -73,7 +73,7 @@ it("HTTP: duplicate, unsafe or expanding URL parameters never select images, not
   }
 });
 async function openPair(page: Page) {
-  await journey.browserLogin(page, "own"); await page.goto(`${journey.baseUrl}/patients/${ids.patientId}`);
+  await journey.browserLogin(page, "own"); await page.goto(`${journey.baseUrl}/patients/${ids.patientId}?tab=treatment&sub=ortho`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click();
   await page.getByRole("button", { name: "مقارنة دراستين محفوظتين", exact: true }).click();
   const panel = page.getByTestId("canonical-ceph-comparison");

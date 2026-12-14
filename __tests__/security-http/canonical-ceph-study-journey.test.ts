@@ -46,7 +46,7 @@ it("HTTP: reads and canonical rejected PATCH/DELETE preserve exact clinical rows
  expect((await journey.db.query(sql)).rows).toEqual(before);expect(await journey.ddlLog()).toEqual([]);
 });
 async function openStudy(page:import("playwright").Page,key:Key="own",signed=false){
- if(!signed)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+ if(!signed)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
  await page.getByRole("button",{name:"عرض دراسات السيفالومتري"}).click();
  const item=page.getByTestId("canonical-ceph-studies").getByRole("listitem").filter({has:page.getByRole("heading",{name:"دراسة معتمدة — قبل العلاج",exact:true})});
  await item.getByRole("button",{name:"عرض الدراسة المحفوظة"}).click();const panel=page.getByTestId("canonical-ceph-study");await panel.getByText("SYN استنتاج محفوظ",{exact:true}).waitFor();return panel;

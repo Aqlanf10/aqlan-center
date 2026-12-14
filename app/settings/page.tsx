@@ -352,8 +352,8 @@ export default function SettingsPage() {
   const staffTab = canonical && (session?.isOwner === true || (session?.capabilities ?? []).includes("staff.view"));
 
   const headerLinks = canonical ? [
-    { href: "/settings", label: "العيادة والتشغيل والمالية", current: true },
-    ...(staffTab ? [{ href: "/staff-access", label: "الطاقم والصلاحيات" }] : []),
+    { href: "/settings", label: "الإعدادات المركزية", current: true },
+    ...(staffTab ? [{ href: "/settings/users", label: "المستخدمون والصلاحيات" }] : []),
   ] : [
     { href: "/settings", label: "الإعدادات المركزية", current: true },
     ...(canViewHistory ? [{ href: "/settings/history", label: "سجل تغييرات الإعدادات" }] : []),
@@ -545,7 +545,7 @@ export default function SettingsPage() {
           <h2 className="text-sm font-black text-navy-950">إدارات متخصصة</h2>
           <p className="mt-1 text-xs text-slate-500">الشاشات الموحّدة المتاحة لحسابك تظهر أدناه بحسب منحك الفعلية؛ أما الشاشات الإدارية المتبقية فتُنقل تباعًا بصلاحياتها الخاصة، وما لم يُنقل بعد لا يظهر هنا.</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {staffTab ? <Link href="/staff-access" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">استوديو صلاحيات الطاقم والحوكمة</Link> : null}
+            {staffTab ? <Link href="/settings/users" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">الطاقم والصلاحيات</Link> : null}
             {session?.isOwner === true ? <Link href="/settings/patient-numbering" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">ترقيم ملفات المرضى والأرشفة</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.laboratories.manage")) ? <Link href="/settings/laboratories" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل المختبرات</Link> : null}
             {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.lab.view")) ? <Link href="/settings/lab-services" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل خدمات المختبر</Link> : null}

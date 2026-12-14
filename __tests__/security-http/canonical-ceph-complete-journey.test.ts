@@ -48,7 +48,7 @@ it("HTTP: committed approval cannot replay and incomplete geometry refuses witho
  const draft=(await seedCanonicalCeph(journey.db,{patientId,status:"draft"})).id;const response=await complete(cookie,draft,{expectedVersion:await version(cookie,draft)});expect(response.status).toBe(409);expect((await response.json()).code).toBe("ceph_complete_conditions");
 });
 async function openEditor(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false, arm = true) {
-  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click();
   const editor = page.getByTestId("canonical-ceph-complete"); await editor.waitFor();
   if (arm) { await editor.getByRole("button", { name: "مراجعة اعتماد الدراسة", exact: true }).click(); }
@@ -66,7 +66,7 @@ it("browser: 390px explicit confirmation seals once and preserves saved geometry
   } finally { await context.close(); }
 });
 it("browser: imaging reader sees the saved draft but has no edit control", async () => {
-  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-complete").count()).toBe(0); } finally { await context.close(); }
+  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-complete").count()).toBe(0); } finally { await context.close(); }
 });
 it("browser: committed lost reply survives reload without resend or claiming a request receipt", async () => {
   const context = await journey.browser.newContext(); try { const page = await context.newPage(), editor = await openEditor(page); let sends = 0;
