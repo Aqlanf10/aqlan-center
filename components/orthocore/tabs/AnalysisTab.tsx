@@ -37,6 +37,7 @@ import {
   computeMixedDentitionSuite,
   computePermanentModelSuite,
 } from "@/lib/orthocore/orthoMath";
+import { cephScope, isTrace } from '@/lib/orthocore/cephImageScope';
 import { CephTracingStudio } from '../CephTracingStudio';
 import { PhotoAnalysisStudio } from '../PhotoAnalysisStudio';
 import { Model3DViewer, ScannerMeasurementItem } from '../Model3DViewer';
@@ -1611,6 +1612,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
 
   const upperTeeth = ['16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26'];
   const lowerTeeth = ['46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36'];
+  const traceScope = useMemo(() => cephScope(patient), [patient]);
   const cephHistory = patient.analyses.filter((a) => a.analysisType === 'cephalometric');
 
   const navItems: Array<{ id: AnalysisSubMode; permKey: OrthoPermissionKey; ar: string; en: string; icon: React.ReactNode }> = [
@@ -3564,8 +3566,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                     const isDistinctDoctor =
                       (!a.approvedByUserId || !actorUserId || a.approvedByUserId !== actorUserId) &&
                       a.approvedBy?.trim().toLowerCase() !== actorName.trim().toLowerCase();
+                    const unmatched = isTrace(a) && !traceScope.isLinked(a);
                     const canSecondSignCeph =
-                      canApproveMeasurements &&
+                      canApproveMeasurements && !unmatched &&
                       a.analysisType === 'cephalometric' &&
                       !a.isManualEntry &&
                       a.analysisSystem !== 'manual' &&
@@ -3580,6 +3583,9 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="font-bold text-navy-900">{a.templateName}</span>
+                          {unmatched && <p className="text-amber-800">
+                            {tr(lang, 'سجل للقراءة فقط: لم تتطابق الصورة، ولم تُنقل النقاط أو المعايرة.', 'Read-only history: no matching image. Points and calibration were not transferred.')}
+                          </p>}
                           <span className="mx-2 text-navy-300">·</span>
                           <span className="font-mono tabular-nums text-navy-600">{a.stage} · v{a.version}</span>
                           <p className="text-[11px] text-navy-500 mt-0.5">

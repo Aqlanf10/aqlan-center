@@ -4,7 +4,7 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 
 const accounts = {
   owner: { username: "syn-studio-owner", role: "admin", display: "مالك اختباري" },
-  doctor: { username: "syn-studio-doctor", role: "doctor", display: "طبيب تقويم اختباري", doctor: true },
+  doctor: { username: "syn-studio-doctor", role: "doctor", display: "طبيب تقويم اختباري", doctor: true, patientScope: "own", grants: { "clinical.ortho.view": true, "clinical.xrays.view": true } },
   desk: { username: "syn-studio-desk", role: "reception", display: "استقبال اختباري", patientScope: "all", grants: { "patients.operational-summary.view": true } },
 } as const;
 
@@ -220,5 +220,143 @@ it.each([390, 1280])("opens a single wide unified workspace on the existing adju
     await expect.poll(() => analysis.getAttribute("aria-pressed")).toBe("true");
     expect(await page.getByTestId("canonical-ceph-create").count()).toBe(0);
     expect(await page.getByTestId("orthocore-session-tightening-form").count()).toBe(0);
+  } finally { await context.close(); }
+}, 90_000);
+
+it("keeps same-stage tracing drafts and calibration on their own image across switches and reload", async () => {
+  const { patientId, caseId } = await syntheticCase("SYN-CEPH-PAIR");
+  const context = await journey.browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: "ar" });
+  const legacy = {
+    id: "syn-legacy-unlinked", stage: "T0", version: 1, analysisType: "cephalometric", analysisSystem: "all",
+    templateName: "SYN archived draft", normSource: "SYN", examiner: "SYN", createdAt: "2021-01-01T00:00:00.000Z",
+    approvalStatus: "draft", calibrationValid: true, calibrationSource: "SYN archived", pixelsPerMm: 7,
+    landmarks: { S: { x: 0.1, y: 0.1 }, N: { x: 0.2, y: 0.4 }, A: { x: 0.4, y: 0.8 } },
+    landmarkCount: 3, metrics: [{ key: "SNA", value: null, unit: "deg", labelAr: "SYN", labelEn: "SYN" }],
+  };
+  await journey.db.query("INSERT INTO ortho_case_workspaces(case_id,patient_id,workspace_json) VALUES($1,$2,$3::jsonb)",
+    [caseId, patientId, JSON.stringify({ analyses: [legacy] })]);
+  const archived = async () => (await journey.db.query(
+    "SELECT item FROM ortho_case_workspaces w, jsonb_array_elements(w.workspace_json->'analyses') item WHERE w.case_id=$1 AND item->>'id'=$2",
+    [caseId, legacy.id])).rows[0]?.item;
+  try {
+    expect(await archived()).toEqual(legacy);
+    const page = await context.newPage();
+    await journey.browserLogin(page, "owner");
+    const upload = (label: string) => page.evaluate(async ({ id, label }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 320;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = label === "SYN-A" ? "#224466" : "#885522";
+      ctx.fillRect(0, 0, 320, 320);
+      const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), "image/png"));
+      const form = new FormData();
+      form.set("file", new File([blob], label + ".png", { type: "image/png" }));
+      form.set("kind", "ceph"); form.set("title", label); form.set("photoStage", "pre");
+      const res = await fetch(`/api/ortho/${id}/media`, { method: "POST", body: form });
+      return { status: res.status, id: "doc-" + (await res.json()).documentId };
+    }, { id: caseId, label });
+    const first = await upload("SYN-A"), second = await upload("SYN-B");
+    expect(first.status).toBe(201); expect(second.status).toBe(201);
+    expect(first.id).not.toBe(second.id);
+    const url = `${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=ceph&orthoCaseId=${caseId}`;
+    await page.goto(url);
+    const unit = page.getByTestId("unified-ortho-unit");
+    const path = `/api/ortho/${caseId}/workspace`;
+    const save = async () => {
+      const [res] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "PUT"),
+        unit.getByRole("button", { name: "حفظ مسودة", exact: true }).click(),
+      ]);
+      expect(res.status()).toBe(200);
+      return (await res.json()).workspace;
+    };
+    const picker = unit.getByRole("combobox", { name: "صورة السيفالومتري", exact: true });
+    const surface = unit.getByTestId("ceph-tracing-surface");
+    const marked = () => unit.getByTitle("حذف المعلم", { exact: true }).count();
+    const choose = async (id: string, name: string) => {
+      await picker.selectOption(id);
+      const raster = surface.getByRole("img", { name, exact: true });
+      await raster.waitFor();
+      await expect.poll(() => raster.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(320);
+      expect(await picker.inputValue()).toBe(id);
+    };
+    const mark = async (key: string, x: number, y: number) => {
+      await unit.getByRole("button").filter({ has: page.getByText(key, { exact: true }) }).first().click();
+      await surface.click({ position: { x, y } });
+    };
+
+    await choose(first.id, "SYN-A");
+    expect(await marked()).toBe(0);
+    expect(await unit.getByRole("button", { name: "تراكب T0" }).count()).toBe(0);
+    await mark("S", 55, 90);
+    await mark("N", 172, 85);
+    await mark("A", 180, 153);
+    expect(await marked()).toBe(3);
+    // Begin, but do not finish, calibration on A. Its first reference point cannot follow B.
+    await unit.getByRole("button", { name: "معايرة", exact: true }).click();
+    await surface.click({ position: { x: 110, y: 183 } });
+    await unit.getByRole("button", { name: "نقطتان (1/2)" }).waitFor();
+    await choose(second.id, "SYN-B");
+    expect(await marked()).toBe(0);
+    await unit.getByRole("button", { name: "معايرة", exact: true }).waitFor();
+    await mark("S", 60, 52);
+    expect(await marked()).toBe(1);
+    await choose(first.id, "SYN-A");
+    expect(await marked()).toBe(3);
+    // Finish an independent two-point calibration on A only. Do not assert clinical measurements.
+    await unit.getByRole("button", { name: "معايرة", exact: true }).click();
+    await surface.click({ position: { x: 110, y: 183 } });
+    const [calibrated] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "PUT"),
+      surface.click({ position: { x: 210, y: 183 } }),
+    ]);
+    expect(calibrated.status()).toBe(200);
+    const calBanner = unit.getByText("المعايرة: معايرة نقطتين (30 مم)", { exact: true });
+    await calBanner.waitFor();
+    const savedA = await save();
+    const traceA = savedA.analyses[0];
+    expect(traceA).toMatchObject({ linkedMediaId: first.id, stage: "T0", approvalStatus: "draft", landmarkCount: 3, calibrationValid: true });
+    expect(traceA.pixelsPerMm).toBeGreaterThan(0);
+    expect(await archived()).toEqual(legacy);
+    await choose(second.id, "SYN-B");
+    expect(await marked()).toBe(1);
+    expect(await calBanner.count()).toBe(0);
+    await unit.getByText("الصورة غير معايرة خطياً").waitFor();
+    await mark("N", 196, 55);
+    await mark("B", 149, 179);
+    await mark("A", 153, 138);
+    expect(await marked()).toBe(4);
+    const savedB = await save();
+    expect(savedB.analyses[0]).toMatchObject({ linkedMediaId: second.id, stage: "T0", approvalStatus: "draft", landmarkCount: 4, calibrationValid: false });
+    expect(savedB.analyses[1]).toEqual(traceA);
+    expect(savedB.analyses[2]).toEqual(legacy);
+    expect(await archived()).toEqual(legacy);
+    await choose(first.id, "SYN-A");
+    expect(await marked()).toBe(3);
+    await page.reload();
+    await choose(second.id, "SYN-B");
+    expect(await marked()).toBe(4);
+    await choose(first.id, "SYN-A");
+    expect(await marked()).toBe(3);
+    await calBanner.waitFor();
+    await unit.getByRole("button", { name: "المقارنة والسجل", exact: true }).click();
+    await unit.getByText("SYN archived draft", { exact: true }).waitFor();
+    await unit.getByText("سجل للقراءة فقط: لم تتطابق الصورة، ولم تُنقل النقاط أو المعايرة.", { exact: true }).waitFor();
+    expect(await archived()).toEqual(legacy);
+    const reader = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+    try {
+      const mobile = await reader.newPage();
+      await journey.browserLogin(mobile, "doctor");
+      await mobile.goto(url);
+      const mobileUnit = mobile.getByTestId("unified-ortho-unit");
+      const mobilePicker = mobileUnit.getByRole("combobox", { name: "صورة السيفالومتري" });
+      for (const [id, count] of [[first.id, 3], [second.id, 4], [first.id, 3]] as const) {
+        await mobilePicker.selectOption(id);
+        const image = mobileUnit.getByTestId("ceph-tracing-surface").getByRole("img", { name: id === first.id ? "SYN-A" : "SYN-B", exact: true });
+        await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(320);
+        expect(await mobileUnit.getByText("المعايرة: معايرة نقطتين (30 مم)", { exact: true }).count()).toBe(id === first.id ? 1 : 0);
+        expect(await mobileUnit.getByTitle("حذف المعلم", { exact: true }).count()).toBe(count);
+      }
+    } finally { await reader.close(); }
   } finally { await context.close(); }
 }, 90_000);

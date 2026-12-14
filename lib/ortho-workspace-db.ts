@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { duplicateIds, hasTraceImageId, isTrace } from "./orthocore/cephImageScope";
 import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
 import { deriveAlerts, HISTORY_QUESTIONS } from "./medical-history";
@@ -1366,6 +1367,8 @@ export async function saveOrthoWorkspace(
 
   const analysesChanged = stableJson(incoming.analyses) !== stableJson(prevWorkspace.analyses);
   if (analysesChanged) {
+    const oldDuplicates = duplicateIds(prevWorkspace.analyses ?? []);
+    const newDuplicates = duplicateIds(incoming.analyses ?? []);
     const canWriteMeasurement =
       hasPerm("ortho.measurement.perform") || hasPerm("ortho.measurement.edit");
     for (const a of incoming.analyses ?? []) {
@@ -1413,6 +1416,13 @@ export async function saveOrthoWorkspace(
       }
 
       if (a.analysisType === "cephalometric") {
+        // Saving a different image must not recalculate an unchanged, unlinked historical trace.
+        // Compare every field, including metrics and approvals. Never trust the submitted copy.
+        if (prevA && a.id && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)
+          && isTrace(prevA) && !hasTraceImageId(prevA.linkedMediaId) && stableJson(prevA) === stableJson(a)) {
+          verifiedAnalyses.push(prevA);
+          continue;
+        }
         const linkedMedia = a.linkedMediaId ? mediaById.get(a.linkedMediaId) : undefined;
         const effectivePxPerMm = linkedMedia?.calibration?.pixelsPerMm ?? null;
         const recomputed = validateAndRecomputeCephAnalysis({
