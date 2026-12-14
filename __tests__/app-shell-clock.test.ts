@@ -12,6 +12,7 @@ const view = vi.hoisted(() => ({
     role: string;
     canonical?: boolean;
     isOwner?: boolean;
+    linkedClinician?: boolean;
     capabilities?: string[];
     patientScope?: "none" | "own" | "all";
     appointmentScope?: "none" | "own" | "all";
@@ -129,7 +130,7 @@ function desktopLinks(html: string) {
 
 describe("classic layout with canonical identity", () => {
   it("preserves the original desktop and phone navigation and uses registered pages only", () => {
-    view.session = { username: "fixture-owner", role: "admin", canonical: true, isOwner: true };
+    view.session = { username: "fixture-owner", role: "admin", canonical: true, isOwner: true, linkedClinician: true };
     view.path = "/visits";
     const { html } = renderShell("Asia/Aden");
     const links = desktopLinks(html);

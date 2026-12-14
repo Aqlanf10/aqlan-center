@@ -29,6 +29,22 @@ export interface CanonicalPage {
 export interface CanonicalRecordScopes {
  readonly patientScope?: CanonicalRecordScopeView;
  readonly appointmentScope?: CanonicalRecordScopeView;
+ readonly linkedClinician?: boolean;
+}
+
+/** My Work combines two independently authorized personal reads, not a generic
+ * clinic inbox. The server re-proves the clinician link and each scope. */
+export function canonicalMyWorkAccess(capabilities: readonly string[] | undefined, owner: boolean | undefined, scopes: CanonicalRecordScopes) {
+ const linked = scopes.linkedClinician === true;
+ const patient = linked && (owner === true || scopes.patientScope === "own" || scopes.patientScope === "all");
+ const has = (grant: string) => owner === true || capabilities?.includes(grant) === true;
+ return {
+  schedule: linked && (owner === true || scopes.appointmentScope === "own" || scopes.appointmentScope === "all"),
+  referrals: patient && has("clinical.referrals.manage"),
+  // Mirrors the existing patient-file projection. A referral grant alone does
+  // not give access to clinical content or to an arrived visit.
+  care: patient && ["clinical.plans.view", "clinical.visits.document", "clinical.xrays.view"].some(has),
+ };
 }
 export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/visits", label: "قائمة اليوم", anyOf: [], record: "patient", exact: true, description: "المنتظرون والكراسي وتسجيل الوصول لمرضى نطاقك اليوم." },
@@ -71,8 +87,12 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/inventory/custody", label: "عهدة الأطباء", anyOf: ["inventory.custody.view"], description: "صرف المواد للعهدة، الاستلام، الاستهلاك، الجرد، التالف، والتسوية السنوية." },
  { href: "/inventory/procurement/setup", label: "تهيئة المواد والمواقع", anyOf: ["inventory.references.view"], description: "المواد ووحدات العبوات ومواقع التخزين وحدود اعتماد المشتريات." },
 ]);
-/** Whether the current grants and record scopes show this page (owner: every page). */
+/** Owner grants cover all pages; personal feeds still require a linked clinician. */
 export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
+ if (page.href === "/my-work") {
+  const access = canonicalMyWorkAccess(capabilities, isOwner, scopes);
+  return access.schedule || access.referrals;
+ }
  if (page.ownerOnly) return isOwner === true;
  if (isOwner) return true;
  const granted = new Set(capabilities ?? []);

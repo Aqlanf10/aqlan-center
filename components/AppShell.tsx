@@ -72,7 +72,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const canonical = session?.canonical === true;
   const restricted = isGatedRole(session?.role);
-  const scopes = { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope };
+  const scopes = { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope, linkedClinician: session?.linkedClinician };
   const allowedPages = canonical ? canonicalPagesFor(session?.capabilities, session?.isOwner, scopes) : [];
   const currentPage = canonical ? canonicalPageFor(pathname) : null;
   const canonicalReady = currentPage !== null && canonicalPageAllowed(currentPage, session?.capabilities, session?.isOwner, scopes);

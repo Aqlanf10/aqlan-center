@@ -68,7 +68,7 @@ describe("capability presentation", () => {
   expect(canonicalPageAllowed(studioDirectory, [], false)).toBe(false);
   expect(canonicalPageAllowed(studioDirectory, ["staff.view"], false)).toBe(true);
   expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/settings/users"]);
-  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/reports/daily-clinic", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
+  expect(canonicalPagesFor([], true, { linkedClinician: true }).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/reports/daily-clinic", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
   expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance"]);
   expect(isCanonicalPage("/finance/reports")).toBe(false);
   expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/inventory/custody"]);
@@ -134,4 +134,15 @@ it("ortho navigation requires its own clinical grant and patient scope, never ad
   expect(canonicalPageAllowed(canonicalPageFor("/ortho")!, ["clinical.ortho.view"], false, { patientScope: "none", appointmentScope: "all" })).toBe(false);
   expect(canonicalPageAllowed(canonicalPageFor("/ortho")!, ["clinical.plans.view"], false, { patientScope: "all" })).toBe(false);
   expect(isCanonicalPage("/ortho/new")).toBe(false);
+});
+
+it("My Work needs a linked clinician, and admits personal daily schedule and referral queue independently", () => {
+  const work = canonicalPageFor("/my-work")!;
+  expect(canonicalPageAllowed(work, [], true)).toBe(false);
+  expect(canonicalPageAllowed(work, [], true, { linkedClinician: true })).toBe(true);
+  expect(canonicalPageAllowed(work, ["clinical.referrals.manage"], false, { patientScope: "all", appointmentScope: "all" })).toBe(false);
+  expect(canonicalPageAllowed(work, [], false, { linkedClinician: true, patientScope: "own" })).toBe(false);
+  expect(canonicalPageAllowed(work, ["clinical.referrals.manage"], false, { linkedClinician: true, patientScope: "none" })).toBe(false);
+  expect(canonicalPageAllowed(work, [], false, { linkedClinician: true, appointmentScope: "own" })).toBe(true);
+  expect(canonicalPageAllowed(work, ["clinical.referrals.manage"], false, { linkedClinician: true, patientScope: "own" })).toBe(true);
 });
