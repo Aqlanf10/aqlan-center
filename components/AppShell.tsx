@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
+import { CanonicalTodayQueue } from "./today/CanonicalTodayQueue";
 import { CanonicalWorkspace } from "./CanonicalWorkspace";
 import { canonicalPageAllowed, canonicalPageFor, canonicalPagesFor } from "@/lib/canonical-navigation";
 import { useSessionActions } from "./SessionProvider";
@@ -634,7 +635,9 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
           </button>
         </div>
 
-        {canonical && !canonicalReady ? (
+        {canonical && pathname === "/" && allowedPages.some(page => page.href === "/visits") ? (
+          <main dir="rtl" className="min-w-0 flex-1"><CanonicalTodayQueue /></main>
+        ) : canonical && !canonicalReady ? (
           <main dir="rtl" className="min-w-0 flex-1 p-4 lg:p-6">
             <CanonicalWorkspace pathname={pathname} displayName={session.displayName || session.username} pages={allowedPages} />
           </main>
@@ -699,7 +702,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
                 key={item.href}
                 href={item.href}
                 prefetch={false}
-                className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700"
+                className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700"
               >
                 <Icon name={item.icon} className="h-[18px] w-[18px] shrink-0" />
                 <span className="flex-1">{item.label}</span>

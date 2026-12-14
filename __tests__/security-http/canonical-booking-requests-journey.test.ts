@@ -69,7 +69,10 @@ it("browser: the desk opens «طلبات الحجز» from the shell, confirms o
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
   await journey.browserLogin(page, "desk");
   apiCalls.length = 0; failures.length = 0;
-  await page.getByRole("link", { name: "طلبات الحجز" }).first().click();
+  const menu = page.getByRole("navigation", { name: "القائمة السفلية" });
+  const link = menu.getByRole("link", { name: "الطلبات", exact: true });
+  if (!(await link.count())) await menu.getByRole("button", { name: "المزيد" }).click();
+  await link.click();
   await page.waitForURL(/\/requests$/);
   const card = page.locator("li").filter({ hasText: "طالبة حجز تجريبية" });
   await card.getByRole("button", { name: "حدّد موعدًا" }).click();

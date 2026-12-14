@@ -3,20 +3,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { audioAlerts } from "@/lib/audio-alerts";
-import { canReadReceptionHandoff, readReceptionHandoffs, receptionCheckoutHref, type ReceptionHandoffSnapshot } from "@/lib/reception-handoff";
+import { canOpenGovernedCheckout, canReadReceptionHandoff, readReceptionHandoffs, receptionCheckoutHref, type ReceptionHandoffSnapshot } from "@/lib/reception-handoff";
 
 const POLL_MS = 20_000;
 const TIMEOUT_MS = 12_000;
 
 export function ReceptionHandoffs({ children }: { children?: ReactNode }) {
   const session = useSession();
-  if (!session || !canReadReceptionHandoff(session.role)) return <>{children}</>;
+  if (!session || !(session.canonical ? canOpenGovernedCheckout(session) : canReadReceptionHandoff(session.role))) return <>{children}</>;
   // Remount on every principal/authority change; an old request cannot populate another login.
-  const ownerKey = JSON.stringify([session.username, session.role, session.permissions ?? null]);
-  return <ReceptionHandoffRegister key={ownerKey} username={session.username} role={session.role}>{children}</ReceptionHandoffRegister>;
+  const ownerKey = JSON.stringify([session.username, session.role, session.permissions ?? null, session.canonical, session.isOwner, session.patientScope, session.capabilities]);
+  return <ReceptionHandoffRegister key={ownerKey} username={session.username} role={session.role} protectedOwner={session.canonical === true && session.isOwner === true}>{children}</ReceptionHandoffRegister>;
 }
 
-function ReceptionHandoffRegister({ username, role, children }: { username: string; role: string; children?: ReactNode }) {
+function ReceptionHandoffRegister({ username, role, protectedOwner, children }: { username: string; role: string; protectedOwner: boolean; children?: ReactNode }) {
   const [date, setDate] = useState<string | null>(null);
   const [tab, setTab] = useState<"day" | "checkout">("day");
   const [badge, setBadge] = useState<{ count: number; fresh: boolean }>({ count: 0, fresh: false });
@@ -38,15 +38,15 @@ function ReceptionHandoffRegister({ username, role, children }: { username: stri
     <div role="tabpanel" id="today-checkout-panel" aria-labelledby="today-checkout-tab" hidden={tab !== "checkout"}>
       <section className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-3" aria-label="الزيارات الموقّعة للاستقبال">
         <h2 className="text-sm font-extrabold text-emerald-950">التحصيل والخروج</h2>
-        <HandoffWindow username={username} role={role} date={null} onDate={setDate} visible={date === null} onStatus={setBadge} />
-        {date !== null && <HandoffWindow key={date} username={username} role={role} date={date} onDate={setDate} visible />}
+        <HandoffWindow username={username} role={role} protectedOwner={protectedOwner} date={null} onDate={setDate} visible={date === null} onStatus={setBadge} />
+        {date !== null && <HandoffWindow key={date} username={username} role={role} protectedOwner={protectedOwner} date={date} onDate={setDate} visible />}
       </section>
     </div>
   </>;
 }
 
-function HandoffWindow({ username, role, date, onDate, visible, onStatus }: {
-  username: string; role: string; date: string | null; onDate: (date: string | null) => void;
+function HandoffWindow({ username, role, protectedOwner, date, onDate, visible, onStatus }: {
+  username: string; role: string; protectedOwner: boolean; date: string | null; onDate: (date: string | null) => void;
   visible: boolean; onStatus?: (status: { count: number; fresh: boolean }) => void;
 }) {
   const [snapshot, setSnapshot] = useState<ReceptionHandoffSnapshot | null>(null);
@@ -83,7 +83,7 @@ function HandoffWindow({ username, role, date, onDate, visible, onStatus }: {
           setSnapshot(null); setNewIds(new Set()); setState("denied"); seen = null;
           return;
         }
-        const accepted = readReceptionHandoffs(payload, { username, role }, date);
+        const accepted = readReceptionHandoffs(payload, { username, role }, date, protectedOwner);
         if (!active) return;
         if (!accepted) throw new Error("Invalid reception handoff");
         const discovered = seen === null ? [] : accepted.items.filter(row => row.status === "pending" && !seen!.has(row.visitId));
@@ -113,7 +113,7 @@ function HandoffWindow({ username, role, date, onDate, visible, onStatus }: {
       clearInterval(interval); window.removeEventListener("focus", refresh);
       window.removeEventListener("online", refresh); document.removeEventListener("visibilitychange", refresh);
     };
-  }, [username, role, date]);
+  }, [username, role, date, protectedOwner]);
 
   useEffect(() => {
     onStatus?.({ count: snapshot?.items.filter(row => row.status === "pending").length ?? 0, fresh: state === "ready" });

@@ -12,6 +12,12 @@ const SOURCE_LABEL: Record<string, string> = {
   plan: "خطة اتفاق",
 };
 
+type ArrivalView = Omit<ArrivalPanelData, "appointments" | "cases" | "ortho" | "money"> &
+  Partial<Pick<ArrivalPanelData, "appointments" | "cases" | "ortho" | "money">> & {
+    projection?: { appointments?: "own" | "all" | "none"; balances?: boolean; care?: boolean };
+    activeOrtho?: boolean; hasMedicalAlert?: boolean;
+  };
+
 interface LedgerTargets {
   invoices: { id: number; invoiceNumber: string; totalMinor: number; discountMinor: number; baseCurrency?: Currency; status?: string }[];
   plans: { id: number; title: string; baseCurrency?: Currency; status?: string }[];
@@ -24,8 +30,8 @@ interface LedgerTargets {
  * مصدره (قسط الرصيد السابق على opening_currency، أو قسط خطة الاتفاق). التحصيل عبر نافذة التحصيل
  * القائمة نفسها — لا محرك دفعٍ ثانٍ — والدفع ليس شرطًا: «الدفع بعد العلاج» و«إلى الانتظار» متاحان دائمًا.
  */
-export function ArrivalPanel({ patientId, onClose }: { patientId: number; onClose: () => void }) {
-  const [panel, setPanel] = useState<ArrivalPanelData | null>(null);
+export function ArrivalPanel({ patientId, onClose, governed = false }: { patientId: number; onClose: () => void; governed?: boolean }) {
+  const [panel, setPanel] = useState<ArrivalView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [collect, setCollect] = useState<{ suggestion: ArrivalSuggestion | null } | null>(null);
   const [targets, setTargets] = useState<LedgerTargets | null>(null);
@@ -35,35 +41,53 @@ export function ArrivalPanel({ patientId, onClose }: { patientId: number; onClos
     try {
       const response = await fetch(`/api/patients/${patientId}/arrival-panel`, { cache: "no-store" });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) {
+      if (!response.ok || payload?.patientId !== patientId || typeof payload.patientName !== "string"
+        || (governed && (!payload.projection || typeof payload.canCollect !== "boolean"))) {
+        setPanel(null);
         setError(payload?.message ?? "تعذّر تحميل لوحة الوصول.");
         return;
       }
-      setPanel(payload as ArrivalPanelData);
+      const view: ArrivalView = payload;
+      // Hidden groups are absent, not an empty schedule or a zero balance.
+      if (governed) {
+        if (view.projection?.appointments === "none") delete view.appointments;
+        if (view.projection?.care !== true) { delete view.cases; delete view.ortho; }
+        if (view.projection?.balances !== true) delete view.money;
+      }
+      setPanel(view);
       setError(null);
     } catch {
+      setPanel(null);
       setError("تعذّر الاتصال بالخادم.");
     }
-  }, [patientId]);
+  }, [patientId, governed]);
 
   useEffect(() => { void load(); }, [load]);
 
   /* أهداف نافذة التحصيل (الفواتير المفتوحة وخطط الاتفاق) من كشف الحساب القائم — عند فتح التحصيل فقط. */
   const openCollect = async (suggestion: ArrivalSuggestion | null) => {
+    if (!panel?.canCollect || !panel.money || panel.patientId !== patientId) return;
     if (!targets) {
       try {
         const response = await fetch(`/api/patients/${patientId}/ledger`, { cache: "no-store" });
+        if (governed && !response.ok) throw new Error("ledger unavailable");
         if (response.ok) {
           const ledger = await response.json() as LedgerTargets;
+          if (governed && (!Array.isArray(ledger?.invoices) || !Array.isArray(ledger?.plans))) throw new Error("ledger unavailable");
           setTargets({
             invoices: (ledger.invoices ?? []).filter((invoice) => invoice.status === "open"),
             plans: (ledger.plans ?? []).filter((plan) => plan.status === "active"),
           });
         }
       } catch {
+        if (governed) {
+          setError("تَعذّر التحقق من حساب المريض. أعد المحاولة قبل التحصيل.");
+          return;
+        }
         // بلا أهداف تبقى النافذة قادرة على التحصيل على الحساب وعلى الرصيد السابق.
       }
     }
+    setError(null);
     setCollect({ suggestion });
   };
 
@@ -89,12 +113,15 @@ export function ArrivalPanel({ patientId, onClose }: { patientId: number; onClos
         {panel ? (
           <div className="space-y-3">
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs">
-              {panel.appointments.length > 0 ? panel.appointments.map((appointment) => (
+              {panel.appointments && panel.appointments.length > 0 ? panel.appointments.map((appointment) => (
                 <p key={appointment.id} className="font-bold text-navy-900">
                   موعد اليوم {appointment.time}{appointment.plannedTitle ? ` · ${appointment.plannedTitle}` : appointment.type ? ` · ${appointment.type}` : ""}
                   {appointment.doctorName ? <span className="font-semibold text-slate-500"> · {appointment.doctorName}</span> : null}
                 </p>
-              )) : <p className="font-semibold text-slate-500">بلا موعد اليوم — زيارة مباشرة.</p>}
+              )) : panel.appointments && (!governed || panel.projection?.appointments === "all")
+                ? <p className="font-semibold text-slate-500">بلا موعد اليوم — زيارة مباشرة.</p> : null}
+              {panel.hasMedicalAlert ? <p className="font-bold text-red-800">يوجد تنبيه طبي في الملف.</p> : null}
+              {panel.activeOrtho && !panel.ortho ? <p className="font-bold text-violet-800">حالة تقويم نشطة</p> : null}
               {panel.ortho ? (
                 <p className="mt-1 font-bold text-violet-800">
                   حالة تقويم {panel.ortho.legacy ? "(سابقة للنظام) " : ""}· {panel.ortho.phase}
@@ -102,7 +129,7 @@ export function ArrivalPanel({ patientId, onClose }: { patientId: number; onClos
                     ? <span className="font-semibold text-slate-600"> · علوي {panel.ortho.upperWire ?? "—"} / سفلي {panel.ortho.lowerWire ?? "—"}</span> : null}
                 </p>
               ) : null}
-              {panel.cases.filter((one) => !panel.ortho || one.specialty !== "ortho").map((one) => (
+              {panel.cases?.filter((one) => !panel.ortho || one.specialty !== "ortho").map((one) => (
                 <p key={one.title} className="mt-1 font-semibold text-slate-700">حالة نشطة: {one.title}</p>
               ))}
             </div>
@@ -184,6 +211,8 @@ export function ArrivalPanel({ patientId, onClose }: { patientId: number; onClos
           onClose={() => setCollect(null)}
           onSuccess={() => {
             setCollect(null);
+            setTargets(null);
+            setPanel(null);
             setNotice("سُجّل التحصيل.");
             void load();
           }}

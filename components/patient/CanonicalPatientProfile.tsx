@@ -4,6 +4,9 @@ import dynamic from "next/dynamic";
 import { createPatientNavigation, patientDestination, readPatientLocation, type PatientTab, type TreatmentSubTab } from "@/lib/patient-navigation";
 import { TABS, TREATMENT_SUBTABS } from "./PatientTabCatalog";
 import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./PatientPrescriptionHistory";
+import { canOpenGovernedCheckout } from "@/lib/reception-handoff";
+import type { CheckoutVisitRequest } from "@/lib/checkout-visit-request";
+import { CanonicalPatientCheckout } from "./CanonicalPatientCheckout";
 import { CanonicalPatientLedger } from "./CanonicalPatientLedger";
 import { PatientMaterials } from "@/components/PatientMaterials";
 import { CanonicalVisitClinical } from "@/components/CanonicalVisitClinical";
@@ -91,7 +94,7 @@ function OnDemandSection({ title, testId, children }: { title: string; testId: s
   );
 }
 
-export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { patientId: string; initialSearch?: string }) {
+export function CanonicalPatientProfile({ patientId, initialSearch = "", checkoutVisitRequest = null }: { patientId: string; initialSearch?: string; checkoutVisitRequest?: CheckoutVisitRequest }) {
   const session = useSession();
   const canEdit = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.edit");
   const [file, setFile] = useState<PatientFileView | null>(null);
@@ -131,6 +134,9 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
         const payload = await response.json().catch(() => null);
         if (cancelled) return;
         if (!response.ok) { setError(payload?.message ?? "تعذّر تحميل ملف المريض."); return; }
+        if (payload?.patient?.id !== Number(patientId) || typeof payload?.projection?.care !== "boolean") {
+          setError("تعذّر التحقق من ملف المريض."); return;
+        }
         setFile(payload as PatientFileView);
       } catch {
         if (!cancelled) setError("تعذّر الاتصال بالخادم.");
@@ -151,7 +157,8 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
   const sections = TREATMENT_SUBTABS.filter(item => treatment[item.id]);
   const visible = new Set<PatientTab>(["summary"]);
   if (sections.length) visible.add("treatment");
-  if (care) visible.add("today");
+  const checkoutAllowed = canOpenGovernedCheckout(session);
+  if (care || checkoutAllowed) visible.add("today");
   if (ledger || labOrders) visible.add("account");
   if (canReadRx) visible.add("prescriptions");
   if (canViewOldCeph || permitted("clinical.xrays.upload")) visible.add("files");
@@ -314,7 +321,13 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
           onMerged={() => setFileVersion(version => version + 1)} onDeleted={() => { window.location.assign("/patients"); }} />
 
       </>) : null}
-      {tab === "today" ? (
+      {tab === "today" && checkoutVisitRequest !== null ? (
+        checkoutAllowed && typeof checkoutVisitRequest === "number" ? (
+          <CanonicalPatientCheckout patientId={patient.id} visitId={checkoutVisitRequest} patientName={patient.fullName} />
+        ) : <p role="alert">تعذّر التحقق من طلب التحصيل. لم تُفتح زيارة بديلة.</p>
+      ) : tab === "today" && !care ? (
+        <a className="font-bold text-navy-800 underline" href="/visits">اختيار زيارة من سجل التحصيل والخروج</a>
+      ) : tab === "today" ? (
         <section aria-label="زيارة اليوم" className="space-y-3">
           {openToday ? <CanonicalVisitClinical key={openToday.id} visitId={openToday.id} /> :
             <div className="rounded-2xl border border-slate-200 bg-white p-4 text-sm">

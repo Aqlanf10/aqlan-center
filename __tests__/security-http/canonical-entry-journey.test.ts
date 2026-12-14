@@ -192,13 +192,14 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  const legacyCalls: string[] = [];
  page.on("request", request => {
   const path = new URL(request.url()).pathname;
-  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|settings|users|staff-access(?:\/.*)?)$/.test(path)) legacyCalls.push(path);
+  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|settings|users|visits(?:\/readiness)?|appointments|display\/notice|staff-access(?:\/.*)?)$/.test(path)) legacyCalls.push(path);
  });
  await page.goto(`${baseUrl}/login`);
  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
+ await page.getByTestId("canonical-today-queue").waitFor();
  const desktopNav = page.getByRole("navigation", { name: "شاشات الهوية الموحّدة" });
  await desktopNav.getByRole("link", { name: "اليوم", exact: true }).waitFor();
  expect(await desktopNav.getByRole("link", { name: "اليوم", exact: true }).getAttribute("href")).toBe("/visits");
@@ -270,12 +271,15 @@ it("mobile shell keeps navigation usable and logout clears the browser cookie", 
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.manager.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
+ const menu = page.getByRole("button", { name: "المزيد", exact: true });
+ await menu.click();
  const link = page.getByRole("link", { name: "صلاحيات الطاقم" }).first();
  await link.waitFor();
  expect(await link.getAttribute("href")).toBe("/settings/users");
  const box = await link.boundingBox();
  expect(box && box.height >= 44).toBe(true);
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+ await menu.click();
  await page.getByRole("button", { name: "خروج", exact: true }).click();
  await page.waitForURL(/\/login/);
  expect((await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE && cookie.value)).toBeUndefined();

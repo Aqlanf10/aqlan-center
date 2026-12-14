@@ -85,6 +85,9 @@ it("browser: the coordinator's board shows the overdue crown and the backlog, wi
   const apiCalls: string[] = [];
   page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) apiCalls.push(path); });
   await journey.browserLogin(page, "coordinator");
+  // The governed Today queue is the desk landing page; only its scoped queue reads precede the lab board.
+  expect(apiCalls.filter(path => !/^\/api\/auth\/(login|me)$/.test(path) && !["/api/visits", "/api/visits/readiness"].includes(path))).toEqual([]);
+  apiCalls.length = 0;
   await page.goto(`${journey.baseUrl}/lab`);
   const board = page.getByTestId("canonical-lab-board");
   await board.getByTestId("lab-orders").waitFor();

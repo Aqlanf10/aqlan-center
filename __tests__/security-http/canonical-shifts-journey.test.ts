@@ -155,7 +155,7 @@ it.each([390, 1280])("browser: scoped read at %ipx mounts only the canonical fee
     page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) calls.push(path); });
     page.on("pageerror", error => failures.push(error.message));
     await journey.browserLogin(page, "own"); calls.length = 0;
-    await page.getByRole("link", { name: "الصندوق والورديات", exact: true }).first().click();
+    await page.getByRole("link", { name: "المالية", exact: true }).first().click();
     await page.waitForURL(/\/finance$/);
     const view = page.getByTestId("canonical-shifts");
     await view.getByText(/مريض ظاهر للصندوق/).waitFor();
@@ -223,7 +223,7 @@ for (const width of [390, 1280]) it(`records a receipt reprint before opening th
     await page.emulateMedia({ media: "screen" });
     await page.route("**/api/print-log", route => route.abort());
     await page.getByRole("button", { name:"اطبع" }).click();
-    await page.getByRole("alert").waitFor();
+    await page.getByRole("alert").filter({ hasText: "تعذّر تأكيد تسجيل طباعة السند" }).waitFor();
     expect(await page.locator("body").getAttribute("data-print-dialog")).toBeNull();
   } finally { await context.close(); }
 });
