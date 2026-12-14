@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { CanonicalShifts } from "@/components/finance/CanonicalShifts";
 
 /** The canonical shell admits /finance (shifts) and registered /finance/insurance* pages.
@@ -10,6 +11,6 @@ export default function FinanceLayout({ children }: { children: React.ReactNode 
   const session = useSession();
   const pathname = usePathname();
   return session?.canonical === true && pathname === "/finance"
-    ? <CanonicalShifts key={session.username} username={session.username} />
+    ? <><FinanceNavigation currentHref="/finance" /><CanonicalShifts key={session.username} username={session.username} /></>
     : children;
 }

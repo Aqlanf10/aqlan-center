@@ -72,7 +72,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
 
   const canonical = session?.canonical === true;
   const restricted = isGatedRole(session?.role);
-  const scopes = { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope, linkedClinician: session?.linkedClinician };
+  const scopes = { role: session?.role, patientScope: session?.patientScope, appointmentScope: session?.appointmentScope, linkedClinician: session?.linkedClinician };
   const allowedPages = canonical ? canonicalPagesFor(session?.capabilities, session?.isOwner, scopes) : [];
   const currentPage = canonical ? canonicalPageFor(pathname) : null;
   const canonicalReady = currentPage !== null && canonicalPageAllowed(currentPage, session?.capabilities, session?.isOwner, scopes);
@@ -82,7 +82,9 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
   for (const { href, icon, label, mobileLabel } of NAV) {
     const target = href === "/" ? "/visits" : href;
     if (!remainingPages.delete(target)) continue;
-    canonicalNav.push({ href: target, icon, label, mobileLabel });
+    const clinicCommissions = target === "/finance/commissions" &&
+      (session?.isOwner || session?.capabilities?.includes("finance.commissions.view-all"));
+    canonicalNav.push({ href: target, icon, label: clinicCommissions ? "العمولات والمستحقات" : label, mobileLabel });
   }
   if (remainingPages.delete("/reports/daily-clinic")) {
     // This one reviewed report is ready; the entire legacy Reports hub is not.

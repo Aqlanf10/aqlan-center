@@ -28,6 +28,7 @@ export interface CanonicalPage {
  readonly description: string;
 }
 export interface CanonicalRecordScopes {
+ readonly role?: string;
  readonly patientScope?: CanonicalRecordScopeView;
  readonly appointmentScope?: CanonicalRecordScopeView;
  readonly linkedClinician?: boolean;
@@ -59,6 +60,8 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/hr", label: "الموارد البشرية والمهام", anyOf: HR_ENTRY_GRANTS, exact: true, description: "ملفات الطاقم والمهام والعقود والدوام والإجازات والمسير حسب صلاحياتك." },
  { href: "/my-work", label: "عملي السريري", anyOf: ["clinical.referrals.manage"], record: "patient", exact: true, description: "الإحالات إليك ومنك وما عاد إليك ضمن نطاق مرضاك، وجدول مواعيدك اليوم؛ لحساب مرتبط بطبيب." },
  { href: "/finance", label: "الصندوق والورديات", anyOf: ["finance.shifts.view"], exact: true, description: "إجماليات الصندوق، تفاصيل الحركات المسموحة، وفتح الوردية وإقفالها بحسب صلاحياتك." },
+ { href: "/finance/commissions", label: "العمولات والمستحقات", anyOf: ["finance.commissions.view-own", "finance.commissions.view-all"], exact: true, description: "مستحقاتك أو عمولات الأطباء حسب صلاحيتك، مع التفصيل لكل عملة وفترة." },
+ { href: "/finance/reports", label: "التقرير المالي", anyOf: ["reports.financial.view"], exact: true, description: "الإيرادات والمصروفات والصافي بحسب صلاحية كل بند." },
  { href: "/finance/insurance", label: "ذمم شركات التأمين", anyOf: ["reports.financial.view"], exact: true, description: "كشف ذمم وموافقات وتحصيلات شركات التأمين مصنّفة بكل عملة على حدة." },
  { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", anyOf: ["finance.parties.manage"], exact: true, description: "شركات التأمين المتعاقدة ونسب التغطية والحسابات المحاسبية المرتبطة." },
  { href: "/patients/[id]", label: "ملف المريض", anyOf: [], record: "patient", pattern: /^\/patients\/[1-9][0-9]{0,9}$/, description: "ملف مريضٍ ضمن نطاق مرضاك." },
@@ -71,6 +74,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/print/invoice/[id]", pattern: /^\/print\/invoice\/[1-9]\d*$/, label: "الفاتورة", anyOf: ["finance.invoices.view"], record: "patient", description: "طباعة فاتورة المريض." },
  { href: "/print/statement/[id]", pattern: /^\/print\/statement\/[1-9]\d*$/, label: "كشف المريض", anyOf: ["finance.patient-ledger.view"], record: "patient", description: "طباعة كشف حساب المريض." },
  { href: "/print/party/[id]", pattern: /^\/print\/party\/[1-9]\d*$/, label: "كشف الجهة", anyOf: ["finance.suppliers.view"], description: "طباعة كشف حساب الجهة." },
+ { href: "/print/commission-statement/[id]", pattern: /^\/print\/commission-statement\/[1-9]\d*$/, label: "كشف عمولة الطبيب", anyOf: ["finance.commissions.view-own", "finance.commissions.view-all"], description: "كشف عمولة الطبيب؛ الخادم يثبت نطاق العمولة وارتباط الطبيب مستقلًا." },
  { href: "/print/report", pattern: /^\/print\/report$/, label: "طباعة التقرير", anyOf: ["reports.export", "finance.export"], description: "يشترط الخادم أيضًا صلاحية التقرير المُختار." },
  { href: "/reports/daily-clinic", label: "كشف إقفال اليوم", ownerOnly: true, anyOf: [], exact: true, description: "حضور اليوم والأعمال والتحصيل والمصروفات لكل عملة، للمالك الموثّق." },
  { href: "/executive", exact: true, label: "القيادة", anyOf: ["reports.operational.view", "reports.financial.view"], description: "لوحة قيادة المركز بالتقارير التي يتيحها نطاق الحساب." },
@@ -97,6 +101,8 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
  }
  if (page.ownerOnly) return isOwner === true;
  if (isOwner) return true;
+ // Mirror readCanonicalFinanceReport. A missing role cannot establish eligibility.
+ if (page.href === "/finance/reports" && (!scopes.role || scopes.role === "reception")) return false;
  const granted = new Set(capabilities ?? []);
  if (page.anyOf.length > 0 && !page.anyOf.some(capability => granted.has(capability))) return false;
  if (page.record === "patient") return scopes.patientScope === "all" || (!page.wholeScope && scopes.patientScope === "own");

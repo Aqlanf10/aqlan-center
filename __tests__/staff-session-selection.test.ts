@@ -68,9 +68,14 @@ describe("capability presentation", () => {
   expect(canonicalPageAllowed(studioDirectory, [], false)).toBe(false);
   expect(canonicalPageAllowed(studioDirectory, ["staff.view"], false)).toBe(true);
   expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/settings/users"]);
-  expect(canonicalPagesFor([], true, { linkedClinician: true }).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/hr", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/reports/daily-clinic", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
+  expect(canonicalPagesFor([], true, { linkedClinician: true }).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/hr", "/my-work", "/finance", "/finance/commissions", "/finance/reports", "/finance/insurance", "/finance/insurance/settings", "/reports/daily-clinic", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
   expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance"]);
-  expect(isCanonicalPage("/finance/reports")).toBe(false);
+  const report = canonicalPageFor("/finance/reports")!;
+  expect(isCanonicalPage("/finance/reports/other")).toBe(false);
+  expect(canonicalPageAllowed(report, ["reports.financial.view"], false, { role: "accountant" })).toBe(true);
+  expect(canonicalPageAllowed(report, [], false, { role: "accountant" })).toBe(false);
+  expect(canonicalPageAllowed(report, ["reports.financial.view"], false, { role: "reception" })).toBe(false);
+  expect(canonicalPageAllowed(report, ["reports.financial.view"], false)).toBe(false);
   expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/inventory/custody"]);
   expect(isCanonicalPage("/staff-access")).toBe(true);
   expect(isCanonicalPage("/staff-access/unknown")).toBe(false);

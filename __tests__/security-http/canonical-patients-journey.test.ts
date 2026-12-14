@@ -108,7 +108,7 @@ it("browser: the doctor opens the patient list from the shell and sees exactly t
   await page.getByText("مريض تجريبي أول").waitFor();
   await page.getByText("⚠ حساسية بنسلين تجريبية").waitFor();
   expect(await page.getByText("مريض تجريبي ثانٍ").count()).toBe(0);
-  // Only the filters inside the projection; no create form or profile link yet.
+  // Only the permitted filters and profile link, with no create form.
   expect(await page.getByRole("button", { name: "تنبيه طبي" }).count()).toBe(1);
   expect(await page.getByRole("button", { name: "عليهم مبالغ" }).count()).toBe(0);
   expect(await page.getByRole("button", { name: "+ مريض جديد" }).count()).toBe(0);
@@ -167,7 +167,7 @@ it("HTTP: creation needs patients.create, refuses the not-yet-canonical previous
   expect(await journey.ddlLog()).toEqual([]);
 });
 
-it("browser: a reception account creates a patient, confirms a duplicate warning, and sees both in the list", async () => {
+it("browser: a reception account creates a patient, opens each created file and confirms a duplicate warning", async () => {
   const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
   const page = await context.newPage();
   const failures: string[] = [];
@@ -184,8 +184,15 @@ it("browser: a reception account creates a patient, confirms a duplicate warning
   await page.getByLabel("الاسم الكامل").fill("مريضة جديدة تجريبية");
   await page.getByLabel("رقم الجوال").fill("0577777777");
   await page.getByRole("button", { name: "احفظ وافتح الملف", exact: true }).click();
-  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/أُنشئ ملف مريضة جديدة تجريبية/);
-  await page.getByText("مريضة جديدة تجريبية").first().waitFor();
+  await page.waitForURL(/\/patients\/\d+$/);
+  await page.getByTestId("canonical-patient-profile").getByText("مريضة جديدة تجريبية", { exact: true }).first().waitFor();
+  const created0 = await journey.db.query("SELECT id FROM patients WHERE full_name=$1", ["مريضة جديدة تجريبية"]);
+  expect(created0.rows).toEqual([{ id: Number(new URL(page.url()).pathname.split("/").pop()) }]);
+  await page.goBack();
+  await page.waitForURL(/\/patients$/);
+  await page.getByText("مريضة جديدة تجريبية", { exact: true }).first().waitFor();
+
+  if (await page.getByLabel("الاسم الكامل").count() > 0) await page.getByRole("button", { name: "إغلاق", exact: true }).click();
   // Same phone again: the warning names the existing file (all-patient scope); confirm creates.
   await page.getByRole("button", { name: "+ مريض جديد" }).click();
   await page.getByLabel("الاسم الكامل").fill("مريضة ثانية تجريبية");
@@ -195,7 +202,13 @@ it("browser: a reception account creates a patient, confirms a duplicate warning
   await warning.getByText("مريضة جديدة تجريبية").waitFor();
   expect(await warning.locator("a").count()).toBe(0);
   await warning.getByRole("button", { name: "ليس أحدهم — أضف مريضًا جديدًا" }).click();
-  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/أُنشئ ملف مريضة ثانية تجريبية/);
+  await page.waitForURL(/\/patients\/\d+$/);
+  await page.getByTestId("canonical-patient-profile").getByText("مريضة ثانية تجريبية", { exact: true }).first().waitFor();
+  const created1 = await journey.db.query("SELECT id FROM patients WHERE full_name=$1", ["مريضة ثانية تجريبية"]);
+  expect(created1.rows).toEqual([{ id: Number(new URL(page.url()).pathname.split("/").pop()) }]);
+  await page.goBack();
+  await page.waitForURL(/\/patients$/);
+  await page.getByText("مريضة ثانية تجريبية", { exact: true }).first().waitFor();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(failures).toEqual([]);
   await context.close();
@@ -351,16 +364,26 @@ for (const width of [390, 1280]) {
       await file.getByTestId("patient-tab-treatment").click();
       expect(await file.locator('[data-testid^="patient-subtab-"]').count()).toBe(8);
       expect(await file.getByTestId("patient-treatment-section").locator("option").count()).toBe(8);
-      await file.getByTestId("canonical-dental-chart").waitFor();
+      const read = (path: string) => page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return url.pathname === path && r.request().method() === "GET"
+          && (path.startsWith("/api/patients/") || url.searchParams.get("patientId") === String(patient.id));
+      });
+      const base = "/api/patients/" + patient.id + "/";
+      const chart = read(base + "chart");
+      await file.getByTestId("canonical-dental-chart").locator("summary").click();
+      expect((await chart).status()).toBe(200);
       for (const sub of ["plans", "cases", "endo", "ortho", "lab", "referrals", "materials"]) {
+        const result = read(sub === "lab" ? "/api/invoices" : sub === "ortho" ? "/api/ortho" : base + sub);
         if (width < 640) await file.getByTestId("patient-treatment-section").selectOption(sub);
         else await file.getByTestId(`patient-subtab-${sub}`).click();
         expect(new URL(page.url()).searchParams.get("sub")).toBe(sub);
-        if (sub === "plans") await file.getByRole("button", { name: "عرض الخطط السريرية", exact: true }).waitFor();
-        if (sub === "cases") await file.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).waitFor();
-        if (sub === "endo") await file.getByTestId("canonical-endo").waitFor();
-        if (sub === "ortho") await file.getByRole("button", { name: "عرض حالات التقويم", exact: true }).waitFor();
-        if (sub === "lab") await file.getByTestId("canonical-invoice-lab-orders").waitFor();
+        if (sub === "plans") await file.getByRole("button", { name: "عرض الخطط السريرية", exact: true }).click();
+        if (sub === "cases") await file.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).click();
+        if (sub === "endo") await file.getByTestId("canonical-endo").locator("summary").click();
+        if (sub === "ortho") await file.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click();
+        if (sub === "lab") await file.getByTestId("canonical-invoice-lab-orders").locator("summary").click();
+        expect((await result).status(), sub).toBe(200);
         if (sub === "referrals") await file.getByRole("heading", { name: "الإحالات", exact: true }).waitFor();
         if (sub === "materials") await file.getByText("لا توجد مواد مسجلة مصروفة لهذا المريض بعد").waitFor();
       }
@@ -595,3 +618,37 @@ it("browser: owner reviews readiness and seats the exact visit in the patient co
   expect((await journey.db.query("SELECT actor FROM audit_log WHERE entity='visit' AND entity_id=$1 AND action='visit.clear'", [String(visit.id)])).rows)
     .toEqual([{ actor: ACCOUNTS.owner.username }]);
 }, 65_000);
+
+it("browser: personal scope saves without promising access to an unlinked file", async () => {
+  const page = await journey.browser.newPage({ locale: "ar" });
+  try {
+    await journey.browserLogin(page, "creatorOwn");
+    await page.getByRole("link", { name: "المرضى" }).first().click();
+    await page.getByRole("button", { name: "+ مريض جديد" }).click();
+    await page.getByLabel("الاسم الكامل").fill("شخص اصطناعي منفصل");
+    await page.getByLabel("رقم الجوال").fill("0577799999");
+    await page.getByRole("button", { name: "احفظ الملف", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "أُنشئ ملف شخص اصطناعي منفصل" }).waitFor();
+    expect(new URL(page.url()).pathname).toBe("/patients");
+    expect(await page.locator('a[href^="/patients/"]').filter({hasText: "شخص اصطناعي منفصل"}).count()).toBe(0);
+  } finally { await page.close(); }
+});
+
+it("browser: a failed search clears the old directory without reporting a successful empty result", async () => {
+  const page = await journey.browser.newPage({ locale: "ar" });
+  try {
+    await journey.browserLogin(page, "doctor");
+    await page.getByRole("link", { name: "المرضى" }).first().click();
+    await page.getByText("مريض تجريبي أول").waitFor();
+    await page.route("**/api/patients?q=*", route => route.fulfill({
+      status: 503, json: { message: "تعذّر تحديث البحث." },
+    }));
+    await page.getByLabel("بحث عن مريض").fill("SYN-J-2");
+    await page.getByRole("alert").filter({hasText:"تعذّر تحديث البحث."}).waitFor();
+    expect(await page.locator('a[href^="/patients/"]').count()).toBe(0);
+    expect(await page.getByText("لا توجد نتائج مطابقة لخيارات البحث أو الفلتر.").count()).toBe(0);
+    await page.unroute("**/api/patients?q=*");
+    await page.getByLabel("بحث عن مريض").fill("SYN-J-1");
+    await page.getByText("مريض تجريبي أول").waitFor();
+  } finally { await page.close(); }
+});

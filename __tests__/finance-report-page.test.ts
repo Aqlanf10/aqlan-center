@@ -19,6 +19,7 @@ vi.mock("react", async (importOriginal) => {
     }];
   }, useEffect: (effect: () => void | (() => void)) => { harness.effects.push(effect); } };
 });
+vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ username: "SYN", role: "admin" }) }));
 vi.mock("../components/PageHeader", () => ({ PageHeader: ({ children }: { children: ReactNode }) => createElement("header", null, children) }));
 vi.mock("../components/SettingsProvider", () => ({ useSetting: () => "Synthetic clinic", useClinicToday: () => "2026-09-01" }));
 vi.mock("../components/Icon", () => ({ Logo: () => null }));

@@ -1679,8 +1679,10 @@ function dailyReport(ctx: ReportContext): ReportResult {
       dayInvoicesByCurrency.set(invoice.currency, list);
     }
 
-    if (dayInvoices.length > 0) {
-      for (const [currency, invoiceList] of dayInvoicesByCurrency) {
+    // Keep invoice order, then include payments in currencies with no invoice in this period.
+    for (const currency of new Set([...dayInvoicesByCurrency.keys(), ...CURRENCIES])) {
+      const invoiceList = dayInvoicesByCurrency.get(currency);
+      if (invoiceList) {
         let paidForBucket = dayPaidByCurrency[currency];
         for (const invoice of invoiceList) {
           const doctorId = invoice.doctorIds[0] ?? null;
@@ -1701,11 +1703,7 @@ function dailyReport(ctx: ReportContext): ReportResult {
           });
           paidForBucket = 0; // تُنسب تسويات الدلو لأول فاتورة به — إجماليات اليوم تبقى صحيحة.
         }
-      }
-    } else {
-      // لا فواتير اليوم: تسويات كل دلوٍ نشط سطر «تحصيل» بعملته.
-      for (const currency of CURRENCIES) {
-        if (dayPaidByCurrency[currency] === 0) continue;
+      } else if (dayPaidByCurrency[currency] !== 0) {
         rows.push({
           patientId: patient.patientId,
           patientName: patient.name,

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
 import { addDays } from "@/lib/schedule";
 import { CommissionDetailPanel } from "@/components/finance/CommissionDetailPanel";
 import { CommissionOverridesPanel } from "@/components/finance/CommissionOverridesPanel";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { commissionReadIdentity } from "@/lib/commission-ui-scope";
 import { useSession } from "@/components/SessionProvider";
 import { useClinicToday } from "@/components/SettingsProvider";
 
@@ -39,39 +41,74 @@ interface CommissionRow {
   materialRateApplied: boolean;
 }
 
+const EMPTY_ROWS: CommissionRow[] = [];
+
+function validCommissionRow(value: unknown): value is CommissionRow {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.doctorName === "string" && Number.isSafeInteger(row.doctorId) && Number(row.doctorId) > 0
+    && isCurrency(row.currency) && typeof row.commissionPercent === "number" && Number.isFinite(row.commissionPercent)
+    && typeof row.materialRateApplied === "boolean"
+    && ["accruedMinor", "earnedMinor", "paidMinor", "dueMinor", "balanceMinor", "materialRateCostMinor", "unratedCoveredMinor", "netEarnedMinor"]
+      .every(key => Number.isSafeInteger(row[key]));
+}
+
 export default function CommissionsPage() {
+  const session = useSession();
+  // Remount all details and drafts when the authenticated projection changes.
+  return <CommissionWorkspace key={commissionReadIdentity(session)} />;
+}
+
+function CommissionWorkspace() {
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting = CLINIC_BASE_CURRENCY;
   const today = useClinicToday();
   const monthStart = `${today.slice(0, 7)}-01`;
 
-  const [base, setBase] = useState<Currency>(baseSetting);
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(today);
-  const [rows, setRows] = useState<CommissionRow[]>([]);
-  const [isPersonalOnly, setIsPersonalOnly] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const session = useSession();
-
-  const load = useCallback(async (start: string, end: string) => {
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/finance/commissions?from=${start}&to=${end}`, { cache: "no-store" });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
-      setRows(payload.rows as CommissionRow[]);
-      setIsPersonalOnly(Boolean(payload.isPersonalOnly));
-      if (isCurrency(payload.baseCurrency)) setBase(payload.baseCurrency);
-      setError(null);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { void load(from, to); }, [from, to, load]);
+  const canonical = session?.canonical === true;
+  const canManageRates = canonical
+    ? (session.isOwner === true || session.capabilities?.includes("finance.commissions.manage-rates") === true)
+      && (session.isOwner === true || session.patientScope === "all" || session.patientScope === "own")
+    : session?.role === "admin";
+  const query = JSON.stringify([from, to]);
+  const [scope, setScope] = useState({ query, revision: 0 });
+  const [result, setResult] = useState<{ revision: number; rows: CommissionRow[]; personal: boolean; base: Currency; error: string | null } | null>(null);
+  if (scope.query !== query) {
+    setScope({ query, revision: scope.revision + 1 });
+    setResult(null);
+  }
+  const current = result?.revision === scope.revision && scope.query === query ? result : null;
+  const rows = current?.rows ?? EMPTY_ROWS;
+  const base = current?.base ?? baseSetting;
+  // No all-clinic label or data is inferred from a role while a read is pending.
+  const isPersonalOnly = current?.personal ?? !(session?.isOwner || session?.capabilities?.includes("finance.commissions.view-all"));
+  const loading = current === null;
+  const error = current?.error ?? null;
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const revision = scope.revision;
+    void (async () => {
+      let failure = "تعذّر تحميل العمولات. أعد اختيار الفترة للمحاولة مجددًا.";
+      try {
+        const response = await fetch(`/api/finance/commissions?from=${from}&to=${to}`, { cache: "no-store", signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok) {
+          failure = response.status === 401 ? "انتهت الجلسة. سجّل الدخول من جديد." : response.status === 403 ? "غير مصرح لك بعرض العمولات." : failure;
+          throw new Error("commission read refused");
+        }
+        if (!payload || !Array.isArray(payload.rows) || !payload.rows.every(validCommissionRow) || typeof payload.isPersonalOnly !== "boolean" || !isCurrency(payload.baseCurrency)) { failure = "تعذّر التحقق من بيانات العمولات."; throw new Error("invalid commission projection"); }
+        if (active) setResult({ revision, rows: payload.rows, personal: payload.isPersonalOnly, base: payload.baseCurrency, error: null });
+      } catch {
+        if (active) setResult({ revision, rows: [], personal: true, base: baseSetting,
+          error: failure });
+      }
+    })();
+    return () => { active = false; controller.abort(); };
+  }, [from, to, scope.revision, baseSetting]);
 
   /* (تصحيح ٢) الإجمالي لكل عملة على حدة — لا رقمًا واحدًا يمزج عملات. */
   const totalDueByCurrency = useMemo(() => {
@@ -92,6 +129,7 @@ export default function CommissionsPage() {
 
   return (
     <main className="mx-auto max-w-3xl p-4 pb-24">
+      {canonical ? <FinanceNavigation currentHref="/finance/commissions" /> : null}
       <header className="mb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -112,7 +150,7 @@ export default function CommissionsPage() {
           )}
         </div>
 
-        {!isPersonalOnly && (
+        {!canonical && !isPersonalOnly && (
           <nav className="mt-2 flex flex-wrap gap-1.5">
             <a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>
             <a href="/finance/parties" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الأطباء والنسب</a>
@@ -180,7 +218,7 @@ export default function CommissionsPage() {
 
       {loading && rows.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
-      ) : rows.length === 0 ? (
+      ) : error ? null : rows.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">
           {isPersonalOnly
             ? "لا توجد مستحقات مسجلة لحسابك في هذه المدة."
@@ -248,7 +286,7 @@ export default function CommissionsPage() {
                 </p>
               ) : null}
               {row.balanceMinor > 0 ? (
-                isPersonalOnly ? (
+                isPersonalOnly || canonical ? (
                   <div className="mt-2 rounded-xl bg-slate-50 py-2 text-center text-xs font-bold text-slate-600">
                     يُصرف من الاستقبال أو الإدارة بسند صرف عمولة
                   </div>
@@ -265,7 +303,7 @@ export default function CommissionsPage() {
 
       {/* (COMM-DETAIL-1) التفصيل من المحرّك نفسه — والنسب الخاصة بالحالات للمدير وحده. */}
       <CommissionDetailPanel from={from} to={to} base={base} />
-      {session?.role === "admin" ? <CommissionOverridesPanel today={today} /> : null}
+      {canManageRates ? <CommissionOverridesPanel today={today} /> : null}
 
       <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-400">
         الفرق بين «على الفواتير» و«المستحق» هو المرضى الذين لم يدفعوا. الرصيد التراكمي

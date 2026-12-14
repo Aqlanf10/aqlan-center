@@ -8,6 +8,8 @@ import { ReportPrintHeader, ReportPrintFooter } from "@/components/ReportPrintHe
 import { PrintButton } from "@/components/PrintButton";
 import { friendlyDateLong } from "@/lib/reminders";
 import { addDays } from "@/lib/schedule";
+import { useSession } from "@/components/SessionProvider";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
 import { useClinicToday } from "@/components/SettingsProvider";
@@ -24,6 +26,17 @@ import type { VisibleFinanceSummary } from "@/lib/finance-report-visibility";
  */
 
 export default function FinanceReportsPage() {
+  const session = useSession();
+  if (!session) return null;
+  const canonical = session.canonical === true;
+  const canPrint = !canonical || session.isOwner === true ||
+    session.capabilities?.some(c => c === "reports.export" || c === "finance.export") === true;
+  const identity = JSON.stringify([session.username, session.role, canonical, session.isOwner,
+    session.capabilities, session.permissions]);
+  return <FinanceReport key={identity} canonical={canonical} canPrint={canPrint} />;
+}
+
+function FinanceReport({ canonical, canPrint }: { canonical: boolean; canPrint: boolean }) {
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
   const today = useClinicToday();
@@ -86,19 +99,20 @@ export default function FinanceReportsPage() {
   ];
 
   return (
-    <main data-testid="finance-report" className="print-document-on-print mx-auto max-w-3xl p-4 pb-24 print:max-w-none print:p-0 print:bg-white">
+    <main data-testid="finance-report" className={canPrint ? "print-document-on-print mx-auto max-w-3xl p-4 pb-24 print:max-w-none print:p-0 print:bg-white" : "mx-auto max-w-3xl p-4 pb-24 print:hidden"}>
       {/* ترويسة الطباعة: التقرير المالي كان يُطبع بلا اسمٍ ولا شعار — والورقة
           المالية أشد الأوراق حاجةً إلى هويةٍ تحمّل مسؤولية أرقامها. */}
       <div className="mb-3 hidden print:block" dir="rtl">
         <ReportPrintHeader title="التقرير المالي" subtitle="البيانات المالية المصرّح بعرضها" />
       </div>
 
+      {canonical && <div className="print:hidden"><FinanceNavigation currentHref="/finance/reports" /></div>}
       <div className="print:hidden"><PageHeader
         title="التقرير المالي"
         subtitle="البيانات المالية المصرّح بعرضها"
-        links={[...financeLinks("/finance/reports"), { href: "/finance/commissions", label: "العمولات" }]}
+        links={canonical ? undefined : [...financeLinks("/finance/reports"), { href: "/finance/commissions", label: "العمولات" }]}
       >
-        {summary ? <PrintButton /> : null}
+        {summary && canPrint ? <PrintButton /> : null}
       </PageHeader></div>
 
       <div className="mb-3 flex flex-wrap gap-1.5 print:hidden">
