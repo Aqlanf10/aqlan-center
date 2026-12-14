@@ -22,6 +22,8 @@ import {
 import { toWhatsAppNumber } from "@/lib/reminders";
 
 interface PostOpModalProps {
+  /** Only a deliberate template choice. No patient notes in URLs or sharing. */
+  governedPreview?: boolean;
   isOpen: boolean;
   onClose: () => void;
   patientId: number;
@@ -33,6 +35,7 @@ interface PostOpModalProps {
 }
 
 export function PostOpModal({
+  governedPreview = false,
   isOpen,
   onClose,
   patientId,
@@ -47,7 +50,7 @@ export function PostOpModal({
   }, [initialTreatmentText]);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    defaultTemplate.id,
+    governedPreview ? "" : defaultTemplate.id,
   );
   const [customNotes, setCustomNotes] = useState<string>("");
 
@@ -56,7 +59,9 @@ export function PostOpModal({
   const currentTemplate: PostOpTemplate =
     getPostOpTemplate(selectedTemplateId) ?? POST_OP_TEMPLATES[0];
 
+  const selected = !governedPreview || POST_OP_TEMPLATES.some(template => template.id === selectedTemplateId);
   const handleWhatsApp = () => {
+    if (governedPreview) return;
     const message = formatPostOpWhatsAppMessage(
       currentTemplate,
       patientName,
@@ -74,6 +79,7 @@ export function PostOpModal({
   };
 
   const handlePrint = () => {
+    if (governedPreview) return;
     const params = new URLSearchParams();
     params.set("templateId", currentTemplate.id);
     if (customNotes.trim()) {
@@ -90,6 +96,7 @@ export function PostOpModal({
       <div
         className="my-auto flex flex-col max-h-[92vh] w-full max-w-3xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
         role="dialog"
+        aria-label="إرشادات العناية بعد العلاج"
         aria-modal="true"
       >
         {/* ترويسة النافذة */}
@@ -111,6 +118,7 @@ export function PostOpModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="إغلاق إرشادات العناية"
             className="rounded-xl p-2 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
           >
             <X className="h-5 w-5" />
@@ -126,7 +134,7 @@ export function PostOpModal({
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {POST_OP_TEMPLATES.map((tmpl) => {
-                const isSelected = tmpl.id === currentTemplate.id;
+                const isSelected = selected && tmpl.id === currentTemplate.id;
                 return (
                   <button
                     key={tmpl.id}
@@ -146,6 +154,7 @@ export function PostOpModal({
             </div>
           </div>
 
+          {selected && <>
           {/* بطاقة ملخص الإجراء */}
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
             <div className="flex items-center gap-2 mb-1">
@@ -236,8 +245,9 @@ export function PostOpModal({
             </div>
           </div>
 
+          </>}
           {/* ملاحظات الطبيب المخصصة للمريض */}
-          <div>
+          {!governedPreview && <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
               ✍️ ملاحظة أو توجيه خاص من الطبيب (اختياري، ستُضاف لرسالة الواتساب والطباعة):
             </label>
@@ -248,7 +258,7 @@ export function PostOpModal({
               placeholder="مثال: يرجى الحضور بعد 7 أيام لإزالة الخياطة، أو الالتزام بوضع كمادة دافئة بدءاً من الغد..."
               className="w-full rounded-2xl border border-slate-300 p-3 text-xs focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             />
-          </div>
+          </div>}
         </div>
 
         {/* تذييل النافذة والإجراءات */}
@@ -261,6 +271,10 @@ export function PostOpModal({
             إغلاق
           </button>
 
+          {governedPreview ? (selected ?
+            <a className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-navy-900"
+              href={`/print/post-op/${patientId}?templateId=${encodeURIComponent(currentTemplate.id)}`}
+              target="_blank" rel="noopener noreferrer">معاينة كرت العناية (A5)</a> : null) :
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -279,7 +293,7 @@ export function PostOpModal({
               <Send className="h-4 w-4" />
               <span>إرسال الإرشادات للمريض عبر واتساب</span>
             </button>
-          </div>
+          </div>}
         </div>
       </div>
     </div>

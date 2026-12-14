@@ -269,8 +269,13 @@ export default async function PostOpPrintPage({
           }}
         >
           <div>
-            <span>الطبيب المعالج: </span>
-            <strong style={{ color: "#0f172a" }}>د. {actorUsername}</strong>
+            {selected.kind === "canonical" ? <>
+              <span>أعدّ البطاقة حساب: </span>
+              <strong style={{ color: "#0f172a" }}>{actorUsername}</strong>
+            </> : <>
+              <span>الطبيب المعالج: </span>
+              <strong style={{ color: "#0f172a" }}>د. {actorUsername}</strong>
+            </>}
           </div>
           <div>
             <span>طوارئ واستفسارات المركز: </span>

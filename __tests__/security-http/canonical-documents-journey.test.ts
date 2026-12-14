@@ -175,3 +175,85 @@ it("browser: reception uploads an external X-ray without seeing a photo; owner r
     } finally { await context.close(); }
   }
 }, 90_000);
+
+it("browser: patient-specific previews read one scoped dossier and stored consent; no clinical shortcut at reception", async () => {
+  const fixture = await journey.login("doctor");
+  const uploaded = await upload(ids.mine, fixture.cookie, {
+    title: "إقرار وهمي للاختبار", kind: "consent", requestKey: "synthetic-consent-history-0001",
+    note: JSON.stringify({ templateId: "synthetic-only", procedureName: "اختبار فقط", title: "إقرار وهمي للاختبار",
+      signatoryName: "TEST-NOT-A-SIGNATURE", signatoryRelation: "self" }),
+  }, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
+  expect(uploaded.status).toBe(201);
+  const id = (await uploaded.json()).id;
+  for (const role of ["viewer", "doctor", "owner"] as const) {
+    const context = await journey.browser.newContext({ viewport: { width: role === "owner" ? 1280 : 390, height: 864 } });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await journey.browserLogin(page, role);
+      const writes: string[] = [];
+      const bytes: string[] = [];
+      context.on("request", request => {
+        const url = new URL(request.url());
+        if (!["GET", "HEAD"].includes(request.method()) || url.origin !== journey.baseUrl) writes.push(url.pathname);
+        if (url.pathname.startsWith("/api/documents/")) bytes.push(url.pathname);
+      });
+      await page.goto(journey.baseUrl + "/patients/" + ids.mine);
+      const file = page.getByTestId("canonical-patient-profile");
+      await file.getByTestId("patient-tab-summary").waitFor();
+      const dossier = file.getByRole("link", { name: /الملف الشامل/ });
+      const consent = file.getByRole("button", { name: "إقرارات الموافقة" });
+      const care = file.getByRole("button", { name: "إرشادات العناية بعد العلاج" });
+      if (role === "viewer") {
+        expect(await dossier.or(consent).or(care).count()).toBe(0);
+        expect(bytes).toEqual([]);
+        continue;
+      }
+      const open = async (link: typeof dossier, expected: string) => {
+        const [view] = await Promise.all([context.waitForEvent("page", { timeout: 10_000 }), link.click()]);
+        await view.waitForLoadState("domcontentloaded");
+        expect(view.url()).toBe(journey.baseUrl + expected);
+        return view;
+      };
+      const summary = await open(dossier, "/print/dossier/" + ids.mine);
+      await summary.getByTestId("patient-dossier-scope").waitFor({ timeout: 8000 });
+      expect(await summary.locator("body").innerText()).toContain("SYN-DJ-1");
+      if (role === "doctor") expect(await summary.locator("body").innerText()).not.toContain("إجمالي الفواتير");
+      await summary.close();
+      await consent.click();
+      const section = file.getByRole("region", { name: "إقرارات الموافقة" });
+      const saved = section.getByRole("link", { name: "معاينة الإقرار المحفوظ #" + id });
+      await saved.waitFor();
+      expect(bytes).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      const signed = await open(saved, "/print/consent/" + ids.mine + "?docId=" + id);
+      const record = signed.locator('[data-consent-mode="signed"]');
+      await record.locator("[data-no-snapshot]").waitFor({ timeout: 8000 });
+      expect(await record.innerText()).toContain("TEST-NOT-A-SIGNATURE");
+      const marker = record.locator("[data-signature-img]");
+      expect(await marker.getAttribute("src")).toBe("/api/documents/" + id);
+      await marker.evaluate((image: HTMLImageElement) => image.decode());
+      expect(bytes).toEqual(["/api/documents/" + id]);
+      await signed.close();
+      await section.getByRole("combobox").selectOption("surgical_extraction");
+      const blank = await open(section.getByRole("link", { name: "معاينة النموذج غير الموقّع" }),
+        "/print/consent/" + ids.mine + "?templateId=surgical_extraction");
+      await blank.locator('[data-consent-mode="blank"]').waitFor({ timeout: 8000 });
+      expect(await blank.locator("[data-signature-img]").count()).toBe(0);
+      await blank.close();
+      await consent.click();
+      await care.click();
+      const modal = page.getByRole("dialog", { name: "إرشادات العناية بعد العلاج" });
+      expect(await modal.getByRole("link").count()).toBe(0);
+      expect(await modal.getByRole("button", { name: /واتساب/ }).count()).toBe(0);
+      expect(await modal.locator("textarea").count()).toBe(0);
+      await modal.getByRole("button", { name: /معالجة جذور الأسنان/ }).click();
+      const card = await open(modal.getByRole("link", { name: /معاينة كرت العناية/ }), "/print/post-op/" + ids.mine + "?templateId=endodontics");
+      await card.getByText(/كود الإجراء: endodontics/).first().waitFor({ timeout: 8000 });
+      expect(await card.locator("body").innerText()).toContain(ACCOUNTS[role].username);
+      expect(await card.locator("body").innerText()).not.toContain("الطبيب المعالج:");
+      await card.close();
+      expect(writes).toEqual([]);
+    } finally { await context.close(); }
+  }
+}, 90_000);

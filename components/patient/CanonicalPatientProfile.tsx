@@ -8,6 +8,9 @@ import { canOpenGovernedCheckout } from "@/lib/reception-handoff";
 import type { CheckoutVisitRequest } from "@/lib/checkout-visit-request";
 import { PatientCockpit } from "./PatientCockpit";
 import { CanonicalPatientCheckout } from "./CanonicalPatientCheckout";
+import { CONSENT_TEMPLATES } from "@/lib/consent-templates";
+import { parseStoredConsent } from "@/lib/consent-record";
+import { PostOpModal } from "@/components/PostOpModal";
 import { PrescriptionModal } from "@/components/PrescriptionModal";
 import { ArrivalPanel } from "@/components/ArrivalPanel";
 import { CanonicalPatientLedger } from "./CanonicalPatientLedger";
@@ -248,6 +251,9 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
           {patient.altPhone ? <a href={`tel:${patient.altPhone}`} dir="ltr" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 px-3 text-sm font-bold text-navy-800">{patient.altPhone}</a> : null}
         </div>
         {shortcuts && <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
+          {care && (session?.isOwner || session?.role === "doctor") && !arrivalOpen && !writingRx &&
+            (tab === "summary" || tab === "today") && <PatientPrintActions
+              patientId={patient.id} patientName={patient.fullName} stored={permitted("clinical.xrays.view")} />}
           {mayPrescribe && (tab === "summary" || tab === "prescriptions") &&
             <button type="button" className="min-h-11 rounded-xl border px-3 text-navy-800"
               data-testid="patient-prescription-new" onClick={() => setWritingRx(true)}>℞ وصفة طبية</button>}
@@ -543,6 +549,67 @@ function usePatientSection<T>(url: string | null, version = 0): { data: T | null
     return () => { cancelled = true; };
   }, [url, version]);
   return state;
+}
+
+// The chart only offers the tools to clinical users inside the current
+// projection. Each print route separately checks the live canonical scope.
+function PatientPrintActions({ patientId, patientName, stored }: { patientId: number; patientName: string; stored: boolean }) {
+  const [pane, setPane] = useState<"consent" | "post-op" | null>(null);
+  const [template, setTemplate] = useState("");
+  const consentId = useId();
+  return <>
+    <a href={`/print/dossier/${patientId}`} target="_blank" rel="noopener noreferrer" title="طباعة الملف الطبي السريري الشامل A4"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-700 hover:bg-slate-50">
+      <span>🖨️</span><span>الملف الشامل</span>
+    </a>
+    <button type="button" className="min-h-11 rounded-xl border px-3 text-navy-800" aria-expanded={pane === "consent"}
+      aria-controls={consentId} onClick={() => setPane(pane === "consent" ? null : "consent")}>إقرارات الموافقة</button>
+    <button type="button" className="min-h-11 rounded-xl border px-3 text-emerald-800"
+      onClick={() => setPane("post-op")}>إرشادات العناية بعد العلاج</button>
+    {pane === "post-op" && <PostOpModal governedPreview isOpen patientId={patientId} patientName={patientName} onClose={() => setPane(null)} />}
+    {pane === "consent" && <section id={consentId} aria-label="إقرارات الموافقة" className="w-full min-w-0 space-y-3 rounded-xl border bg-slate-50 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="grid w-full min-w-0 gap-1 text-slate-700">نموذج غير موقّع للقراءة والتوقيع باليد
+          <select className="min-h-11 w-full min-w-0 rounded-lg border bg-white px-2" value={template} onChange={event => setTemplate(event.target.value)}>
+            <option value="">اختر الإجراء</option>
+            {CONSENT_TEMPLATES.map(form => <option key={form.id} value={form.id}>{form.procedureName}</option>)}
+          </select>
+        </label>
+        {CONSENT_TEMPLATES.some(form => form.id === template) &&
+          <a className="text-navy-800 underline" href={`/print/consent/${patientId}?templateId=${encodeURIComponent(template)}`}
+            target="_blank" rel="noopener noreferrer">معاينة النموذج غير الموقّع</a>}
+      </div>
+      {stored && <ConsentHistory patientId={patientId} />}
+    </section>}
+  </>;
+}
+
+interface StoredDocument {
+  patientId: number; id: number; kind: string; removedAt: string | null; isImage: boolean;
+  note: string | null; title: string; takenOn: string | null;
+}
+
+// No photo or signature bytes are fetched to populate this list. A print
+// preview receives the stored record ID only, never a template override.
+function ConsentHistory({ patientId }: { patientId: number }) {
+  const list = usePatientSection<{ documents: StoredDocument[] }>(`/api/patients/${patientId}/documents`);
+  if (list.error) return <p role="alert">{list.error}</p>;
+  if (!list.data) return <p role="status">جارٍ تحميل الإقرارات المحفوظة…</p>;
+  const rows = list.data.documents;
+  if (!Array.isArray(rows) || rows.some(row => row?.patientId !== patientId || !Number.isSafeInteger(row.id) || row.id <= 0))
+    return <p role="alert">تعذّر التحقق من سجل الإقرارات.</p>;
+  const records = rows.filter(row => row.kind === "consent" && row.removedAt === null);
+  return <div className="space-y-2">
+    <h2 className="text-sm font-bold text-navy-900">الإقرارات المحفوظة</h2>
+    {!records.length ? <p>لا توجد إقرارات محفوظة.</p> : records.map(row =>
+      <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white p-2">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{row.title} · #{row.id} {row.takenOn}</span>
+        {row.isImage === true && typeof row.note === "string" && parseStoredConsent(row.note) ?
+          <a href={`/print/consent/${patientId}?docId=${row.id}`} target="_blank" rel="noopener noreferrer"
+            className="text-navy-800 underline">معاينة الإقرار المحفوظ #{row.id}</a>
+          : <span className="text-amber-800">المرفق ليس سجل توقيع قابلًا لإعادة الطباعة.</span>}
+      </div>)}
+  </div>;
 }
 
 interface MedicalHistoryView {
