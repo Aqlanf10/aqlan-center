@@ -9,6 +9,7 @@ import {
   TASK_LINK_KIND_LABEL, TASK_PRIORITY_LABEL, TASK_STATUS_LABEL,
   type TaskLinkKind, type TaskPriority, type TaskStatus,
 } from "@/lib/hr-shared";
+import { governedHr } from "@/lib/hr-navigation";
 import { canAssignTasks, canUseTasks } from "@/lib/hr-shared";
 import type { SessionInfo } from "@/components/SessionProvider";
 
@@ -131,8 +132,9 @@ export function HrTasksPanel({ session }: { session: SessionInfo | null }) {
 }
 
 function OwnerTaskPanel({session,pending,onPending}:{session:SessionInfo|null;pending:PendingTaskCreation|undefined;onPending:PendingTaskChange}){
-  const oversight = canAssignTasks(session?.role);
-  const allowed = canUseTasks(session?.role);
+  const access = governedHr(session);
+  const oversight = access ? access.has("hr.directory.view") : canAssignTasks(session?.role);
+  const allowed = access ? access.allows("tasks") : canUseTasks(session?.role);
   const [scope, setScope] = useState<"mine" | "team">(oversight ? "team" : "mine");
   const [view, setView] = useState<"list" | "board">("list");
   const [statusFilter, setStatusFilter] = useState<"" | TaskStatus>("");

@@ -253,11 +253,12 @@ export function OwnerTrashModal({
         }
         return;
       }
-      setMessage(data.summaryAr ?? "نُقل السجل إلى سلة المحذوفات.");
+      const confirmation = data.summaryAr ?? "نُقل السجل إلى سلة المحذوفات.";
       setPreview(null);
       setMoveReason("");
       setSelectedEntityId("");
       await loadBin();
+      setMessage(confirmation);
       await onChanged?.();
     } catch {
       setError("حدث خطأ أثناء النقل إلى سلة المحذوفات.");
@@ -295,11 +296,12 @@ export function OwnerTrashModal({
         setError(data.message ?? "تعذّرت استعادة السجل من سلة المحذوفات.");
         return;
       }
-      setMessage(data.summaryAr ?? "تمت استعادة السجل بمعرّفه الأصلي بنجاح.");
+      const confirmation = data.summaryAr ?? "تمت استعادة السجل بمعرّفه الأصلي بنجاح.";
       setRestoreTargetId(null);
       setRestoreReason("");
       setAllowExpiredOverride(false);
       await loadBin();
+      setMessage(confirmation);
       await onChanged?.();
     } catch {
       setError("حدث خطأ أثناء الاستعادة من سلة المحذوفات.");

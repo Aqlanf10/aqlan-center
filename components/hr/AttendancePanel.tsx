@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
+import { governedHr } from "@/lib/hr-navigation";
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Clock, Download, LogOut, Plus } from "lucide-react";
 import { useHrStaffSelection } from "./HrNavigation";
@@ -43,7 +46,12 @@ function computeRangeStart(anchorDate: string, mode: RangeMode): string {
 }
 
 export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
-  const [subTab, setSubTab] = useState<"records" | "corrections" | "schedules">("records");
+  const access = governedHr(useSession());
+  const canRecord = access?.has("hr.attendance.record") ?? true;
+  const canListStaff = access?.has("hr.directory.view") ?? true;
+  const canReadProfiles = access?.allows("staff") ?? isAdmin;
+  const canSchedule = access?.has("hr.schedules.manage") ?? isAdmin;
+  const [subTab, setSubTab] = useState<"records" | "corrections" | "schedules">(canRecord ? "records" : "schedules");
   const [records, setRecords] = useState<AttendanceItem[]>([]);
   const [corrections, setCorrections] = useState<CorrectionItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -175,7 +183,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const loadStaff = useCallback(async () => {
     try {
-      const res = await fetch(isAdmin ? "/api/hr/staff" : "/api/hr/directory", { cache: "no-store" });
+      const res = await fetch(canReadProfiles ? "/api/hr/staff" : "/api/hr/directory", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (alive.current && Array.isArray(data)) {
@@ -185,14 +193,16 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     } catch {
       // Non-fatal auxiliary load
     }
-  }, [isAdmin]);
+  }, [canReadProfiles]);
 
   useEffect(() => {
-    void loadAttendance();
-    void loadCorrections();
-    void loadSchedules();
-    void loadStaff();
-  }, [loadAttendance, loadCorrections, loadSchedules, loadStaff]);
+    if (canRecord) void loadAttendance();
+    if (canRecord && isAdmin) void loadCorrections();
+    if (canListStaff) {
+      void loadSchedules();
+      void loadStaff();
+    }
+  }, [canRecord, isAdmin, canListStaff, loadAttendance, loadCorrections, loadSchedules, loadStaff]);
 
   const handlePunch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,7 +481,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
       {/* Sub Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-navy-100 pb-3">
         <div className="flex flex-wrap gap-2">
-          <button
+          {canRecord && <button
             type="button"
             onClick={() => setSubTab("records")}
             className={`rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition ${
@@ -479,7 +489,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
             }`}
           >
             سجل الحضور اليومي
-          </button>
+          </button>}
           {isAdmin && (
             <button
               type="button"
@@ -498,7 +508,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
               )}
             </button>
           )}
-          <button
+          {canListStaff && <button
             type="button"
             onClick={() => setSubTab("schedules")}
             className={`rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition ${
@@ -506,11 +516,11 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
             }`}
           >
             جداول الدوام والورديات
-          </button>
+          </button>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {subTab === "records" && filteredRecords.length > 0 && (
+          {subTab === "records" && (access?.canExport ?? true) && filteredRecords.length > 0 && (
             <button
               type="button"
               onClick={exportAttendanceCsv}
@@ -520,7 +530,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
               <span>تصدير CSV</span>
             </button>
           )}
-          <button
+          {canRecord && canListStaff && <button
             type="button"
             onClick={() => {
               const now = new Date();
@@ -533,7 +543,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
           >
             <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>تسجيل بصمة يدوية</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -602,7 +612,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              {canListStaff && <div className="flex items-center gap-1.5">
                 <label className="text-xs font-semibold text-navy-500">الموظف:</label>
                 <select
                   value={selectedStaff}
@@ -616,7 +626,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
                     </option>
                   ))}
                 </select>
-              </div>
+              </div>}
 
               <div className="flex items-center gap-1.5">
                 <label className="text-xs font-semibold text-navy-500">الحالة:</label>
@@ -885,7 +895,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-navy-900">جداول العمل وأنماط الورديات</h3>
-            {isAdmin && (
+            {canSchedule && canListStaff && (
               <button
                 type="button"
                 onClick={() => {
@@ -935,7 +945,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
         </div>
       )}
 
-      {isAdmin && (
+      {canReadProfiles && canSchedule && (
         <div className="flex min-w-0 flex-wrap items-end gap-3 rounded-xl border border-navy-100 bg-white p-3">
           <label className="grid min-w-0 flex-1 gap-1 text-sm">
             جدول مؤرخ لموظف

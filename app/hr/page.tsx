@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { HR_TABS, PROFILE_TABS, hrHref, hrId, type HrTab, type HrProfileTab } from '@/lib/hr-navigation';
+import { governedHr, HR_TABS, PROFILE_TABS, hrHref, hrId, type HrTab, type HrProfileTab } from '@/lib/hr-navigation';
 import { HrNavigationContext } from '@/components/hr/HrNavigation';
 import { createContractSaveAdmissionGate, type ContractSaveAdmissionLease, type PendingContractSave } from "@/lib/hr-contract-save-receipt";
 import { useSession } from "@/components/SessionProvider";
@@ -51,17 +51,24 @@ const serverHydrated = () => false;
 export default function HrPage() {
   return <Suspense fallback={<p role="status">جارٍ تحميل الموارد البشرية…</p>}><HrPageView /></Suspense>;
 }
+function useContractAdmission(owner: string, admin: boolean, tab: HrTab | undefined) {
+  return useMemo(() => Object.freeze({ owner, admin, contractsVisible: tab === "contracts" }), [owner, admin, tab]);
+}
+
 function HrPageView() {
   const session = useSession();
   const searchParams = useSearchParams(), router = useRouter();
   const query = searchParams.toString();
   const requestedTab = searchParams.get('tab') as HrTab;
   const hydrated = useSyncExternalStore(subscribeHydration, clientHydrated, serverHydrated);
-  const admin = isAdmin(session?.role);
-  const allowed = (id: HrTab) => ['tasks', 'leaves'].includes(id) || admin || (id === 'attendance' && session?.role === 'reception');
-  const tab = HR_TABS.includes(requestedTab) && allowed(requestedTab) ? requestedTab : 'tasks';
-  const staffId = admin || session?.role === 'reception' ? hrId(searchParams.get('staffId')) : '';
-  const contractId = admin ? hrId(searchParams.get('contractId')) : '';
+  const access = governedHr(session);
+  // "admin" is the existing contract save lease. Never infer canonical rights from a role label.
+  const admin = access ? access.canEditContracts : isAdmin(session?.role);
+  const allowed = (id: HrTab) => access ? access.allows(id) : ['tasks', 'leaves'].includes(id) || admin || (id === 'attendance' && session?.role === 'reception');
+  const tab = HR_TABS.includes(requestedTab) && allowed(requestedTab) ? requestedTab : HR_TABS.find(allowed);
+  const canSelectStaff = access ? access.allows('staff') || tab === 'leaves' || tab === 'attendance' : admin || session?.role === 'reception';
+  const staffId = canSelectStaff ? hrId(searchParams.get('staffId')) : '';
+  const contractId = allowed('contracts') ? hrId(searchParams.get('contractId')) : '';
   const requestedProfileTab = searchParams.get('profileTab') as HrProfileTab;
   const profileTab = PROFILE_TABS.includes(requestedProfileTab) ? requestedProfileTab : 'overview';
   const href = (patch: Record<string, string | null>) => hrHref(query, patch);
@@ -73,7 +80,7 @@ function HrPageView() {
   const [trashRefreshEpoch, setTrashRefreshEpoch] = useState(0);
   const contractSavesRef = useRef(contractSaves);
   const [saveAdmissionGate] = useState(createContractSaveAdmissionGate);
-  const saveAdmission = useMemo(() => Object.freeze({ owner, admin, contractsVisible: tab === "contracts" }), [owner, admin, tab]);
+  const saveAdmission = useContractAdmission(owner, admin, tab);
   // Commit, never render, advances the live owner/tab generation. An old A
   // callback is not admitted after A -> B -> A or a detach/reopen cycle.
   useLayoutEffect(() => saveAdmissionGate.commit(saveAdmission), [saveAdmissionGate, saveAdmission]);
@@ -101,6 +108,8 @@ function HrPageView() {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [contractSaves]);
 
+  if (!tab) return null;
+
   const TABS: Array<{ id: HrTab; label: string; ariaLabel?: string; Icon: typeof CheckSquare; visible: boolean }> = [
     { id: "tasks", label: "المهام", ariaLabel: "✓ المهام", Icon: CheckSquare, visible: true },
     { id: "staff", label: "الطاقم", Icon: Users, visible: admin },
@@ -113,6 +122,7 @@ function HrPageView() {
     { id: "settings", label: "الإعدادات", Icon: Settings, visible: admin },
   ];
 
+  const projection = access ? JSON.stringify([owner, session?.isOwner, session?.capabilities]) : undefined;
   return (
     <HrNavigationContext.Provider value={{ staffId, profileTab, contractId, href,
       selectStaff: id => router.push(href({ staffId: id || null, contractId: null }), { scroll: false }),
@@ -145,7 +155,7 @@ function HrPageView() {
           aria-busy={!hydrated}
           className="flex gap-1 overflow-x-auto no-scrollbar scroll-smooth"
         >
-          {TABS.filter((t) => t.visible).map((t) => {
+          {TABS.filter((t) => access ? access.allows(t.id) : t.visible).map((t) => {
             const isActive = tab === t.id;
             const TabIcon = t.Icon;
             const className = `flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-colors duration-150 ${
@@ -179,19 +189,21 @@ function HrPageView() {
       {/* Main Tab Panels with smooth mounting */}
       <main className="min-h-[500px]">
         <HrHistoryDraftProvider view={tab}>
+        <Fragment key={projection}>
         {tab === "tasks" && <HrTasksPanel session={session} />}
-        {tab === "staff" && admin && <HrStaffPanel key={`${owner}:${staffId}:${trashRefreshEpoch}`} />}
-        {tab === "identity" && admin && <HrIdentityPreviewPanel key={`${owner}:${trashRefreshEpoch}`} />}
-        {tab === "contracts" && admin && <HrContractsPanel key={`${owner}:${staffId}:${contractId}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} refreshTrigger={trashRefreshEpoch} />}
-        {tab === "attendance" && <HrAttendancePanel key={`${owner}:${staffId}`} isAdmin={admin} />}
-        {tab === "leaves" && <HrLeavesPanel key={`${owner}:${staffId}`} isAdmin={admin} />}
-        {tab === "payroll" && admin && <div key={owner} className="space-y-4"><HrPayrollHistoryPanel /><HrPayrollPanel /></div>}
-        {tab === "reports" && admin && <HrReportsPanel key={`${owner}:${trashRefreshEpoch}`} />}
-        {tab === "settings" && admin && <HrSettingsPanel key={owner} />}
+        {tab === "staff" && <HrStaffPanel key={`${owner}:${staffId}:${trashRefreshEpoch}`} />}
+        {tab === "identity" && <HrIdentityPreviewPanel canReconcile={access?.canLink ?? true} key={`${owner}:${trashRefreshEpoch}`} />}
+        {tab === "contracts" && <HrContractsPanel key={`${owner}:${staffId}:${contractId}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} refreshTrigger={trashRefreshEpoch} />}
+        {tab === "attendance" && <HrAttendancePanel key={`${owner}:${staffId}`} isAdmin={access ? access.has('hr.attendance.correct') : admin} />}
+        {tab === "leaves" && <HrLeavesPanel key={`${owner}:${staffId}`} isAdmin={access ? access.has('hr.leaves.approve') : admin} />}
+        {tab === "payroll" && <div key={owner} className="space-y-4"><HrPayrollHistoryPanel directoryOnly={!!access && !access.allows('staff')} /><HrPayrollPanel /></div>}
+        {tab === "reports" && <HrReportsPanel key={`${owner}:${trashRefreshEpoch}`} />}
+        {tab === "settings" && <HrSettingsPanel key={owner} />}
+        </Fragment>
         </HrHistoryDraftProvider>
       </main>
       {ownerTrashOpen && session?.isOwner ? (
-        <OwnerTrashModal
+        <OwnerTrashModal key={projection}
           onClose={() => setOwnerTrashOpen(false)}
           onChanged={() => setTrashRefreshEpoch((n) => n + 1)}
         />

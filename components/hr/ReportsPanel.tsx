@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
+import { governedHr } from "@/lib/hr-navigation";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { useHrReadEpoch } from "./useHrReadEpoch";
@@ -64,6 +67,7 @@ function departmentLabel(code: string): string {
 }
 
 export function HrReportsPanel() {
+  const access = governedHr(useSession());
   const readEpoch = useHrReadEpoch();
   const sequence = useRef(0);
   const [report, setReport] = useState<HrReportData | null>(null);
@@ -177,14 +181,14 @@ export function HrReportsPanel() {
             <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>تحديث البيانات</span>
           </button>
-          <button
+          {(access?.canExport ?? true) && <button
             type="button"
             onClick={exportSummaryCsv}
             className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 text-navy-700 hover:bg-navy-50"
           >
             <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>تصدير CSV</span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => window.print()}
@@ -351,12 +355,12 @@ export function HrReportsPanel() {
                     <td className="px-3 py-2 font-mono text-navy-600">{c.endDate}</td>
                     <td className="px-3 py-2 font-bold text-amber-700">{c.daysRemaining} يوم</td>
                     <td className="px-3 py-2 text-center">
-                      <a
+                      {(access?.allows("staff") ?? true) ? <a
                         href={`/print/hr/contracts/${c.id}`}
                         className="rounded-lg border border-navy-200 px-2.5 py-1 font-semibold whitespace-nowrap shrink-0 text-navy-700 hover:bg-navy-50"
                       >
                         معاينة
-                      </a>
+                      </a> : "—"}
                     </td>
                   </tr>
                 ))}

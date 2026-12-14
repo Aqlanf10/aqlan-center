@@ -12,7 +12,7 @@ function makeReconcileRequestId(): string {
 }
 
 /** Read-only identity preview + explicitly gated, audited reconciliation workflow. */
-export function HrIdentityPreviewPanel() {
+export function HrIdentityPreviewPanel({ canReconcile = true }: { canReconcile?: boolean }) {
   const [preview, setPreview] = useState<IdentityPreview | null>(null);
   const [userIds, setUserIds] = useState<number[]>([]), [partyIds, setPartyIds] = useState<number[]>([]);
   const [staffId, setStaffId] = useState(''), [confirmed, setConfirmed] = useState(false);
@@ -329,7 +329,7 @@ export function HrIdentityPreviewPanel() {
         </form>
       </details>
 
-      <details data-testid="identity-reconcile-section" className="min-w-0 rounded-2xl border border-navy-200 bg-white p-4">
+      {canReconcile && <details data-testid="identity-reconcile-section" className="min-w-0 rounded-2xl border border-navy-200 bg-white p-4">
         <summary className="cursor-pointer font-bold text-navy-900">
           تسوية واعتماد ربط سجل قائم (بصلاحية صريحة وسبب وموافقة على الخطة)
         </summary>
@@ -504,7 +504,7 @@ export function HrIdentityPreviewPanel() {
             ✓ تم تطبيق التسوية بنجاح — رقم التشغيل: <span dir="ltr" className="font-mono">{recReceipt.runId}</span>
           </div>
         )}
-      </details>
+      </details>}
 
       <div className="space-y-3" aria-label="مرشحو الهوية">
         {!preview.candidates.length && <p className="rounded-xl border bg-white p-4">لا توجد مصادر هوية للمراجعة.</p>}
