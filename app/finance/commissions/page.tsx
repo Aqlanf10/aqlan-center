@@ -55,8 +55,9 @@ function validCommissionRow(value: unknown): value is CommissionRow {
 
 export default function CommissionsPage() {
   const session = useSession();
-  // Remount all details and drafts when the authenticated projection changes.
-  return <CommissionWorkspace key={commissionReadIdentity(session)} />;
+  // Preserve the period and open panel on a grant refresh, never across accounts.
+  const account = JSON.stringify([session?.username, session?.role, session?.canonical === true, session?.isOwner === true]);
+  return <CommissionWorkspace key={account} />;
 }
 
 function CommissionWorkspace() {
@@ -73,7 +74,9 @@ function CommissionWorkspace() {
     ? (session.isOwner === true || session.capabilities?.includes("finance.commissions.manage-rates") === true)
       && (session.isOwner === true || session.patientScope === "all" || session.patientScope === "own")
     : session?.role === "admin";
-  const query = JSON.stringify([from, to]);
+  // The detail panel invalidates its own reads. Scope totals and rate drafts just as strictly.
+  const readIdentity = commissionReadIdentity(session);
+  const query = JSON.stringify([readIdentity, from, to]);
   const [scope, setScope] = useState({ query, revision: 0 });
   const [result, setResult] = useState<{ revision: number; rows: CommissionRow[]; personal: boolean; base: Currency; error: string | null } | null>(null);
   if (scope.query !== query) {
@@ -303,7 +306,7 @@ function CommissionWorkspace() {
 
       {/* (COMM-DETAIL-1) التفصيل من المحرّك نفسه — والنسب الخاصة بالحالات للمدير وحده. */}
       <CommissionDetailPanel from={from} to={to} base={base} />
-      {canManageRates ? <CommissionOverridesPanel today={today} /> : null}
+      {canManageRates ? <CommissionOverridesPanel key={readIdentity} today={today} /> : null}
 
       <p className="mt-4 text-center text-[11px] leading-relaxed text-slate-400">
         الفرق بين «على الفواتير» و«المستحق» هو المرضى الذين لم يدفعوا. الرصيد التراكمي
