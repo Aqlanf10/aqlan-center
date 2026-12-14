@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { photoScope } from "./orthocore/photoImageScope";
 import { duplicateIds, isTrace } from "./orthocore/cephImageScope";
+import { cephAnalysisIdKind, hasManualCephMetrics, MANUAL_CEPH_ID_PREFIX, isManualCephEntry, isUnlinkedManualCephDraft } from "./orthocore/manualCeph";
 import { originalCephRaster, rasterForMedia, rulerScale, sameRaster, unitPoint } from "./orthocore/cephRaster";
 import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
@@ -1431,11 +1432,12 @@ export async function saveOrthoWorkspace(
           return { ok: false, status: 409, code: "PHOTO_IMAGE_MISMATCH", message: "اختر صورة محددة ضمن المرحلة الحالية وأعد المحاولة." };
         }
       }
-      if (a.id.startsWith("webceph-")) {
+      const prevA = prevAnalysesById.get(a.id);
+      const idKind = cephAnalysisIdKind(a, prevA);
+      if (idKind === "legacy-webceph") {
         verifiedAnalyses.push(a);
         continue;
       }
-      const prevA = prevAnalysesById.get(a.id);
       const prevFullyApproved = Boolean(prevA?.approvedBy && prevA?.secondaryApprovedBy);
 
       const stripApprovalFields = (item: MeasurementAnalysis | undefined) =>
@@ -1474,12 +1476,36 @@ export async function saveOrthoWorkspace(
         };
       }
 
+      // Never rewrite a historical draft or approval when saving a different trace or ruler.
+      // Compare every field, including metrics and approvals. Never trust the submitted copy.
+      if (a.analysisType === "cephalometric" && prevA && a.id && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)
+        && (isTrace(prevA) || isManualCephEntry(prevA) || idKind === "reserved-manual-conflict")
+        && stableJson(prevA) === stableJson(a)) {
+        verifiedAnalyses.push(prevA);
+        continue;
+      }
+      if (idKind === "reserved-manual-conflict") {
+        return { ok: false, status: 409, code: "MANUAL_CEPH_DRAFT_REQUIRED", message: "احفظ القياسات اليدوية كمسودة جديدة مستقلة عن الصور والتتبع." };
+      }
       if (a.analysisType === "cephalometric") {
-        // Never rewrite a historical draft or approval when saving a different trace or ruler.
-        // Compare every field, including metrics and approvals. Never trust the submitted copy.
-        if (prevA && a.id && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)
-          && isTrace(prevA) && stableJson(prevA) === stableJson(a)) {
-          verifiedAnalyses.push(prevA);
+        // A new transcription is a draft from a report, not the output of the
+        // landmark calculator. It is never an edit or approval of any saved row.
+        if (isManualCephEntry(a)) {
+          if (prevA || !a.id.startsWith(MANUAL_CEPH_ID_PREFIX) || a.id.length === MANUAL_CEPH_ID_PREFIX.length
+            || newDuplicates.has(a.id) || !isUnlinkedManualCephDraft(a) || !hasManualCephMetrics(a.metrics)) {
+            return { ok: false, status: 409, code: "MANUAL_CEPH_DRAFT_REQUIRED", message: "احفظ القياسات اليدوية كمسودة جديدة مستقلة عن الصور والتتبع." };
+          }
+          verifiedAnalyses.push({
+            ...a,
+            approvalStatus: "draft",
+            approvedVersion: undefined,
+            approvedBy: undefined,
+            approvedByUserId: undefined,
+            approvedAt: undefined,
+            secondaryApprovedBy: undefined,
+            secondaryApprovedByUserId: undefined,
+            secondaryApprovedAt: undefined,
+          });
           continue;
         }
         const linkedMedia = a.linkedMediaId ? mediaById.get(a.linkedMediaId) : undefined;

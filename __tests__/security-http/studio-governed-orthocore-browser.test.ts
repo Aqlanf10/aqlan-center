@@ -658,3 +658,96 @@ it("preserves hidden photo history on an own-scope doctor's ordinary Ceph draft 
     expect((await reopened.json()).workspace.analyses).toEqual(visible);
   } finally { await physician.close(); await context.close(); }
 }, 90_000);
+
+
+it.each([["owner", 1280], ["photoDoctor", 390]] as const)("keeps Manual Ceph distinct from tracing and stage-specific for %s", async (actor, width) => {
+  const { patientId, caseId } = await syntheticCase("SYN-MANUAL-CEPH-" + width, journey.parties.photoDoctor);
+  const context = await journey.browser.newContext({ viewport: { width, height: 850 }, locale: "ar" });
+  const page = await context.newPage();
+  try {
+    await journey.browserLogin(page, "owner");
+    const upload = (label: string) => page.evaluate(async ({ caseId, label }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 600;
+      canvas.height = 300;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = label === "SYN MANUAL A" ? "#224466" : "#885522";
+      context.fillRect(0, 0, 600, 300);
+      const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), "image/png"));
+      const form = new FormData();
+      form.set("file", new File([blob], label + ".png", { type: "image/png" }));
+      form.set("kind", "ceph");
+      form.set("title", label);
+      form.set("photoStage", "pre");
+      const response = await fetch(`/api/ortho/${caseId}/media`, { method: "POST", body: form });
+      return { status: response.status, id: "doc-" + (await response.json()).documentId };
+    }, { caseId, label });
+    const first = await upload("SYN MANUAL A"), second = await upload("SYN MANUAL B");
+    expect([first.status, second.status]).toEqual([201, 201]);
+
+    const common = { version: 1, analysisType: "cephalometric", normSource: "SYN",
+      examiner: "SYN", createdAt: "2021-01-01T00:00:00.000Z", calibrationValid: false,
+      calibrationSource: "SYN", approvalStatus: "draft", landmarkCount: 0, landmarks: {} };
+    const metric = (value: number, source: string) => ({ key: "SNA", value, unit: "deg", labelAr: "SYN", labelEn: "SYN", source });
+    const manualRow = (id: string, stage: string, value: number) => ({
+      ...common, id, stage, templateName: id, isManualEntry: true, analysisSystem: "manual",
+      measurementSource: "manual_printout_entry", metrics: [metric(value, "manual_printout_entry")],
+    });
+    const historical = [
+      { ...common, id: "archived-trace-a", stage: "T0", linkedMediaId: first.id, templateName: "SYN old approved trace",
+        analysisSystem: "all", approvalStatus: "approved", approvedBy: "SYN doctor 1", approvedVersion: 1,
+        secondaryApprovedBy: "SYN doctor 2", metrics: [metric(103, "SYN trace")] },
+      { ...common, id: "archived-trace-b", stage: "T0", linkedMediaId: second.id, templateName: "SYN old trace draft",
+        analysisSystem: "all", metrics: [metric(108, "SYN trace")] },
+      manualRow("archived-manual-t1", "T1", 78),
+      manualRow("archived-manual-t0", "T0", 81),
+      { ...common, id: "archived-unlinked-t2", stage: "T2", templateName: "SYN unknown origin trace",
+        analysisSystem: "all", metrics: [metric(91, "SYN trace")] },
+    ];
+    await journey.db.query("INSERT INTO ortho_case_workspaces(case_id,patient_id,workspace_json) VALUES($1,$2,$3::jsonb)",
+      [caseId, patientId, JSON.stringify({ analyses: historical })]);
+    const url = `${journey.baseUrl}/patients/${patientId}?orthoPreview=1&tab=ceph&orthoCaseId=${caseId}`;
+    if (actor !== "owner") await journey.browserLogin(page, actor);
+    await page.goto(url);
+    const unit = page.getByTestId("unified-ortho-unit");
+    const imagePicker = unit.getByRole("combobox", { name: "صورة السيفالومتري" });
+    await imagePicker.selectOption(second.id);
+    await unit.getByTestId("ceph-tracing-surface").getByRole("img", { name: "SYN MANUAL B", exact: true }).waitFor();
+    const enterManual = async () => {
+      await unit.getByRole("button", {name: "القياسات اليدوية وبولتون", exact: true}).click();
+      await unit.getByRole("button", {name: /السيفالومتري اليدوي \(16 قياساً\)/}).click();
+    };
+    const stage = unit.getByRole("combobox").filter({ has: page.getByRole("option", {name: "T3", exact: true}) });
+    const sna = unit.getByRole("row").filter({hasText: "زاوية SNA (وضع الفك العلوي)"}).getByRole("spinbutton");
+    await enterManual();
+    expect(await sna.inputValue()).toBe("81");
+    await sna.fill("82");
+    await stage.selectOption("T1");
+    expect(await sna.inputValue()).toBe("78");
+    await sna.fill("79");
+    await stage.selectOption("T2");
+    expect(await sna.inputValue()).toBe("");
+    await stage.selectOption("T0");
+    expect(await sna.inputValue()).toBe("82");
+    await stage.selectOption("T1");
+    expect(await sna.inputValue()).toBe("79");
+    const [saved] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === `/api/ortho/${caseId}/workspace` && r.request().method() === "PUT"),
+      unit.getByRole("button", {name: "حفظ قياسات السيفالومتري اليدوية (مسودة)", exact: true}).click(),
+    ]);
+    expect(saved.status()).toBe(200);
+    const archived = (await journey.db.query("SELECT workspace_json->'analyses' AS analyses FROM ortho_case_workspaces WHERE case_id=$1", [caseId])).rows[0].analyses;
+    expect(archived.slice(1)).toEqual(historical);
+    const draft = archived[0];
+    expect(draft).toMatchObject({ stage: "T1", approvalStatus: "draft", isManualEntry: true,
+      measurementSource: "manual_printout_entry", calibrationValid: false, landmarkCount: 0 });
+    expect(draft.linkedMediaId).toBeUndefined();
+    expect(draft.approvedBy).toBeUndefined();
+    expect(draft.metrics.find((m: {key: string}) => m.key === "SNA")?.value).toBe(79);
+    await page.goto(url);
+    await enterManual();
+    expect(await sna.inputValue()).toBe("81");
+    await stage.selectOption("T1");
+    expect(await sna.inputValue()).toBe("79");
+  } finally { await context.close(); }
+}, 90_000);

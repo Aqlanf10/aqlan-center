@@ -40,6 +40,7 @@ import {
 import { rasterForMedia, sameRaster } from '@/lib/orthocore/cephRaster';
 import { photoScope } from '@/lib/orthocore/photoImageScope';
 import { cephScope, isTrace } from '@/lib/orthocore/cephImageScope';
+import { MANUAL_CEPH_ID_PREFIX, MANUAL_CEPH_SOURCE, MANUAL_CEPH_UNITS, manualCephValues, type ManualCephMetricKey } from '@/lib/orthocore/manualCeph';
 import { CephTracingStudio } from '../CephTracingStudio';
 import { PhotoAnalysisStudio } from '../PhotoAnalysisStudio';
 import { Model3DViewer, ScannerMeasurementItem } from '../Model3DViewer';
@@ -60,7 +61,7 @@ type AnalysisSubMode = 'ceph' | 'photo' | 'manual' | 'scanner' | 'cbct' | 'compa
 type ManualCephDomain = 'sagittal' | 'vertical' | 'dental_u' | 'dental_l' | 'soft';
 
 interface ManualCephField {
-  key: string;
+  key: ManualCephMetricKey;
   domain: ManualCephDomain;
   labelAr: string;
   labelEn: string;
@@ -75,22 +76,22 @@ interface ManualCephField {
 }
 
 const MANUAL_CEPH_FIELDS: ManualCephField[] = [
-  { key: 'SNA', domain: 'sagittal', labelAr: 'زاوية SNA (وضع الفك العلوي)', labelEn: 'SNA Angle', unit: 'deg', normRange: '82° ± 2°', minNorm: 80, maxNorm: 84, scaleMin: 70, scaleMax: 94, highInterp: 'تقدم فك علوي', lowInterp: 'تراجع فك علوي' },
-  { key: 'SNB', domain: 'sagittal', labelAr: 'زاوية SNB (وضع الفك السفلي)', labelEn: 'SNB Angle', unit: 'deg', normRange: '80° ± 2°', minNorm: 78, maxNorm: 82, scaleMin: 68, scaleMax: 92, highInterp: 'تقدم فك سفلي', lowInterp: 'تراجع فك سفلي' },
-  { key: 'ANB', domain: 'sagittal', labelAr: 'زاوية ANB (العلاقة الهيكلية)', labelEn: 'ANB Angle', unit: 'deg', normRange: '2° ± 2°', minNorm: 0, maxNorm: 4, scaleMin: -6, scaleMax: 10, highInterp: 'صنف هيكلي ثانٍ (Class II)', lowInterp: 'صنف هيكلي ثالث (Class III)' },
-  { key: 'WITS_MM', domain: 'sagittal', labelAr: 'تقييم ويتس (Wits AO-BO)', labelEn: 'Wits Appraisal', unit: 'mm', normRange: '0 ± 2 mm', minNorm: -2, maxNorm: 2, scaleMin: -8, scaleMax: 10, highInterp: 'علاقة Class II', lowInterp: 'علاقة Class III' },
-  { key: 'FMA', domain: 'vertical', labelAr: 'زاوية FMA (فرانكفورت - الفك السفلي)', labelEn: 'FMA Angle', unit: 'deg', normRange: '25° ± 3°', minNorm: 22, maxNorm: 28, scaleMin: 12, scaleMax: 42, highInterp: 'نمو عمودي زائد', lowInterp: 'نمو أفقي' },
-  { key: 'SN_GOGN', domain: 'vertical', labelAr: 'زاوية SN-GoGn', labelEn: 'SN-GoGn Angle', unit: 'deg', normRange: '32° ± 4°', minNorm: 28, maxNorm: 36, scaleMin: 18, scaleMax: 48, highInterp: 'زاوية فكية عالية', lowInterp: 'زاوية فكية منخفضة' },
-  { key: 'U1_SN', domain: 'dental_u', labelAr: 'ميل القواطع العلوية U1-SN', labelEn: 'U1 to SN', unit: 'deg', normRange: '104° ± 4°', minNorm: 100, maxNorm: 108, scaleMin: 85, scaleMax: 125, highInterp: 'بروز أمامي للعلوي', lowInterp: 'انكفاء للعلوي' },
-  { key: 'U1_NA_DEG', domain: 'dental_u', labelAr: 'زاوية U1-NA', labelEn: 'U1 to NA (deg)', unit: 'deg', normRange: '22° ± 4°', minNorm: 18, maxNorm: 26, scaleMin: 6, scaleMax: 40, highInterp: 'بروز محوري علوي', lowInterp: 'انكفاء علوي' },
-  { key: 'U1_NA_MM', domain: 'dental_u', labelAr: 'بروز U1-NA (مم)', labelEn: 'U1 to NA (mm)', unit: 'mm', normRange: '4 mm ± 2', minNorm: 2, maxNorm: 6, scaleMin: -2, scaleMax: 12, highInterp: 'تقدم بدني علوي', lowInterp: 'تراجع بدني علوي' },
-  { key: 'IMPA', domain: 'dental_l', labelAr: 'ميل القواطع السفلية IMPA', labelEn: 'IMPA Angle', unit: 'deg', normRange: '90° ± 5°', minNorm: 85, maxNorm: 95, scaleMin: 75, scaleMax: 112, highInterp: 'بروز القواطع السفلية', lowInterp: 'انكفاء السفلية' },
-  { key: 'L1_NB_DEG', domain: 'dental_l', labelAr: 'زاوية L1-NB', labelEn: 'L1 to NB (deg)', unit: 'deg', normRange: '25° ± 4°', minNorm: 21, maxNorm: 29, scaleMin: 10, scaleMax: 42, highInterp: 'بروز سفلي', lowInterp: 'انكفاء سفلي' },
-  { key: 'L1_NB_MM', domain: 'dental_l', labelAr: 'بروز L1-NB (مم)', labelEn: 'L1 to NB (mm)', unit: 'mm', normRange: '4 mm ± 2', minNorm: 2, maxNorm: 6, scaleMin: -2, scaleMax: 12, highInterp: 'تقدم بدني سفلي', lowInterp: 'تراجع بدني سفلي' },
-  { key: 'INTERINCISAL', domain: 'dental_l', labelAr: 'الزاوية بين القواطع', labelEn: 'Interincisal Angle', unit: 'deg', normRange: '130° ± 5°', minNorm: 125, maxNorm: 135, scaleMin: 105, scaleMax: 155, highInterp: 'انكفاء القواطع', lowInterp: 'بروز ثنائي القواطع' },
-  { key: 'NASOLABIAL', domain: 'soft', labelAr: 'الزاوية الأنفية الشفوية', labelEn: 'Nasolabial Angle', unit: 'deg', normRange: '95° – 110°', minNorm: 95, maxNorm: 110, scaleMin: 70, scaleMax: 135, highInterp: 'منفرجة', lowInterp: 'حادة' },
-  { key: 'LS_ELINE', domain: 'soft', labelAr: 'الشفة العليا لخط E', labelEn: 'Upper Lip to E-Line', unit: 'mm', normRange: '-4 mm ± 2', minNorm: -6, maxNorm: -2, scaleMin: -10, scaleMax: 6, highInterp: 'بروز الشفة العليا', lowInterp: 'تراجع الشفة العليا' },
-  { key: 'LI_ELINE', domain: 'soft', labelAr: 'الشفة السفلى لخط E', labelEn: 'Lower Lip to E-Line', unit: 'mm', normRange: '-2 mm ± 2', minNorm: -4, maxNorm: 0, scaleMin: -8, scaleMax: 8, highInterp: 'بروز الشفة السفلى', lowInterp: 'تراجع الشفة السفلى' },
+  { key: 'SNA', domain: 'sagittal', labelAr: 'زاوية SNA (وضع الفك العلوي)', labelEn: 'SNA Angle', unit: MANUAL_CEPH_UNITS.SNA, normRange: '82° ± 2°', minNorm: 80, maxNorm: 84, scaleMin: 70, scaleMax: 94, highInterp: 'تقدم فك علوي', lowInterp: 'تراجع فك علوي' },
+  { key: 'SNB', domain: 'sagittal', labelAr: 'زاوية SNB (وضع الفك السفلي)', labelEn: 'SNB Angle', unit: MANUAL_CEPH_UNITS.SNB, normRange: '80° ± 2°', minNorm: 78, maxNorm: 82, scaleMin: 68, scaleMax: 92, highInterp: 'تقدم فك سفلي', lowInterp: 'تراجع فك سفلي' },
+  { key: 'ANB', domain: 'sagittal', labelAr: 'زاوية ANB (العلاقة الهيكلية)', labelEn: 'ANB Angle', unit: MANUAL_CEPH_UNITS.ANB, normRange: '2° ± 2°', minNorm: 0, maxNorm: 4, scaleMin: -6, scaleMax: 10, highInterp: 'صنف هيكلي ثانٍ (Class II)', lowInterp: 'صنف هيكلي ثالث (Class III)' },
+  { key: 'WITS_MM', domain: 'sagittal', labelAr: 'تقييم ويتس (Wits AO-BO)', labelEn: 'Wits Appraisal', unit: MANUAL_CEPH_UNITS.WITS_MM, normRange: '0 ± 2 mm', minNorm: -2, maxNorm: 2, scaleMin: -8, scaleMax: 10, highInterp: 'علاقة Class II', lowInterp: 'علاقة Class III' },
+  { key: 'FMA', domain: 'vertical', labelAr: 'زاوية FMA (فرانكفورت - الفك السفلي)', labelEn: 'FMA Angle', unit: MANUAL_CEPH_UNITS.FMA, normRange: '25° ± 3°', minNorm: 22, maxNorm: 28, scaleMin: 12, scaleMax: 42, highInterp: 'نمو عمودي زائد', lowInterp: 'نمو أفقي' },
+  { key: 'SN_GOGN', domain: 'vertical', labelAr: 'زاوية SN-GoGn', labelEn: 'SN-GoGn Angle', unit: MANUAL_CEPH_UNITS.SN_GOGN, normRange: '32° ± 4°', minNorm: 28, maxNorm: 36, scaleMin: 18, scaleMax: 48, highInterp: 'زاوية فكية عالية', lowInterp: 'زاوية فكية منخفضة' },
+  { key: 'U1_SN', domain: 'dental_u', labelAr: 'ميل القواطع العلوية U1-SN', labelEn: 'U1 to SN', unit: MANUAL_CEPH_UNITS.U1_SN, normRange: '104° ± 4°', minNorm: 100, maxNorm: 108, scaleMin: 85, scaleMax: 125, highInterp: 'بروز أمامي للعلوي', lowInterp: 'انكفاء للعلوي' },
+  { key: 'U1_NA_DEG', domain: 'dental_u', labelAr: 'زاوية U1-NA', labelEn: 'U1 to NA (deg)', unit: MANUAL_CEPH_UNITS.U1_NA_DEG, normRange: '22° ± 4°', minNorm: 18, maxNorm: 26, scaleMin: 6, scaleMax: 40, highInterp: 'بروز محوري علوي', lowInterp: 'انكفاء علوي' },
+  { key: 'U1_NA_MM', domain: 'dental_u', labelAr: 'بروز U1-NA (مم)', labelEn: 'U1 to NA (mm)', unit: MANUAL_CEPH_UNITS.U1_NA_MM, normRange: '4 mm ± 2', minNorm: 2, maxNorm: 6, scaleMin: -2, scaleMax: 12, highInterp: 'تقدم بدني علوي', lowInterp: 'تراجع بدني علوي' },
+  { key: 'IMPA', domain: 'dental_l', labelAr: 'ميل القواطع السفلية IMPA', labelEn: 'IMPA Angle', unit: MANUAL_CEPH_UNITS.IMPA, normRange: '90° ± 5°', minNorm: 85, maxNorm: 95, scaleMin: 75, scaleMax: 112, highInterp: 'بروز القواطع السفلية', lowInterp: 'انكفاء السفلية' },
+  { key: 'L1_NB_DEG', domain: 'dental_l', labelAr: 'زاوية L1-NB', labelEn: 'L1 to NB (deg)', unit: MANUAL_CEPH_UNITS.L1_NB_DEG, normRange: '25° ± 4°', minNorm: 21, maxNorm: 29, scaleMin: 10, scaleMax: 42, highInterp: 'بروز سفلي', lowInterp: 'انكفاء سفلي' },
+  { key: 'L1_NB_MM', domain: 'dental_l', labelAr: 'بروز L1-NB (مم)', labelEn: 'L1 to NB (mm)', unit: MANUAL_CEPH_UNITS.L1_NB_MM, normRange: '4 mm ± 2', minNorm: 2, maxNorm: 6, scaleMin: -2, scaleMax: 12, highInterp: 'تقدم بدني سفلي', lowInterp: 'تراجع بدني سفلي' },
+  { key: 'INTERINCISAL', domain: 'dental_l', labelAr: 'الزاوية بين القواطع', labelEn: 'Interincisal Angle', unit: MANUAL_CEPH_UNITS.INTERINCISAL, normRange: '130° ± 5°', minNorm: 125, maxNorm: 135, scaleMin: 105, scaleMax: 155, highInterp: 'انكفاء القواطع', lowInterp: 'بروز ثنائي القواطع' },
+  { key: 'NASOLABIAL', domain: 'soft', labelAr: 'الزاوية الأنفية الشفوية', labelEn: 'Nasolabial Angle', unit: MANUAL_CEPH_UNITS.NASOLABIAL, normRange: '95° – 110°', minNorm: 95, maxNorm: 110, scaleMin: 70, scaleMax: 135, highInterp: 'منفرجة', lowInterp: 'حادة' },
+  { key: 'LS_ELINE', domain: 'soft', labelAr: 'الشفة العليا لخط E', labelEn: 'Upper Lip to E-Line', unit: MANUAL_CEPH_UNITS.LS_ELINE, normRange: '-4 mm ± 2', minNorm: -6, maxNorm: -2, scaleMin: -10, scaleMax: 6, highInterp: 'بروز الشفة العليا', lowInterp: 'تراجع الشفة العليا' },
+  { key: 'LI_ELINE', domain: 'soft', labelAr: 'الشفة السفلى لخط E', labelEn: 'Lower Lip to E-Line', unit: MANUAL_CEPH_UNITS.LI_ELINE, normRange: '-2 mm ± 2', minNorm: -4, maxNorm: 0, scaleMin: -8, scaleMax: 8, highInterp: 'بروز الشفة السفلى', lowInterp: 'تراجع الشفة السفلى' },
 ];
 
 const MANUAL_CEPH_DOMAIN_GROUPS: Array<{ id: ManualCephDomain; code: string; ar: string; en: string }> = [
@@ -270,18 +271,6 @@ function hydrateMixedStateFromPatient(patient: PatientCase): MixedDentitionInput
   };
 }
 
-function hydrateManualCephFromPatient(patient: PatientCase): Record<string, string> {
-  const existingCeph = patient.analyses.find((a) => a.analysisType === 'cephalometric' && !a.isExamplePreview);
-  const init: Record<string, string> = {};
-  for (const f of MANUAL_CEPH_FIELDS) {
-    const m = existingCeph?.metrics.find((x) => x.key === f.key);
-    if (m && m.value !== null && m.value !== undefined && Number.isFinite(m.value)) {
-      init[f.key] = String(m.value);
-    }
-  }
-  return init;
-}
-
 export const AnalysisTab: React.FC<AnalysisTabProps> = ({
   patient,
   lang,
@@ -316,7 +305,16 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
   });
 
   const [mixedInput, setMixedInput] = useState<MixedDentitionInputs>(() => hydrateMixedStateFromPatient(patient));
-  const [manualCephValues, setManualCephValues] = useState<Record<string, string>>(() => hydrateManualCephFromPatient(patient));
+  const [cephEdits, setCephEdits] = useState<{ caseId: string; stages: Partial<Record<RecordStage, Record<string, string>>> }>();
+  const savedCeph = manualCephValues(patient.analyses, stage);
+  const currentCeph = (cephEdits?.caseId === patient.id ? cephEdits.stages[stage] : undefined) ?? savedCeph;
+  const setManualCephValues = (update: React.SetStateAction<Record<string, string>>) => {
+    setCephEdits(previous => {
+      const stages = previous?.caseId === patient.id ? previous.stages : {};
+      const values = typeof update === 'function' ? update(stages[stage] ?? savedCeph) : update;
+      return { caseId: patient.id, stages: { ...stages, [stage]: values } };
+    });
+  };
 
   // Re-hydrate cleanly on patient switch and always cancel Educational Example preview
   useEffect(() => {
@@ -329,7 +327,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
     setSpaceLStr(hydratedCast.spaceLStr);
     setManualCast(hydratedCast.manualCast);
     setMixedInput(hydrateMixedStateFromPatient(patient));
-    setManualCephValues(hydrateManualCephFromPatient(patient));
+    setCephEdits(undefined);
     const inferredStage = inferInitialDentitionStage(patient);
     setDentitionStage(inferredStage);
     setManualLabView(inferredStage === 'mixed' ? 'mixed' : 'permanent');
@@ -1490,7 +1488,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
     }
     const cephRef = CLINICAL_ANALYSIS_REFERENCES.cephalometrics_multi_school;
     const metrics: AnalysisMetric[] = MANUAL_CEPH_FIELDS.map((f) => {
-      const raw = manualCephValues[f.key];
+      const raw = currentCeph[f.key];
       const val = raw !== undefined && raw.trim() !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : null;
       let interp = 'غير مدخل';
       if (val !== null) {
@@ -1506,7 +1504,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
         formulaDesc: tr(lang, 'إدخال يدوي مباشر من تقرير الأشعة (مسودة غير معتمدة)', 'Manual Cephalometric Printout Entry (Unapproved Draft)'),
         interpretation: interp,
         requiresCalibration: f.unit === 'mm',
-        source: 'manual_printout_entry',
+        source: MANUAL_CEPH_SOURCE,
         referenceCitation: cephRef.citation,
         formulaVersion: ORTHO_FORMULA_VERSION,
         limitationsAr: cephRef.limitationsAr,
@@ -1528,7 +1526,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
     const version = patient.analyses.filter((a) => a.analysisType === 'cephalometric').length + 1;
     // Manual printout entry has 0 traced landmarks; strictly draft and NEVER eligible for official ceph approval
     const newAnalysis: MeasurementAnalysis = {
-      id: `ana-ceph-man-${Date.now()}`,
+      id: `${MANUAL_CEPH_ID_PREFIX}${Date.now()}`,
       version,
       stage,
       analysisType: 'cephalometric',
@@ -1539,7 +1537,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
       normSource: 'Steiner / Tweed / Ricketts (Manual Entry Draft)',
       calibrationValid: false,
       calibrationSource: tr(lang, 'إدخال رقمي يدوي (بدون تتبع نقاط معاير)', 'Direct Manual Value Entry (Untraced)'),
-      measurementSource: 'manual_printout_entry',
+      measurementSource: MANUAL_CEPH_SOURCE,
       unitSystem: 'metric_mm_deg',
       formulaVersion: ORTHO_FORMULA_VERSION,
       landmarkCount: 0,
@@ -3093,13 +3091,13 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
           {/* ================================================================= */}
           {manualLabView === 'ceph' && (() => {
             const filledCount = MANUAL_CEPH_FIELDS.filter((f) => {
-              const v = manualCephValues[f.key];
+              const v = currentCeph[f.key];
               return v !== undefined && v.trim() !== '' && !Number.isNaN(Number(v));
             }).length;
 
-            const anbVal = manualCephValues.ANB?.trim() ? Number(manualCephValues.ANB) : null;
-            const fmaVal = manualCephValues.FMA?.trim() ? Number(manualCephValues.FMA) : null;
-            const impaVal = manualCephValues.IMPA?.trim() ? Number(manualCephValues.IMPA) : null;
+            const anbVal = currentCeph.ANB?.trim() ? Number(currentCeph.ANB) : null;
+            const fmaVal = currentCeph.FMA?.trim() ? Number(currentCeph.FMA) : null;
+            const impaVal = currentCeph.IMPA?.trim() ? Number(currentCeph.IMPA) : null;
 
             return (
               <div className="space-y-4">
@@ -3197,7 +3195,7 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
                           </thead>
                           <tbody className="divide-y divide-navy-100">
                             {fields.map((f) => {
-                              const raw = manualCephValues[f.key] ?? '';
+                              const raw = currentCeph[f.key] ?? '';
                               const num = raw.trim() !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : null;
                               const isOut = num !== null && (num > f.maxNorm || num < f.minNorm);
                               const statusText =
