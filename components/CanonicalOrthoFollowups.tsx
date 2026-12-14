@@ -68,6 +68,8 @@ export function CanonicalOrthoFollowups() {
         {row.schedule?.pastUnresolvedAppointment ? <Booking appointment={row.schedule.pastUnresolvedAppointment} title="موعد متابعة مضى ولم يُغلق" /> : null}
         {row.schedule?.reviewAppointments.map(appointment => <Booking key={appointment.id} appointment={appointment} title="حجز يحتاج مراجعة ارتباطه بالمتابعة" />)}
         {row.schedule?.otherAppointments.map(appointment => <Booking key={appointment.id} appointment={appointment} title="حجز آخر ضمن نطاقك" />)}
+        <Link prefetch={false} href={`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}&orthoPreview=1`}
+          className="mt-2 inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-navy-50">ملف التقويم</Link>
       </li>)}</ul>}
     </>}
   </div>;
