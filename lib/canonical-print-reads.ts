@@ -666,7 +666,7 @@ export async function readCanonicalPostOpPrint(
         getSettingsWith(q),
       ]);
       if (!patient) return null;
-      return { patient, settings, actorUsername: scope.username };
+      return { patient, settings };
     },
     { errorPrefix: "PRINT_POST_OP", maxBytes: PRINT_MAX_BYTES },
   );

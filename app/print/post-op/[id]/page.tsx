@@ -45,7 +45,6 @@ export default async function PostOpPrintPage({
   const sParams = await searchParams;
   let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
   let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
-  let actorUsername = "";
 
   if (selected.kind === "canonical") {
     const { readCanonicalPostOpPrint } = await import("@/lib/canonical-print-reads");
@@ -53,7 +52,6 @@ export default async function PostOpPrintPage({
     if (!canonical) notFound();
     patient = canonical.patient;
     settings = canonical.settings;
-    actorUsername = canonical.actorUsername;
   } else {
     const session = await requireSession();
     if (!session) notFound();
@@ -67,7 +65,6 @@ export default async function PostOpPrintPage({
     if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
     patient = foundPatient;
     settings = foundSettings;
-    actorUsername = session.username;
   }
 
 
@@ -237,8 +234,8 @@ export default async function PostOpPrintPage({
           </ul>
         </div>
 
-        {/* ملاحظات خاصة من الطبيب */}
-        {sParams.notes && (
+        {/* The legacy form passes a free note, not a recorded clinician order. */}
+        {selected.kind !== "canonical" && sParams.notes && (
           <div
             style={{
               marginTop: "2mm",
@@ -250,7 +247,7 @@ export default async function PostOpPrintPage({
               color: "#78350f",
             }}
           >
-            <strong>توجيه خاص من الطبيب المعالج: </strong>
+            <strong>ملاحظة مرفقة غير موثّقة: </strong>
             <span>{sParams.notes}</span>
           </div>
         )}
@@ -268,15 +265,8 @@ export default async function PostOpPrintPage({
             color: "#64748b",
           }}
         >
-          <div>
-            {selected.kind === "canonical" ? <>
-              <span>أعدّ البطاقة حساب: </span>
-              <strong style={{ color: "#0f172a" }}>{actorUsername}</strong>
-            </> : <>
-              <span>الطبيب المعالج: </span>
-              <strong style={{ color: "#0f172a" }}>د. {actorUsername}</strong>
-            </>}
-          </div>
+          {/* The signed-in account is not proof of who treated the patient. */}
+          <div>أُعدّت البطاقة عبر نظام المركز</div>
           <div>
             <span>طوارئ واستفسارات المركز: </span>
             <strong style={{ color: "#0f172a" }}>

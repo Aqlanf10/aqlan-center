@@ -250,8 +250,10 @@ it("browser: patient-specific previews read one scoped dossier and stored consen
       await modal.getByRole("button", { name: /معالجة جذور الأسنان/ }).click();
       const card = await open(modal.getByRole("link", { name: /معاينة كرت العناية/ }), "/print/post-op/" + ids.mine + "?templateId=endodontics");
       await card.getByText(/كود الإجراء: endodontics/).first().waitFor({ timeout: 8000 });
-      expect(await card.locator("body").innerText()).toContain(ACCOUNTS[role].username);
-      expect(await card.locator("body").innerText()).not.toContain("الطبيب المعالج:");
+      const handout = await card.locator("body").innerText();
+      expect(handout).toContain("أُعدّت البطاقة عبر نظام المركز");
+      expect(handout).not.toContain(ACCOUNTS[role].username);
+      expect(handout).not.toContain("الطبيب المعالج");
       await card.close();
       expect(writes).toEqual([]);
     } finally { await context.close(); }

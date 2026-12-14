@@ -1539,12 +1539,22 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
       PostOpPrintPage({ params: Promise.resolve({ id: "101" }), searchParams: Promise.resolve({}) }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
 
-    setCanonicalActor(ACTORS.doctorA);
-    const html = renderToStaticMarkup(
-      await PostOpPrintPage({ params: Promise.resolve({ id: "101" }), searchParams: Promise.resolve({}) }),
-    );
-    expect(html).toContain("مريض وهمي أول — د. أ");
-    expect(html).toContain("د. syn_doc_a");
+    // Authorization to prepare a sheet is not evidence of who treated the patient.
+    for (const actor of [ACTORS.doctorA, ACTORS.owner]) {
+      setCanonicalActor(actor);
+      const html = renderToStaticMarkup(
+        await PostOpPrintPage({
+          params: Promise.resolve({ id: "101" }),
+          searchParams: Promise.resolve({ templateId: "endodontics", notes: "SYN-UNVERIFIED-NOTE" }),
+        }),
+      );
+      expect(html).toContain("مريض وهمي أول — د. أ");
+      expect(html).toContain("كود الإجراء: endodontics");
+      expect(html).toContain("أُعدّت البطاقة عبر نظام المركز");
+      expect(html).not.toContain("الطبيب المعالج");
+      expect(html).not.toContain("SYN-UNVERIFIED-NOTE");
+      expect(html).not.toContain(actor.username);
+    }
   });
 
   it("18. /print/ceph/[id] — renders cephalometric report for doctor with clinical.xrays.view in scope, denies reception, doctor without xrays grant, and out-of-scope doctor", async () => {
