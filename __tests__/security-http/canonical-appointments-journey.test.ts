@@ -86,6 +86,16 @@ it("browser: reception opens the appointments from the shell and sees lab readin
   const list = page.getByTestId("appointments-day-list");
   await list.getByText("مريضة موعد الطبيب").waitFor();
   await list.getByText(/تاج تجريبي:/).waitFor();
+  await page.getByRole("heading", { name: "جدول المواعيد والعيادات" }).waitFor();
+  expect(await list.locator("a[href^='/patients/']").count()).toBe(0);
+  expect(await list.locator("[data-manual-reminder]").count()).toBe(0);
+  expect(await page.getByRole("button", { name: /حجز موعد جديد/ }).count()).toBe(0);
+  await page.locator('[data-filter="lab"]').click();
+  expect(await list.locator("[data-appointment]").count()).toBe(1);
+  await page.getByRole("button", { name: /جميع الحالات/ }).click();
+  await page.getByRole("searchbox", { name: "بحث في مواعيد اليوم" }).fill("موعد عام");
+  await list.getByText("مريض موعد عام").waitFor();
+  expect(await list.locator("[data-appointment]").count()).toBe(1);
   expect(await page.getByRole("region", { name: "جدول مواعيدي" }).count()).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(apiCalls.filter(path => !/^\/api\/auth\/(login|me)$/.test(path) && path !== "/api/provider-blocks" && path !== "/api/appointments")).toEqual([]);
@@ -105,9 +115,54 @@ it("browser: the doctor sees its own schedule card and only its own appointments
   await card.getByRole("link", { name: "مريضة موعد الطبيب" }).waitFor();
   await page.getByTestId("appointments-day-list").getByText("مريضة موعد الطبيب").waitFor();
   expect(await page.getByText("مريض موعد عام").count()).toBe(0);
+  expect(await page.locator('[data-day-load="scoped"]').count()).toBe(1);
+  const dayList = page.getByTestId("appointments-day-list");
+  await dayList.getByRole("link", { name: "مريضة موعد الطبيب" }).waitFor();
+  expect(await dayList.locator("[data-manual-reminder]").count()).toBe(1);
+  expect(await dayList.getByRole("button", { name: "وصل" }).count()).toBe(0);
+  await page.getByRole("button", { name: /كراسي \(/ }).click();
+  await page.getByRole("heading", { name: /الكرسي رقم 1/ }).waitFor();
+  expect(await page.getByText("مريض موعد عام").count()).toBe(0);
+  expect(await page.getByRole("button", { name: /إدخال/ }).count()).toBe(0);
   expect(apiCalls.filter(path => !/^\/api\/auth\/(login|me)$/.test(path) && path !== "/api/provider-blocks" && path !== "/api/appointments" && path !== "/api/appointments/mine")).toEqual([]);
   await context.close();
   expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("browser: owner follows a day link, switches to chairs, returns to today's unfiltered list and opens the booking dialog", async () => {
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "owner");
+    const next = new Date(today + "T12:00:00Z");
+    next.setUTCDate(next.getUTCDate() + 1);
+    const tomorrow = next.toISOString().slice(0, 10);
+    await page.goto(`${journey.baseUrl}/appointments?date=${tomorrow}&filter=booked`);
+    const list = page.getByTestId("appointments-day-list");
+    await list.getByRole("link", { name: "مريض موعد الغد" }).waitFor();
+    expect(await page.getByLabel("تاريخ المواعيد").inputValue()).toBe(tomorrow);
+    expect(await page.locator('[data-day-load="ready"]').count()).toBe(1);
+    await page.getByRole("button", { name: /كراسي \(/ }).click();
+    await page.getByRole("heading", { name: /الكرسي رقم 1/ }).waitFor();
+    await page.getByRole("link", { name: "مريض موعد الغد" }).waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.getByRole("button", { name: /📋 قائمة/ }).click();
+    await page.getByRole("button", { name: /اليوم \(/ }).click();
+    await page.getByRole("button", { name: /جميع الحالات/ }).click();
+    await list.getByRole("link", { name: "مريضة موعد الطبيب" }).waitFor();
+    await page.getByRole("button", { name: /حجز موعد جديد/ }).click();
+    await page.getByTestId("booking-form").getByLabel("التاريخ").waitFor();
+    const form = page.getByTestId("booking-form");
+    const advisory = page.waitForResponse(response => response.url().includes("/api/appointments/availability?"));
+    await form.getByLabel("الطبيب المعالج").selectOption(String(journey.parties.doctor));
+    const reply = await advisory;
+    expect(reply.status()).toBe(200);
+    expect(await reply.json()).toMatchObject({ purpose: "advisory_only", bookingGuaranteed: false, doctorId: journey.parties.doctor });
+    await form.getByLabel(/^الكرسي/).selectOption("1");
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });
 
 it("HTTP: booking needs appointments.create; own scope books only its own patients", async () => {
@@ -126,15 +181,17 @@ it("browser: a booker books from the canonical day view; the full chair shows it
   await journey.browserLogin(page, "booker");
   apiCalls.length = 0;
   await page.goto(`${journey.baseUrl}/appointments`);
+  await page.getByRole("button", { name: /حجز موعد جديد/ }).click();
   const form = page.getByTestId("booking-form");
+  expect(await form.getByLabel("رقم الهاتف لمريض جديد").count()).toBe(0);
   await form.getByLabel("المريض").fill("مراجعة جديدة");
   await form.getByRole("button", { name: /مراجعة جديدة للحجز/ }).click();
   await form.getByLabel("الوقت").fill("09:00");
-  await form.getByRole("button", { name: "احجز" }).click();
+  await form.getByRole("button", { name: "تأكيد الحجز" }).click();
   await form.getByTestId("booking-conflict").getByText(/الكراسي ممتلئة/).first().waitFor();
   await form.getByLabel("الوقت").fill("15:30");
-  await form.getByRole("button", { name: "احجز" }).click();
-  await form.getByRole("status").filter({ hasText: "حُجز" }).waitFor();
+  await form.getByRole("button", { name: "تأكيد الحجز" }).click();
+  await form.waitFor({ state: "detached" });
   await page.getByTestId("appointments-day-list").getByText("مراجعة جديدة للحجز").waitFor();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   expect(apiCalls.filter(path => !/^\/api\/auth\/(login|me)$/.test(path) && path !== "/api/provider-blocks" && !["/api/appointments", "/api/patients"].includes(path))).toEqual([]);
@@ -175,6 +232,7 @@ it("browser: the desk marks an arrival and cancels with a reason from the day vi
   const arriving = list.locator("li[data-appointment]").filter({ hasText: "مريض وصول تجريبي" });
   await arriving.getByRole("button", { name: "وصل" }).click();
   await arriving.getByText(/· وصل/).waitFor();
+  expect(await page.getByRole("dialog", { name: "لوحة الوصول" }).count()).toBe(0);
   expect(await arriving.getByRole("button", { name: "وصل" }).count()).toBe(0);
   const leaving = list.locator("li[data-appointment]").filter({ hasText: "مريضة إلغاء تجريبية" });
   await leaving.getByRole("button", { name: "إلغاء الموعد" }).click();
@@ -202,6 +260,7 @@ it("browser: the desk reschedules from the day view; a full chair shows its reas
   const row = page.getByTestId("appointments-day-list").locator("li[data-appointment]").filter({ hasText: "مريض موعد عام" });
   await row.getByRole("button", { name: "نقل الموعد" }).click();
   const form = row.getByTestId("reschedule-form");
+  expect(await form.getByLabel("نقل إلى الطبيب المسؤول الحالي").count()).toBe(0);
   await form.getByLabel("الوقت الجديد").fill("09:00");
   await form.getByLabel("سبب النقل").fill("طلب المريض");
   await form.getByRole("button", { name: "تأكيد النقل" }).click();
@@ -267,4 +326,89 @@ it("browser: a cancel shows who waits for the freed slot and books one; a mistak
   expect(booked).toEqual([{ status: "booked", time: "10:00:00" }]);
   expect((await journey.db.query("SELECT actor FROM audit_log WHERE action = 'waiting_list.book'")).rows).toEqual([{ actor: "canon-ap-desk" }]);
   expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("calendar: the protected owner can create a file inline; linked arrival collects once on explicit confirmation", async () => {
+  const owner = await journey.login("owner");
+  const open = await journey.api("/api/shifts", owner.cookie, {
+    method: "POST", body: JSON.stringify({ opening: { YER: "0", SAR: "0", USD: "0" } }),
+  });
+  expect(open.status).toBe(201);
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    await journey.browserLogin(page, "owner");
+    await page.goto(`${journey.baseUrl}/appointments`);
+    await page.getByRole("button", { name: /حجز موعد جديد/ }).click();
+    const form = page.getByTestId("booking-form");
+    const name = "تجربة وصول المواعيد الياقوتية";
+    await form.getByLabel("المريض", { exact: true }).fill(name);
+    await form.getByLabel("رقم الهاتف لمريض جديد").fill("771234567");
+    await form.getByLabel("الوقت", { exact: true }).fill("18:00");
+    const fileRequest = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/patients");
+    await form.getByRole("button", { name: "تأكيد الحجز" }).click();
+    const file = await fileRequest;
+    expect(file.status()).toBe(201);
+    expect(file.request().postDataJSON().requestId).toBeTruthy();
+    const created = await file.json();
+    const row = page.getByTestId("appointments-day-list").locator("li[data-appointment]").filter({ hasText: name });
+    await row.getByRole("button", { name: "وصل", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "لوحة الوصول" });
+    await panel.getByRole("heading", { name }).waitFor();
+    await panel.getByRole("button", { name: "تحصيل مبلغ آخر" }).click();
+    const collect = page.getByRole("dialog", { name: "تحصيل دفعة", exact: true });
+    await collect.waitFor();
+    expect((await journey.db.query("SELECT id FROM payments WHERE patient_id=$1", [created.id])).rows).toHaveLength(0);
+    await collect.getByLabel("المبلغ").fill("100");
+    const paid = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/payments");
+    await collect.getByRole("button", { name: /سجّل الدفعة/ }).click();
+    expect((await paid).ok()).toBe(true);
+    await panel.getByText("سُجّل التحصيل.").waitFor();
+    expect((await journey.db.query("SELECT id FROM payments WHERE patient_id=$1", [created.id])).rows).toHaveLength(1);
+    expect((await journey.db.query("SELECT id FROM visits WHERE patient_id=$1", [created.id])).rows).toHaveLength(1);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally { await context.close(); }
+});
+
+it("calendar: prefill accepts only a scoped ID with appointment creation and returns no clinical or financial fields", async () => {
+  const { rows: [patient] } = await journey.db.query("SELECT id FROM patients WHERE patient_number='SYN-APJ-1'");
+  const booker = await journey.login("booker");
+  const desk = await journey.login("desk");
+  const doctor = await journey.login("doctor");
+  const path = `/api/appointments?bookPatient=${patient.id}`;
+  expect(await (await journey.api(path, booker.cookie)).json()).toEqual({id: patient.id, fullName: "مريضة موعد الطبيب", patientNumber: "SYN-APJ-1"});
+  expect([403,404]).toContain((await journey.api(path, desk.cookie)).status);
+  expect((await journey.api(path, doctor.cookie)).status).toBe(403);
+});
+
+it("calendar: explicit reschedule verifies the responsible doctor before transferring the booking", async () => {
+  const { rows: [patient] } = await journey.db.query("INSERT INTO patients(patient_number, full_name) VALUES ('SYN-APJ-9', 'تجربة نقل المراجعة') RETURNING id");
+  await journey.db.query("INSERT INTO clinical_cases(patient_id,specialty,title,responsible_party_id,created_by) VALUES($1,'prosthodontics','Synthetic current case',$2,'synthetic-admin')", [patient.id, journey.parties.doctor]);
+  const { rows: [entry] } = await journey.db.query("INSERT INTO appointments(patient_id,scheduled_date,scheduled_time) VALUES($1,$2::date,'19:30') RETURNING id", [patient.id,today]);
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    await journey.browserLogin(page, "owner");
+    await page.goto(`${journey.baseUrl}/appointments`);
+    const row = page.getByTestId("appointments-day-list").locator("li[data-appointment]").filter({ hasText: "تجربة نقل المراجعة" });
+    await row.getByRole("button", { name: "نقل الموعد" }).click();
+    const form = row.getByTestId("reschedule-form");
+    await form.getByLabel("نقل إلى الطبيب المسؤول الحالي").check();
+    await form.getByLabel("الوقت الجديد").fill("20:30");
+    await form.getByLabel("سبب النقل").fill("تأكيد المراجعة");
+    const confirm = form.getByRole("button", { name: "تأكيد النقل" });
+    expect(await confirm.isDisabled()).toBe(true);
+    await form.getByLabel("سياق موعد المراجعة").selectOption({ index: 1 });
+    await form.getByText(/الطبيب المسؤول الحالي:/).waitFor();
+    const move = page.waitForResponse(r => r.request().method() === "PATCH" && new URL(r.url()).pathname === `/api/appointments/${entry.id}`);
+    await confirm.click();
+    const response = await move;
+    expect(await response.json()).toMatchObject({ ok: true });
+    expect(response.request().postDataJSON().returnBookingFingerprint).toBeTruthy();
+    await row.getByText("20:30").waitFor();
+    expect((await journey.db.query("SELECT doctor_id FROM appointments WHERE id=$1", [entry.id])).rows[0].doctor_id).toBe(journey.parties.doctor);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally { await context.close(); }
 });

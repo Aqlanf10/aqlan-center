@@ -52,10 +52,19 @@ describe("day list", () => {
     expect(withSummary.appointments[0].labReadiness).toEqual([expect.objectContaining({ workType: "تاج تجريبي" })]);
     const plain = await day("plain");
     expect(plain.projection.labReadiness).toBe(false);
-    for (const row of plain.appointments) expect(row).not.toHaveProperty("labReadiness");
+    for (const row of plain.appointments) {
+      expect(row).not.toHaveProperty("labReadiness");
+      expect(row.canOpenPatient).toBe(false);
+    }
+    expect(plain.projection.capacity).toMatchObject({ chairs: expect.any(Number), start: expect.any(String), end: expect.any(String) });
+    expect((await day("owner")).appointments.every(row => row.canOpenPatient)).toBe(true);
   });
   it("own scope lists only the appointments assigned to the clinician — not unassigned ones, not other doctors'", async () => {
-    expect((await day("doctor")).appointments.map(row => row.id)).toEqual([mine]);
+    const scoped = await day("doctor");
+    expect(scoped.appointments.map(row => row.id)).toEqual([mine]);
+    expect(scoped.appointments[0].canOpenPatient).toBe(true);
+    expect(scoped.projection.capacity).toBeNull();
+    expect((await day("other")).appointments[0].canOpenPatient).toBe(false);
     expect((await day("other")).appointments.map(row => row.id)).toEqual([theirs]);
   });
   it("a patient scope alone does not open the schedule; a bad date refuses", async () => {

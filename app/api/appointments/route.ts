@@ -1,3 +1,5 @@
+import { readCanonicalPatientRecord } from "@/lib/canonical-patient-reads";
+import { canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
 import { canAccessPatient } from "@/lib/patient-access";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalWaitingFailure } from "@/lib/canonical-patient-http";
@@ -6,7 +8,7 @@ import { NextResponse } from "next/server";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
-  CLINIC_TIME_ZONE, labWorkForPatients, listAppointmentsByDate,
+  CLINIC_TIME_ZONE, patientInDoctorScopeWith, labWorkForPatients, listAppointmentsByDate,
 } from "@/lib/db";
 import { labReadinessFor, type LabReadinessItem } from "@/lib/lab-readiness";
 import { clinicDateString, type Appointment } from "@/lib/schedule";
@@ -48,6 +50,25 @@ export async function GET(request: Request) {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   if (selected.kind === "canonical") {
+    // Resolve a calendar deep link against BOTH scopes. Never trust a name in a URL
+    // or load the full chart as a side effect of opening the booking form.
+    const params = new URL(request.url).searchParams;
+    if (params.has("bookPatient")) {
+      const id = Number(params.get("bookPatient"));
+      try {
+        const patient = await readCanonicalPatientRecord(selected.handle, "read:patients.record", id, async (query, scope) => {
+          if (!scope.granted("appointments.create") || scope.appointmentScope.kind === "none"
+            || (scope.appointmentScope.kind === "own" && !await patientInDoctorScopeWith(query, scope.appointmentScope.clinicianPartyId, id))) {
+            throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
+          }
+          return (await query.query<{id: number; fullName: string; patientNumber: string}>(
+            'SELECT id, full_name AS "fullName", patient_number AS "patientNumber" FROM patients WHERE id=$1', [id])).rows[0];
+        });
+        return NextResponse.json(patient, { headers: NO_STORE });
+      } catch (error) {
+        return canonicalPatientReadFailure(error, "تعذّر التحقق من ملف المريض.");
+      }
+    }
     // Canonical identity (M2 slice 15): one day inside the appointment scope; lab
     // readiness with the operational summary.
     try {
