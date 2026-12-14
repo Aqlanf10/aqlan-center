@@ -17,6 +17,8 @@ const ACCOUNTS = {
   doctor: { username: "canon-doc-doc", role: "doctor", display: "د. أشعة تجريبي", doctor: true, patientScope: "own",
     grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
   desk: { username: "canon-doc-desk", role: "reception", display: "استقبال", patientScope: "all" },
+  uploader: { username: "canon-doc-upload", role: "reception", display: "موظف رفع الأشعة", patientScope: "all",
+    grants: { "clinical.xrays.upload": true } },
   viewer: { username: "canon-doc-view", role: "reception", display: "مطّلع", patientScope: "all",
     grants: { "clinical.xrays.view": true } },
 } as const;
@@ -145,3 +147,31 @@ it("browser: saves a presentation copy without rewriting the X-ray or granting r
     await context.close();
   }
 });
+
+it("browser: reception uploads an external X-ray without seeing a photo; owner retains both documents", async () => {
+  const doctor = await journey.login("doctor");
+  const photo = await upload(ids.mine, doctor.cookie, { kind: "photo", title: "صورة العيادة التجريبية", requestKey: "journey-desk-portrait-0001" });
+  expect(photo.status).toBe(201);
+  for (const role of ["uploader", "viewer", "owner"] as const) {
+    const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await context.newPage();
+      await journey.browserLogin(page, role);
+      await page.goto(journey.baseUrl + "/patients/" + ids.mine + "?tab=files");
+      const section = page.getByTestId("canonical-documents");
+      await section.locator("summary").click();
+      if (role === "uploader") {
+        await section.locator("#document-file").waitFor({ state: "attached" });
+        expect(await section.locator("#document-camera, option[value=photo]").count()).toBe(0);
+        await section.getByLabel("نوع المستند").selectOption("xray");
+        await section.getByLabel("وصف المستند").fill("أشعة خارجية اصطناعية");
+        await section.locator("#document-file").setInputFiles({ name: "external.png", mimeType: "image/png", buffer: PNG });
+        await section.getByRole("button", {name: "ارفع", exact: true}).click();
+        await section.getByText("حُفظ المستند في ملف المريض.").waitFor({ timeout: 8000 });
+      } else {
+        await section.getByText("أشعة خارجية اصطناعية").first().waitFor({ timeout: 8000 });
+      }
+      expect(await section.getByText("صورة العيادة التجريبية").count() > 0).toBe(role === "owner");
+    } finally { await context.close(); }
+  }
+}, 90_000);

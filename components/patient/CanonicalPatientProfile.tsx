@@ -7,6 +7,8 @@ import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./Pat
 import { canOpenGovernedCheckout } from "@/lib/reception-handoff";
 import type { CheckoutVisitRequest } from "@/lib/checkout-visit-request";
 import { CanonicalPatientCheckout } from "./CanonicalPatientCheckout";
+import { PrescriptionModal } from "@/components/PrescriptionModal";
+import { ArrivalPanel } from "@/components/ArrivalPanel";
 import { CanonicalPatientLedger } from "./CanonicalPatientLedger";
 import { PatientMaterials } from "@/components/PatientMaterials";
 import { CanonicalVisitClinical } from "@/components/CanonicalVisitClinical";
@@ -56,7 +58,7 @@ interface PatientFileView {
   patient: CorePatient;
   visits?: Visit[];
   appointments?: Appointment[];
-  projection: { care: boolean; balances: boolean; appointments: "none" | "own" | "all" };
+  projection: { care: boolean; balances: boolean; appointments: "none" | "own" | "all"; canPrescribe?: boolean };
 }
 
 const VISIT_STATUS_LABEL: Record<VisitStatus, string> = { waiting: "في الانتظار", called: "نُودي", in_chair: "على الكرسي", done: "انتهت" };
@@ -100,6 +102,9 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
   const [file, setFile] = useState<PatientFileView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [writingRx, setWritingRx] = useState(false);
+  const [arrival, setArrival] = useState<"ready" | "pending" | "review" | "recorded">("ready");
+  const [arrivalOpen, setArrivalOpen] = useState(false);
   const [clinicalVersion, setClinicalVersion] = useState(0);
   const [fileVersion, setFileVersion] = useState(0);
   const canManageNumber = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.number.manage");
@@ -182,6 +187,27 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
   const todaysVisits = (file.visits ?? []).filter(visit => visit.patientId === patient.id &&
     clinicDateString(new Date(visit.arrivedAt), CLINIC_ZONE_FALLBACK) === today);
   const openToday = todaysVisits.find(visit => visit.status !== "done");
+  const shortcuts = checkoutVisitRequest === null && !editing && !(tab === "treatment" && orthoOpen);
+  const mayArrive = shortcuts && permitted("visits.manage");
+  const mayPrescribe = care && canReadRx && projection.canPrescribe === true && checkoutVisitRequest === null;
+  async function arrive() {
+    if (!mayArrive || arrival !== "ready" || openToday || !window.confirm("تسجيل وصول " + patient.fullName + " بدون موعد وإضافته إلى انتظار اليوم؟")) return;
+    setArrival("pending");
+    try {
+      const response = await fetch("/api/visits", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patientId: patient.id, patientName: patient.fullName, patientPhone: patient.phone ?? "", note: "وصول من ملف المريض" }),
+      });
+      const created = await response.json().catch(() => null);
+      if (!response.ok || !Number.isSafeInteger(created?.id) || created.id <= 0 ||
+          created.patientId !== patient.id || created.status !== "waiting") {
+        setArrival("review"); return;
+      }
+      setArrival("recorded"); setArrivalOpen(true);
+    } catch {
+      setArrival("review");
+    }
+  }
   return (
     <main className={`mx-auto min-w-0 space-y-4 ${unifiedOrtho && orthoOpen && canViewOrtho && tab === "treatment" && sub === "ortho" ? "w-full max-w-[96rem]" : "max-w-5xl"} p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:pb-24`} data-testid="canonical-patient-profile">
       <header className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
@@ -212,7 +238,27 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
             : <span className="text-xs font-semibold text-amber-700">بلا رقم جوال — لا يمكن تذكيره</span>}
           {patient.altPhone ? <a href={`tel:${patient.altPhone}`} dir="ltr" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 px-3 text-sm font-bold text-navy-800">{patient.altPhone}</a> : null}
         </div>
+        {shortcuts && <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
+          {mayPrescribe && (tab === "summary" || tab === "prescriptions") &&
+            <button type="button" className="min-h-11 rounded-xl border px-3 text-navy-800"
+              data-testid="patient-prescription-new" onClick={() => setWritingRx(true)}>℞ وصفة طبية</button>}
+          {permitted("appointments.create") && (projection.appointments === "all" || projection.appointments === "own") &&
+            <a className="inline-flex min-h-11 items-center rounded-xl border px-3 text-navy-800" href={`/appointments?bookPatient=${patient.id}`}>حجز موعد</a>}
+          {mayArrive && (openToday || arrival === "recorded"
+            ? <a className="inline-flex min-h-11 items-center rounded-xl border px-3 text-navy-800" href="/visits">متابعة وصول اليوم</a>
+            : arrival === "review" ? <p role="alert">تعذّر تأكيد الوصول. راجع <a href="/visits" className="underline">قائمة اليوم</a> قبل أي محاولة جديدة.</p>
+            : <button type="button" disabled={arrival === "pending"} onClick={() => void arrive()}
+                className="min-h-11 rounded-xl border px-3 text-navy-800 disabled:opacity-60">تسجيل وصول بدون موعد</button>)}
+          {ledger && permitted("finance.payments.collect") && tab !== "account" &&
+            <button type="button" className="min-h-11 rounded-xl bg-emerald-700 px-3 text-white" onClick={() => go("account")}>الحساب والتحصيل</button>}
+        </div>}
       </header>
+      {/* No outbound sharing from this route. Only the signed-in clinician can issue through the governed endpoint. */}
+      {mayPrescribe && <PrescriptionModal patientId={patient.id} patientName={patient.fullName}
+        medicalAlert={patient.medicalAlert} patientContextStatus="ready" defaultDoctorName={session?.displayName}
+        isOpen={writingRx} onClose={() => { setWritingRx(false); if (tab === "prescriptions") rx.refresh(); }} />}
+      {mayArrive && arrival === "recorded" && arrivalOpen &&
+        <ArrivalPanel governed patientId={patient.id} onClose={() => { setArrivalOpen(false); setFileVersion(n => n + 1); }} />}
 
       {/* تبويبات داخل ملف المريض */}
       <div className={`mb-4 flex-wrap gap-1.5 flex items-center border-b border-slate-200 pb-2`} aria-label="أقسام ملف المريض">
@@ -341,7 +387,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "", checkou
         </section>
       ) : null}
       {tab === "prescriptions" ? <PatientPrescriptionHistory patientId={patient.id} {...rx} /> : null}
-      {tab === "account" && ledger ? <CanonicalPatientLedger patientId={patient.id} /> : null}
+      {tab === "account" && ledger ? <CanonicalPatientLedger patientId={patient.id} patientName={patient.fullName} allowCollect={checkoutVisitRequest === null} /> : null}
       {tab === "files" ? (<>
         {session?.isOwner === true || (session?.capabilities?.some(c => c === "clinical.xrays.view" || c === "clinical.xrays.upload") && (session.patientScope === "own" || session.patientScope === "all"))
           ? <OnDemandSection title="الأشعة والمستندات" testId="canonical-documents">

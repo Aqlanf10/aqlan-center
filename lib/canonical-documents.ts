@@ -67,13 +67,29 @@ async function inScope(q: Pick<DbClient, "query">, scope: StaffRecordConstraint,
 
 /* ---------------------------------------------------------------- reads */
 
+// A desk grant for X-rays does not authorize patient photographs. The profile
+// picture can also point to an older image classified as a generic attachment.
+async function deskPhotoId(query: Pick<DbClient, "query">, patientId: number) {
+  const { rows: [patient] } = await query.query<{ photo_document_id: number | null }>(
+    "SELECT photo_document_id FROM patients WHERE id=$1", [patientId]);
+  if (!patient) throw documentMissing();
+  return patient.photo_document_id;
+}
+
+function deskPhoto(row: { id: number; kind: string; photoStage?: string | null; photoView?: string | null }, portrait: number | null) {
+  return row.kind === "photo" || row.id === portrait || Boolean(row.photoStage || row.photoView);
+}
+
 export async function readCanonicalPatientDocuments(session: VerifiedDurableSession, patientId: number) {
   const storage = await storageStatus();
   return readCanonicalPatientRecord(session, "read:documents.list", patientId, async (query, scope) => {
     const removed = scope.granted("patients.documents.delete") || scope.isProtectedOwner();
     const rows = await listPatientDocumentsWith(query, patientId, removed);
     const actor = { userId: scope.userId, username: scope.username, role: scope.role, isOwner: scope.isProtectedOwner() };
-    const documents = await filterVisiblePatientDocuments(query, actor, patientId, rows, actor.isOwner || scope.granted("clinical.ortho.view"));
+    const desk = actor.role === "reception" && !actor.isOwner;
+    const portrait = desk ? await deskPhotoId(query, patientId) : null;
+    const visibleRows = desk ? rows.filter(row => !deskPhoto(row, portrait)) : rows;
+    const documents = await filterVisiblePatientDocuments(query, actor, patientId, visibleRows, actor.isOwner || scope.granted("clinical.ortho.view"));
     return {
       documents,
       storageReady: storage.ready,
@@ -88,6 +104,8 @@ export async function readCanonicalDocumentFile(session: VerifiedDurableSession,
   const found = await runCanonicalReadSnapshot(session, "read:documents.file", async (query, scope) => {
     const row = await getDocumentForDownloadWith(query, id);
     if (!row || !await inScope(query, scope.patientScope, row.document.patientId)) throw documentMissing();
+    if (scope.role === "reception" && !scope.isProtectedOwner() &&
+        deskPhoto(row.document, await deskPhotoId(query, row.document.patientId))) throw documentMissing();
     if (row.document.removedAt && !(scope.granted("patients.documents.delete") || scope.isProtectedOwner())) {
       throw new CanonicalDocumentRefusal("document_hidden", 404, "المستند مخفيّ.");
     }
@@ -182,6 +200,10 @@ export async function commandCanonicalDocumentUpload(session: VerifiedDurableSes
     const identity = await staffOperationIdentity(client, handle, "clinical.xrays.upload");
     const actor = { actor: identity.username, actorRole: identity.role };
     if (!await inScope(client, scope, patientId)) throw new CanonicalDocumentRefusal("patient_not_found", 404, "لا يوجد مريض بهذا الرقم ضمن مرضاك.");
+    if (identity.role === "reception" && (input.kind === "photo" || input.photoStage || input.photoView) &&
+        !await staffOperationIsProtectedOwner(client, handle, "clinical.xrays.upload")) {
+      throw new CanonicalDocumentRefusal("photo_denied", 403, "لا تتضمن صلاحية الاستقبال رفع صور المرضى.");
+    }
     if (input.orthoCaseId !== null || input.adjustmentId !== null || input.kind === "ceph" || input.kind === "opg") {
       try {
         await validateDocumentAssociations({ patientId, visitId: input.visitId, orthoCaseId: input.orthoCaseId, adjustmentId: input.adjustmentId }, client);
@@ -209,6 +231,8 @@ export async function commandCanonicalDocumentUpload(session: VerifiedDurableSes
         if (receipt.fingerprint !== fingerprint) throw new CanonicalDocumentRefusal("document_request_key_reused", 409, "مفتاح الطلب استُعمل لملفٍ مختلف؛ أعد فتح النموذج وارفع من جديد.");
         const first = await getDocumentForDownloadWith(client, Number(receipt.entity_id));
         if (!first || !await inScope(client, scope, first.document.patientId)) throw documentMissing();
+        if (identity.role === "reception" && !await staffOperationIsProtectedOwner(client, handle, "clinical.xrays.upload") &&
+            deskPhoto(first.document, await deskPhotoId(client, first.document.patientId))) throw documentMissing();
         return { kind: "stored" as const, document: { ...first.document, replayed: true } };
       }
     }
@@ -269,6 +293,10 @@ export async function commandCanonicalDocumentHide(session: VerifiedDurableSessi
     const identity = await staffOperationIdentity(client, handle, "patients.documents.delete");
     const { rows: [row] } = await client.query<{ patient_id: number; title: string }>("SELECT patient_id, title FROM patient_documents WHERE id = $1 FOR UPDATE", [id]);
     if (!row || !await inScope(client, scope, row.patient_id)) throw documentMissing();
+    if (identity.role === "reception" && !await staffOperationIsProtectedOwner(client, handle, "patients.documents.delete")) {
+      const target = await getDocumentForDownloadWith(client, id);
+      if (!target || deskPhoto(target.document, await deskPhotoId(client, row.patient_id))) throw documentMissing();
+    }
     const bindings = (await readOrthoDocumentBindings(client, [id])).get(id);
     if (!bindings?.length) throw documentMissing();
     for (const binding of bindings) {
@@ -308,6 +336,9 @@ export async function commandCanonicalPatientPhoto(session: VerifiedDurableSessi
     if (scope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
     if (!await inScope(client, scope, patientId)) throw PHOTO_REFUSAL.not_found();
     const identity = await staffOperationIdentity(client, handle, "patients.edit");
+    if (identity.role === "reception" && !await staffOperationIsProtectedOwner(client, handle, "patients.edit")) {
+      throw new CanonicalDocumentRefusal("photo_denied", 403, "تعديل صورة المريض غير متاح للاستقبال.");
+    }
     const result = await setPatientPhotoOn(client, patientId, documentId);
     if (!result.ok) throw PHOTO_REFUSAL[result.reason]();
     await insertAuditRow(client, {

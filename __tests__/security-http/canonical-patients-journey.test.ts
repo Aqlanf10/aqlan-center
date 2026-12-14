@@ -17,6 +17,10 @@ const ACCOUNTS = {
   cashier: { username: "canon-p-cashier", role: "cashier", display: "أمين صندوق تجريبي", patientScope: "all", grants: { "finance.patient-ledger.view": true } },
   reception: { username: "canon-p-reception", role: "reception", display: "استقبال تجريبي", patientScope: "all" },
   noScope: { username: "canon-p-noscope", role: "admin", display: "حساب بلا نطاق", grants: { "clinical.plans.view": true, "finance.patient-ledger.view": true } },
+  prescriber: { username: "canon-p-author", role: "doctor", doctor: true, display: "طبيب مرتبط", patientScope: "all",
+    grants: { "clinical.visits.document": true, "clinical.prescriptions.write": true } },
+  collector: { username: "canon-p-collector", role: "reception", display: "الاستقبال والتحصيل", patientScope: "all", appointmentScope: "all",
+    grants: { "appointments.create": true, "visits.manage": true, "finance.patient-ledger.view": true, "finance.payments.collect": true } },
   creator: { username: "canon-p-creator", role: "reception", display: "استقبال ينشئ الملفات", patientScope: "all", grants: { "patients.create": true } },
   creatorOwn: { username: "canon-p-creator-own", role: "doctor", display: "طبيب ينشئ الملفات", doctor: true, patientScope: "own", grants: { "patients.create": true } },
 } as const;
@@ -403,6 +407,7 @@ it("browser: cashier with patient ledger alone can read the account but not clin
     await page.goto(`${journey.baseUrl}/patients/${patient.id}?tab=account`);
     await page.getByText("SYN-J-INV", { exact: true }).waitFor();
     expect(await page.getByRole("link", { name: "طباعة الفاتورة" }).count()).toBe(0);
+    expect(await page.getByTestId("patient-account-collect").count()).toBe(0);
     expect(await page.locator('[data-testid^="patient-tab-"]').count()).toBe(2);
     expect(await page.getByTestId("patient-tab-treatment").count()).toBe(0);
     const cashier = await journey.login("cashier");
@@ -431,3 +436,69 @@ it("browser: a doctor can open the current projected visit in its file without t
     expect(denied.status).toBe(403);
   } finally { await context.close(); }
 }, 65_000);
+
+it("browser: collection-enabled reception registers the selected patient then collects once from their account", async () => {
+  const { rows: [target] } = await journey.db.query<{ id: number; invoice: number }>(
+    "SELECT patient_id AS id, id AS invoice FROM invoices WHERE invoice_number='SYN-J-INV'");
+  const owner = await journey.login("owner");
+  expect((await journey.api("/api/shifts", owner.cookie, {
+    method: "POST", body: JSON.stringify({ opening: { YER: "0", SAR: "0", USD: "0" } }),
+  })).status).toBe(201);
+  const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "collector");
+    await page.goto(journey.baseUrl + "/patients/" + target.id);
+    const profile = page.getByTestId("canonical-patient-profile");
+    const booking = profile.getByRole("link", { name: "حجز موعد", exact: true });
+    expect(await booking.getAttribute("href", { timeout: 8000 })).toBe("/appointments?bookPatient=" + target.id);
+    expect(await profile.getByTestId("patient-prescription-new").count()).toBe(0);
+    const registered = page.waitForResponse(r => new URL(r.url()).pathname === "/api/visits" && r.request().method() === "POST");
+    page.once("dialog", dialog => dialog.accept());
+    await profile.getByRole("button", { name: "تسجيل وصول بدون موعد" }).click();
+    expect(await (await registered).json()).toMatchObject({ patientId: target.id, status: "waiting" });
+    const panel = page.getByRole("dialog", {name: "لوحة الوصول"});
+    await panel.getByRole("button", {name: "إغلاق"}).click();
+    await profile.getByRole("button", { name: "الحساب والتحصيل" }).click();
+    await profile.getByTestId("patient-account-collect").click();
+    const modal = page.getByRole("dialog", { name: "تحصيل دفعة", exact: true });
+    await modal.getByLabel("فاتورة الهدف").selectOption(String(target.invoice));
+    await modal.getByLabel("المبلغ", { exact: true }).fill("10");
+    const submitted = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/payments");
+    await modal.getByRole("button", { name: "سجّل الدفعة", exact: true }).click();
+    expect((await submitted).status()).toBe(201);
+    await profile.getByText("سُجّلت الدفعة وحُدّث حساب المريض.").waitFor({ timeout: 8000 });
+    expect(await profile.locator('a[href^="/print/receipt/"]').count()).toBe(0);
+    expect(await profile.getByTestId("patient-tab-treatment").count()).toBe(0);
+    expect(await profile.getByTestId("patient-tab-files").count()).toBe(0);
+    await page.reload();
+    await profile.getByTestId("patient-account-collect").waitFor();
+    expect((await journey.db.query("SELECT patient_id, invoice_id FROM payments WHERE invoice_id=$1", [target.invoice])).rows)
+      .toEqual([{ patient_id: target.id, invoice_id: target.invoice }]);
+  } finally { await context.close(); }
+}, 75_000);
+
+it("browser: composer follows active clinician admission, not ownership; opening and closing do not issue or share", async () => {
+  const { rows: [patient] } = await journey.db.query<{ id: number }>("SELECT id FROM patients WHERE patient_number='SYN-J-1'");
+  for (const role of ["owner", "prescriber"] as const) {
+    const context = await journey.browser.newContext();
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await journey.browserLogin(page, role);
+      const writes: string[] = [];
+      page.on("request", r => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/prescriptions") writes.push(r.method()); });
+      await page.goto(journey.baseUrl + "/patients/" + patient.id + "?tab=prescriptions");
+      await page.getByTestId("patient-tab-prescriptions").waitFor();
+      const trigger = page.getByTestId("patient-prescription-new");
+      if (role === "prescriber") {
+        await trigger.click();
+        await page.getByRole("heading", { name: "إصدار وصفة طبية (روشتة)" }).waitFor();
+        expect(await page.getByRole("button", { name: /إرسال واتساب/ }).count()).toBe(0);
+        await page.getByRole("button", { name: "إلغاء", exact: true }).click();
+        await page.getByRole("heading", { name: "إصدار وصفة طبية (روشتة)" }).waitFor({ state: "detached" });
+      } else expect(await trigger.count()).toBe(0);
+      expect(writes).toEqual([]);
+    } finally { await context.close(); }
+  }
+}, 75_000);
