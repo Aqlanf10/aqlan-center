@@ -34,7 +34,9 @@ const ACCOUNTS = {
   hrLinker: {
     username: "SYN-HRT-LINK",
     role: "admin",
-    grants: { "hr.directory.view": true, "hr.staff.manage": true, "staff.view": true, "staff.profile.edit": true },
+    patientScope: "all",
+    grants: { "hr.directory.view": true, "hr.staff.manage": true, "staff.view": true, "staff.profile.edit": true,
+      "hr.leaves.request": true, "hr.leaves.approve": true, "hr.attendance.record": true, "hr.attendance.correct": true, "tasks.use": true },
   },
   payrollCalcA: {
     username: "SYN-HRT-PAYA",
@@ -250,6 +252,10 @@ describe("Slice 100: HR money projection (rule 6615124926), staff linking, leave
       ),
     );
     expect(linkDenied!.status).toBe(403);
+    const highTargetDenied=await asActor("hrLinker",()=>hrWorkforce.canonicalHrStaffPatch(
+      jsonReq("http://localhost/api/hr/staff/"+ctx.salariedStaffId,"PATCH",{action:"link_user",userId:fx.ids.payrollCalcA,reason:"SYN خارج التفويض"}),
+      String(ctx.salariedStaffId)));
+    expect(highTargetDenied!.status).toBe(403);
 
     // hrLinker (holds hr.staff.manage + staff.profile.edit) links leaveRequester & leaveApprover staff records
     const reqStaffRes = await asActor("hrLinker", () =>

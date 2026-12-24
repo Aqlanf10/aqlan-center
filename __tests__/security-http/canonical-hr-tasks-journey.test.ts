@@ -368,3 +368,42 @@ it("governed HR: owner onboards a linked doctor, views their profile and manages
     expect(await journey.ddlLog()).toEqual([]);
   } finally { await page.close(); }
 }, 90_000);
+
+it("governed HR: identity reconcile is explicit, owner-protected and rotates the linked account's session", async () => {
+ const owner=await journey.browser.newPage({viewport:{width:1280,height:900}});
+ try {
+  const prior = await journey.login("directoryOnly");
+  await journey.browserLogin(owner,"owner");
+  await owner.goto(journey.baseUrl+"/hr?tab=identity");
+  const panel=owner.getByTestId("identity-reconcile-section");
+  await panel.locator("summary").click();
+  await panel.getByLabel(/الاسم الكامل لملف HR الجديد/).fill("ملف هوية من حساب دليل اصطناعي");
+  await panel.getByRole("checkbox",{name:new RegExp("حساب #"+journey.ids.directoryOnly+" —")}).check();
+  await panel.getByLabel(/سبب التسوية الإلزامي/).fill("شاهد ربط صريح من واجهة الهوية");
+  await panel.getByLabel(/أؤكد أن المعرفات المختارة/).check();
+  await panel.getByTestId("reconcile-build-plan-btn").click();
+  const plan=panel.getByTestId("reconcile-plan-box");
+  await plan.waitFor();
+  await plan.getByLabel(/أوافق صراحةً على تطبيق خطة التسوية/).check();
+  const [applied]=await Promise.all([
+    owner.waitForResponse(response=>new URL(response.url()).pathname==="/api/hr/identity-reconcile"&&response.request().method()==="POST"&&response.request().postDataJSON().mode==="apply"),
+    panel.getByTestId("reconcile-apply-btn").click(),
+  ]);
+  expect(applied.status()).toBe(200);
+  const receipt=(await applied.json()).receipt;
+  expect(receipt.people[0].staffId).toBeGreaterThan(0);
+  expect((await journey.db.query("SELECT id FROM hr_staff_account_links WHERE staff_id=$1 AND user_id=$2 AND closed_at IS NULL",[receipt.people[0].staffId,journey.ids.directoryOnly])).rows).toHaveLength(1);
+  expect((await journey.api("/api/auth/me",prior.cookie)).status).toBe(401);
+  const fresh=await journey.login("directoryOnly");
+  expect(fresh.status).toBe(200);
+  expect((await journey.api("/api/hr/staff",fresh.cookie)).status).toBe(403);
+  const limited=await journey.browser.newPage();
+  try{
+   await journey.browserLogin(limited,"hrManagerNoPay");
+   await limited.goto(journey.baseUrl+"/hr?tab=identity");
+   await limited.getByTestId("identity-gap-summary").waitFor();
+   expect(await limited.getByTestId("identity-reconcile-section").count()).toBe(0);
+  }finally{await limited.close();}
+  expect(await journey.ddlLog()).toEqual([]);
+ }finally{await owner.close();}
+});
