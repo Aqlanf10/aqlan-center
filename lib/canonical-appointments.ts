@@ -1,6 +1,6 @@
 import "server-only";
 import { canonicalAppointmentAssignmentGuard } from "./canonical-appointment-assignment";
-import { CLINIC_TIME_ZONE, arriveAppointmentWith, deleteAppointmentWith, findAppointmentForWaitingWith, getAppointmentWith, getWaitingEntryWith, markWaitingBookedWith, getPool, insertAuditRow, labWorkForPatientsWith, listAppointmentsByDateWith, patientInDoctorScopeWith, transitionAppointmentInTransaction } from "./db";
+import { CLINIC_TIME_ZONE, arriveAppointmentWith, deleteAppointmentWith, findAppointmentForWaitingWith, getAppointmentWith, getWaitingEntryWith, markWaitingBookedWith, getPool, getSettingsWith, insertAuditRow, labWorkForPatientsWith, listAppointmentsByDateWith, patientInDoctorScopeWith, transitionAppointmentInTransaction } from "./db";
 import { reasonAcceptable, requiresReason } from "./appointment-lifecycle";
 import { CanonicalWaitingRefusal, readCanonicalFreedSlotCandidates } from "./canonical-waiting-list";
 import type { WaitingEntry } from "./waiting-list";
@@ -13,6 +13,7 @@ import { PATIENT_CARE_CAPABILITIES } from "./canonical-patient-reads";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
 import { readDoctorDailyScheduleWith, resolveScheduleDate, type DoctorDailySchedule } from "./doctor-daily-schedule";
 import { labReadinessFor, type LabReadinessItem } from "./lab-readiness";
+import { chairCount } from "./settings";
 import { addDays, clinicDateString, type Appointment } from "./schedule";
 import type { VerifiedDurableSession } from "./staff-durable-session";
 
@@ -53,8 +54,11 @@ export class CanonicalAppointmentRefusal extends Error {
 }
 
 export interface CanonicalAppointmentDay {
-  readonly appointments: readonly (Appointment & { labReadiness?: LabReadinessItem[] })[];
-  readonly projection: { readonly labReadiness: boolean };
+  readonly appointments: readonly (Appointment & { labReadiness?: LabReadinessItem[]; canOpenPatient: boolean })[];
+  readonly projection: {
+    readonly labReadiness: boolean;
+    readonly capacity: { chairs: number; start: string; end: string } | null;
+  };
 }
 
 export async function readCanonicalAppointmentDay(session: VerifiedDurableSession, date: string): Promise<CanonicalAppointmentDay> {
@@ -64,15 +68,25 @@ export async function readCanonicalAppointmentDay(session: VerifiedDurableSessio
     const doctorPartyId = scope.appointmentScope.kind === "own" ? scope.appointmentScope.clinicianPartyId : null;
     const appointments = await listAppointmentsByDateWith(query, date, doctorPartyId);
     const labReadiness = PATIENT_CARE_CAPABILITIES.some(capability => scope.granted(capability)) || scope.granted("patients.operational-summary.view");
-    if (!labReadiness || appointments.length === 0) return { appointments, projection: { labReadiness } };
-    const works = await labWorkForPatientsWith(query, appointments.map(appointment => appointment.patientId));
+    // An assigned appointment alone never proves access to the patient's chart.
+    const allowed = new Set<number>();
+    if (scope.patientScope.kind === "own") {
+      for (const id of new Set(appointments.map(row => row.patientId))) {
+        if (await patientInDoctorScopeWith(query, scope.patientScope.clinicianPartyId, id)) allowed.add(id);
+      }
+    }
+    // An own-only list is not a clinic-wide capacity estimate.
+    const settings = scope.appointmentScope.kind === "all" ? await getSettingsWith(query) : null;
+    const capacity = settings ? { chairs: chairCount(settings), start: settings["clinic.day_start"], end: settings["clinic.day_end"] } : null;
+    const works = labReadiness && appointments.length ? await labWorkForPatientsWith(query, appointments.map(row => row.patientId)) : [];
     const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
     return {
       appointments: appointments.map(appointment => {
         const own = works.filter(work => work.patientId === appointment.patientId);
-        return own.length === 0 ? appointment : { ...appointment, labReadiness: labReadinessFor(own, date, today) };
+        const canOpenPatient = scope.patientScope.kind === "all" || allowed.has(appointment.patientId);
+        return { ...appointment, canOpenPatient, ...(own.length ? { labReadiness: labReadinessFor(own, date, today) } : {}) };
       }),
-      projection: { labReadiness },
+      projection: { labReadiness, capacity },
     };
   }, { errorPrefix: "STAFF_READ", maxBytes: APPOINTMENT_DAY_MAX_BYTES });
 }
