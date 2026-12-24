@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "9671997b71d3486fad3620bbc5b1bfb9fa075a82236396b6026c9a80e816a6d3",
+  "sourceDigest": "58047159ae1820d84cde7a168b6cf6b93f719b85cd27d7d21303ae4ad0a9fb7a",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -798,7 +798,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 31
         },
         {
           "symbol": "findUserByUsername",
@@ -806,7 +806,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 66
+          "line": 93
         }
       ]
     },
@@ -2259,7 +2259,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 30
+          "line": 37
         }
       ]
     },
@@ -2314,7 +2314,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 29
+          "line": 36
         }
       ]
     },
@@ -4990,7 +4990,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 76
+          "line": 75
         }
       ]
     },
@@ -6075,7 +6075,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 31
         },
         {
           "symbol": "findUserByUsername",
@@ -6083,7 +6083,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 66
+          "line": 93
         }
       ]
     },
@@ -13495,7 +13495,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 30
+          "line": 37
         }
       ]
     },
@@ -13606,7 +13606,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 29
+          "line": 36
         }
       ]
     },
@@ -27110,7 +27110,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 76
+          "line": 75
         }
       ]
     },
@@ -27571,7 +27571,9 @@
         "layouts": [
           "app/layout.tsx"
         ],
-        "pageChecks": []
+        "pageChecks": [
+          "canFollow"
+        ]
       },
       "scope": "report-specific authorization",
       "data": "report menu and data from authorized endpoints",
