@@ -994,20 +994,16 @@ export async function canonicalSettingsReadinessGet(
           id: "chairs_display",
           category: "operations",
           title: "الكراسي وشاشة انتظار الصالة والتلفزيون",
-          description: `تم إعداد ${chairs} كراسي طبية، مع تفعيل شاشة الانتظار الفورية للمرضى مع جرس التنبيه الصوتي.`,
-          status: "pass",
-          actionHref: "/display",
-          actionLabel: "فتح شاشة الصالة",
+          description: `تم إعداد ${chairs} كراسي طبية. لم يُتحقق هنا من تشغيل شاشة الانتظار أو النداء الصوتي.`,
+          status: "warn",
         });
 
         checks.push({
           id: "backup_system",
           category: "security",
           title: "النسخ الاحتياطي وتصدير البيانات",
-          description: "نظام تصدير النسخ الاحتياطية الكاملة والمشفرة بتنسيق SQL و JSON جاهز ويعمل بكفاءة.",
-          status: "pass",
-          actionHref: "/settings/export",
-          actionLabel: "تصدير نسخة الآن",
+          description: "إعدادات السياسة متاحة للمالك؛ لم تُعتمد مسارات إنشاء أو تنزيل النسخ والتصدير أو الاستعادة تحت الهوية الموحّدة بعد. لا يثبت هذا الفحص وجود نسخة قابلة للاستعادة.",
+          status: "warn",
         });
 
         const releaseSha = (process.env.RAILWAY_GIT_COMMIT_SHA ?? "").slice(0, 7);
@@ -1018,7 +1014,7 @@ export async function canonicalSettingsReadinessGet(
           description: releaseSha
             ? `الإصدار الحالي المنشور: ${releaseSha} (أول 7 خانات من بصمة الالتزام).`
             : "بصمة الإصدار غير متاحة — لا يعمل النشر من Railway أو غاب RAILWAY_GIT_COMMIT_SHA.",
-          status: "pass",
+          status: releaseSha ? "pass" : "warn",
         });
 
         checks.push({

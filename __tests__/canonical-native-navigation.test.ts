@@ -20,6 +20,11 @@ describe("native chrome keeps canonical authority", () => {
     expect(canonicalDestinationAllowed("/settings/audit", ["settings.view"], false)).toBe(false);
     expect(canonicalDestinationAllowed("/settings/history", ["audit.view"], false)).toBe(true);
     expect(canonicalDestinationAllowed("/settings/audit", ["audit.view"], false)).toBe(true);
+    expect(canonicalDestinationAllowed("/settings/readiness", ["audit.view"], false)).toBe(true);
+    expect(canonicalDestinationAllowed("/settings/readiness", ["settings.view"], false)).toBe(false);
+    for (const held of ["/settings/backup", "/settings/export", "/settings/reset", "/settings/import"]) {
+      expect(canonicalDestinationAllowed(held, [], true)).toBe(false);
+    }
   });
   it("never widens a destination to unknown descendant routes", () => {
     for (const path of ["/inventory/procurement/unknown", "/staff-access/x", "/account/unknown", "/settings/owner-setup/unknown"]) {
