@@ -29,6 +29,8 @@ export interface SessionInfo {
   /** نطاق السجلات الحالي (عرضٌ للقائمة فقط؛ الخادم يفرضه في كل قراءة). */
   patientScope?: "none" | "own" | "all";
   appointmentScope?: "none" | "own" | "all";
+  /** Proven only by the canonical session projection, never inferred from the role label. */
+  linkedClinician?: boolean;
 }
 
 function recordScope(value: unknown): "none" | "own" | "all" {
@@ -153,6 +155,7 @@ export function SessionProvider({ value, children }: {
             capabilities?: unknown;
             patientScope?: unknown;
             appointmentScope?: unknown;
+            doctorPartyId?: unknown;
           };
           if (cancelled || sessionVersionRef.current !== versionAtStart) return;
           if (me?.username && me?.role) {
@@ -167,6 +170,7 @@ export function SessionProvider({ value, children }: {
                 capabilities: Array.isArray(me.capabilities) ? me.capabilities.filter((c): c is string => typeof c === "string") : [],
                 patientScope: recordScope(me.patientScope),
                 appointmentScope: recordScope(me.appointmentScope),
+                linkedClinician: typeof me.doctorPartyId === "number" && Number.isSafeInteger(me.doctorPartyId) && me.doctorPartyId > 0,
               } : {}),
             });
           } else {

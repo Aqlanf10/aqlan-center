@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
+import { CanonicalTodayQueue } from "./today/CanonicalTodayQueue";
 import { useSessionActions } from "./SessionProvider";
 import { Icon, Logo, type IconName } from "./Icon";
 import { ROLE_LABEL, type Role } from "@/lib/roles";
@@ -78,12 +79,12 @@ export function CanonicalShell({ children, clinicTimeZone }: {
   }, [clinicTimeZone]);
 
   if (!session || !session.canonical) return null;
-  const scopes = { patientScope: session.patientScope, appointmentScope: session.appointmentScope };
+  const scopes = { role: session.role, patientScope: session.patientScope, appointmentScope: session.appointmentScope, linkedClinician: session.linkedClinician };
   const pages = canonicalPagesFor(session.capabilities, session.isOwner, scopes)
     .map(chromeItem).sort((a, b) => a.order - b.order);
   const current = canonicalPageFor(pathname);
   const ready = current !== null && canonicalPageAllowed(current, session.capabilities, session.isOwner, scopes);
-  // Root's legacy business board is never rendered under canonical authority.
+  // Root uses the governed native Today queue, never the legacy business board.
   const home = pathname === "/";
   const isActive = (item: ChromeItem) => current?.href === item.href
     || (current?.pattern !== undefined && current.href.startsWith(`${item.href}/`));
@@ -129,14 +130,6 @@ export function CanonicalShell({ children, clinicTimeZone }: {
             </Link>
           ))}
         </nav>
-        <div className="space-y-0.5 border-t border-slate-100 p-3">
-          <a href="/display" target="_blank" rel="noopener" className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50">
-            <Icon name="screen" className="h-4 w-4 shrink-0" /> شاشة الصالة
-          </a>
-          <a href="/book" target="_blank" rel="noopener" className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50">
-            <Icon name="link" className="h-4 w-4 shrink-0" /> صفحة حجز المرضى
-          </a>
-        </div>
         <div className="border-t border-slate-100 p-3">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-100 text-[11px] font-bold text-navy-800">{session.username.slice(0, 2)}</span>
@@ -179,7 +172,9 @@ export function CanonicalShell({ children, clinicTimeZone }: {
           </button>
         </div>
         <div className="min-w-0 flex-1">
-          {ready ? children : (
+          {home && pages.some(page => page.href === "/visits") ? (
+            <main dir="rtl" className="min-w-0 flex-1"><CanonicalTodayQueue /></main>
+          ) : ready ? children : (
             <section aria-labelledby="canonical-workspace-title" className="mx-auto max-w-7xl space-y-4 p-4 pb-16" data-testid="canonical-workspace">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
                 <h1 id="canonical-workspace-title" className="text-lg font-black text-navy-900">مرحبًا {session.displayName || session.username}</h1>

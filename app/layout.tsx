@@ -108,6 +108,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         capabilities: [...canonicalView.capabilities],
         patientScope: canonicalView.patientScope,
         appointmentScope: canonicalView.appointmentScope,
+        linkedClinician: canonicalView.clinicianPartyId !== null && Number.isSafeInteger(canonicalView.clinicianPartyId) && canonicalView.clinicianPartyId > 0,
       }
     : session
       ? {
