@@ -148,6 +148,10 @@ export async function openCanonicalJourney<K extends string>(options: {
         await page.getByLabel("كلمة المرور", { exact: true }).fill(journeyPassword(options.accounts[key].username));
         await page.locator("#login-submit-btn").click();
         await page.getByTestId("canonical-shell").waitFor();
+        // Login now lands directly on the classic Today view for patient-scoped
+        // accounts. Finish its two governed reads before measuring the next page.
+        const today = page.getByTestId("canonical-today-queue");
+        if (await today.count()) await page.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
       },
       async ddlLog() { return (await db.query<{ tag: string }>("SELECT tag FROM public.synthetic_ddl_log ORDER BY id")).rows.map(r => r.tag); },
       close,

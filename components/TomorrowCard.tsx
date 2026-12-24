@@ -37,7 +37,7 @@ export function summarizeTomorrow(appointments: readonly Appointment[]): Tomorro
  * موعدًا ينتظر تركيبةً لم تصل — وكلٌّ رابطٌ يفتح قائمة الغد بفلترها جاهزًا. لا تظهر
  * إن لم يكن في الغد عملٌ باقٍ.
  */
-export function TomorrowCard() {
+export function TomorrowCard({ governed = false }: { governed?: boolean } = {}) {
   const [summary, setSummary] = useState<TomorrowSummary | null>(null);
   const [tomorrow, setTomorrow] = useState("");
 
@@ -47,7 +47,8 @@ export function TomorrowCard() {
       const day = tomorrowOf(clinicDateString(new Date(), CLINIC_ZONE_FALLBACK));
       try {
         const response = await fetch(`/api/appointments?date=${day}`, { cache: "no-store" });
-        const payload = await response.json().catch(() => null);
+        const result = await response.json().catch(() => null);
+        const payload = governed ? result?.appointments : result;
         if (cancelled) return;
         if (!response.ok || !Array.isArray(payload)) {
           setTomorrow("");
@@ -67,7 +68,7 @@ export function TomorrowCard() {
     void load();
     const timer = setInterval(() => { void load(); }, REFRESH_MS);
     return () => { cancelled = true; clearInterval(timer); };
-  }, []);
+  }, [governed]);
 
   if (!summary || summary.booked === 0 || (summary.unreminded === 0 && summary.labPending === 0)) return null;
 

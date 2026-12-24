@@ -16,6 +16,9 @@ const MANAGE = { "visits.manage": true } as const;
 const ACCOUNTS = {
   owner: { username: "SYN-Q-OWNER", role: "admin" },
   reception: { username: "SYN-Q-RECEPTION", role: "reception", patientScope: "all", grants: { ...MANAGE, "patients.operational-summary.view": true } },
+  front: { username:"SYN-Q-FRONT", role:"reception",patientScope:"all",grants:{...MANAGE,"finance.invoices.view":true,"finance.payments.view":true,"finance.patient-ledger.view":true,"finance.payments.collect":true} },
+  limited: {username:"SYN-Q-LIMITED", role:"reception",doctor:true,patientScope:"own",grants:{...MANAGE,"finance.invoices.view":true,"finance.payments.view":true,"finance.patient-ledger.view":true,"finance.payments.collect":true}},
+  cashier: {username:"SYN-Q-CASHIER",role:"cashier",patientScope:"all",grants:{...MANAGE,"finance.invoices.view":true,"finance.payments.view":true,"finance.patient-ledger.view":true,"finance.payments.collect":true}},
   viewer: { username: "SYN-Q-VIEWER", role: "reception", patientScope: "all", grants: {} },
   doctor: { username: "SYN-Q-DOCTOR", role: "doctor", doctor: true, patientScope: "own", grants: { ...MANAGE, "clinical.plans.view": true } },
   other: { username: "SYN-Q-OTHER", role: "doctor", doctor: true, patientScope: "own", grants: MANAGE },
@@ -137,5 +140,20 @@ describe("planned-visit start", () => {
     expect(rows.map(row => row.actor)).toEqual(["SYN-Q-DOCTOR"]);
     await expect(arrive("doctor", { plannedVisitId: ownPlan })).rejects.toMatchObject({ code: "visit_already_active", visitId: started.id });
     await expect(arrive("reception", { plannedVisitId: 999_999 })).rejects.toMatchObject({ code: "planned_visit_not_found", status: 404 });
+  });
+});
+
+describe("canonical signed reception register",()=>{
+  it("requires complete reception authority, projects exact signatures and excludes other-scope patients",async()=>{
+    const visitId=(await fx.pool.query<{id:number}>(`INSERT INTO visits(patient_name,patient_id,doctor_id,status,arrived_at,signed_at,signed_by) VALUES('Synthetic signed checkout', $1,$2,'done',NOW(),NOW(),'SYN') RETURNING id`,[theirs,fx.parties.other])).rows[0].id;
+    for(const key of ["viewer","reception","doctor","cashier"] as const)
+      await expect(visits.readCanonicalHandoffs(await fx.session(key))).rejects.toThrow(/CAPABILITY_DENIED/);
+    const list=await visits.readCanonicalHandoffs(await fx.session("front"));
+    expect(list.items).toMatchObject([{visitId,patientId:theirs,status:"pending"}]);
+    expect(Object.keys(list.items[0]).sort()).toEqual(["handledReason","patientId","patientName","patientNumber","signedAt","status","visitId"]);
+    expect((await visits.readCanonicalHandoffs(await fx.session("limited"))).items).toEqual([]);
+    const old=await fx.session("front");
+    await fx.setGrants("front",{...MANAGE,"finance.invoices.view":true});
+    await expect(visits.readCanonicalHandoffs(old)).rejects.toThrow(/STAFF_OPERATION_/);
   });
 });

@@ -30,8 +30,23 @@ export interface CanonicalPage {
  readonly description: string;
 }
 export interface CanonicalRecordScopes {
+ readonly role?: string;
+ readonly linkedClinician?: boolean;
  readonly patientScope?: CanonicalRecordScopeView;
  readonly appointmentScope?: CanonicalRecordScopeView;
+}
+/** Personal clinical work has two independently admitted feeds. A role label
+ * never establishes a clinician identity; both server-side reads re-prove
+ * the binding and their own record scopes. */
+export function canonicalMyWorkAccess(capabilities: readonly string[] | undefined, owner: boolean | undefined, scopes: CanonicalRecordScopes) {
+ const linked = scopes.linkedClinician === true;
+ const patient = linked && (owner === true || scopes.patientScope === "own" || scopes.patientScope === "all");
+ const has = (grant: string) => owner === true || capabilities?.includes(grant) === true;
+ return {
+  schedule: linked && (owner === true || scopes.appointmentScope === "own" || scopes.appointmentScope === "all"),
+  referrals: patient && has("clinical.referrals.manage"),
+  care: patient && ["clinical.plans.view", "clinical.visits.document", "clinical.xrays.view"].some(has),
+ };
 }
 export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/visits", label: "قائمة اليوم", anyOf: [], record: "patient", exact: true, description: "المنتظرون والكراسي وتسجيل الوصول لمرضى نطاقك اليوم." },
@@ -81,6 +96,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
 ]);
 /** Whether the current grants and record scopes show this page (owner: every page). */
 export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
+ if (page.href === "/my-work") return canonicalMyWorkAccess(capabilities, isOwner, scopes).referrals;
  if (page.ownerOnly) return isOwner === true;
  if (page.authenticatedSelf === true) return true;
  if (isOwner) return true;

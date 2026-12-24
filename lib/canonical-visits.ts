@@ -1,8 +1,10 @@
 import "server-only";
+import { listHandoffsInSnapshot } from "./reception-handoff-db";
+import { HANDOFF_GRANTS, canReadReceptionHandoff } from "./reception-handoff";
 import {
   CLINIC_TIME_ZONE, PlannedVisitStartConflict, ActiveVisitExists, addVisitWith, callVisitAgainWith, chairReadinessSettingsWith, clearVisitWith, computeDebtRowsInSnapshot,
   deferVisitPaymentWith, doctorOwnsPatient,
-  finishVisitWith, gatedVisitMoveWith, getPool, insertAuditRow, listTodayVisitReadinessFactsWith, listTodayVisitsWith, patientInDoctorScopeWith,
+  finishVisitWith, gatedVisitMoveWith, getPool, insertAuditRow, listTodayVisitReadinessFactsWith, listTodayVisitsWith, patientInDoctorScopeWith, patientIdsInDoctorScopeWith,
   patientVisitReadinessFactsWith, returnVisitToWaitingWith, startVisitFromPlannedVisitWith, type DbClient, type VisitReadinessFacts,
 } from "./db";
 import { balanceLines, chairStepper, deriveReadiness, normalizeEmergencyReason, type BalanceLine, type ReadinessItem } from "./chair-readiness";
@@ -73,6 +75,18 @@ export async function readCanonicalTodayVisits(session: VerifiedDurableSession):
       return visible;
     });
     return { visits, projection: { note }, canManage: scope.granted("visits.manage") };
+  }, { errorPrefix: "STAFF_READ", maxBytes: VISIT_QUEUE_MAX_BYTES });
+}
+
+/** Exact signed-visit register, not the unscoped legacy reception list. */
+export async function readCanonicalHandoffs(session: VerifiedDurableSession, date?: string) {
+  return runCanonicalReadSnapshot(session, "read:visits.money", async (query, scope) => {
+    if (!scope.isProtectedOwner() && (!canReadReceptionHandoff(scope.role)
+      || !HANDOFF_GRANTS.every(grant => scope.granted(grant)))) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
+    if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
+    const ids = scope.patientScope.kind === "own"
+      ? await patientIdsInDoctorScopeWith(query, scope.patientScope.clinicianPartyId) : null;
+    return { owner: { username: scope.username, role: scope.role }, ...await listHandoffsInSnapshot(query, ids, date) };
   }, { errorPrefix: "STAFF_READ", maxBytes: VISIT_QUEUE_MAX_BYTES });
 }
 

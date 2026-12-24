@@ -327,8 +327,11 @@ it("familiar governed desktop and mobile chrome keeps settings and owner navigat
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
+ await page.goto(`${baseUrl}/`);
+ await page.getByTestId("canonical-today-queue").waitFor();
  const sidebar = page.getByTestId("canonical-native-sidebar");
  await expect.poll(() => sidebar.isVisible()).toBe(true);
+ expect(await sidebar.locator("a[href='/display'], a[href='/book']").count()).toBe(0);
  expect(await sidebar.locator("nav a").evaluateAll(links => links.slice(0,3).map(link => link.getAttribute("href")))).toEqual(["/visits", "/appointments", "/patients"]);
  expect(await sidebar.locator("nav a[href='/settings/owner-setup']").count()).toBe(1);
  expect(await sidebar.locator("nav a[href='/settings/audit']").count()).toBe(1);

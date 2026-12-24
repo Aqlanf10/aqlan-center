@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalDestinationAllowed, canonicalPagesFor } from "@/lib/canonical-navigation";
+import { canonicalDestinationAllowed, canonicalMyWorkAccess, canonicalPagesFor } from "@/lib/canonical-navigation";
 
 describe("native chrome keeps canonical authority", () => {
   it("does not extend owner-only routes to a delegated editor", () => {
@@ -32,6 +32,13 @@ describe("native chrome keeps canonical authority", () => {
     expect(canonicalDestinationAllowed("/account", [], false)).toBe(true);
     expect(canonicalDestinationAllowed("/account/unknown", [], false)).toBe(false);
     expect(canonicalPagesFor([], false).map(page => page.href)).toEqual(["/account"]);
+  });
+  it("personal clinical feeds require real clinician linkage, and schedule/patient scopes are independent", () => {
+    const grants=["clinical.referrals.manage"];
+    expect(canonicalMyWorkAccess(grants,true,{linkedClinician:false})).toEqual({schedule:false,referrals:false,care:false});
+    expect(canonicalDestinationAllowed("/my-work",grants,false,{patientScope:"all",appointmentScope:"all",linkedClinician:false})).toBe(false);
+    expect(canonicalMyWorkAccess(grants,false,{patientScope:"none",appointmentScope:"own",linkedClinician:true})).toEqual({schedule:true,referrals:false,care:false});
+    expect(canonicalDestinationAllowed("/my-work",grants,false,{patientScope:"own",appointmentScope:"none",linkedClinician:true})).toBe(true);
   });
   it("uses the exact same projection for menu and route access", () => {
     const pages = canonicalPagesFor(["staff.view"], false);
