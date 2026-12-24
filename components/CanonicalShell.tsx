@@ -31,6 +31,7 @@ const NATIVE_ORDER: ReadonlyArray<{ href: string; icon: IconName; label?: string
   { href: "/executive", icon: "crown" },
   { href: "/settings", icon: "settings" },
   { href: "/staff-access", icon: "user" },
+  { href: "/account", icon: "user" },
 ];
 function chromeItem(page: CanonicalPage) {
   const preferred = NATIVE_ORDER.find(item => item.href === page.href);
