@@ -57,6 +57,14 @@ const ACCOUNTS = {
       "reports.financial.view": true,
     },
   },
+  profitScoped: {
+    username: "SYN-F50-PROFIT-ALL", role:"accountant", patientScope:"all", appointmentScope:"all",
+    grants: {"reports.financial.view":true,"finance.profits.view":true}
+  },
+  profitNoScope: {
+    username: "SYN-F50-PROFIT-NOSCOPE", role:"accountant",patientScope:"all",appointmentScope:"none",
+    grants: {"reports.financial.view":true,"finance.profits.view":true}
+  },
   auditorNoMoney: {
     username: "SYN-F50-AUD",
     role: "admin",
@@ -287,6 +295,21 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect(execDocBody).not.toHaveProperty("billingByCurrency");
     expect(execDocBody).not.toHaveProperty("expensesByCurrency");
     expect(execDocBody).not.toHaveProperty("payableByCurrency");
+
+    const cost = await reportsAuditExec.canonicalExecutiveGet(new Request("http://localhost/api/executive"), await asHandle("costViewer"));
+    expect(cost.status).toBe(200);
+    const partial=await cost.json();
+    expect(partial.cashReceiptsByCurrency).toEqual(expect.any(Array));
+    expect(partial).not.toHaveProperty("cashMovements");
+    expect(partial).not.toHaveProperty("expensesByCurrency");
+    expect(partial).not.toHaveProperty("parties");
+    const scoped = await asHandle("profitScoped"), noScope = await asHandle("profitNoScope");
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=day"),scoped)).status).toBe(200);
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=tasks"),scoped)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=day"),noScope)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=reception"),scoped)).status).toBe(200);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=doctor"),scoped)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=reception"),noScope)).status).toBe(403);
 
     // settingsOps (patientScope all, reports.operational.view without reports.financial.view) sees operational daily-clinic only
     const dailyOps = await reportsAuditExec.canonicalDailyClinicReportGet(

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useHrNavigation, useHrStaffSelection } from "./HrNavigation";
 import { Modal } from "@/components/Modal";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import { governedHr } from "@/lib/hr-navigation";
 import type { SessionInfo } from "@/components/SessionProvider";
 import { newIdempotencyKey } from "@/lib/idempotency-key";
 import { confirmTopLevelOrInline } from "@/lib/hr-inline-dialog";
@@ -71,7 +72,7 @@ interface AddendumItem {
   createdAt: string;
 }
 
-export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave, refreshTrigger }: {
+export function HrContractsPanel({ session, pendingSave: ownedPendingSave, saveAdmission, mountSaveAdmission, onReserveSave, onSettleSave, refreshTrigger }: {
   session: SessionInfo | null;
   pendingSave: PendingContractSave | undefined;
   saveAdmission: ContractSaveAdmissionView;
@@ -80,6 +81,10 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   onSettleSave: (owner: string, expectedToken: string, request?: PendingContractSave) => boolean;
   refreshTrigger?: number;
 }) {
+  const access = governedHr(session);
+  const canEdit = access?.canEditContracts ?? true;
+  const pendingSave = canEdit ? ownedPendingSave : undefined;
+  const readParties = canEdit && (access?.canSelectParties ?? true);
   const navigation = useHrNavigation();
   const [selectedStaff, setSelectedStaff] = useHrStaffSelection();
   const alive = useRef(false), readSequence = useRef(0), detailSequence = useRef(0);
@@ -133,13 +138,24 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
   const [doctorParties,setDoctorParties] = useState<Array<{
     id: number;
     name: string;
-    commissionPercent: number;
+    commissionPercent?: number;
     effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
   }>>([]);
   const [formDoctorPartyId,setFormDoctorPartyId] = useState("");
   const [addendumSalary,setAddendumSalary] = useState("");
   const [addendumCurrency,setAddendumCurrency] = useState<Currency>("YER");
-  useEffect(()=>{ void fetch("/api/parties?kind=doctor").then(async(r)=>{if(r.ok) setDoctorParties(await r.json());}).catch(()=>{}); },[]);
+  useEffect(() => {
+    if (!canEdit) return;
+    const controller = new AbortController();
+    const url = readParties ? "/api/parties?kind=doctor" : "/api/hr/onboarding";
+    void fetch(url, { cache: "no-store", signal: controller.signal }).then(async response => {
+      if (!response.ok) return;
+      const payload = await response.json();
+      const rows = readParties ? payload : (payload?.parties ?? []).filter((party: { kind: string; isActive: boolean }) => party.kind === "doctor" && party.isActive).map((party: { id: number; name: string }) => ({ id: party.id, name: party.name }));
+      if (!controller.signal.aborted && Array.isArray(rows)) setDoctorParties(rows);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [canEdit,readParties]);
   const [formBaseSalary, setFormBaseSalary] = useState("");
   const [formCommissionRate, setFormCommissionRate] = useState("");
   const [formHourlyRate, setFormHourlyRate] = useState("");
@@ -509,7 +525,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
           <div className="mt-1 text-2xl font-bold tabular-nums text-amber-800">{draftCount}</div>
         </div>
         <div className="flex items-center justify-end">
-          <button
+          {canEdit && <button
             type="button"
             onClick={() => {
               if (activeSave.current || pendingSave) { reopenPendingSave(); return; }
@@ -521,7 +537,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
           >
             <span>+</span>
             <span>إنشاء عقد جديد</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -613,13 +629,14 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">
-                      {c.baseSalaryMinor !== null && c.salaryCurrency !== null && (
+                      {!canEdit && "محجوب"}
+                      {canEdit && c.baseSalaryMinor != null && c.salaryCurrency != null && (
                         <div>
                           {formatAmount(c.baseSalaryMinor, c.salaryCurrency as Currency)}{" "}
                           {CURRENCY_SHORT[c.salaryCurrency as Currency] || c.salaryCurrency}
                         </div>
                       )}
-                      {c.commissionRatePercent !== null && (
+                      {canEdit && c.commissionRatePercent != null && (
                         <div className="text-emerald-700">نسبة: {c.commissionRatePercent}%</div>
                       )}
                     </td>
@@ -664,7 +681,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                           onClick={() => void openDetails(c)}
                           className="rounded-lg border border-navy-200 px-2.5 py-1 text-xs font-semibold text-navy-700 transition hover:bg-navy-100"
                         >
-                          عرض وتعديل
+                          {canEdit ? "عرض وتعديل" : "عرض العقد"}
                         </button>
                         <a
                           href={`/print/hr/contracts/${c.id}`}
@@ -762,7 +779,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                     ? policy.status === "conflict"
                       ? `${d.name} — ⚠️ تعارض سياسة عمولة يحتاج مراجعة`
                       : `${d.name} — ${policy.summaryAr}${policy.effectiveFrom ? ` · منذ ${policy.effectiveFrom}` : ""}`
-                    : `${d.name} (${d.commissionPercent}%)`;
+                    : d.commissionPercent !== undefined ? `${d.name} (${d.commissionPercent}%)` : `${d.name} — نسبة العمولة غير معروضة`;
                   return (
                     <option key={d.id} value={d.id}>
                       {label}
@@ -959,14 +976,14 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                 >
                   {HR_CONTRACT_STATUS_LABELS[contractDetails.contract.status] || contractDetails.contract.status}
                 </span>
-                <button
+                {canEdit && <button
                   type="button"
                   disabled={hrContractNextStatuses(contractDetails.contract).length===0}
                   onClick={() => {const next=hrContractNextStatuses(contractDetails.contract)[0];if(next){setTargetStatus(next);setStatusModalOpen(true);}}}
                   className="rounded-lg bg-navy-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-navy-700"
                 >
                   تغيير الحالة
-                </button>
+                </button>}
                 <OwnerRecordActionMenu
                   entityKind="hr_contract"
                   entityId={Number(contractDetails.contract.id)}
@@ -987,8 +1004,8 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
               </div>
             </div>
 
-            {hrContractPayMissing(contractDetails.contract).length>0 && <p role="status" className="text-sm text-amber-800">شروط الأجر غير مكتملة: {hrContractPayMissing(contractDetails.contract).join("، ")}. يلزم إكمالها قبل الاعتماد.</p>}
-            {hrContractEditable(contractDetails.contract) && <button type="button" onClick={()=>openDraftEditor(contractDetails.contract)} className="rounded-lg border px-3 py-2 text-sm">استكمال / تعديل المسودة</button>}
+            {canEdit && hrContractPayMissing(contractDetails.contract).length>0 && <p role="status" className="text-sm text-amber-800">شروط الأجر غير مكتملة: {hrContractPayMissing(contractDetails.contract).join("، ")}. يلزم إكمالها قبل الاعتماد.</p>}
+            {canEdit && hrContractEditable(contractDetails.contract) && <button type="button" onClick={()=>openDraftEditor(contractDetails.contract)} className="rounded-lg border px-3 py-2 text-sm">استكمال / تعديل المسودة</button>}
             {/* Contract Info */}
             <div className="grid grid-cols-2 gap-3 rounded-xl bg-navy-50/50 p-3 text-xs sm:grid-cols-4">
               <div>
@@ -1001,7 +1018,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                   {HR_CONTRACT_KIND_LABELS[contractDetails.contract.templateKind]}
                 </div>
               </div>
-              <div>
+              {canEdit && <div>
                 <span className="text-navy-500">الراتب / النسبة:</span>
                 <div className="font-semibold text-navy-800">
                   {contractDetails.contract.baseSalaryMinor !== null && contractDetails.contract.salaryCurrency !== null
@@ -1011,7 +1028,7 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
                     ? ` (${contractDetails.contract.commissionRatePercent}%)`
                     : ""}
                 </div>
-              </div>
+              </div>}
               <div>
                 <span className="text-navy-500">الفترة:</span>
                 <div className="font-semibold text-navy-800">
@@ -1034,14 +1051,14 @@ export function HrContractsPanel({ session, pendingSave, saveAdmission, mountSav
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <h4 className="text-xs font-bold text-navy-700">ملاحق العقد ({contractDetails.addenda.length}):</h4>
-                <button
+                {canEdit && <button
                   type="button"
                   disabled={!hrContractHasApproval(contractDetails.contract)}
                   onClick={() => { setAddendumSalary(selectedContract?.baseSalaryMinor != null && selectedContract.salaryCurrency ? toInputAmount(selectedContract.baseSalaryMinor,selectedContract.salaryCurrency) : ""); setAddendumCurrency(selectedContract?.salaryCurrency || "YER"); setAddendumModalOpen(true); }}
                   className="rounded-lg border border-navy-200 bg-white px-2.5 py-1 text-xs font-semibold text-navy-800 hover:bg-navy-50"
                 >
                   + إضافة ملحق
-                </button>
+                </button>}
               </div>
 
               {contractDetails.addenda.length === 0 ? (

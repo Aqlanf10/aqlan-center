@@ -495,12 +495,26 @@ export async function terminateStaffService(
     readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
   },
 ): Promise<StaffServiceTerminationView> {
+  return withTransaction(pool, client => terminateStaffServiceOn(client, input));
+}
+
+export async function terminateStaffServiceOn(
+  client: DbClient,
+  input: {
+    readonly staffId: number;
+    readonly reason: unknown;
+    readonly effectiveAt?: unknown;
+    readonly effectiveDate?: unknown;
+    readonly immediate?: boolean;
+    readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
+  },
+): Promise<StaffServiceTerminationView> {
   if (!Number.isSafeInteger(input.staffId) || input.staffId <= 0) {
     throw new StaffLifecycleError("invalid_staff_id", 400, "معرّف ملف الموظف غير صالح.");
   }
   const reason = normalizeLifecycleReason(input.reason, "اذكر سبب إنهاء الخدمة (3 أحرف على الأقل).");
 
-  return withTransaction(pool, async (client) => {
+
     const { rows: [staff] } = await client.query<{
       id: number;
       full_name: string;
@@ -632,7 +646,6 @@ export async function terminateStaffService(
       recordedBy: input.actor.username,
       recordedAt: recordedAtIso,
     };
-  });
 }
 
 /**
@@ -649,12 +662,23 @@ export async function reactivateStaffService(
     readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
   },
 ): Promise<{ readonly reactivated: true; readonly staffId: number }> {
+  return withTransaction(pool, client => reactivateStaffServiceOn(client, input));
+}
+
+export async function reactivateStaffServiceOn(
+  client: DbClient,
+  input: {
+    readonly staffId: number;
+    readonly reason: unknown;
+    readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
+  },
+): Promise<{ readonly reactivated: true; readonly staffId: number }> {
   if (!Number.isSafeInteger(input.staffId) || input.staffId <= 0) {
     throw new StaffLifecycleError("invalid_staff_id", 400, "معرّف ملف الموظف غير صالح.");
   }
   const reason = normalizeLifecycleReason(input.reason, "اذكر سبب إعادة تفعيل الخدمة (3 أحرف على الأقل).");
 
-  return withTransaction(pool, async (client) => {
+
     const { rows: [staff] } = await client.query<{
       id: number;
       full_name: string;
@@ -713,7 +737,6 @@ export async function reactivateStaffService(
     });
 
     return { reactivated: true, staffId: staff.id };
-  });
 }
 
 /** Optional synchronization helper (e.g. for periodic sync); enforcement NEVER waits for this. */

@@ -350,7 +350,10 @@ export async function canonicalExecutiveGet(
             baseCurrency: kpis.baseCurrency,
             billingByCurrency: kpis.billingByCurrency,
             ...(canExpenses ? { expensesByCurrency: kpis.expensesByCurrency } : {}),
-            cashMovements: kpis.cashMovements,
+            // The outgoing and net cash amounts can reveal suppressed expense or supplier totals.
+            ...(canExpenses && canPayables ? { cashMovements: kpis.cashMovements } : {
+              cashReceiptsByCurrency: kpis.cashMovements.map(({ currency, collectedMinor }) => ({ currency, collectedMinor })),
+            }),
             receivableByCurrency: kpis.receivableByCurrency,
             ...(canPayables
               ? {
@@ -390,7 +393,7 @@ export async function canonicalExecutiveOperationsGet(
     const overview = await runCanonicalReadSnapshot(
       handle,
       "finance.profits.view",
-      async (q) => {
+      async (q, scope) => {
         const input = parseOperationalQuery(
           new URL(request.url).searchParams,
           new Date(),
@@ -402,6 +405,14 @@ export async function canonicalExecutiveOperationsGet(
             "اختر يومًا صحيحًا ومسار مراجعة صالحًا.",
             "invalid_operational_query",
           );
+        }
+        if (!scope.isProtectedOwner()) {
+          if (scope.patientScope.kind !== "all" || (input.lane !== "doctor" && scope.appointmentScope.kind !== "all")) {
+            throw new ReportRouteRefusal(403, "نطاق السجلات لا يسمح بالمراجعة الشاملة.", "report_scope_required");
+          }
+          if (input.lane !== "reception" && !scope.granted("clinical.referrals.manage")) {
+            throw new ReportRouteRefusal(403, "مراجعة الإحالات تتطلب صلاحيتها.", "capability_not_granted");
+          }
         }
         return readOperationalOverview(q, input, CLINIC_TIME_ZONE);
       },
@@ -433,6 +444,14 @@ export async function canonicalExecutivePulseGet(
             "اختر مصدرًا ويومًا وصفحة صحيحة.",
             "invalid_pulse_query",
           );
+        }
+        if (!scope.isProtectedOwner()) {
+          if (input.view === "day" && (scope.patientScope.kind !== "all" || scope.appointmentScope.kind !== "all")) {
+            throw new ReportRouteRefusal(403, "قراءة يوم المركز تتطلب نطاق المرضى والمواعيد الشامل.", "report_scope_required");
+          }
+          if (input.view === "tasks" && !(scope.granted("tasks.use") && scope.granted("hr.directory.view"))) {
+            throw new ReportRouteRefusal(403, "متابعة الفريق تتطلب صلاحية المهام ودليل الفريق.", "capability_not_granted");
+          }
         }
         return readLeadershipPulse(q, input, CLINIC_TIME_ZONE, {
           role: "admin",

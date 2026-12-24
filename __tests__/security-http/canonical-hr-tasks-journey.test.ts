@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
+import { httpTestCredential } from "./_credentials";
 
 const ACCOUNTS = {
   owner: {
@@ -33,6 +34,18 @@ const ACCOUNTS = {
       "hr.payroll.manage": true,
       "hr.reports.view": true,
     },
+  },
+  directoryOnly: {
+    username: "canon-hrt100-directory",
+    role: "admin",
+    display: "دليل الطاقم فقط",
+    grants: { "hr.directory.view": true },
+  },
+  payrollOnly: {
+    username: "canon-hrt100-payonly",
+    role: "accountant",
+    display: "المسير فقط",
+    grants: { "hr.directory.view": true, "hr.payroll.manage": true },
   },
   doctorSelf: {
     username: "canon-hrt100-doc",
@@ -153,3 +166,205 @@ it("HTTP: /api/tasks isolates private tasks even from owner and enforces atomic 
   // Regenerate inventory / check zero DDL on all runtime requests
   expect(await journey.ddlLog()).toEqual([]);
 });
+
+it("governed HR: directory access and the admin label grant neither personnel records nor tasks", async () => {
+  const { cookie } = await journey.login("directoryOnly");
+  expect((await journey.api("/api/hr/directory", cookie)).status).toBe(200);
+  for (const path of ["/api/hr/staff", "/api/hr/payroll/periods", "/api/tasks", "/api/hr/reports"]) {
+    expect((await journey.api(path, cookie)).status, path).toBe(403);
+  }
+  const page = await journey.browser.newPage();
+  try {
+    await journey.browserLogin(page, "directoryOnly");
+    expect(await page.locator('a[href="/hr"]').count()).toBe(0);
+    await page.goto(journey.baseUrl + "/hr?tab=staff");
+    await page.getByTestId("canonical-shell").waitFor();
+    expect(await page.getByRole("tablist", { name: "أقسام الموارد البشرية" }).count()).toBe(0);
+  } finally { await page.close(); }
+}, 60_000);
+
+it("governed HR: the existing nine Classic tabs load their authorized endpoints for the owner", async () => {
+  const page = await journey.browser.newPage({ viewport: { width: 1440, height: 920 } });
+  try {
+    await journey.browserLogin(page, "owner");
+    await page.locator('aside a[href="/hr"]').first().click();
+    const tabs = page.getByRole("tablist", { name: "أقسام الموارد البشرية" });
+    await tabs.locator('a[role="tab"]').first().waitFor();
+    expect(await tabs.getByRole("tab").count()).toBe(9);
+    for (const [name, path] of [
+      ["الطاقم", "/api/hr/staff"], ["معاينة الهوية", "/api/hr/identity-preview"],
+      ["العقود", "/api/hr/contracts"], ["الدوام والحضور", "/api/hr/attendance"],
+      ["الإجازات", "/api/hr/leaves"], ["المسير والصرف", "/api/hr/payroll/periods"],
+      ["التقارير", "/api/hr/reports"], ["الإعدادات", "/api/hr/settings"], ["المهام", "/api/tasks"],
+    ]) {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "GET"),
+        tabs.getByRole("tab", { name }).click(),
+      ]);
+      expect(response.status(), path).toBe(200);
+    }
+  } finally { await page.close(); }
+}, 90_000);
+
+it("governed HR: Classic personnel, payroll and private task forms honor independent grants and bookmarks", async () => {
+  for (const account of ["hrManagerNoPay", "payrollOnly", "doctorSelf"] as const) {
+    const page = await journey.browser.newPage();
+    try {
+      await journey.browserLogin(page, account);
+      await page.goto(journey.baseUrl + "/hr?tab=" + (account === "hrManagerNoPay" ? "staff&onboarding=1" : account === "payrollOnly" ? "tasks" : "payroll"));
+      const tabs = page.getByRole("tablist", { name: "أقسام الموارد البشرية" });
+      await tabs.locator('a[role="tab"]').first().waitFor();
+      expect(await page.getByTestId("owner-hr-trash-button").count()).toBe(0);
+      let path: string, submit: string;
+      if (account === "hrManagerNoPay") {
+        expect(await page.getByTestId("unified-onboarding-modal").count()).toBe(0);
+        expect(await tabs.getByRole("tab", { name: "المسير والصرف" }).count()).toBe(0);
+        await page.getByRole("button", { name: "ملف موظف جديد" }).click();
+        await page.getByLabel("الاسم الكامل").fill("موظف تجريبي دون راتب");
+        await page.getByPlaceholder(/مثل: حارس/).fill("منسق");
+        expect(await page.getByText("نوع التعاقد وشروط الأجر").count()).toBe(0);
+        path = "/api/hr/staff";
+        submit = "حفظ";
+      } else if (account === "payrollOnly") {
+        expect(await tabs.getByRole("tab").count()).toBe(1);
+        await page.getByRole("button", { name: /شهر جديد/ }).click();
+        await page.locator('input[type="month"]').fill("2026-06");
+        path = "/api/hr/payroll/periods";
+        submit = "فتح الفترة";
+      } else {
+        expect(await tabs.getByRole("tab").count()).toBe(2);
+        await page.getByRole("button", { name: "مهمة جديدة" }).click();
+        await page.getByLabel("العنوان", { exact: true }).fill("مهمة من شاشة الطاقم");
+        await page.getByLabel(/مهمة خاصة/).check();
+        path = "/api/tasks";
+        submit = "إنشاء";
+      }
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "POST"),
+        page.getByRole("button", { name: submit, exact: true }).click(),
+      ]);
+      expect(response.status(), path).toBe(201);
+    } finally { await page.close(); }
+  }
+  expect(await journey.ddlLog()).toEqual([]);
+}, 120_000);
+
+it("governed HR: owner uses the Classic trash dialog and restores the same visit after refresh", async () => {
+  const manager = await journey.login("hrManagerNoPay");
+  expect((await journey.api("/api/owner/trash", manager.cookie)).status).toBe(403);
+  const { cookie } = await journey.login("owner");
+  const created = await journey.api("/api/visits", cookie, {
+    method: "POST", body: JSON.stringify({ patientName: "مراجع سلة اصطناعي" }),
+  });
+  expect(created.status).toBe(201);
+  const { id } = await created.json();
+  const context = await journey.browser.newContext({ viewport: { width: 1440, height: 920 } });
+  const page = await context.newPage();
+  try {
+    await journey.browserLogin(page, "owner");
+    const today = await context.newPage();
+    const inQueue = async () => {
+      const [response] = await Promise.all([
+        today.waitForResponse(r => r.url() === journey.baseUrl + "/api/visits" && r.request().method() === "GET"),
+        today.goto(journey.baseUrl + "/visits"),
+      ]);
+      expect(response.status()).toBe(200);
+      await today.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
+      const present = (await response.json()).visits.some((visit: { id: number }) => visit.id === id);
+      const patient = today.getByTestId("waiting-list").getByText("مراجع سلة اصطناعي");
+      await patient.waitFor({ state: present ? "visible" : "hidden" });
+      return present;
+    };
+    expect(await inQueue()).toBe(true);
+    await page.getByRole("navigation", { name: "شاشات الهوية الموحّدة" }).locator('a[href="/hr"]').click();
+    await page.getByTestId("owner-hr-trash-button").click();
+    const modal = page.getByTestId("owner-hr-trash-modal");
+    await modal.locator("select").nth(0).selectOption("appointments_visits");
+    await modal.locator("select").nth(1).selectOption("visit");
+    await modal.locator("#owner-trash-entity-select").selectOption(String(id));
+    await modal.getByTestId("owner-trash-preview-button").click();
+    await modal.getByLabel(/سبب النقل إلى سلة المحذوفات/).fill("تصحيح إدخال تجريبي مكرر");
+    await modal.getByTestId("owner-trash-confirm-move").click();
+    const row = modal.getByTestId("owner-trash-item-visit-" + id);
+    await row.waitFor();
+    expect(await inQueue()).toBe(false);
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId("owner-hr-trash-button").click();
+    await row.waitFor();
+    expect(await inQueue()).toBe(false);
+    await row.getByRole("button", { name: /استعادة بنفس/ }).click();
+    await row.getByLabel("سبب الاستعادة من السلة").fill("استعادة الإدخال التجريبي بعد المراجعة");
+    await row.getByRole("button", { name: "تنفيذ الاستعادة النهائية" }).click();
+    await row.waitFor({ state: "detached" });
+    expect(await inQueue()).toBe(true);
+    const { rows } = await journey.db.query(
+      "SELECT action FROM audit_log WHERE actor=$1 AND entity='visit' AND entity_id=$2 AND action IN ('owner.trash.move','owner.trash.restore') ORDER BY id",
+      [ACCOUNTS.owner.username, String(id)],
+    );
+    expect(rows).toEqual([{ action: "owner.trash.move" }, { action: "owner.trash.restore" }]);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally { await context.close(); }
+}, 90_000);
+
+it("governed HR: owner onboards a linked doctor, views their profile and manages service without granting permissions", async () => {
+  const page = await journey.browser.newPage({ viewport: { width: 1440, height: 920 } });
+  try {
+    await journey.browserLogin(page, "owner");
+    await page.goto(journey.baseUrl + "/hr?tab=staff");
+    await page.getByTestId("open-unified-onboarding").click();
+    const dialog = page.getByTestId("unified-onboarding-modal");
+    const name = "طبيب ربط تجريبي";
+    await dialog.getByLabel("الاسم الكامل للموظف أو الطبيب").fill(name);
+    await dialog.getByLabel("اسم الدخول").fill("doctor.hr100");
+    await dialog.getByLabel("كلمة المرور الأولية").fill(httpTestCredential("hr100-doctor"));
+    await dialog.getByText(/أؤكد أن هذه جهة طبيب جديدة مستقلة/).click();
+    await dialog.getByLabel("سبب التسجيل أو الربط").fill("ربط طبيب اصطناعي بحسابه وجهته");
+    const commission = dialog.getByLabel(/نسبة العمولة العامة الأولية/);
+    expect(await commission.inputValue()).toBe("");
+    await dialog.getByTestId("onboarding-preview-btn").click();
+    await dialog.getByText(/أدخل نسبة العمولة صراحةً/).waitFor();
+    await commission.fill("40");
+    await dialog.getByTestId("onboarding-preview-btn").click();
+    await dialog.getByTestId("unified-onboarding-preview").waitFor();
+    await dialog.getByText(/أؤكد مراجعة خطة الإنشاء والربط/).click();
+    const [receipt] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === "/api/hr/onboarding" && r.request().method() === "POST"),
+      dialog.getByTestId("onboarding-commit-btn").click(),
+    ]);
+    expect(receipt.status()).toBe(201);
+    const { staffId, userId, partyId } = await receipt.json();
+    for (const id of [staffId, userId, partyId]) expect(id).toBeGreaterThan(0);
+    const binding = async () => (await journey.db.query(
+      "SELECT h.user_id, u.party_id, u.authorization_mode, u.permissions::jsonb AS permissions, h.work_status FROM hr_staff h JOIN users u ON u.id=h.user_id WHERE h.id=$1",
+      [staffId],
+    )).rows[0];
+    const expected = {
+      user_id: userId, party_id: partyId, authorization_mode: "canonical",
+      permissions: { confirmation: "pending", patientScope: "none", appointmentScope: "none", grants: {} },
+      work_status: "active",
+    };
+    expect(await binding()).toMatchObject(expected);
+    await page.reload();
+    await page.getByRole("link", { name, exact: true }).click();
+    const profile = page.getByRole("navigation", { name: "تبويبات ملف الموظف" });
+    await profile.waitFor();
+    expect(await profile.getByRole("link").count()).toBe(4);
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    await page.getByRole("button", { name: "إغلاق الملف" }).click();
+    for (const action of ["terminate", "reactivate"]) {
+      await page.getByTestId("staff-lifecycle-btn-" + staffId).click();
+      const lifecycle = page.getByTestId("staff-service-lifecycle-modal");
+      if (action === "terminate") await lifecycle.getByLabel(/إنهاء خدمة فوري الآن/).check();
+      await lifecycle.getByLabel("سبب قرار الخدمة").fill("قرار تجريبي لدورة خدمة الطبيب");
+      const [result] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === "/api/hr/staff/" + staffId + "/lifecycle" && r.request().method() === "POST"),
+        lifecycle.getByTestId("confirm-staff-" + action).click(),
+      ]);
+      expect(result.status(), action).toBe(200);
+      await page.reload();
+    }
+    expect(await binding()).toMatchObject(expected);
+    expect(await journey.ddlLog()).toEqual([]);
+  } finally { await page.close(); }
+}, 90_000);

@@ -46,6 +46,8 @@ import { withStaffOperation } from "../../lib/staff-operation-runtime";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
 import { capabilityDocument, waitForBlockedBy } from "./_canonical-ready-fixture";
 import { updateStaffCapabilitiesIn } from "../../lib/staff-capability-editor";
+import { changeCanonicalStaffServiceLifecycleIn } from "../../lib/canonical-staff-service-lifecycle";
+import { admitCanonicalStaffSessionIn } from "../../lib/staff-session-admission";
 import {
   adminClient,
   assertRealPostgresUrl,
@@ -1277,6 +1279,81 @@ describe("B2 — Ready-State HR Account Creation & Per-Account Binding (PG18)", 
       holder.release();
       await Promise.allSettled([revoke, queued].filter(Boolean));
       await pool.end();
+    }
+  });
+
+  it("11) canonical future service termination blocks precisely at due time, never revives old sessions, protects owner and financial links", async () => {
+    const pool=db.getPool();
+    const owner=await loginCanonical("syn.b2.owner","SynOwnerPass#2026");
+    const doctor=await loginCanonical("dr.tareq.b2","DrB2Ortho#Secret2026");
+    const target=(await pool.query("SELECT h.id AS staff_id,u.id AS user_id,u.party_id,u.permissions,u.authorization_epoch::text epoch FROM hr_staff h JOIN users u ON u.id=h.user_id WHERE u.username='dr.tareq.b2'")).rows[0];
+    const financial=async()=> (await pool.query("SELECT (SELECT count(*) FROM payables)::int AS payables,(SELECT count(*) FROM hr_payroll_items)::int AS payroll,(SELECT count(*) FROM hr_staff_party_links WHERE staff_id=$1 AND closed_at IS NULL)::int AS links,(SELECT party_id FROM users WHERE id=$2) AS party", [target.staff_id,target.user_id])).rows[0];
+    const before=await financial();
+    const action=(input:Parameters<typeof changeCanonicalStaffServiceLifecycleIn>[2])=>changeCanonicalStaffServiceLifecycleIn(pool,owner.handle,input);
+    await expect(action({staffId:ids.ownerStaffId,action:"terminate",reason:"protected owner case",immediate:true})).rejects.toMatchObject({status:403,code:"owner_account_protected"});
+    const effectiveAt=new Date(Date.now()+3000).toISOString();
+    const scheduled=await action({staffId:target.staff_id,action:"terminate",reason:"future synthetic termination",effectiveAt});
+    expect(scheduled.termination?.isEffectiveNow).toBe(false);
+    expect(await admitCanonicalStaffSessionIn(pool,"public",doctor.handle)).not.toBeNull();
+    const pending=(await pool.query("SELECT permissions,authorization_epoch::text epoch FROM users WHERE id=$1",[target.user_id])).rows[0];
+    expect(pending).toEqual({permissions:target.permissions,epoch:target.epoch});
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(effectiveAt)-Date.now()+150)));
+    expect(await admitCanonicalStaffSessionIn(pool,"public",doctor.handle)).toBeNull();
+    await action({staffId:target.staff_id,action:"reactivate",reason:"explicit synthetic reactivation"});
+    expect(await admitCanonicalStaffSessionIn(pool,"public",doctor.handle)).toBeNull();
+    const fresh=await loginCanonical("dr.tareq.b2","DrB2Ortho#Secret2026");
+    expect(await admitCanonicalStaffSessionIn(pool,"public",fresh.handle)).not.toBeNull();
+    expect(await financial()).toEqual(before);
+    // Cancel a later scheduled termination before it is effective: fresh token
+    // stays valid, revision/entitlements are not changed by cancellation.
+    const beforeCancel=(await pool.query("SELECT permissions,authorization_epoch::text epoch FROM users WHERE id=$1",[target.user_id])).rows[0];
+    await action({staffId:target.staff_id,action:"terminate",reason:"cancelled future termination",effectiveAt:new Date(Date.now()+60_000).toISOString()});
+    await action({staffId:target.staff_id,action:"reactivate",reason:"cancel before effective instant"});
+    expect(await admitCanonicalStaffSessionIn(pool,"public",fresh.handle)).not.toBeNull();
+    expect((await pool.query("SELECT permissions,authorization_epoch::text epoch FROM users WHERE id=$1",[target.user_id])).rows[0]).toEqual(beforeCancel);
+    expect(await financial()).toEqual(before);
+    const after=(await pool.query("SELECT permissions,authorization_epoch::text epoch FROM users WHERE id=$1",[target.user_id])).rows[0];
+    expect(JSON.parse(after.permissions)).toEqual({...JSON.parse(target.permissions),revision:JSON.parse(target.permissions).revision+1});
+    expect(BigInt(after.epoch)).toBe(BigInt(target.epoch)+1n);
+  });
+  it("12) canonical service lifecycle authority is proved after the exclusive fence; audit rollback is atomic", async () => {
+    const pool=rawPool(isolatedUrl,10);
+    const owner=await loginCanonical("syn.b2.owner","SynOwnerPass#2026");
+    const target=(await pool.query("SELECT h.id AS staff_id,u.id AS user_id FROM hr_staff h JOIN users u ON u.id=h.user_id WHERE u.username='emp.nader.b2'")).rows[0];
+    const creatorBefore=(await pool.query("SELECT permissions FROM users WHERE id=$1",[ids.delegatedCreatorId])).rows[0];
+    const baseGrants={"hr.directory.view":true,"hr.staff.manage":true,"staff.view":true};
+    await updateStaffCapabilitiesIn(pool,"public",owner.handle,{targetUserId:ids.delegatedCreatorId,expectedRevision:JSON.parse(creatorBefore.permissions).revision,patientScope:"none",appointmentScope:"none",grants:{...baseGrants,"staff.accounts.disable":true}});
+    const delegated=await loginCanonical("syn.b2.hr.creator","SynCreatorPass#2026");
+    const targetOld=await loginCanonical("emp.nader.b2","EmpB2Secret#Pass2026");
+    await changeCanonicalStaffServiceLifecycleIn(pool,delegated.handle,{staffId:target.staff_id,action:"terminate",reason:"delegated positive case",immediate:true});
+    expect(await admitCanonicalStaffSessionIn(pool,"public",targetOld.handle)).toBeNull();
+    await changeCanonicalStaffServiceLifecycleIn(pool,delegated.handle,{staffId:target.staff_id,action:"reactivate",reason:"delegated positive reactivation"});
+    expect(await admitCanonicalStaffSessionIn(pool,"public",targetOld.handle)).toBeNull();
+    expect(await admitCanonicalStaffSessionIn(pool,"public",(await loginCanonical("emp.nader.b2","EmpB2Secret#Pass2026")).handle)).not.toBeNull();
+    const snapshot=async()=> (await pool.query("SELECT h.work_status,h.end_date::text,u.permissions,u.authorization_epoch::text AS epoch,(SELECT count(*) FROM hr_service_terminations t WHERE staff_id=h.id)::int AS records,(SELECT count(*) FROM audit_log a WHERE entity_id=h.id::text AND action IN ('hr.staff.terminate','hr.staff.reactivate'))::int AS events FROM hr_staff h JOIN users u ON u.id=h.user_id WHERE h.id=$1",[target.staff_id])).rows[0];
+    const before=await snapshot();
+    const holder=await pool.connect();let revoke:Promise<unknown>|undefined,queued:Promise<unknown>|undefined;
+    try{
+      const current=(await pool.query("SELECT permissions FROM users WHERE id=$1",[ids.delegatedCreatorId])).rows[0];
+      await holder.query("BEGIN");
+      const pid=(await holder.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["aqlan.canonical.identity.substrate.v1:public"]);
+      revoke=updateStaffCapabilitiesIn(pool,"public",owner.handle,{targetUserId:ids.delegatedCreatorId,expectedRevision:JSON.parse(current.permissions).revision,patientScope:"none",appointmentScope:"none",grants:baseGrants});void revoke.catch(()=>{});
+      await waitForBlockedBy(pool,pid,10000);
+      queued=changeCanonicalStaffServiceLifecycleIn(pool,delegated.handle,{staffId:target.staff_id,action:"terminate",reason:"queued synthetic termination",immediate:true});void queued.catch(()=>{});
+      const deadline=Date.now()+10000;
+      while((await waitForBlockedBy(pool,pid,10000)).length<2){if(Date.now()>deadline)throw new Error("service lifecycle race barrier missing");await new Promise(resolve=>setTimeout(resolve,25));}
+      await holder.query("COMMIT");await revoke;
+      await expect(queued).rejects.toThrow(/^STAFF_OPERATION_/);
+      expect(await snapshot()).toEqual(before);
+      await pool.query("ALTER TABLE audit_log ADD CONSTRAINT lifecycle_audit_refusal CHECK(action<>'hr.staff.terminate') NOT VALID");
+      try{
+       await expect(changeCanonicalStaffServiceLifecycleIn(pool,owner.handle,{staffId:target.staff_id,action:"terminate",reason:"audit rejection witness",immediate:true})).rejects.toThrow();
+       expect(await snapshot()).toEqual(before);
+      }finally{await pool.query("ALTER TABLE audit_log DROP CONSTRAINT lifecycle_audit_refusal");}
+    }finally{
+      await holder.query("ROLLBACK").catch(()=>{});holder.release();
+      await Promise.allSettled([revoke,queued].filter(Boolean));await pool.end();
     }
   });
 
