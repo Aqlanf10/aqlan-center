@@ -1,3 +1,4 @@
+import { postgresDateOnly } from "./postgres-date-only";
 import type { HrOperationalEmployment } from "./hr-operational-employment-shared";
 /**
  * (HR-1/HR-2) الموارد البشرية والمهام — **المنطق الخالص المشترك**: أنواع ومفردات
@@ -380,9 +381,7 @@ export function cleanDate(value: unknown): string | null | undefined {
 
 /** عمود DATE يعود من pg ككائن Date — الوجهة الواجهية نصٌّ YYYY-MM-DD دائمًا. */
 function dateToIsoDate(value: Date | string | null): string | null {
-  if (value === null) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return value;
+  return value == null ? null : postgresDateOnly(value);
 }
 
 export function staffToView(row: HrStaffRow, includePayTerms: boolean): HrStaffView {

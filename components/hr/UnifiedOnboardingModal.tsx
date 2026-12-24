@@ -47,7 +47,9 @@ const WEEKDAYS: ReadonlyArray<{ readonly day: number; readonly label: string }> 
 export function UnifiedOnboardingModal({
   onClose,
   onCompleted,
+  governed = false,
 }: {
+  governed?: boolean;
   onClose: () => void;
   onCompleted: (receipt: HrOnboardingCommitResult) => void;
 }) {
@@ -80,7 +82,7 @@ export function UnifiedOnboardingModal({
   const [partyMode, setPartyMode] = useState<"none" | "link_existing" | "create_new">("create_new");
   const [existingPartyId, setExistingPartyId] = useState<string>("");
   const [partyName, setPartyName] = useState("");
-  const [commissionPercent, setCommissionPercent] = useState("35");
+  const [commissionPercent, setCommissionPercent] = useState(governed ? "" : "35");
   const [commissionBasis, setCommissionBasis] = useState<CommissionBasis>("collected_cash");
   const [confirmNewParty, setConfirmNewParty] = useState(false);
 
@@ -220,6 +222,12 @@ export function UnifiedOnboardingModal({
       if (!existingPartyId) return { validationError: "اختر الجهة القائمة بالمعرّف الصريح." };
       partyBlock = { mode: "link_existing", partyId: Number(existingPartyId) };
     } else {
+      if (governed && personKind === "doctor") {
+        const percent = Number(commissionPercent);
+        if (!commissionPercent.trim() || !Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return { validationError: "أدخل نسبة العمولة صراحةً بين 0 و100." };
+        }
+      }
       partyBlock = {
         mode: "create_new",
         name:
@@ -397,11 +405,11 @@ export function UnifiedOnboardingModal({
                 data-testid="owner-self-binding-notice"
                 className="rounded-xl border border-blue-200 bg-blue-50/80 p-3 text-xs leading-6 text-navy-950"
               >
-                <strong>حساب المالك المحمي (الطبيب المالك):</strong> حساب المالك معزول أمنيًا عن مسار تسجيل الطاقم العام حفاظًا على الملكية. لربط حسابك الشخصي كطبيب معالج وملف موارد بشرية دون المساس بصلاحيات المالك، افتح{" "}
+                <strong>حساب المالك المحمي (الطبيب المالك):</strong> حساب المالك معزول أمنيًا عن مسار تسجيل الطاقم العام حفاظًا على الملكية. {governed ? "تُراجع روابط المالك في معاينة الهوية، ولا يمكن تعديلها من تسجيل الطاقم." : <>لربط حسابك الشخصي كطبيب معالج وملف موارد بشرية دون المساس بصلاحيات المالك، افتح{" "}
                 <a href="/settings/owner-setup" className="font-black text-brand-blue underline hover:text-navy-900">
                   ربط المالك بملف الطبيب والموارد البشرية
                 </a>
-                .
+                .</>}
               </div>
             )}
 

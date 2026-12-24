@@ -539,7 +539,7 @@ export default function UsersAndDoctorsPage() {
       </header>
 
       {governed && canOnboardCanonical && canonicalOnboardingOpen && (
-        <UnifiedOnboardingModal onClose={() => setCanonicalOnboardingOpen(false)} onCompleted={() => { void load(); }} />
+        <UnifiedOnboardingModal governed onClose={() => setCanonicalOnboardingOpen(false)} onCompleted={() => { void load(); }} />
       )}
 
       {/* Alerts */}
