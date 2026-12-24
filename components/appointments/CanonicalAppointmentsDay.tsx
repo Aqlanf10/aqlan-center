@@ -1,144 +1,16 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { Modal } from "@/components/Modal";
+import { QuickAppointmentModal } from "@/components/QuickAppointmentModal";
 import { useSession } from "@/components/SessionProvider";
-import { DoctorDailyScheduleCard } from "@/components/DoctorDailyScheduleCard";
-import { STATUS_LABEL } from "@/lib/appointment-lifecycle";
-import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
-import { addDays, clinicDateString, type Appointment } from "@/lib/schedule";
-import type { LabReadinessItem } from "@/lib/lab-readiness";
-import { ProviderBlocksPanel } from "@/components/appointments/ProviderBlocksPanel";
-import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import { useReturnBookingContext } from "@/components/useReturnBookingContext";
+import type { Appointment } from "@/lib/schedule";
 
-/**
- * مواعيد اليوم لجلسة الهوية الموحّدة (M2 slices 15–16).
- *
- * GET /api/appointments?date= يعيد مواعيد اليوم ضمن نطاق مواعيدك (`all` كلها، و`own` المسندة
- * إليك)، وجاهزية أعمال المختبر لمن يملك الملخص التشغيلي. والحجز (POST /api/appointments) يظهر
- * لمن يملك appointments.create ويمرّ بمحرّك السعة نفسه. وإجراءات الموعد المحجوز (PATCH
- * /api/appointments/[id], slice 17) تحت appointments.edit: «وصل» بـvisits.manage، والإلغاء وعدم
- * الحضور بـappointments.cancel، والنقل (slice 18) عبر محرّك السعة نفسه بسببٍ إلزامي. لا يُستدعى هنا
- * أي مسارٍ قديم.
- */
-interface DayView {
-  appointments: (Appointment & { labReadiness?: LabReadinessItem[] })[];
-  projection: { labReadiness: boolean };
-}
-
-export function CanonicalAppointmentsDay() {
-  const session = useSession();
-  const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
-  const [date, setDate] = useState(today);
-  const [dayRead, setDayRead] = useState<{ date: string; data: DayView } | null>(null);
-  const view = dayRead?.date === date ? dayRead.data : null;
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [display, setDisplay] = useState<"list" | "chairs">("list");
-  const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
-  const [freed, setFreed] = useState<Freed | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await fetch(`/api/appointments?date=${encodeURIComponent(date)}`, { cache: "no-store" });
-        const payload = await response.json().catch(() => null);
-        if (cancelled) return;
-        if (!response.ok) { setDayRead(null); setError(payload?.message ?? "تعذّر تحميل مواعيد اليوم."); return; }
-        setDayRead({ date, data: payload as DayView });
-        setError(null);
-      } catch { if (!cancelled) { setDayRead(null); setError("تعذّر الاتصال بالخادم."); } }
-    })();
-    return () => { cancelled = true; };
-  }, [date, version]);
-
-  // جدولي الشخصي لمن نطاقه «مرضاي/مواعيدي»: يتطلب ربطًا سريريًا معتمدًا.
-  const clinician = session?.appointmentScope === "own" || session?.patientScope === "own";
-  const capabilities = new Set(session?.capabilities ?? []);
-  const canBook = session?.isOwner === true || capabilities.has("appointments.create");
-  const canOverride = session?.isOwner === true || capabilities.has("appointments.override-capacity");
-  const owner = session?.isOwner === true;
-  const canEdit = owner || capabilities.has("appointments.edit");
-  const moves = { arrive: canEdit && (owner || capabilities.has("visits.manage")), close: canEdit && (owner || capabilities.has("appointments.cancel")), reschedule: canEdit, override: canEdit && canOverride };
-  const appointments = view?.appointments ?? [];
-  const active = appointments.filter(appointment => appointment.status !== "cancelled");
-  const filtered = appointments.filter(a => (statusFilter === "all" || a.status === statusFilter)
-    && (!search.trim() || [a.patientName, a.patientPhone, a.doctorName].some(value => value?.includes(search.trim()))));
-  const chairLabel = (a: Appointment) => a.occupiesChair === false ? "لا يشغل كرسيًا" : a.chairNo == null ? "كرسي غير محدد" : "كرسي " + a.chairNo;
-  const ordered = display === "chairs" ? [...filtered].sort((a, b) => chairLabel(a).localeCompare(chairLabel(b), "ar", { numeric: true }) || a.scheduledTime.localeCompare(b.scheduledTime)) : filtered;
-  function changeDate(next: string) { setDayRead(null); setError(null); setFreed(null); setDate(next); }
-  return (
-    <section aria-labelledby="appointments-day-title" className="mx-auto max-w-7xl space-y-4" data-testid="canonical-appointments-day">
-      {clinician ? <DoctorDailyScheduleCard /> : null}
-      <header className="flex flex-wrap items-end justify-between gap-2">
-        <h1 id="appointments-day-title" className="text-lg font-black text-navy-900">مواعيد اليوم</h1>
-        <div className="flex flex-wrap items-end gap-2">
-          <button type="button" onClick={() => changeDate(addDays(date, -1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم السابق</button>
-          <label className="text-xs font-bold text-navy-900">التاريخ
-            <input type="date" aria-label="تاريخ المواعيد" value={date} onChange={event => { if (event.target.value) changeDate(event.target.value); }}
-              className="mr-2 min-h-11 rounded-xl border border-slate-300 px-2 text-sm" />
-          </label>
-          <button type="button" onClick={() => changeDate(addDays(date, 1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم التالي</button>
-          <button type="button" onClick={() => setVersion(current => current + 1)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">تحديث</button>
-        </div>
-      </header>
-      {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p> : null}
-      {owner || (session?.appointmentScope ?? "none") !== "none" ? <ProviderBlocksPanel date={date} /> : null}
-      {freed ? <FreedSlotNotice freed={freed} canBook={canBook && canEdit} onBooked={() => { setFreed(null); setVersion(current => current + 1); }} /> : null}
-      {canBook ? <BookingForm date={date} canOverride={canOverride} onBooked={() => setVersion(current => current + 1)} /> : null}
-      {view ? (
-        <>
-          <p className="text-xs font-bold text-slate-700">{date === today ? "اليوم" : date} · غير ملغاة: {active.length} · الإجمالي: {appointments.length}</p>
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-            <input aria-label="بحث في مواعيد اليوم" type="search" placeholder="اسم المريض أو الطبيب أو الهاتف" value={search} onChange={e => setSearch(e.target.value)} className="min-h-11 flex-1 rounded-xl border border-slate-300 px-3 text-sm" />
-            <select aria-label="حالة الموعد" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm"><option value="all">كل الحالات</option>{Object.entries(STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-            <button type="button" aria-pressed={display === "list"} onClick={() => setDisplay("list")} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm">القائمة</button>
-            <button type="button" aria-pressed={display === "chairs"} onClick={() => setDisplay("chairs")} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm">الكراسي</button>
-          </div>
-          {filtered.length === 0 ? <p className="text-sm text-slate-600">لا مواعيد مطابقة في هذا التاريخ ضمن نطاقك.</p> : (
-            <ul className="space-y-2" data-testid="appointments-day-list">
-              {ordered.map((appointment, index) => (
-                <li key={appointment.id} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm" data-appointment={appointment.id}>
-                  {display === "chairs" && (index === 0 || chairLabel(ordered[index - 1]) !== chairLabel(appointment)) ? <h2 className="mb-3 rounded-lg bg-navy-50 px-3 py-2 text-sm font-bold text-navy-900">{chairLabel(appointment)}</h2> : null}
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span><span dir="ltr" className="ml-2 text-xs text-slate-600">{appointment.scheduledTime}</span><span className="font-bold text-navy-900">{appointment.patientName}</span></span>
-                    <span className="text-xs text-slate-700">
-                      {appointment.durationMinutes} دقيقة · {STATUS_LABEL[appointment.status] ?? appointment.status}{appointment.doctorName ? ` · ${appointment.doctorName}` : ""}
-                    </span>
-                  </div>
-                  {appointment.appointmentType ? <p className="mt-1 text-xs text-slate-700">{appointment.appointmentType}</p> : null}
-                  {appointment.labReadiness?.length ? (
-                    <ul className="mt-1 flex flex-wrap gap-1" aria-label="جاهزية أعمال المختبر">
-                      {appointment.labReadiness.map(item => (
-                        <li key={item.orderId} className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold ${item.level === "ready" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{item.workType}: {item.message}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {appointment.status === "booked" && (moves.arrive || moves.close || moves.reschedule)
-                    ? <AppointmentActions appointment={appointment} moves={moves} onMoved={waiting => { setFreed(waiting); setVersion(current => current + 1); }} />
-                    : null}
-                  <div className="mt-2 flex justify-end">
-                    <OwnerRecordActionMenu
-                      entityKind="appointment"
-                      entityId={appointment.id}
-                      entityLabel={`${appointment.patientName} (${appointment.scheduledTime})`}
-                      onCompleted={() => setVersion(current => current + 1)}
-                    />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      ) : error ? null : <p role="status" className="text-sm text-slate-600">جارٍ تحميل المواعيد…</p>}
-    </section>
-  );
-}
-
-/** إجراءات موعدٍ محجوز: كل ردٍّ مرفوض يُعرض نصُّه، ولا يُعتبر الإجراء تامًّا قبل ردٍّ ناجح. */
+// These commands are mounted inside the classic schedule only for a canonical session.
 /** Who fits the freed slot: names and reasons from the canonical waiting-list match
  * (GET /api/waiting-list?date=&time=), inside the actor's scope, only on request. */
-function FreedSlotNotice({ freed, canBook, onBooked }: { freed: Freed; canBook: boolean; onBooked: () => void }) {
+export function FreedSlotNotice({ freed, canBook, onBooked }: { freed: Freed; canBook: boolean; onBooked: () => void }) {
   const [candidates, setCandidates] = useState<{ id: number; patientName: string; matchReason: string }[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,7 +23,7 @@ function FreedSlotNotice({ freed, canBook, onBooked }: { freed: Freed; canBook: 
         body: JSON.stringify({ action: "book", date: freed.slot.date, time: freed.slot.time }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) {
+      if (!response.ok || payload?.ok !== true) {
         const reasons: string[] = Array.isArray(payload?.conflict?.reasons) ? payload.conflict.reasons : [];
         setMessage([payload?.message ?? "تعذّر الحجز.", ...reasons].join(" — "));
         return;
@@ -193,9 +65,9 @@ function FreedSlotNotice({ freed, canBook, onBooked }: { freed: Freed; canBook: 
 
 type Moves = { arrive: boolean; close: boolean; reschedule: boolean; override: boolean };
 /** The freed slot after a cancel or no-show: how many waiting entries in your scope fit. */
-interface Freed { count: number; slot: { date: string; time: string } }
+export interface Freed { count: number; slot: { date: string; time: string } }
 
-function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appointment; moves: Moves; onMoved: (waiting: Freed | null) => void }) {
+export function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appointment; moves: Moves; onMoved: (waiting: Freed | null, arrived?: Appointment, targetDate?: string) => void }) {
   const uid = useId();
   const [cancelling, setCancelling] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -209,7 +81,7 @@ function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appo
         method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reason.trim() || null }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { setMessage(payload?.message ?? "تعذّر حذف الموعد."); return; }
+      if (!response.ok || !payload?.message) { setMessage(payload?.message ?? "تعذّر حذف الموعد."); return; }
       setCancelling(false); setReason("");
       onMoved(null);
     } catch { setMessage("تعذّر الاتصال بالخادم. حدّث القائمة قبل إعادة المحاولة."); }
@@ -223,9 +95,9 @@ function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appo
         body: JSON.stringify(action === "cancel" ? { action, reason: reason.trim() || null } : { action }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { setMessage(payload?.message ?? "تعذّر تنفيذ الإجراء."); return; }
+      if (!response.ok || payload?.ok !== true) { setMessage(payload?.message ?? "تعذّر تنفيذ الإجراء."); return; }
       setCancelling(false); setReason("");
-      onMoved(payload?.waiting && typeof payload.waiting.count === "number" ? payload.waiting as Freed : null);
+      onMoved(payload?.waiting && typeof payload.waiting.count === "number" ? payload.waiting as Freed : null, action === "arrive" ? appointment : undefined);
     } catch { setMessage("تعذّر الاتصال بالخادم. حدّث القائمة قبل إعادة المحاولة."); }
     finally { setBusy(false); }
   }
@@ -238,7 +110,7 @@ function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appo
         {moves.close ? <button type="button" disabled={busy} aria-expanded={cancelling} onClick={() => { setCancelling(current => !current); setMoving(false); }} className={`${button} border-red-200 text-red-800`}>إلغاء الموعد</button> : null}
         {moves.reschedule ? <button type="button" disabled={busy} aria-expanded={moving} onClick={() => { setMoving(current => !current); setCancelling(false); }} className={`${button} border-navy-200 text-navy-800`}>نقل الموعد</button> : null}
       </div>
-      {moving ? <RescheduleForm appointment={appointment} canOverride={moves.override} onMoved={() => { setMoving(false); onMoved(null); }} /> : null}
+      {moving ? <RescheduleForm appointment={appointment} canOverride={moves.override} onMoved={target => { setMoving(false); onMoved(null, undefined, target); }} /> : null}
       {cancelling ? (
         <div className="flex max-w-full flex-wrap items-end gap-2">
           <label htmlFor={`${uid}-reason`} className="text-xs font-bold text-navy-900">سبب الإلغاء
@@ -254,26 +126,34 @@ function AppointmentActions({ appointment, moves, onMoved }: { appointment: Appo
 }
 
 /** نقلٌ عبر محرّك السعة: السبب إلزامي، والتعارض يُعرض بأسبابه، والتجاوز بسببٍ لمن يملك منحته. */
-function RescheduleForm({ appointment, canOverride, onMoved }: { appointment: Appointment; canOverride: boolean; onMoved: () => void }) {
+function RescheduleForm({ appointment, canOverride, onMoved }: { appointment: Appointment; canOverride: boolean; onMoved: (target: string) => void }) {
   const uid = useId();
   const [date, setDate] = useState(appointment.scheduledDate);
   const [time, setTime] = useState(appointment.scheduledTime.slice(0, 5));
   const [reason, setReason] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
-  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [transfer, setTransfer] = useState(false);
+  const canTransfer = "canOpenPatient" in appointment && appointment.canOpenPatient === true;
+  const [refusal, setRefusal] = useState<{ key: string; conflict: Conflict } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const context = useReturnBookingContext({ patientId: appointment.patientId, enabled: canTransfer && transfer, locked: busy });
+  const requestKey = JSON.stringify([appointment.id, date, time, transfer, context.fingerprint]);
+  const conflict = refusal?.key === requestKey ? refusal.conflict : null;
   async function submit(confirmationToken?: string) {
+    if (busy || (transfer && (!canTransfer || !context.ready || !context.isCurrent()))) return;
     setBusy(true); setMessage(null);
     try {
       const response = await fetch(`/api/appointments/${appointment.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reschedule", date, time, reason: reason.trim(), overrideReason: overrideReason.trim() || null, nearbyAppointmentConfirmation: confirmationToken ?? null }),
+        body: JSON.stringify({ action: "reschedule", date, time, reason: reason.trim(),
+          ...(transfer ? { transferToCurrentResponsibleDoctor: true, ...context.payload } : {}),
+          overrideReason: canOverride && conflict?.canOverride ? overrideReason.trim() || null : null, nearbyAppointmentConfirmation: confirmationToken ?? null }),
       });
       const payload = await response.json().catch(() => null);
-      if (response.status === 409 && payload?.conflict && Array.isArray(payload.conflict.reasons)) { setConflict(payload.conflict as Conflict); return; }
-      if (!response.ok) { setMessage(payload?.message ?? "تعذّر نقل الموعد."); return; }
-      onMoved();
+      if (response.status === 409 && payload?.conflict && Array.isArray(payload.conflict.reasons)) { setRefusal({ key: requestKey, conflict: payload.conflict as Conflict }); return; }
+      if (!response.ok || payload?.ok !== true) { if (transfer) context.handleRejection(payload); setMessage(payload?.message ?? "تعذّر نقل الموعد."); return; }
+      onMoved(date);
     } catch { setMessage("تعذّر الاتصال بالخادم. لم يُعتبر النقل تامًّا؛ حدّث القائمة."); }
     finally { setBusy(false); }
   }
@@ -291,6 +171,12 @@ function RescheduleForm({ appointment, canOverride, onMoved }: { appointment: Ap
           <input id={`${uid}-reason`} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} className={field} />
         </label>
       </div>
+      {canTransfer && <label className="mt-2 block text-xs font-bold">
+        <input type="checkbox" aria-label="نقل إلى الطبيب المسؤول الحالي" checked={transfer}
+          disabled={busy} onChange={event => { setTransfer(event.target.checked); setOverrideReason(""); setRefusal(null); }} />
+        نقل إلى الطبيب المسؤول الحالي
+      </label>}
+      {transfer && context.view}
       {conflict ? (
         <div role="alert" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="reschedule-conflict">
           <p className="font-bold">{conflict.message}</p>
@@ -306,131 +192,50 @@ function RescheduleForm({ appointment, canOverride, onMoved }: { appointment: Ap
           ) : <p className="mt-1 text-xs">{conflict.overrideHint}</p>}
         </div>
       ) : null}
-      <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => void submit()} className="mt-2 min-h-11 rounded-xl bg-navy-900 px-4 text-xs font-bold text-white disabled:opacity-50">تأكيد النقل</button>
+      <button type="button" disabled={busy || !date || !time || reason.trim().length < 3 || (transfer && !context.ready)} onClick={() => void submit()} className="mt-2 min-h-11 rounded-xl bg-navy-900 px-4 text-xs font-bold text-white disabled:opacity-50">تأكيد النقل</button>
       {message ? <p role="alert" className="mt-1 text-xs text-red-700">{message}</p> : null}
     </div>
   );
 }
 
-interface PatientMatch { id: number; patientNumber: string; fullName: string }
+
 interface Conflict { kind?: string; message: string; reasons: string[]; canOverride: boolean; overrideHint: string; suggestionMessage?: string; confirmationToken?: string }
 
-/** حجزٌ عبر محرّك السعة: المريض من البحث (ضمن نطاقك)، والتعارض يُعرض بأسبابه واقتراحه. */
-function BookingForm({ date, canOverride, onBooked }: { date: string; canOverride: boolean; onBooked: () => void }) {
-  const uid = useId();
-  const [term, setTerm] = useState("");
-  const [matches, setMatches] = useState<PatientMatch[]>([]);
-  // The deep link carries a request, not proof of a patient or display name.
-  const [patient, setPatient] = useState<PatientMatch | null>(null);
-  const userChanged = useRef(false);
-  const [time, setTime] = useState("09:00");
-  const [duration, setDuration] = useState("30");
-  const [note, setNote] = useState("");
-  const [overrideReason, setOverrideReason] = useState("");
-  const [conflict, setConflict] = useState<Conflict | null>(null);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+/** Keep the original scheduling controls; a deep link is an ID, never proof or a display label. */
+export function BookingForm({ date, doctors, chairs, prefillId, onBooked, onClose }: {
+  date: string; doctors: { id: number; name: string }[]; chairs: number; prefillId: number | null;
+  onBooked: (target: string) => void; onClose: () => void;
+}) {
+  const session = useSession();
+  const granted = (key: string) => session?.isOwner === true || session?.capabilities?.includes(key) === true;
+  const [prefill, setPrefill] = useState<{ id: number; name: string } | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const id = Number(params.get("bookPatient"));
-    const name = (params.get("bookName") ?? "").trim().slice(0, 120);
-    if (!Number.isSafeInteger(id) || id <= 0 || name.length < 2) return;
+    if (prefillId === null) return;
     const controller = new AbortController();
-    let cancelled = false;
-    void fetch(`/api/patients?q=${encodeURIComponent(name)}`, { cache: "no-store", signal: controller.signal })
-      .then(response => response.ok ? response.json() : [])
-      .then(rows => {
-        if (cancelled || userChanged.current) return;
-        const found = Array.isArray(rows) ? rows.find(row => row.id === id && typeof row.fullName === "string") : null;
-        if (found) setPatient(found);
-        else setMessage({ ok: false, text: "تعذّر التحقق من ملف المريض؛ اختره من البحث." });
-      }).catch(() => undefined);
-    return () => { cancelled = true; controller.abort(); };
-  }, []);
-  useEffect(() => {
-    const query = term.trim();
-    if (patient || query.length < 2) { setMatches([]); return; }
-    let cancelled = false;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      fetch(`/api/patients?q=${encodeURIComponent(query)}`, { cache: "no-store", signal: controller.signal })
-        .then(response => response.ok ? response.json() : [])
-        .then((rows: PatientMatch[]) => { if (!cancelled) setMatches(Array.isArray(rows) ? rows.slice(0, 5) : []); })
-        .catch(() => undefined);
-    }, 250);
-    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
-  }, [term, patient]);
-
-  async function submit(confirmationToken?: string) {
-    if (!patient) return;
-    setBusy(true); setMessage(null);
-    try {
-      const response = await fetch("/api/appointments", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          patientId: patient.id, date, time, durationMinutes: Number(duration) || null, note: note || null,
-          overrideReason: overrideReason || null, nearbyAppointmentConfirmation: confirmationToken ?? null,
-        }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (response.status === 409 && payload && Array.isArray(payload.reasons)) { setConflict(payload as Conflict); return; }
-      if (!response.ok) { setMessage({ ok: false, text: payload?.message ?? "تعذّر حجز الموعد." }); return; }
-      setConflict(null); setPatient(null); setTerm(""); setNote(""); setOverrideReason("");
-      setMessage({ ok: true, text: payload?.warning ? `حُجز الموعد. ${payload.warning}` : `حُجز موعد ${payload?.patientName ?? ""} الساعة ${payload?.scheduledTime ?? time}.` });
-      onBooked();
-    } catch { setMessage({ ok: false, text: "تعذّر الاتصال بالخادم. لم يُعتبر الحجز تامًّا؛ حدّث القائمة." }); }
-    finally { setBusy(false); }
-  }
-
-  const field = "mt-1 block min-h-11 w-full rounded-xl border border-slate-300 px-2 text-sm";
-  return (
-    <section aria-labelledby={`${uid}-title`} className="rounded-2xl border border-navy-200 bg-white p-4" data-testid="booking-form">
-      <h2 id={`${uid}-title`} className="mb-2 text-sm font-bold text-navy-900">حجز موعد في {date}</h2>
-      <div className="grid gap-2 sm:grid-cols-4">
-        <label htmlFor={`${uid}-patient`} className="text-xs font-bold text-navy-900 sm:col-span-2">المريض
-          <input id={`${uid}-patient`} value={patient ? `${patient.fullName} (${patient.patientNumber})` : term} disabled={busy}
-            onChange={event => { userChanged.current = true; setPatient(null); setMatches([]); setTerm(event.target.value); }} className={field} />
-        </label>
-        <label htmlFor={`${uid}-time`} className="text-xs font-bold text-navy-900">الوقت
-          <input id={`${uid}-time`} type="time" dir="ltr" value={time} disabled={busy} onChange={event => setTime(event.target.value)} className={field} />
-        </label>
-        <label htmlFor={`${uid}-duration`} className="text-xs font-bold text-navy-900">المدة بالدقائق
-          <input id={`${uid}-duration`} inputMode="numeric" dir="ltr" value={duration} disabled={busy} onChange={event => setDuration(event.target.value)} className={field} />
-        </label>
-        <label htmlFor={`${uid}-note`} className="text-xs font-bold text-navy-900 sm:col-span-4">ملاحظة
-          <input id={`${uid}-note`} value={note} disabled={busy} onChange={event => setNote(event.target.value)} className={field} />
-        </label>
+    void fetch(`/api/appointments?bookPatient=${prefillId}`, { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        const patient = response.ok ? await response.json() : null;
+        if (controller.signal.aborted) return;
+        if (patient?.id !== prefillId || typeof patient.fullName !== "string" || !patient.fullName.trim()) setFailed(true);
+        else setPrefill({ id: patient.id, name: patient.fullName });
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [prefillId]);
+  if (!session?.canonical || !granted("appointments.create")) return null;
+  if (prefillId !== null && prefill?.id !== prefillId) return (
+    <Modal label="حجز موعد" onClose={onClose}>
+      <div className="rounded-xl bg-white p-4">
+        <p role={failed ? "alert" : "status"}>{failed ? "تعذّر التحقق من ملف المريض. افتح الحجز من الجدول." : "جارٍ التحقق من المريض…"}</p>
+        <button type="button" onClick={onClose} className="min-h-11 px-3">إغلاق</button>
       </div>
-      {matches.length > 0 ? (
-        <ul aria-label="ملفات مطابقة" className="mt-2 space-y-1">
-          {matches.map(match => (
-            <li key={match.id}>
-              <button type="button" onClick={() => { userChanged.current = true; setPatient(match); setMatches([]); }}
-                className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-start text-sm hover:border-navy-300">
-                {match.fullName} <span className="text-xs text-slate-600">({match.patientNumber})</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {conflict ? (
-        <div role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="booking-conflict">
-          <p className="font-bold">{conflict.message}</p>
-          {conflict.reasons.length ? <ul className="mt-1 list-inside list-disc text-xs">{conflict.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : null}
-          {conflict.suggestionMessage ? <p className="mt-1 text-xs">{conflict.suggestionMessage}</p> : null}
-          {conflict.kind === "nearby_patient_appointments" && conflict.confirmationToken ? (
-            <button type="button" disabled={busy} onClick={() => void submit(conflict.confirmationToken)} className="mt-2 min-h-11 rounded-xl border border-amber-400 bg-white px-3 text-xs font-bold">تأكيد الحجز رغم ذلك</button>
-          ) : null}
-          {conflict.canOverride && canOverride ? (
-            <label htmlFor={`${uid}-override`} className="mt-2 block text-xs font-bold">سبب تجاوز السعة (يُسجَّل في التدقيق)
-              <input id={`${uid}-override`} value={overrideReason} disabled={busy} onChange={event => setOverrideReason(event.target.value)} className={field} />
-            </label>
-          ) : <p className="mt-1 text-xs">{conflict.overrideHint}</p>}
-        </div>
-      ) : null}
-      <button type="button" disabled={busy || !patient} onClick={() => void submit()}
-        className="mt-3 min-h-11 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white disabled:opacity-50">احجز</button>
-      {message ? <p role={message.ok ? "status" : "alert"} className={`mt-2 text-sm ${message.ok ? "text-emerald-700" : "text-red-700"}`}>{message.text}</p> : null}
-    </section>
+    </Modal>
   );
+  return <QuickAppointmentModal isOpen patientId={prefill?.id} patientName={prefill?.name}
+    governedCalendar={{ date, doctors, chairs, onBooked,
+      createPatient: granted("patients.create") && (session.isOwner || session.patientScope === "all")
+        && (session.isOwner || session.appointmentScope === "all"),
+      catalogue: granted("settings.view"), waiting: granted("appointments.edit"),
+      override: granted("appointments.override-capacity") }}
+    onClose={onClose} onSuccess={() => undefined} />;
 }
