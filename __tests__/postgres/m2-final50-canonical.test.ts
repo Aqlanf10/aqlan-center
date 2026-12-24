@@ -30,6 +30,7 @@ const settingsUsers = await import("../../lib/canonical-settings-users");
 const reportsAuditExec = await import("../../lib/canonical-reports-audit-executive");
 const messagesMod = await import("../../lib/canonical-messages");
 const messageAttachments = await import("../../lib/canonical-message-attachment");
+const legacyAttachments = await import("../../lib/legacy-message-attachment");
 const inventoryMod = await import("../../lib/canonical-inventory-remaining");
 
 const ACCOUNTS = {
@@ -347,6 +348,8 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect(mine.status).toBe(200);
     expect(mine.headers.get("cache-control")).toBe("private, no-store");
     expect(await mine.text()).toBe("%PDF-");
+    expect(await legacyAttachments.messageAttachmentMetadata(id, "file")).toMatchObject({senderUserId: sender,recipientUserId: recipient});
+    expect(await legacyAttachments.admittedFileMessagePayload(id)).toMatchObject({data:"JVBERi0="});
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), id, "file")).status).toBe(200);
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("owner"), id, "file")).status).toBe(404);
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("costViewer"), id, "file")).status).toBe(403);
@@ -356,6 +359,8 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), voice.rows[0].id, "voice")).status).toBe(200);
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), voice.rows[0].id, "voice")).status).toBe(404);
     await fx.pool.query("UPDATE messages SET deleted_at=NOW() WHERE id=$1", [id]);
+    expect(await legacyAttachments.messageAttachmentMetadata(id, "file")).toBeNull();
+    expect(await legacyAttachments.admittedFileMessagePayload(id)).toBeNull();
     expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), id, "file")).status).toBe(404);
     const thread = await asActor("settingsOps", () => messagesMod.canonicalMessagesGet(new Request(`http://localhost/api/messages?withUser=${recipient}`)));
     expect(thread?.status).toBe(200);
