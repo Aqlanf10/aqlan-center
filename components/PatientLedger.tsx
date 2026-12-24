@@ -98,6 +98,8 @@ interface Invoice {
   insuranceApprovedMinor?: number;
 }
 interface Payment {
+  /** Historical mock/legacy views may omit it; the governed projection requires an exact patient ID. */
+  patientId?: number;
   id: number; receiptNumber: string; invoiceId: number | null; kind: "payment" | "refund";
   amountMinor: number; currency: Currency; exchangeRate: number; baseAmountMinor: number;
   method: string; note: string | null; createdAt: string;
@@ -183,7 +185,7 @@ function isInvoice(value: unknown): value is Invoice {
     && Array.isArray(value.items) && value.items.every(isInvoiceItem);
 }
 function isPayment(value: unknown): value is Payment {
-  return record(value) && signedMinor(value.id) && typeof value.receiptNumber === "string" && nullableId(value.invoiceId)
+  return record(value) && signedMinor(value.id) && (value.patientId===undefined || positiveId(value.patientId)) && typeof value.receiptNumber === "string" && nullableId(value.invoiceId)
     && (value.kind === "payment" || value.kind === "refund") && signedMinor(value.amountMinor)
     && isCurrency(value.currency) && typeof value.exchangeRate === "number" && Number.isFinite(value.exchangeRate)
     && signedMinor(value.baseAmountMinor) && typeof value.method === "string" && nullableText(value.note)
@@ -449,10 +451,10 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
     </div>)}
     {collectionNotice && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">{collectionNotice}</p>}
     <div className="flex flex-wrap gap-2">
-      {canCollect ? <button type="button" className="min-h-11 rounded-xl bg-brand-orange px-4 text-xs font-bold text-white" disabled={collectionNotice!==null} onClick={() => setCollectOpen(true)}>قبض دفعة</button> : null}
+      {canCollect ? <button type="button" data-testid="patient-account-collect" className="min-h-11 rounded-xl bg-brand-orange px-4 text-xs font-bold text-white" disabled={collectionNotice!==null} onClick={() => setCollectOpen(true)}>قبض دفعة</button> : null}
       <a href={`/print/statement/${patientId}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-navy-800">كشف حساب</a>
       <button type="button" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-navy-800" onClick={() => void read()}>تحديث الحساب</button>
-      {receipt !== null && (canPrintOwn || canPrintAll) ? <a href={`/print/receipt/${receipt}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-xs font-bold text-emerald-800">طباعة آخر سند</a> : null}
+      {receipt !== null && (canPrintOwn || canPrintAll) ? <a href={`/print/receipt/${receipt}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-xs font-bold text-emerald-800">طباعة السند</a> : null}
     </div>
     {canCollect ? <CollectPaymentModal patientId={patientId} patientName={displayPatientName ?? "المريض"} isOpen={collectOpen} receiptAllowed={false}
       onClose={() => setCollectOpen(false)} onSuccess={id => { setCollectOpen(false); setReceipt(null); pendingReceipt.current=id; setCollectionNotice("وصل إقرار الحفظ؛ جارٍ التحقق من السند في الحساب. لا تكرّر التحصيل."); void read(); onClinicalChange?.(); }}

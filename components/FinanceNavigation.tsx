@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { FINANCE_PILLARS, type FinancePillar } from "@/components/financeLinks";
+import { FINANCE_PILLARS } from "@/components/financeLinks";
 import { useSession } from "@/components/SessionProvider";
+import { canonicalPageFor, canonicalPageAllowed } from "@/lib/canonical-navigation";
 import { pageVisibleToRole } from "@/lib/role-routes";
 
 interface FinanceNavigationProps {
@@ -13,7 +14,11 @@ interface FinanceNavigationProps {
 export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
   const session = useSession();
   const pillars = FINANCE_PILLARS.map((pillar) => ({
-    ...pillar, links: pillar.links.filter((link) => pageVisibleToRole(session?.role, link.href, session?.permissions?.financeAccess)),
+    ...pillar, links: pillar.links.filter((link) => {
+      if (session?.canonical !== true) return pageVisibleToRole(session?.role, link.href, session?.permissions?.financeAccess);
+      const page = canonicalPageFor(link.href);
+      return page !== null && canonicalPageAllowed(page, session.capabilities, session.isOwner, session);
+    }),
   })).filter((pillar) => pillar.links.length > 0);
   // Find which pillar contains currentHref
   const currentPillar = pillars.find((p) =>
@@ -24,6 +29,11 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
     currentPillar.id
   );
 
+  // A changed grant must not leave the selected category pointing at hidden links.
+  const selected = selectedPillarId === "all" || pillars.some(p => p.id === selectedPillarId)
+    ? selectedPillarId : currentPillar.id;
+  if (!pillars.length) return null;
+
   return (
     <nav className="mb-6 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs" aria-label="التنقل المالي الطبي الموحد">
       {/* تصنيف الركائز الأربع المعيارية */}
@@ -33,7 +43,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
           type="button"
           onClick={() => setSelectedPillarId("all")}
           className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-            selectedPillarId === "all"
+            selected === "all"
               ? "bg-navy-900 text-white shadow-xs"
               : "bg-slate-100 text-slate-600 hover:bg-slate-200"
           }`}
@@ -42,7 +52,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
         </button>
 
         {pillars.map((pillar) => {
-          const isSelected = selectedPillarId === pillar.id;
+          const isSelected = selected === pillar.id;
           const containsCurrent = pillar.links.some((l) => l.href === currentHref);
 
           return (
@@ -77,7 +87,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
 
       {/* الروابط الفرعية للركيزة المحددة أو الكل */}
       <div className="pt-2.5">
-        {selectedPillarId === "all" ? (
+        {selected === "all" ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {pillars.map((pillar) => (
               <div key={pillar.id} className="rounded-xl border border-slate-100 bg-slate-50/50 p-2.5">
@@ -109,7 +119,7 @@ export function FinanceNavigation({ currentHref }: FinanceNavigationProps) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {pillars.find((p) => p.id === selectedPillarId)?.links.map((link) => {
+            {pillars.find((p) => p.id === selected)?.links.map((link) => {
               const isCurrent = link.href === currentHref;
               return (
                 <Link
