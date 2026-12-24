@@ -67,7 +67,7 @@ it("HTTP: a retained invoice freezes the case while priority-only updates preser
 async function openEditor(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false) {
   page.setDefaultTimeout(10_000);
   if (!signed) await journey.browserLogin(page, key);
-  await page.goto(`${journey.baseUrl}/patients/${ids.patient}`); await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).click();
+  await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`); await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).click();
   const panel = page.getByTestId("canonical-patient-cases"), editor = panel.getByTestId("canonical-plan-case-editor"); await panel.getByText("SYN root case", { exact: true }).first().waitFor();
   await editor.getByRole("button", { name: "تعديل ربط بند وأولويته", exact: true }).click();
   try { await editor.getByLabel("بند الخطة", { exact: true }).selectOption(String(ids.item)); }
@@ -89,7 +89,7 @@ it("browser: explicit case/priority edit uses canonical authority and preserves 
 });
 it("browser: a plan reader cannot mount the writer controls", async () => {
   const context = await journey.browser.newContext();
-  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);
     await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).click(); await page.getByTestId("canonical-patient-cases").getByText("SYN root case", { exact: true }).first().waitFor();
     expect(await page.getByTestId("canonical-plan-case-editor").count()).toBe(0);
   } finally { await context.close(); }

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AUDIT_LABEL, isSensitive, type AuditAction, type AuditEntry } from "@/lib/audit";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import { Icon } from "@/components/Icon";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { clinicDateString } from "@/lib/schedule";
@@ -30,6 +32,7 @@ const shiftDate = (date: string, days: number) => {
 };
 
 export default function AuditPage() {
+  const session = useSession();
   const today = useMemo(() => clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), []);
   const [from, setFrom] = useState(() => shiftDate(today, 6));
   const [to, setTo] = useState(today);
@@ -75,7 +78,7 @@ export default function AuditPage() {
           { href: "/settings/audit", label: "سجل التدقيق", current: true },
           { href: "/settings/export", label: "النسخ والتصدير" },
           { href: "/settings/ai", label: "الذكاء الاصطناعي" },
-        ]}
+        ].filter(link => session?.canonical !== true || canonicalDestinationAllowed(link.href, session.capabilities, session.isOwner, { patientScope: session.patientScope, appointmentScope: session.appointmentScope }))}
       />
 
       {error ? (

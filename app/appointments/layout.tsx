@@ -8,5 +8,6 @@ import { CanonicalAppointmentsDay } from "@/components/appointments/CanonicalApp
  * صفحة المواعيد القديمة (ولا تستدعي مساراتها التي لم تُنقل بعد). الجلسة القديمة كما هي.
  */
 export default function AppointmentsLayout({ children }: { children: React.ReactNode }) {
-  return useSession()?.canonical === true ? <CanonicalAppointmentsDay /> : children;
+  const session = useSession();
+  return session?.canonical === true ? <CanonicalAppointmentsDay key={JSON.stringify([session.username, session.isOwner, session.patientScope, session.appointmentScope, session.capabilities])} /> : children;
 }

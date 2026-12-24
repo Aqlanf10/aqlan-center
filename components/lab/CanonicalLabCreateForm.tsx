@@ -17,13 +17,14 @@ interface Directory { labParties?: { id: number; name: string }[]; doctors?: { i
 interface PatientHit { id: number; fullName: string; patientNumber: string }
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-key`);
 
-export function CanonicalLabCreateForm({ directory, onCreated }: { directory: Directory; onCreated: () => void }) {
+export function CanonicalLabCreateForm({ directory, onCreated, fixedPatient }: { directory: Directory; onCreated: () => void; fixedPatient?: PatientHit }) {
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
   const [open, setOpen] = useState(false);
   const [requestKey, setRequestKey] = useState(newKey);
   const [term, setTerm] = useState("");
   const [hits, setHits] = useState<PatientHit[]>([]);
-  const [patient, setPatient] = useState<PatientHit | null>(null);
+  const [selectedPatient, setPatient] = useState<PatientHit | null>(null);
+  const patient = fixedPatient ?? selectedPatient;
   const [partyId, setPartyId] = useState("");
   const [doctorId, setDoctorId] = useState("");
   const [workType, setWorkType] = useState("");
@@ -100,7 +101,7 @@ export function CanonicalLabCreateForm({ directory, onCreated }: { directory: Di
           {patient ? (
             <span className="mt-1 flex items-center justify-between rounded-xl border border-slate-300 px-2 py-2 text-sm">
               <span>{patient.fullName} <span className="text-xs text-slate-500">({patient.patientNumber})</span></span>
-              <button type="button" className="text-xs font-bold text-sky-800" onClick={() => { setPatient(null); setTerm(""); }}>تغيير</button>
+              {!fixedPatient ? <button type="button" className="text-xs font-bold text-sky-800" onClick={() => { setPatient(null); setTerm(""); }}>تغيير</button> : null}
             </span>
           ) : (
             <>

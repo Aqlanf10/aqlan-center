@@ -62,7 +62,7 @@ it("browser: the doctor saves a medical history version from the canonical file"
   await journey.browserLogin(page, "doctor");
   const failures: string[] = [];
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=today`);
   const documentation = page.getByTestId("clinical-documentation");
   await documentation.getByRole("button", { name: /تعبئة الاستبيان الطبي|تحديث التاريخ الطبي/ }).click();
   const dialog = page.getByRole("dialog", { name: "الاستبيان الطبي" });

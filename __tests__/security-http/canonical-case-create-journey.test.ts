@@ -66,7 +66,7 @@ it("browser: the clinician opens a case from the canonical file at 390px", async
   await journey.browserLogin(page, "doctor");
   const failures: string[] = [];
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=treatment&sub=cases`);
   await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة" }).click();
   const editor = page.getByTestId("canonical-case-create-editor");
   await editor.getByRole("button", { name: "فتح حالة تخصصية" }).click();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
 import { DoctorDailyScheduleCard } from "@/components/DoctorDailyScheduleCard";
 import { STATUS_LABEL } from "@/lib/appointment-lifecycle";
@@ -29,7 +29,11 @@ export function CanonicalAppointmentsDay() {
   const session = useSession();
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
   const [date, setDate] = useState(today);
-  const [view, setView] = useState<DayView | null>(null);
+  const [dayRead, setDayRead] = useState<{ date: string; data: DayView } | null>(null);
+  const view = dayRead?.date === date ? dayRead.data : null;
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [display, setDisplay] = useState<"list" | "chairs">("list");
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [freed, setFreed] = useState<Freed | null>(null);
@@ -40,10 +44,10 @@ export function CanonicalAppointmentsDay() {
         const response = await fetch(`/api/appointments?date=${encodeURIComponent(date)}`, { cache: "no-store" });
         const payload = await response.json().catch(() => null);
         if (cancelled) return;
-        if (!response.ok) { setView(null); setError(payload?.message ?? "تعذّر تحميل مواعيد اليوم."); return; }
-        setView(payload as DayView);
+        if (!response.ok) { setDayRead(null); setError(payload?.message ?? "تعذّر تحميل مواعيد اليوم."); return; }
+        setDayRead({ date, data: payload as DayView });
         setError(null);
-      } catch { if (!cancelled) setError("تعذّر الاتصال بالخادم."); }
+      } catch { if (!cancelled) { setDayRead(null); setError("تعذّر الاتصال بالخادم."); } }
     })();
     return () => { cancelled = true; };
   }, [date, version]);
@@ -58,18 +62,23 @@ export function CanonicalAppointmentsDay() {
   const moves = { arrive: canEdit && (owner || capabilities.has("visits.manage")), close: canEdit && (owner || capabilities.has("appointments.cancel")), reschedule: canEdit, override: canEdit && canOverride };
   const appointments = view?.appointments ?? [];
   const active = appointments.filter(appointment => appointment.status !== "cancelled");
+  const filtered = appointments.filter(a => (statusFilter === "all" || a.status === statusFilter)
+    && (!search.trim() || [a.patientName, a.patientPhone, a.doctorName].some(value => value?.includes(search.trim()))));
+  const chairLabel = (a: Appointment) => a.occupiesChair === false ? "لا يشغل كرسيًا" : a.chairNo == null ? "كرسي غير محدد" : "كرسي " + a.chairNo;
+  const ordered = display === "chairs" ? [...filtered].sort((a, b) => chairLabel(a).localeCompare(chairLabel(b), "ar", { numeric: true }) || a.scheduledTime.localeCompare(b.scheduledTime)) : filtered;
+  function changeDate(next: string) { setDayRead(null); setError(null); setFreed(null); setDate(next); }
   return (
-    <section aria-labelledby="appointments-day-title" className="mx-auto max-w-4xl space-y-4" data-testid="canonical-appointments-day">
+    <section aria-labelledby="appointments-day-title" className="mx-auto max-w-7xl space-y-4" data-testid="canonical-appointments-day">
       {clinician ? <DoctorDailyScheduleCard /> : null}
       <header className="flex flex-wrap items-end justify-between gap-2">
         <h1 id="appointments-day-title" className="text-lg font-black text-navy-900">مواعيد اليوم</h1>
         <div className="flex flex-wrap items-end gap-2">
-          <button type="button" onClick={() => setDate(addDays(date, -1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم السابق</button>
+          <button type="button" onClick={() => changeDate(addDays(date, -1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم السابق</button>
           <label className="text-xs font-bold text-navy-900">التاريخ
-            <input type="date" aria-label="تاريخ المواعيد" value={date} onChange={event => { if (event.target.value) setDate(event.target.value); }}
+            <input type="date" aria-label="تاريخ المواعيد" value={date} onChange={event => { if (event.target.value) changeDate(event.target.value); }}
               className="mr-2 min-h-11 rounded-xl border border-slate-300 px-2 text-sm" />
           </label>
-          <button type="button" onClick={() => setDate(addDays(date, 1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم التالي</button>
+          <button type="button" onClick={() => changeDate(addDays(date, 1))} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">اليوم التالي</button>
           <button type="button" onClick={() => setVersion(current => current + 1)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800">تحديث</button>
         </div>
       </header>
@@ -80,10 +89,17 @@ export function CanonicalAppointmentsDay() {
       {view ? (
         <>
           <p className="text-xs font-bold text-slate-700">{date === today ? "اليوم" : date} · غير ملغاة: {active.length} · الإجمالي: {appointments.length}</p>
-          {appointments.length === 0 ? <p className="text-sm text-slate-600">لا مواعيد في هذا التاريخ ضمن نطاقك.</p> : (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+            <input aria-label="بحث في مواعيد اليوم" type="search" placeholder="اسم المريض أو الطبيب أو الهاتف" value={search} onChange={e => setSearch(e.target.value)} className="min-h-11 flex-1 rounded-xl border border-slate-300 px-3 text-sm" />
+            <select aria-label="حالة الموعد" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm"><option value="all">كل الحالات</option>{Object.entries(STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+            <button type="button" aria-pressed={display === "list"} onClick={() => setDisplay("list")} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm">القائمة</button>
+            <button type="button" aria-pressed={display === "chairs"} onClick={() => setDisplay("chairs")} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm">الكراسي</button>
+          </div>
+          {filtered.length === 0 ? <p className="text-sm text-slate-600">لا مواعيد مطابقة في هذا التاريخ ضمن نطاقك.</p> : (
             <ul className="space-y-2" data-testid="appointments-day-list">
-              {appointments.map(appointment => (
+              {ordered.map((appointment, index) => (
                 <li key={appointment.id} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm" data-appointment={appointment.id}>
+                  {display === "chairs" && (index === 0 || chairLabel(ordered[index - 1]) !== chairLabel(appointment)) ? <h2 className="mb-3 rounded-lg bg-navy-50 px-3 py-2 text-sm font-bold text-navy-900">{chairLabel(appointment)}</h2> : null}
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span><span dir="ltr" className="ml-2 text-xs text-slate-600">{appointment.scheduledTime}</span><span className="font-bold text-navy-900">{appointment.patientName}</span></span>
                     <span className="text-xs text-slate-700">
@@ -115,7 +131,6 @@ export function CanonicalAppointmentsDay() {
           )}
         </>
       ) : error ? null : <p role="status" className="text-sm text-slate-600">جارٍ تحميل المواعيد…</p>}
-      <p className="text-xs text-slate-600">حجز العودة من سياق الحالة يُنقل إلى الهوية الموحّدة تباعًا.</p>
     </section>
   );
 }
@@ -305,14 +320,9 @@ function BookingForm({ date, canOverride, onBooked }: { date: string; canOverrid
   const uid = useId();
   const [term, setTerm] = useState("");
   const [matches, setMatches] = useState<PatientMatch[]>([]);
-  /* «احجز له» from the recall list (slice 24) opens this form with the patient chosen;
-     the name is display only — the server re-proves the patient and its scope. */
-  const [patient, setPatient] = useState<PatientMatch | null>(() => {
-    if (typeof window === "undefined") return null;
-    const params = new URLSearchParams(window.location.search);
-    const id = Number(params.get("bookPatient"));
-    return Number.isSafeInteger(id) && id > 0 ? { id, fullName: (params.get("bookName") ?? "").slice(0, 120) || `#${id}`, patientNumber: String(id) } : null;
-  });
+  // The deep link carries a request, not proof of a patient or display name.
+  const [patient, setPatient] = useState<PatientMatch | null>(null);
+  const userChanged = useRef(false);
   const [time, setTime] = useState("09:00");
   const [duration, setDuration] = useState("30");
   const [note, setNote] = useState("");
@@ -321,16 +331,34 @@ function BookingForm({ date, canOverride, onBooked }: { date: string; canOverrid
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = Number(params.get("bookPatient"));
+    const name = (params.get("bookName") ?? "").trim().slice(0, 120);
+    if (!Number.isSafeInteger(id) || id <= 0 || name.length < 2) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    void fetch(`/api/patients?q=${encodeURIComponent(name)}`, { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : [])
+      .then(rows => {
+        if (cancelled || userChanged.current) return;
+        const found = Array.isArray(rows) ? rows.find(row => row.id === id && typeof row.fullName === "string") : null;
+        if (found) setPatient(found);
+        else setMessage({ ok: false, text: "تعذّر التحقق من ملف المريض؛ اختره من البحث." });
+      }).catch(() => undefined);
+    return () => { cancelled = true; controller.abort(); };
+  }, []);
+  useEffect(() => {
     const query = term.trim();
     if (patient || query.length < 2) { setMatches([]); return; }
+    let cancelled = false;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       fetch(`/api/patients?q=${encodeURIComponent(query)}`, { cache: "no-store", signal: controller.signal })
         .then(response => response.ok ? response.json() : [])
-        .then((rows: PatientMatch[]) => setMatches(Array.isArray(rows) ? rows.slice(0, 5) : []))
+        .then((rows: PatientMatch[]) => { if (!cancelled) setMatches(Array.isArray(rows) ? rows.slice(0, 5) : []); })
         .catch(() => undefined);
     }, 250);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
   }, [term, patient]);
 
   async function submit(confirmationToken?: string) {
@@ -361,7 +389,7 @@ function BookingForm({ date, canOverride, onBooked }: { date: string; canOverrid
       <div className="grid gap-2 sm:grid-cols-4">
         <label htmlFor={`${uid}-patient`} className="text-xs font-bold text-navy-900 sm:col-span-2">المريض
           <input id={`${uid}-patient`} value={patient ? `${patient.fullName} (${patient.patientNumber})` : term} disabled={busy}
-            onChange={event => { setPatient(null); setTerm(event.target.value); }} className={field} />
+            onChange={event => { userChanged.current = true; setPatient(null); setMatches([]); setTerm(event.target.value); }} className={field} />
         </label>
         <label htmlFor={`${uid}-time`} className="text-xs font-bold text-navy-900">الوقت
           <input id={`${uid}-time`} type="time" dir="ltr" value={time} disabled={busy} onChange={event => setTime(event.target.value)} className={field} />
@@ -377,7 +405,7 @@ function BookingForm({ date, canOverride, onBooked }: { date: string; canOverrid
         <ul aria-label="ملفات مطابقة" className="mt-2 space-y-1">
           {matches.map(match => (
             <li key={match.id}>
-              <button type="button" onClick={() => { setPatient(match); setMatches([]); }}
+              <button type="button" onClick={() => { userChanged.current = true; setPatient(match); setMatches([]); }}
                 className="min-h-11 w-full rounded-xl border border-slate-200 px-3 text-start text-sm hover:border-navy-300">
                 {match.fullName} <span className="text-xs text-slate-600">({match.patientNumber})</span>
               </button>

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import { Modal } from "@/components/Modal";
 import {
   CATEGORY_LABEL,
@@ -36,6 +38,7 @@ interface HistoryEntry {
 interface Snapshot {
   values: Record<string, string>;
   versions: Record<string, string | null>;
+  canWrite?: ReadonlySet<string>;
 }
 
 interface RestoreState {
@@ -56,13 +59,18 @@ function friendlyValue(entry: HistoryEntry, side: "before" | "after"): string {
   if (entry.secretState) return secretStateLabel(entry.secretState);
   const definition = settingDefinition(entry.key);
   const raw = side === "before" ? entry.before : entry.after;
+  if (raw === undefined) return "محجوبة حسب الصلاحية";
   if (raw === null) return "—";
   return definition ? formatSettingValue(definition, raw) : raw;
 }
 
 export default function SettingsHistoryPage() {
   const categories = useMemo(() => visibleCategories(), []);
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  const destinationAllowed = (path: string) => canonicalDestinationAllowed(path, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
   const [role, setRole] = useState<string | null>(null);
+  const [canonicalCanView, setCanonicalCanView] = useState(false);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot>({ values: {}, versions: {} });
   const [loading, setLoading] = useState(true);
@@ -95,6 +103,7 @@ export default function SettingsHistoryPage() {
       versions: payload.__versions && typeof payload.__versions === "object"
         ? payload.__versions as Record<string, string | null>
         : {},
+      canWrite: new Set(Array.isArray(payload.__canWrite) ? payload.__canWrite.filter((key): key is string => typeof key === "string") : []),
     };
   }, []);
 
@@ -107,9 +116,15 @@ export default function SettingsHistoryPage() {
       const me = await json(meResponse);
       const nextRole = typeof me.role === "string" ? me.role : null;
       setRole(nextRole);
-      if (!meResponse.ok || !roleCan(nextRole, "settings.view_history")) {
+      const caps = Array.isArray(me.capabilities) ? me.capabilities : [];
+      const canonicalRead = me.canonical === true && (me.isOwner === true || caps.includes("audit.view"));
+      setCanonicalCanView(meResponse.ok && canonicalRead);
+      const canRead = canonical ? canonicalRead : me.canonical !== true && roleCan(nextRole, "settings.view_history");
+      if (!meResponse.ok || !canRead) {
         setEntries([]);
-        setError("سجل تغييرات الإعدادات متاح للمدير المخوّل فقط.");
+        setSnapshot({ values: {}, versions: {}, canWrite: new Set() });
+        setRestore(null);
+        setError("سجل تغييرات الإعدادات يتطلب صلاحية سجل التدقيق.");
         return;
       }
 
@@ -129,7 +144,9 @@ export default function SettingsHistoryPage() {
 
       const [historyResponse, nextSnapshot] = await Promise.all([
         fetch(`/api/settings/history?${params.toString()}`, { cache: "no-store" }),
-        readSnapshot(),
+        canonical && !(me.isOwner === true || caps.includes("settings.view"))
+          ? Promise.resolve({ values: {}, versions: {}, canWrite: new Set<string>() } as Snapshot)
+          : readSnapshot(),
       ]);
       const historyPayload = await historyResponse.json().catch(() => []) as unknown;
       if (!historyResponse.ok) {
@@ -143,18 +160,21 @@ export default function SettingsHistoryPage() {
       setEntries((current) => beforeId ? [...current, ...visiblePage] : visiblePage);
       setSnapshot(nextSnapshot);
     } catch (loadError) {
+      if (canonical) {
+        setEntries([]); setSnapshot({ values: {}, versions: {}, canWrite: new Set() }); setRestore(null);
+      }
       setError(loadError instanceof Error ? loadError.message : "تعذّر تحميل السجل.");
     } finally {
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [actionFilter, actorFilter, categoryFilter, fromFilter, keyFilter, readSnapshot, toFilter]);
+  }, [actionFilter, actorFilter, canonical, categoryFilter, fromFilter, keyFilter, readSnapshot, toFilter]);
 
   // تحميلٌ أولي واحد؛ الفلاتر تُطبَّق صراحةً بزرّ التطبيق — فالمُحمِّل الأحدث يُقرأ من مرجعٍ بدل
   // تعطيل قاعدة التبعيات.
   const loadHistoryRef = useRef(loadHistory);
   useEffect(() => { loadHistoryRef.current = loadHistory; }, [loadHistory]);
-  useEffect(() => { void loadHistoryRef.current(); }, []);
+  useEffect(() => { void loadHistoryRef.current(); }, [canonical]);
 
   const clearFilters = () => {
     setKeyFilter(""); setCategoryFilter(""); setActorFilter(""); setFromFilter(""); setToFilter(""); setActionFilter("");
@@ -162,6 +182,10 @@ export default function SettingsHistoryPage() {
 
   const submitRestore = useCallback(async () => {
     if (!restore || saving || restore.conflict) return;
+    if (canonical && !snapshot.canWrite?.has(restore.entry.key)) {
+      setError("لا تملك صلاحية استعادة هذا الإعداد.");
+      return;
+    }
     const definition = settingDefinition(restore.entry.key);
     if (!canRestoreHistoryValue(definition, restore.value)) {
       setError("هذه القيمة غير مؤهلة للاستعادة.");
@@ -203,9 +227,9 @@ export default function SettingsHistoryPage() {
     } finally {
       setSaving(false);
     }
-  }, [loadHistory, readSnapshot, restore, saving]);
+  }, [canonical, loadHistory, readSnapshot, restore, saving, snapshot.canWrite]);
 
-  const canView = roleCan(role, "settings.view_history");
+  const canView = canonical ? canonicalCanView && destinationAllowed("/settings/history") : roleCan(role, "settings.view_history");
 
   return (
     <main className="mx-auto max-w-7xl p-4 pb-16" dir="rtl">
@@ -213,10 +237,10 @@ export default function SettingsHistoryPage() {
         { href: "/settings", label: "الإعدادات المركزية" },
         { href: "/settings/history", label: "سجل التغييرات", current: true },
         { href: "/settings/audit", label: "سجل التدقيق العام" },
-      ]} />
+      ].filter(link => !canonical || destinationAllowed(link.href))} />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Link href="/settings" className="text-sm font-bold text-brand-blue">‹ العودة إلى الإعدادات</Link>
+        {!canonical || destinationAllowed("/settings") ? <Link href="/settings" className="text-sm font-bold text-brand-blue">‹ العودة إلى الإعدادات</Link> : null}
         <p className="text-xs text-slate-500">تغييرات إعدادات المركز، من الأحدث إلى الأقدم.</p>
       </div>
 
@@ -270,7 +294,8 @@ export default function SettingsHistoryPage() {
           <section className="space-y-3">
             {entries.map((entry) => {
               const definition = settingDefinition(entry.key);
-              const canRestore = canRestoreHistoryValue(definition, entry.before);
+              const canRestore = typeof entry.before === "string" && canRestoreHistoryValue(definition, entry.before)
+                && (!canonical || snapshot.canWrite?.has(entry.key) === true);
               return (
                 <article key={entry.id} aria-label={definition?.label ?? entry.key} className="[overflow-wrap:anywhere] rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="flex flex-wrap items-start justify-between gap-3">

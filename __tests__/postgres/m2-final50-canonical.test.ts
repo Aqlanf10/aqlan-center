@@ -316,6 +316,27 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect(dailyOwnerBody).toHaveProperty("expenses");
   });
 
+  it("never returns operational financial fields, even when a reception report requests monetary filters", async () => {
+    const base = "http://localhost/api/reports?report=visits&preset=custom&from=2026-12-01&to=2026-12-31";
+    const owner = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base), await asHandle("owner"));
+    expect(owner.status).toBe(200);
+    const ownerBody = await owner.json();
+    expect(ownerBody.result.columns.map((c: { key: string }) => c.key)).toContain("invoiceText");
+    const ops = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base + "&currency=USD&debtStatus=overdue&receivedBy=SYN-HIDDEN"), await asHandle("settingsOps"));
+    expect(ops.status).toBe(200);
+    const result = (await ops.json()).result;
+    expect(result.columns.map((c: { key: string }) => c.key)).toContain("patientName");
+    expect(result.columns.map((c: { key: string }) => c.key)).not.toContain("invoiceText");
+    expect(result.columns.map((c: { key: string }) => c.key)).not.toContain("collection");
+    expect(result.kpis.map((k: { key: string }) => k.key)).not.toContain("invoiced");
+    expect(JSON.stringify(result)).not.toContain("SYN-HIDDEN");
+    expect(result).not.toHaveProperty("sections");
+    const denied = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base.replace("report=visits","report=appointments")), await asHandle("settingsOps"));
+    expect(denied.status).toBe(403); // patient-all is not appointment-all.
+    const scoped = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base), await asHandle("ownCommissionDoctor"));
+    expect(scoped.status).toBe(403);
+  });
+
   it("supports canonical colleague messaging, saved reports ownership, and guarded legacy inventory item creation", async () => {
     const ownerList = await (
       await settingsUsers.canonicalUsersGet(await asHandle("owner"))

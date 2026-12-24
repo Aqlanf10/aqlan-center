@@ -94,7 +94,7 @@ it("browser: an on-demand RTL summary uses only admitted reads, preserves the re
     const observed = new Set<unknown>();
     page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) { observed.add(request); calls.push(`${request.method()} ${path}`); } });
     page.on("response", response => { const path = new URL(response.url()).pathname; if (observed.has(response.request()) && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-    await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم" }).waitFor();
     expect(calls).not.toContain("GET /api/ortho");
     await page.getByRole("button", { name: "عرض حالات التقويم" }).click();
@@ -125,7 +125,7 @@ it("browser: an adjacent clinical grant cannot render or fetch the ortho summary
     const page = await context.newPage(), calls: string[] = [];
     page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/ortho")) calls.push(request.url()); });
     await journey.browserLogin(page, "denied");
-    await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
     await page.getByTestId("canonical-patient-profile").waitFor();
     expect(await page.getByRole("button", { name: "عرض حالات التقويم" }).count()).toBe(0); expect(calls).toEqual([]);
   } finally { await context.close(); }
@@ -135,7 +135,7 @@ it("browser: a network failure clears prior results, then an empty legitimate hi
   const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
     const page = await context.newPage(); await journey.browserLogin(page, "doctor");
-    await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم" }).click();
     const panel = page.getByTestId("canonical-ortho-cases"); await panel.getByText("0.014 NiTi", { exact: true }).waitFor();
     await page.route("**/api/ortho?*", route => route.abort());
@@ -143,7 +143,7 @@ it("browser: a network failure clears prior results, then an empty legitimate hi
     await panel.getByRole("alert").waitFor(); expect(await panel.getByRole("listitem").count()).toBe(0);
     expect(await panel.getByRole("alert").textContent()).toMatch(/[؀-ۿ]/);
     await page.unroute("**/api/ortho?*");
-    await page.goto(`${journey.baseUrl}/patients/${ids.empty}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.empty}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم" }).click();
     await page.getByText("لا توجد حالات تقويم مسجلة لهذا المريض.").waitFor();
   } finally { await context.close(); }
@@ -155,7 +155,7 @@ it("browser and HTTP: revocation clears the open summary; stale and fresh sessio
   try {
     const stale = await journey.login("desk");
     const page = await context.newPage(); await journey.browserLogin(page, "desk");
-    await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم" }).click();
     const panel = page.getByTestId("canonical-ortho-cases"); await panel.getByText("0.014 NiTi", { exact: true }).waitFor();
     await journey.db.query("UPDATE users SET permissions=jsonb_set(jsonb_set(permissions::jsonb,'{revision}','2'),'{grants,clinical.ortho.view}','false')::text WHERE id=$1", [journey.ids.desk]);
@@ -176,7 +176,7 @@ it("browser: a superseded response cannot restore older case data after a newer 
   const done = new Promise<void>(resolve => { finished = resolve; });
   try {
     const page = await context.newPage(); await journey.browserLogin(page, "doctor");
-    await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم" }).click();
     const panel = page.getByTestId("canonical-ortho-cases"); await panel.getByText("0.014 NiTi", { exact: true }).waitFor();
     let first = true;

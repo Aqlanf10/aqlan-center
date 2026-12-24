@@ -46,7 +46,7 @@ it("HTTP: the imaging-only reader cannot write or change saved studies, money, s
  expect((await journey.db.query(sql)).rows).toEqual(before);expect(await journey.ddlLog()).toEqual([]);
 });
 async function openStudies(page:import("playwright").Page,key:Key="own",signed=false){
- if(!signed)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+ if(!signed)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=files`);
  await page.getByRole("button",{name:"عرض دراسات السيفالومتري"}).click();const panel=page.getByTestId("canonical-ceph-studies");await panel.getByText("3.125",{exact:true}).waitFor();return panel;
 }
 it("browser: mobile saved-value list with draft warning and no tracer, image, financial or writer calls",async()=>{
@@ -60,7 +60,7 @@ it("browser: mobile saved-value list with draft warning and no tracer, image, fi
  }finally{await context.close();}
 });
 it("browser: a role label without imaging grant has no entrance",async()=>{
- const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"denied");await page.goto(`${journey.baseUrl}/patients/${ids.own}`);await page.getByRole("button",{name:"عرض حالات التقويم"}).waitFor();expect(await page.getByRole("button",{name:"عرض دراسات السيفالومتري"}).count()).toBe(0);}finally{await context.close();}
+ const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"denied");await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);await page.getByRole("button",{name:"عرض حالات التقويم"}).waitFor();expect(await page.getByTestId("patient-tab-files").count()).toBe(0); expect(await page.getByRole("button",{name:"عرض دراسات السيفالومتري"}).count()).toBe(0);}finally{await context.close();}
 });
 it("browser: foreign/malformed payload and failed refresh retire saved results without a false empty list",async()=>{
  const context=await journey.browser.newContext();try{

@@ -2,6 +2,12 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope, PATIENT_WORKSPACE_TABS, PATIENT_TREATMENT_TABS } from "@/lib/canonical-patient-workspace";
+import { createPatientNavigation, patientDestination, patientLocationHref, readPatientLocation, type PatientLocation } from "@/lib/patient-navigation";
+import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./PatientPrescriptionHistory";
+import { PrescriptionModal } from "@/components/PrescriptionModal";
+import { CanonicalPatientLabPanel } from "./CanonicalPatientLabPanel";
 import { isUnifiedOrthoPreview, unifiedOrthoIntent } from "@/lib/ortho-unit-preview";
 import { CanonicalInvoiceLabOrders } from "@/components/LabWorkDraftFields";
 import { CanonicalNextSession } from "./CanonicalNextSession";
@@ -85,42 +91,117 @@ function OnDemandSection({ title, testId, children }: { title: string; testId: s
   );
 }
 
+const PatientLedgerLazy = dynamic(
+  () => import("@/components/PatientLedger").then(m => m.CanonicalPatientLedger),
+  { ssr: false, loading: () => <p role="status" className="text-sm text-slate-500">جارٍ تحميل حساب المريض…</p> },
+);
+
+/** A changed principal, permission document, scope, or patient retires all mounted
+ * sections and pending reads before their projections could be reused. */
 export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { patientId: string; initialSearch?: string }) {
   const session = useSession();
-  const canEdit = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.edit");
+  if (!session || !hasCanonicalPatientScope(session)) {
+    return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">الملف غير متاح لهذا الحساب.</p>;
+  }
+  const authorityKey = JSON.stringify([session.username, session.role, session.isOwner, session.patientScope, session.appointmentScope, [...(session.capabilities ?? [])].sort(), patientId]);
+  return <CanonicalPatientWorkspace key={authorityKey} patientId={patientId} initialSearch={initialSearch} authorityKey={authorityKey} />;
+}
+
+function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: { patientId: string; initialSearch: string; authorityKey: string }) {
+  const session = useSession();
+  const holds = (capability: string) => canonicalPatientGrant(session, capability);
+  const [location, setLocation] = useState(() => readPatientLocation(initialSearch));
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
+  const navigation = useRef<ReturnType<typeof createPatientNavigation> | null>(null);
+  const accountGuard = useRef<(() => boolean) | null>(null);
+  const registerAccountGuard = useCallback((guard: () => boolean) => {
+    accountGuard.current = guard;
+    return () => { if (accountGuard.current === guard) accountGuard.current = null; };
+  }, []);
+  const [showRx, setShowRx] = useState(false);
+  const rxOpen = useRef(false);
+  rxOpen.current = showRx;
+  const go = useCallback((target: string) => {
+    const next = patientDestination(target, location);
+    navigation.current?.navigate(next);
+  }, [location]);
+  const previousLocation = useRef(location);
+  previousLocation.current = location;
+
+  const canEdit = holds("patients.edit");
   const [file, setFile] = useState<PatientFileView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [clinicalVersion, setClinicalVersion] = useState(0);
   const [fileVersion, setFileVersion] = useState(0);
-  const canManageNumber = session?.isOwner === true || (session?.capabilities ?? []).includes("patients.number.manage");
-  const canDocument = session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.visits.document");
+  const canManageNumber = holds("patients.number.manage");
+  const canDocument = holds("clinical.visits.document");
   const unifiedOrtho = isUnifiedOrthoPreview(initialSearch);
-  const orthoIntent = unifiedOrthoIntent(initialSearch, Number(patientId));
+  const orthoSearch = new URL(patientLocationHref(`/patients/${patientId}?${initialSearch}`, location), "https://patient.invalid").search;
+  const requestedOrthoIntent = readPatientLocation(initialSearch).tab === location.tab && readPatientLocation(initialSearch).sub === location.sub
+    ? unifiedOrthoIntent(initialSearch, Number(patientId))
+    : unifiedOrthoIntent(orthoSearch, Number(patientId));
+  // Keep the exact last accepted ortho deep link when another tab is active.
+  // In particular, tab=ceph must retain the diagnostics intent from the raw URL.
+  const lastOrthoIntent = useRef(requestedOrthoIntent);
+  if (requestedOrthoIntent.open) lastOrthoIntent.current = requestedOrthoIntent;
+  const orthoIntent = lastOrthoIntent.current;
   const [orthoOpen, setOrthoOpen] = useState(orthoIntent.open);
   const orthoGuard = useRef<(() => boolean) | null>(null);
   const registerOrthoGuard = useCallback((guard: () => boolean) => {
     orthoGuard.current = guard;
     return () => { if (orthoGuard.current === guard) orthoGuard.current = null; };
   }, []);
-  const canViewOrtho = session?.isOwner === true || (session?.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all"));
-  const canViewOldCeph = session?.isOwner === true || (session?.capabilities?.includes("clinical.xrays.view") && (session.patientScope === "own" || session.patientScope === "all"));
+  const canViewOrtho = holds("clinical.ortho.view");
+  const canViewOldCeph = holds("clinical.xrays.view");
+  const canBook = holds("appointments.create") && (session?.isOwner === true || session?.appointmentScope === "own" || session?.appointmentScope === "all");
+  const canViewRx = holds("clinical.prescriptions.write");
+  const rxHistory = usePatientPrescriptionHistory(file && canViewRx && location.tab === "prescriptions" ? file.patient.id : null, authorityKey);
+  const canLeave = useCallback((from: PatientLocation, to: PatientLocation) => {
+    if (rxOpen.current && from.tab === "prescriptions" && to.tab !== "prescriptions") return false;
+    if (from.tab === "account" && to.tab !== "account" && accountGuard.current && !accountGuard.current()) return false;
+    if (from.tab === "treatment" && from.sub === "ortho" && (to.tab !== "treatment" || to.sub !== "ortho" || JSON.stringify(from.context) !== JSON.stringify(to.context)) && orthoGuard.current && !orthoGuard.current()) return false;
+    return true;
+  }, []);
+  useEffect(() => {
+    const nav = createPatientNavigation(window, { canLeave, onChange: setLocation });
+    navigation.current = nav;
+    return () => { nav.dispose(); navigation.current = null; };
+  }, [canLeave]);
+  // Same-record links from the studio update Next search params. Preserve the
+  // accepted destination and apply the same dirty-draft guard as tab clicks.
+  useEffect(() => {
+    const next = readPatientLocation(initialSearch);
+    if (JSON.stringify(next) === JSON.stringify(previousLocation.current)) return;
+    if (canLeave(previousLocation.current, next)) setLocation(next);
+  }, [initialSearch, canLeave]);
+  useEffect(() => { if (requestedOrthoIntent.open) setOrthoOpen(true); }, [requestedOrthoIntent.open]);
+  const workspace = canonicalPatientWorkspace(session, file?.projection ?? { care: false, balances: false, appointments: "none" });
+  const tab = workspace.tabs.includes(location.tab) ? location.tab : "summary";
+  const sub = workspace.treatmentTabs.includes(location.sub) ? location.sub : workspace.treatmentTabs[0];
+  const activeKey = tab === "treatment" ? `treatment:${sub}` : tab;
+  useEffect(() => {
+    if (file) setVisited(current => current.has(activeKey) ? current : new Set([...current, activeKey]));
+  }, [activeKey, file]);
 
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const response = await fetch(`/api/patients/${encodeURIComponent(patientId)}`, { cache: "no-store" });
+        const response = await fetch(`/api/patients/${encodeURIComponent(patientId)}`, { cache: "no-store", signal: controller.signal });
         const payload = await response.json().catch(() => null);
         if (cancelled) return;
-        if (!response.ok) { setError(payload?.message ?? "تعذّر تحميل ملف المريض."); return; }
-        setFile(payload as PatientFileView);
+        if (!response.ok || !payload || payload.patient?.id !== Number(patientId) || !payload.projection || typeof payload.projection.care !== "boolean" || typeof payload.projection.balances !== "boolean" || !["none", "own", "all"].includes(payload.projection.appointments)) {
+          setFile(null); setError(payload?.message ?? "تعذّر تحميل ملف المريض."); return;
+        }
+        setError(null); setFile(payload as PatientFileView);
       } catch {
-        if (!cancelled) setError("تعذّر الاتصال بالخادم.");
+        if (!cancelled) { setFile(null); setError("تعذّر الاتصال بالخادم."); }
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [patientId, fileVersion]);
 
   if (error) {
@@ -134,10 +215,19 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
   if (!file) return <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">جارٍ تحميل الملف…</p>;
 
   const { patient, projection } = file;
+
+  // Retain already-open forms under their original principal to avoid dropping
+  // unsaved in-memory drafts on a tab switch. Unopened sections are never mounted.
+  // Permissions are re-evaluated before every render; the outer authority key
+  // removes all retained panels on any session/grant/scope change.
+  const panel = (id: string, allowed: boolean, children: ReactNode) =>
+    allowed && (activeKey === id || visited.has(id)) ? (
+      <section key={id} hidden={activeKey !== id} className="min-w-0 space-y-3" data-testid={`canonical-workspace-panel-${id}`}>{children}</section>
+    ) : null;
   const today = clinicDateString(new Date(), CLINIC_ZONE_FALLBACK);
   const age = patient.birthDate ? ageFromBirthDate(patient.birthDate, today) : ageFromBirthYear(patient.birthYear, today);
   return (
-    <main className={`mx-auto min-w-0 space-y-4 ${unifiedOrtho && orthoOpen && canViewOrtho ? "w-full max-w-[96rem]" : "max-w-3xl"}`} data-testid="canonical-patient-profile">
+    <main className={`mx-auto min-w-0 space-y-4 p-3 sm:px-4 sm:pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] ${tab === "treatment" && sub === "ortho" && orthoOpen && canViewOrtho ? "w-full max-w-[96rem]" : "max-w-5xl"}`} data-testid="canonical-patient-profile">
       <header className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -168,6 +258,28 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
         </div>
       </header>
 
+      <nav aria-label="أقسام ملف المريض" className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
+        {PATIENT_WORKSPACE_TABS.filter(([id]) => workspace.tabs.includes(id)).map(([id, label, icon]) => (
+          <button key={id} type="button" onClick={() => go(id)} data-testid={`patient-tab-${id}`}
+            aria-current={tab === id ? "page" : undefined}
+            className={`min-h-11 rounded-xl px-3 py-2 text-xs font-bold transition-colors ${tab === id ? "bg-navy-800 text-white shadow-xs" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"}`}>
+            <span aria-hidden="true" className="ml-1">{icon}</span>{label}
+          </button>
+        ))}
+      </nav>
+      {location.tab !== tab ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">القسم المطلوب غير متاح ضمن صلاحيات هذا الحساب.</p> : null}
+      {tab === "treatment" ? (
+        <nav aria-label="أقسام العلاج" className="grid min-w-0 grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {PATIENT_TREATMENT_TABS.filter(([id]) => workspace.treatmentTabs.includes(id)).map(([id, label, icon]) => (
+            <button key={id} type="button" onClick={() => go(id)} data-testid={`patient-subtab-${id}`}
+              aria-current={sub === id ? "page" : undefined}
+              className={`min-h-11 rounded-xl px-2 py-2 text-xs font-bold text-start ${sub === id ? "bg-navy-800 text-white" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"}`}>
+              <span aria-hidden="true" className="ml-1">{icon}</span>{label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+      {panel("summary", true, <>
       {canEdit && editing ? (
         <PatientEditForm patient={patient} care={projection.care} patientId={patientId}
           onCancel={() => setEditing(false)}
@@ -204,6 +316,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
                 <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <span className="font-semibold text-slate-700">{new Date(visit.arrivedAt).toLocaleString("ar-YE-u-nu-latn", { dateStyle: "medium", timeStyle: "short" })}</span>
                   <span className="rounded-lg bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-600">{VISIT_STATUS_LABEL[visit.status] ?? visit.status}</span>
+                  <Link href={`/visits/${visit.id}`} prefetch={false} className="min-h-11 inline-flex items-center font-bold text-navy-800 underline">فتح الزيارة</Link>
                   <CanonicalNextSession visitId={visit.id} patientId={patient.id} />
                 </li>
               ))}
@@ -214,9 +327,12 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
 
       {file.appointments ? (
         <section aria-labelledby="canonical-patient-appointments" className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h2 id="canonical-patient-appointments" className="mb-2 text-sm font-bold text-navy-900">
-            المواعيد{projection.appointments === "own" ? " (مواعيدك مع المريض)" : ""}
-          </h2>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="canonical-patient-appointments" className="text-sm font-bold text-navy-900">
+              المواعيد{projection.appointments === "own" ? " (مواعيدك مع المريض)" : ""}
+            </h2>
+            {canBook ? <Link href={`/appointments?bookPatient=${patient.id}&bookName=${encodeURIComponent(patient.fullName)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl bg-navy-900 px-3 text-xs font-bold text-white">حجز موعد</Link> : null}
+          </div>
           {file.appointments.length === 0 ? <p className="text-sm text-slate-500">لا مواعيد.</p> : (
             <ul className="divide-y divide-slate-100 text-sm">
               {file.appointments.map(appointment => (
@@ -231,15 +347,91 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
         </section>
       ) : null}
 
+      {projection.care ? <PlannedVisitsPanel patientId={patientId}
+        canBook={canBook} /> : null}
       <ContactConsentPanel patientId={patientId} canRecord={canEdit} />
-      {session?.isOwner === true || (session?.capabilities?.includes("finance.invoices.view")
-        && session.capabilities.includes("clinical.lab.view") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <OnDemandSection key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])}
-          title="إرساليات المختبر المرتبطة بالفواتير" testId="canonical-invoice-lab-orders">
-          <CanonicalInvoiceLabOrders patientId={patient.id} />
-        </OnDemandSection> : null}
       {/* M2 slice 72: family members inside the patient scope; balances only with the ledger grant (server-enforced). */}
       <PatientFamilyPanel patientId={patient.id} patientName={patient.fullName} patientPhone={patient.phone ?? null} />
+{projection.care ? <ClinicalPanels key={`${clinicalVersion}:history`} section="history" patientId={patientId}
+           canManageReferrals={holds("clinical.referrals.manage")}
+           appointments={(file.appointments ?? []).map(item => ({ id: item.id, date: item.scheduledDate, time: item.scheduledTime, status: item.status }))} /> : null}
+      <TimelinePanel patientId={patientId} />
+      {/* M2 slice 79: merge and delete by their own grants (server-enforced). */}
+      <CanonicalPatientLifecycle patientId={patient.id} patientNumber={patient.patientNumber}
+        canMerge={session?.isOwner === true || (session?.capabilities ?? []).includes("patients.merge")}
+        canDelete={session?.isOwner === true || (session?.capabilities ?? []).includes("patients.delete")}
+        onMerged={() => setFileVersion(version => version + 1)} onDeleted={() => { window.location.assign("/patients"); }} />
+
+
+      </>)}
+      {panel("today", workspace.tabs.includes("today"), <>
+        <section className="rounded-2xl border border-slate-200 bg-white p-4">
+          <h2 className="mb-3 text-sm font-bold text-navy-900">زيارة اليوم</h2>
+          {!(file.visits ?? []).some(v => clinicDateString(new Date(v.arrivedAt), CLINIC_ZONE_FALLBACK) === today) ? <p className="text-sm text-slate-500">لا زيارة مسجلة اليوم ضمن القراءة الحالية.</p> : null}
+          {(file.visits ?? []).filter(v => clinicDateString(new Date(v.arrivedAt), CLINIC_ZONE_FALLBACK) === today).map(visit => (
+            <div key={visit.id} className="flex flex-wrap items-center gap-3 border-t border-slate-100 py-3">
+              <span className="font-bold text-slate-700">{VISIT_STATUS_LABEL[visit.status] ?? visit.status}</span>
+              <Link href={`/visits/${visit.id}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl bg-navy-900 px-4 text-xs font-bold text-white">فتح مساحة الزيارة</Link>
+            </div>
+          ))}
+        </section>
+      {projection.care && canDocument ? (
+        <CanonicalClinicalDocumentation patientId={patient.id} patientName={patient.fullName} medicalAlert={patient.medicalAlert ?? null}
+          onChanged={() => setClinicalVersion(version => version + 1)} />
+      ) : null}
+
+      </>)}
+      {panel("account", workspace.tabs.includes("account"), <PatientLedgerLazy patientId={patient.id} onNavigationGuardChange={registerAccountGuard} onClinicalChange={() => setFileVersion(version => version + 1)} />)}
+      {panel("prescriptions", workspace.tabs.includes("prescriptions"), <>
+        <button type="button" className="min-h-11 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white" onClick={() => setShowRx(true)}>وصفة طبية جديدة</button>
+        <PatientPrescriptionHistory patientId={patient.id} {...rxHistory} />
+        <PrescriptionModal isOpen={showRx} onClose={() => { setShowRx(false); rxHistory.refresh(); }} patientId={patient.id}
+          patientName={patient.fullName} patientPhone={patient.phone}
+          medicalAlert={patient.medicalAlert} patientContextStatus={projection.care ? "ready" : "unavailable"} />
+      </>)}
+      {panel("files", workspace.tabs.includes("files"), <>
+      {session?.isOwner === true || (session?.capabilities?.some(c => c === "clinical.xrays.view" || c === "clinical.xrays.upload") && (session.patientScope === "own" || session.patientScope === "all"))
+        ? <OnDemandSection title="الأشعة والمستندات" testId="canonical-documents">
+          {/* M2 slice 75: X-rays and documents inside the patient scope; upload, hide and photo by their own grants (server-enforced). Images load only after opening. */}
+          <PatientDocuments patientId={patient.id} />
+        </OnDemandSection> : null}
+      {session && canViewOldCeph && (!unifiedOrtho || !canViewOrtho)
+        ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze"))} canCreate={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload"))} /> : null}
+
+      </>)}
+      {panel("treatment:chart", workspace.treatmentTabs.includes("chart"), <>
+      {projection.care ? (
+        <OnDemandSection title="مخطط الأسنان" testId="canonical-dental-chart">
+          {/* M2 slice 76: a clinical grant inside the patient scope; recording by clinical.visits.document with the clinician link or the owner (server-enforced). */}
+          <DentalChart patientId={patient.id} canEdit={canDocument} />
+        </OnDemandSection>
+      ) : null}
+
+      </>)}
+      {panel("treatment:plans", workspace.treatmentTabs.includes("plans"), <>
+      {session?.isOwner === true || (session?.capabilities?.includes("clinical.plans.view") && (session.patientScope === "own" || session.patientScope === "all"))
+        ? <CanonicalClinicalPlans key={`${session.username}:${session.patientScope}:${patientId}`} patientId={patientId} /> : null}
+
+
+      </>)}
+      {panel("treatment:cases", workspace.treatmentTabs.includes("cases"), <>
+{projection.care ? <ClinicalPanels key={`${clinicalVersion}:problems`} section="problems" patientId={patientId}
+           canManageReferrals={holds("clinical.referrals.manage")}
+           appointments={(file.appointments ?? []).map(item => ({ id: item.id, date: item.scheduledDate, time: item.scheduledTime, status: item.status }))} /> : null}
+      {session?.isOwner === true || (session?.capabilities?.some(c => ["clinical.plans.view", "clinical.visits.document", "clinical.xrays.view"].includes(c)) && (session.patientScope === "own" || session.patientScope === "all"))
+        ? <CanonicalPatientCases key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId}
+          ownerKey={session.username} canDocument={session.isOwner === true || !!session.capabilities?.includes("clinical.visits.document")} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.plans.edit")} /> : null}
+
+      </>)}
+      {panel("treatment:endo", workspace.treatmentTabs.includes("endo"), <>
+      {projection.care ? (
+        <CanonicalEndoSection patientId={patient.id} canWrite={canDocument}
+          canEditPlans={session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.plans.edit")}
+          openVisitId={(file.visits ?? []).find(visit => visit.status !== "done")?.id ?? null} />
+      ) : null}
+
+      </>)}
+      {panel("treatment:ortho", workspace.treatmentTabs.includes("ortho"), <>
       {unifiedOrtho && session && canViewOrtho ? (
         <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4" aria-label="العلاج">
           <h2 className="mb-2 text-sm font-bold text-navy-900">العلاج</h2>
@@ -250,7 +442,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
             {orthoIntent.invalid ? <p role="alert">تعذّر التحقق من حالة التقويم المطلوبة. لم تُفتح حالة بديلة.</p> :
               <OrthoCoreStudioHostLazy key={orthoIntent.context?.orthoCaseId ?? "default"} unified patientId={patient.id} context={orthoIntent.context}
                 onNavigationGuardChange={registerOrthoGuard}
-                savedCaseDetails={<CanonicalOrthoCases patientId={patientId} ownerKey={session.username} />}
+                savedCaseDetails={<CanonicalOrthoCases patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={holds("clinical.ortho.edit")} canReadCoverage={holds("finance.agreements.manage")} />}
                 savedCephStudies={canViewOldCeph ? <CanonicalCephStudies patientId={patientId} ownerKey={session.username} canAnalyze={false} /> : undefined} />}
           </div> : null}
         </section>
@@ -258,53 +450,47 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
           <>
             <CanonicalOrthoCases key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}:${patientId}`} patientId={patientId} ownerKey={session.username} canDocument={canDocument} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.ortho.edit")} canReadCoverage={session.isOwner === true || session.capabilities?.includes("finance.agreements.manage") === true} />
             <OnDemandSection title="فتح استوديو OrthoCore المتقدم" testId="canonical-orthocore-studio">
-              <OrthoCoreStudioHostLazy patientId={patient.id} />
+              <OrthoCoreStudioHostLazy patientId={patient.id} onNavigationGuardChange={registerOrthoGuard} onOpenAccount={workspace.tabs.includes("account") ? () => go("account") : undefined} onClinicalChange={() => setFileVersion(version => version + 1)} />
             </OnDemandSection>
           </>
         ) : null}
-      {session && canViewOldCeph && (!unifiedOrtho || !canViewOrtho)
-        ? <CanonicalCephStudies key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId} ownerKey={session.username} canAnalyze={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.ceph.analyze"))} canCreate={!unifiedOrtho && (session.isOwner === true || !!session.capabilities?.includes("clinical.xrays.upload"))} /> : null}
-      {session?.isOwner === true || (session?.capabilities?.includes("clinical.plans.view") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <CanonicalClinicalPlans key={`${session.username}:${session.patientScope}:${patientId}`} patientId={patientId} /> : null}
-      {projection.care ? <ClinicalPanels key={clinicalVersion} patientId={patientId}
-        canManageReferrals={session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.referrals.manage")}
-        appointments={(file.appointments ?? []).map(item => ({ id: item.id, date: item.scheduledDate, time: item.scheduledTime, status: item.status }))} /> : null}
-      {projection.care ? (
-        <OnDemandSection title="مخطط الأسنان" testId="canonical-dental-chart">
-          {/* M2 slice 76: a clinical grant inside the patient scope; recording by clinical.visits.document with the clinician link or the owner (server-enforced). */}
-          <DentalChart patientId={patient.id} canEdit={canDocument} />
-        </OnDemandSection>
-      ) : null}
-      {projection.care && canDocument ? (
-        <CanonicalClinicalDocumentation patientId={patient.id} patientName={patient.fullName} medicalAlert={patient.medicalAlert ?? null}
-          onChanged={() => setClinicalVersion(version => version + 1)} />
-      ) : null}
-      {session?.isOwner === true || (session?.capabilities?.some(c => ["clinical.plans.view", "clinical.visits.document", "clinical.xrays.view"].includes(c)) && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <CanonicalPatientCases key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])} patientId={patientId}
-          ownerKey={session.username} canDocument={session.isOwner === true || !!session.capabilities?.includes("clinical.visits.document")} canEdit={session.isOwner === true || !!session.capabilities?.includes("clinical.plans.edit")} /> : null}
-      {projection.care ? <PlannedVisitsPanel patientId={patientId}
-        canBook={session?.isOwner === true || (session?.capabilities ?? []).includes("appointments.create")} /> : null}
-      {session?.isOwner === true || (session?.capabilities?.some(c => c === "clinical.xrays.view" || c === "clinical.xrays.upload") && (session.patientScope === "own" || session.patientScope === "all"))
-        ? <OnDemandSection title="الأشعة والمستندات" testId="canonical-documents">
-          {/* M2 slice 75: X-rays and documents inside the patient scope; upload, hide and photo by their own grants (server-enforced). Images load only after opening. */}
-          <PatientDocuments patientId={patient.id} />
-        </OnDemandSection> : null}
-      {projection.care ? (
-        <CanonicalEndoSection patientId={patient.id} canWrite={canDocument}
-          canEditPlans={session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.plans.edit")}
-          openVisitId={(file.visits ?? []).find(visit => visit.status !== "done")?.id ?? null} />
-      ) : null}
-      <TimelinePanel patientId={patientId} />
-      {/* M2 slice 79: merge and delete by their own grants (server-enforced). */}
-      <CanonicalPatientLifecycle patientId={patient.id} patientNumber={patient.patientNumber}
-        canMerge={session?.isOwner === true || (session?.capabilities ?? []).includes("patients.merge")}
-        canDelete={session?.isOwner === true || (session?.capabilities ?? []).includes("patients.delete")}
-        onMerged={() => setFileVersion(version => version + 1)} onDeleted={() => { window.location.assign("/patients"); }} />
 
-      <p className="text-xs text-slate-600">بقية تفاصيل الملف والخطط والحساب والمستندات تظهر هنا حين تُنقل إلى الهوية الموحّدة.</p>
+        {canViewOldCeph && !unifiedOrtho ? <button type="button" className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-navy-800" onClick={() => go("files")}>فتح دراسات السيفالومتري</button> : null}
+      </>)}
+      {panel("treatment:lab", workspace.treatmentTabs.includes("lab"), <>
+        <CanonicalPatientLabPanel patientId={patient.id} patientName={patient.fullName} patientNumber={patient.patientNumber} />
+      {session?.isOwner === true || (session?.capabilities?.includes("finance.invoices.view")
+        && session.capabilities.includes("clinical.lab.view") && (session.patientScope === "own" || session.patientScope === "all"))
+        ? <OnDemandSection key={JSON.stringify([session.username, session.patientScope, session.capabilities, patientId])}
+          title="إرساليات المختبر المرتبطة بالفواتير" testId="canonical-invoice-lab-orders">
+          <CanonicalInvoiceLabOrders patientId={patient.id} />
+        </OnDemandSection> : null}
+
+      </>)}
+      {panel("treatment:referrals", workspace.treatmentTabs.includes("referrals"), <>
+{projection.care ? <ClinicalPanels key={`${clinicalVersion}:referrals`} section="referrals" patientId={patientId}
+           canManageReferrals={holds("clinical.referrals.manage")}
+           appointments={(file.appointments ?? []).map(item => ({ id: item.id, date: item.scheduledDate, time: item.scheduledTime, status: item.status }))} /> : null}
+      </>)}
+      {panel("treatment:materials", workspace.treatmentTabs.includes("materials"), <CanonicalPatientMaterials patientId={patientId} />)}
       <a href="/patients" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-navy-800">العودة إلى المرضى</a>
     </main>
   );
+}
+
+/** Patient-specific stock consumption read, not the unscoped inventory writer.
+ * The existing movement command is an inventory reconciliation operation without
+ * patient record scope; do not bind it to clinical grants or imitate dispensing. */
+function CanonicalPatientMaterials({ patientId }: { patientId: string }) {
+  const {data, error} = usePatientSection<{ id: number; itemName: string; unit: string; qty: number; createdAt: string }[]>(`/api/patients/${encodeURIComponent(patientId)}/materials`);
+  return <section className="rounded-2xl border border-slate-200 bg-white p-4" data-testid="canonical-patient-materials">
+    <h2 className="mb-2 text-sm font-bold text-navy-900">المستهلكات المسجلة</h2>
+    {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : !data ? <p role="status" className="text-sm text-slate-500">جارٍ التحميل…</p> :
+      !Array.isArray(data) ? <p role="alert" className="text-sm text-red-700">تعذّر التحقق من سجل المستهلكات.</p> :
+      data.length === 0 ? <p className="text-sm text-slate-500">لا مستهلكات مسجلة.</p> :
+      <ul className="divide-y divide-slate-100 text-sm">{data.map(row => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2"><span>{row.itemName}</span><bdi>{row.qty} {row.unit}</bdi></li>)}</ul>}
+    <p className="mt-2 text-xs text-slate-600">الصرف المباشر للمريض يحتاج مسارًا مقيدًا بنطاق المريض؛ لا يُفتح مسار جرد المخزون العام من هنا.</p>
+  </section>;
 }
 
 function Detail({ label, value, ltr }: { label: string; value: string | null; ltr?: boolean }) {
@@ -318,23 +504,24 @@ function Detail({ label, value, ltr }: { label: string; value: string | null; lt
 
 /** قراءةٌ واحدة لقسمٍ من الملف عبر مساره الموحّد؛ الخطأ يُعرض نصًّا عربيًّا محدودًا. */
 function usePatientSection<T>(url: string | null, version = 0): { data: T | null; error: string | null } {
-  const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
+  const key = JSON.stringify([url, version]);
+  const [state, setState] = useState<{ key: string; data: T | null; error: string | null } | null>(null);
   useEffect(() => {
     if (!url) return;
-    let cancelled = false;
-    (async () => {
+    const controller = new AbortController();
+    void (async () => {
       try {
-        const response = await fetch(url, { cache: "no-store" });
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal });
         const payload = await response.json().catch(() => null);
-        if (cancelled) return;
-        setState(response.ok ? { data: payload as T, error: null } : { data: null, error: payload?.message ?? "تعذّر التحميل." });
+        if (controller.signal.aborted) return;
+        setState(response.ok ? { key, data: payload as T, error: null } : { key, data: null, error: payload?.message ?? "تعذّر التحميل." });
       } catch {
-        if (!cancelled) setState({ data: null, error: "تعذّر الاتصال بالخادم." });
+        if (!controller.signal.aborted) setState({ key, data: null, error: "تعذّر الاتصال بالخادم." });
       }
     })();
-    return () => { cancelled = true; };
-  }, [url, version]);
-  return state;
+    return () => controller.abort();
+  }, [url, key]);
+  return url && state?.key === key ? state : { data: null, error: null };
 }
 
 interface MedicalHistoryView {
@@ -346,18 +533,19 @@ interface MedicalHistoryView {
 interface ProblemView { id: number; label: string; site: string | null; status: ProblemStatus; caseTitle: string | null }
 
 /** الأقسام السريرية: لمن أسقط له الخادم المجموعة العلاجية فقط (المسار يفرضها أيضًا). */
-function ClinicalPanels({ patientId, canManageReferrals, appointments }: {
+function ClinicalPanels({ patientId, canManageReferrals, appointments, section }: {
+  section: "history" | "problems" | "referrals";
   patientId: string; canManageReferrals: boolean; appointments: { id: number; date: string; time: string | null; status: string }[];
 }) {
   const [referralVersion, setReferralVersion] = useState(0);
   const id = encodeURIComponent(patientId);
-  const history = usePatientSection<MedicalHistoryView>(`/api/patients/${id}/medical-history`);
-  const problems = usePatientSection<ProblemView[]>(`/api/patients/${id}/problems`);
-  const referrals = usePatientSection<ReferralRow[]>(`/api/patients/${id}/referrals`, referralVersion);
+  const history = usePatientSection<MedicalHistoryView>(section === "history" ? `/api/patients/${id}/medical-history` : null);
+  const problems = usePatientSection<ProblemView[]>(section === "problems" ? `/api/patients/${id}/problems` : null);
+  const referrals = usePatientSection<ReferralRow[]>(section === "referrals" ? `/api/patients/${id}/referrals` : null, referralVersion);
   const latestVitals = history.data?.vitals[0] ?? null;
   return (
     <>
-      <section aria-labelledby="canonical-patient-history" className="rounded-2xl border border-slate-200 bg-white p-4">
+      {section === "history" ? <section aria-labelledby="canonical-patient-history" className="rounded-2xl border border-slate-200 bg-white p-4">
         <h2 id="canonical-patient-history" className="mb-2 text-sm font-bold text-navy-900">التاريخ الطبي والعلامات الحيوية</h2>
         {history.error ? <p role="alert" className="text-sm text-red-700">{history.error}</p> : !history.data ? <p className="text-sm text-slate-500">جارٍ التحميل…</p> : (
           <div className="space-y-2 text-sm">
@@ -377,8 +565,8 @@ function ClinicalPanels({ patientId, canManageReferrals, appointments }: {
             ) : <p className="text-slate-600">لا علامات حيوية مسجّلة.</p>}
           </div>
         )}
-      </section>
-      <section aria-labelledby="canonical-patient-problems" className="rounded-2xl border border-slate-200 bg-white p-4">
+      </section> : null}
+      {section === "problems" ? <section aria-labelledby="canonical-patient-problems" className="rounded-2xl border border-slate-200 bg-white p-4">
         <h2 id="canonical-patient-problems" className="mb-2 text-sm font-bold text-navy-900">قائمة المشاكل</h2>
         {problems.error ? <p role="alert" className="text-sm text-red-700">{problems.error}</p> : !problems.data ? <p className="text-sm text-slate-500">جارٍ التحميل…</p>
           : problems.data.length === 0 ? <p className="text-sm text-slate-500">لا مشاكل مسجّلة.</p> : (
@@ -391,13 +579,13 @@ function ClinicalPanels({ patientId, canManageReferrals, appointments }: {
               ))}
             </ul>
           )}
-      </section>
-      <section aria-labelledby="canonical-patient-referrals" className="rounded-2xl border border-slate-200 bg-white p-4">
+      </section> : null}
+      {section === "referrals" ? <section aria-labelledby="canonical-patient-referrals" className="rounded-2xl border border-slate-200 bg-white p-4">
         <h2 id="canonical-patient-referrals" className="mb-2 text-sm font-bold text-navy-900">الإحالات</h2>
         {referrals.error ? <p role="alert" className="text-sm text-red-700">{referrals.error}</p> : !referrals.data ? <p className="text-sm text-slate-500">جارٍ التحميل…</p>
           : <CanonicalReferralWork patientId={patientId} referrals={referrals.data} appointments={appointments} canManage={canManageReferrals}
             onChanged={() => setReferralVersion(version => version + 1)} />}
-      </section>
+      </section> : null}
     </>
   );
 }

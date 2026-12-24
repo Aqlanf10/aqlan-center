@@ -71,7 +71,7 @@ it("HTTP: GET and refused command/status writes preserve money, signed proof, hi
   expect((await journey.db.query(sql)).rows).toEqual(before); expect(await journey.ddlLog()).toEqual([]);
 });
 async function openCoverage(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "ui") {
-  await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=ortho`);
   await page.getByRole("button", { name: "عرض حالات التقويم" }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة" }).click();
   await page.getByRole("button", { name: "عرض نطاق المتابعات المحفوظ" }).click();
   const panel = page.getByTestId("canonical-ortho-coverage"); await panel.getByTestId("ortho-coverage-saved").waitFor(); return panel;
@@ -103,7 +103,7 @@ it("browser: a saved 01:30 Aden decision uses the clinic day even on an American
 it("browser: a clinical-only user gets no financial control and makes no coverage request", async () => {
   const context = await journey.browser.newContext(); try {
     const page = await context.newPage(), calls: string[] = []; page.on("request", r => calls.push(r.url()));
-    await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`); await page.getByRole("button", { name: "عرض حالات التقويم" }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة" }).click(); await page.getByTestId("canonical-ortho-detail").getByText("السجل السريري للتقويم", { exact: true }).waitFor();
+    await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=ortho`); await page.getByRole("button", { name: "عرض حالات التقويم" }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة" }).click(); await page.getByTestId("canonical-ortho-detail").getByText("السجل السريري للتقويم", { exact: true }).waitFor();
     expect(await page.getByRole("button", { name: "عرض نطاق المتابعات المحفوظ" }).count()).toBe(0); expect(calls.some(c => c.includes("followup-coverage"))).toBe(false);
   } finally { await context.close(); }
 });
