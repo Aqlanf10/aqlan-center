@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope, PATIENT_WORKSPACE_TABS, PATIENT_TREATMENT_TABS } from "@/lib/canonical-patient-workspace";
-import { createPatientNavigation, patientDestination, patientLocationHref, readPatientLocation, type PatientLocation } from "@/lib/patient-navigation";
+import { createPatientNavigation, patientDestination, readPatientLocation, type PatientLocation } from "@/lib/patient-navigation";
 import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./PatientPrescriptionHistory";
 import { PrescriptionModal } from "@/components/PrescriptionModal";
 import { CanonicalPatientLabPanel } from "./CanonicalPatientLabPanel";
@@ -120,13 +120,12 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
   }, []);
   const [showRx, setShowRx] = useState(false);
   const rxOpen = useRef(false);
-  rxOpen.current = showRx;
+  const updateRxOpen = (open: boolean) => { rxOpen.current = open; setShowRx(open); };
   const go = useCallback((target: string) => {
     const next = patientDestination(target, location);
     navigation.current?.navigate(next);
   }, [location]);
   const previousLocation = useRef(location);
-  previousLocation.current = location;
 
   const canEdit = holds("patients.edit");
   const [file, setFile] = useState<PatientFileView | null>(null);
@@ -137,16 +136,19 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
   const canManageNumber = holds("patients.number.manage");
   const canDocument = holds("clinical.visits.document");
   const unifiedOrtho = isUnifiedOrthoPreview(initialSearch);
-  const orthoSearch = new URL(patientLocationHref(`/patients/${patientId}?${initialSearch}`, location), "https://patient.invalid").search;
-  const requestedOrthoIntent = readPatientLocation(initialSearch).tab === location.tab && readPatientLocation(initialSearch).sub === location.sub
-    ? unifiedOrthoIntent(initialSearch, Number(patientId))
-    : unifiedOrthoIntent(orthoSearch, Number(patientId));
-  // Keep the exact last accepted ortho deep link when another tab is active.
-  // In particular, tab=ceph must retain the diagnostics intent from the raw URL.
-  const lastOrthoIntent = useRef(requestedOrthoIntent);
-  if (requestedOrthoIntent.open) lastOrthoIntent.current = requestedOrthoIntent;
-  const orthoIntent = lastOrthoIntent.current;
-  const [orthoOpen, setOrthoOpen] = useState(orthoIntent.open);
+  // State (rather than render-time refs) retains the last accepted clinical
+  // context across other patient tabs; raw search preserves the ceph alias.
+  const [orthoIntent, setOrthoIntent] = useState(() => unifiedOrthoIntent(initialSearch, Number(patientId)));
+  const [orthoOpen, setOrthoOpen] = useState(() => unifiedOrthoIntent(initialSearch, Number(patientId)).open);
+  const acceptLocation = useCallback((next: PatientLocation, search: string) => {
+    previousLocation.current = next;
+    setLocation(next);
+    const intent = unifiedOrthoIntent(search, Number(patientId));
+    if (intent.open) {
+      setOrthoIntent(intent);
+      setOrthoOpen(true);
+    }
+  }, [patientId]);
   const orthoGuard = useRef<(() => boolean) | null>(null);
   const registerOrthoGuard = useCallback((guard: () => boolean) => {
     orthoGuard.current = guard;
@@ -164,18 +166,17 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
     return true;
   }, []);
   useEffect(() => {
-    const nav = createPatientNavigation(window, { canLeave, onChange: setLocation });
+    const nav = createPatientNavigation(window, { canLeave, onChange: next => acceptLocation(next, window.location.search) });
     navigation.current = nav;
     return () => { nav.dispose(); navigation.current = null; };
-  }, [canLeave]);
+  }, [canLeave, acceptLocation]);
   // Same-record links from the studio update Next search params. Preserve the
   // accepted destination and apply the same dirty-draft guard as tab clicks.
   useEffect(() => {
     const next = readPatientLocation(initialSearch);
     if (JSON.stringify(next) === JSON.stringify(previousLocation.current)) return;
-    if (canLeave(previousLocation.current, next)) setLocation(next);
-  }, [initialSearch, canLeave]);
-  useEffect(() => { if (requestedOrthoIntent.open) setOrthoOpen(true); }, [requestedOrthoIntent.open]);
+    if (canLeave(previousLocation.current, next)) acceptLocation(next, initialSearch);
+  }, [initialSearch, canLeave, acceptLocation]);
   const workspace = canonicalPatientWorkspace(session, file?.projection ?? { care: false, balances: false, appointments: "none" });
   const tab = workspace.tabs.includes(location.tab) ? location.tab : "summary";
   const sub = workspace.treatmentTabs.includes(location.sub) ? location.sub : workspace.treatmentTabs[0];
@@ -383,9 +384,9 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
       </>)}
       {panel("account", workspace.tabs.includes("account"), <PatientLedgerLazy patientId={patient.id} onNavigationGuardChange={registerAccountGuard} onClinicalChange={() => setFileVersion(version => version + 1)} />)}
       {panel("prescriptions", workspace.tabs.includes("prescriptions"), <>
-        <button type="button" className="min-h-11 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white" onClick={() => setShowRx(true)}>وصفة طبية جديدة</button>
+        <button type="button" className="min-h-11 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white" onClick={() => updateRxOpen(true)}>وصفة طبية جديدة</button>
         <PatientPrescriptionHistory patientId={patient.id} {...rxHistory} />
-        <PrescriptionModal isOpen={showRx} onClose={() => { setShowRx(false); rxHistory.refresh(); }} patientId={patient.id}
+        <PrescriptionModal isOpen={showRx} onClose={() => { updateRxOpen(false); rxHistory.refresh(); }} patientId={patient.id}
           patientName={patient.fullName} patientPhone={patient.phone}
           medicalAlert={patient.medicalAlert} patientContextStatus={projection.care ? "ready" : "unavailable"} />
       </>)}
