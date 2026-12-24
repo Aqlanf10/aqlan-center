@@ -7,5 +7,5 @@ import { CanonicalLabBoard } from "@/components/lab/CanonicalLabBoard";
  * mount the legacy lab page (or its unrelated requests and writes) for that session. */
 export default function LabLayout({ children }: { children: React.ReactNode }) {
   const session = useSession();
-  return session?.canonical === true ? <CanonicalLabBoard key={session.username} /> : children;
+  return session?.canonical === true ? <CanonicalLabBoard key={JSON.stringify([session.username, session.isOwner, session.patientScope, session.appointmentScope, session.capabilities])} /> : children;
 }

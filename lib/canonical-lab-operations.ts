@@ -4,7 +4,7 @@ import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
 import type { VerifiedDurableSession } from "./staff-durable-session";
 import {
   staffOperationCapabilities,
-  staffOperationClinician,
+  staffOperationAppointmentScope,
   staffOperationIdentity,
   staffOperationIsProtectedOwner,
   staffOperationPatientScope,
@@ -240,31 +240,46 @@ export async function readCanonicalLabOperations(handle: VerifiedDurableSession,
       }
       return { detail };
     }
-    return await readLabOperationsDashboardOn(query, clinician);
+    // This dashboard includes clinic-wide staff, handovers and the latest whole-clinic audit.
+    // Do not return mixed-scope aggregates to clinician-own accounts.
+    if (scope.patientScope.kind !== "all") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
+    return await readLabOperationsDashboardOn(query, null);
   }, { errorPrefix: "STAFF_READ", maxBytes: 2 * 1024 * 1024 });
 }
 
 export async function commandCanonicalLabOperation(handle: VerifiedDurableSession, source: Record<string, unknown>) {
   return await withStaffOperation(getPool(), handle, "clinical.lab.order", async (client, operationHandle) => {
-    const [scope, identity, isOwner, clinician, caps] = await Promise.all([
+    const [scope, identity, isOwner, appointmentScope, caps] = await Promise.all([
       staffOperationPatientScope(client, operationHandle, "clinical.lab.order"),
       staffOperationIdentity(client, operationHandle, "clinical.lab.order"),
       staffOperationIsProtectedOwner(client, operationHandle, "clinical.lab.order"),
-      staffOperationClinician(client, operationHandle, "clinical.lab.order"),
+      staffOperationAppointmentScope(client, operationHandle, "clinical.lab.order"),
       staffOperationCapabilities(client, operationHandle, "clinical.lab.order", [
         "clinical.visits.document",
         "appointments.create",
       ] as const),
     ]);
     if (scope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
+    const action = typeof source.action === "string" ? source.action.trim() : "";
+    if (scope.kind !== "all" && (action === "sync_exceptions" || action === "submit_daily_piece_audit"
+      || (action === "record_handover" && parsePositiveLabId(source.orderId) === null))) {
+      throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
+    }
+    let mayBookAppointment = isOwner || (caps.has("appointments.create") && appointmentScope.kind === "all");
+    if (action === "book_lab_appointment" && !isOwner && caps.has("appointments.create") && appointmentScope.kind === "own") {
+      const orderId = parsePositiveLabId(source.orderId);
+      const { rows: [target] } = await client.query<{ doctor_id: number | null }>("SELECT doctor_id FROM lab_orders WHERE id=$1 FOR UPDATE", [orderId]);
+      const doctor = parsePositiveLabId(source.doctorId) ?? target?.doctor_id ?? null;
+      mayBookAppointment = doctor === appointmentScope.clinicianPartyId;
+    }
     const actor: LabCustodyActor = {
       userId: identity.userId,
       username: identity.username,
       displayName: null,
       role: identity.role,
       isOwner,
-      mayCloseClinical: isOwner || caps.has("clinical.visits.document") || clinician !== null,
-      mayBookAppointment: isOwner || caps.has("appointments.create"),
+      mayCloseClinical: isOwner || caps.has("clinical.visits.document"),
+      mayBookAppointment,
       mayResolveOwnerExceptions: isOwner,
       canAccessPatient: async (patientId) =>
         scope.kind === "all" || (scope.clinicianPartyId !== null && patientInDoctorScopeWith(client, scope.clinicianPartyId, patientId)),

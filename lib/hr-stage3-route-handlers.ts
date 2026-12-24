@@ -44,6 +44,7 @@ import { staffAdmissionRefusal } from "./staff-capability-editor";
 import { currentStaffEntryMode } from "./staff-entry-mode";
 import { selectRequestStaffEnvelope } from "./staff-session-admission";
 import { withTransaction } from "./transactions";
+import { changeCanonicalUserLoginSuspension } from "./canonical-staff-suspension";
 
 function json(data: unknown, status = 200): NextResponse {
   return NextResponse.json(data, { status, headers: NO_STORE });
@@ -669,39 +670,10 @@ export async function handleUserSuspensionPost(
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
 
-  let actor: { userId: number; username: string; role: string };
-  if (selected.kind === "canonical") {
-    try {
-      const resolved = await withStaffOperation(
-        getPool(),
-        selected.handle,
-        "staff.permissions.edit",
-        async (client, op) => {
-          const identity = await staffOperationIdentity(client, op, "staff.permissions.edit");
-          const caps = await staffOperationCapabilities(
-            client,
-            op,
-            "staff.permissions.edit",
-            ["staff.accounts.disable"],
-          );
-          const isOwner = await staffOperationIsProtectedOwner(client, op, "staff.permissions.edit");
-          await assertStaffOperation(client, op, "staff.permissions.edit");
-          if (!isOwner && !caps.has("staff.accounts.disable")) {
-            return null;
-          }
-          return identity;
-        },
-      );
-      if (!resolved) {
-        return forbidden("تعليق الدخول الأمني للمدير المخوّل وحده.");
-      }
-      actor = { userId: resolved.userId, username: resolved.username, role: resolved.role };
-    } catch (error) {
-      const refusal = staffAdmissionRefusal(error);
-      if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
-      return forbidden("تعليق الدخول الأمني للمدير المخوّل وحده.");
-    }
-  } else {
+  let actor: { userId: number; username: string; role: string } | null = null;
+  if (selected.kind !== "canonical") {
+    // A legacy envelope is never accepted on a marked canonical database.
+    if ((await currentStaffEntryMode()) === "canonical") return unauthenticated();
     const session = await requireSession();
     if (!session) return unauthenticated();
     if (session.role !== "admin") {
@@ -736,6 +708,12 @@ export async function handleUserSuspensionPost(
   }
 
   try {
+    if (selected.kind === "canonical") {
+      const action = body.action === undefined ? "suspend" : body.action;
+      if (action !== "suspend" && action !== "unsuspend") return json({ message: "الإجراء غير مدعوم." }, 400);
+      return json(await changeCanonicalUserLoginSuspension(selected.handle, { targetUserId, action, reason: body.reason }));
+    }
+    if (!actor) return unauthenticated();
     if (body.action === "unsuspend") {
       const lifted = await liftUserLoginSuspension(getPool(), {
         targetUserId,
@@ -757,6 +735,8 @@ export async function handleUserSuspensionPost(
     if (error instanceof StaffLifecycleError) {
       return json({ code: error.code, message: error.message }, error.status);
     }
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
     return json({ message: "تعذّر تحديث حالة تعليق الدخول الأمني." }, 500);
   }
 }
