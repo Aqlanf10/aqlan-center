@@ -44,7 +44,8 @@ import {
 } from "../../lib/staff-identity-substrate.mjs";
 import { withStaffOperation } from "../../lib/staff-operation-runtime";
 import { staffRuntimeSchemaSql } from "../../lib/staff-runtime-schema.mjs";
-import { capabilityDocument } from "./_canonical-ready-fixture";
+import { capabilityDocument, waitForBlockedBy } from "./_canonical-ready-fixture";
+import { updateStaffCapabilitiesIn } from "../../lib/staff-capability-editor";
 import {
   adminClient,
   assertRealPostgresUrl,
@@ -1223,4 +1224,60 @@ describe("B2 — Ready-State HR Account Creation & Per-Account Binding (PG18)", 
     );
     expect(blockedUsersCount).toBe(0);
   });
+  it("10) queued B2 commit cannot create duplicate or orphan records after the owner's prior revocation commits", async () => {
+    const owner = await loginCanonical("syn.b2.owner", "SynOwnerPass#2026");
+    const creator = await loginCanonical("syn.b2.hr.creator", "SynCreatorPass#2026");
+    const pool = rawPool(isolatedUrl, 10);
+    const holder = await pool.connect();
+    let revoke: Promise<unknown> | undefined, queued: Promise<unknown> | undefined;
+    const username = "b2.revoked.queued";
+    const fullName = "اختبار اصطناعي لسحب التفويض أثناء التسجيل";
+    const key = "onb-b2-revoke-before-admission";
+    const fingerprint = async () => (await pool.query(
+      "SELECT (SELECT count(*) FROM users WHERE username=$1)::int AS users, (SELECT count(*) FROM hr_staff WHERE full_name=$2)::int AS profiles, (SELECT count(*) FROM hr_onboarding_runs WHERE idempotency_key=$3)::int AS receipts",
+      [username, fullName, key])).rows[0];
+    try {
+      const before = await fingerprint();
+      const row = (await pool.query("SELECT permissions FROM users WHERE id=$1", [ids.delegatedCreatorId])).rows[0];
+      const revision = JSON.parse(row.permissions).revision;
+      await holder.query("BEGIN");
+      const pid = (await holder.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+      await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["aqlan.canonical.identity.substrate.v1:public"]);
+      revoke = updateStaffCapabilitiesIn(pool, "public", owner.handle, {
+        targetUserId: ids.delegatedCreatorId, expectedRevision: revision,
+        patientScope: "none", appointmentScope: "none",
+        grants: { "staff.view": true, "hr.directory.view": true, "hr.staff.manage": true },
+      }); void revoke.catch(() => {});
+      await waitForBlockedBy(pool, pid, 10_000);
+      queued = commitHrUnifiedOnboarding(pool, {
+        personKind: "staff",
+        staff: { mode: "create_new", fullName, department: "secretariat", contractKind: "unspecified" },
+        account: { mode: "create_new", username, password: "RevokedSynthetic#2026", role: "reception" },
+        party: { mode: "none" }, reason: "اختبار سحب التفويض قبل قفل التسجيل",
+      }, {
+        userId: ids.delegatedCreatorId, username: "syn.b2.hr.creator", role: "reception",
+        canCreateAccounts: true, canCreateAdminAccounts: false,
+      }, { canonicalSession: creator.handle, confirmedPlan: true, idempotencyKey: key });
+      void queued.catch(() => {});
+      const deadline = Date.now() + 10_000;
+      while ((await waitForBlockedBy(pool, pid, 10_000)).length < 2) {
+        if (Date.now() > deadline) throw new Error("B2 revocation race barrier missing");
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await holder.query("COMMIT");
+      await revoke;
+      await expect(queued).rejects.toThrow();
+      expect(await fingerprint()).toEqual(before);
+      const fresh = await loginCanonical("syn.b2.hr.creator", "SynCreatorPass#2026");
+      const catalog = await getOnboardingAs(fresh.token);
+      expect(catalog.status).toBe(200);
+      expect(await catalog.json()).toMatchObject({ canCreateAccounts: false });
+    } finally {
+      await holder.query("ROLLBACK").catch(() => {});
+      holder.release();
+      await Promise.allSettled([revoke, queued].filter(Boolean));
+      await pool.end();
+    }
+  });
+
 });

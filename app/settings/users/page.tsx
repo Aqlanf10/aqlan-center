@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSession } from "@/components/SessionProvider";
 import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
@@ -26,6 +27,8 @@ import { financeAccessFor, type FinanceAccess } from "@/lib/finance-permissions"
 import type { DoctorEffectiveCommissionPolicyView } from "@/lib/doctor-commission-policy-view";
 import type { UserAccessSuspensionView } from "@/lib/staff-lifecycle";
 import { Shield } from "lucide-react";
+
+const UnifiedOnboardingModal = dynamic(() => import("@/components/hr/UnifiedOnboardingModal").then(module => module.UnifiedOnboardingModal), { ssr: false });
 
 interface ClinicServiceItem {
   id: number;
@@ -77,6 +80,8 @@ export default function UsersAndDoctorsPage() {
   const destinationAllowed = (path: string) => !governed || canonicalDestinationAllowed(path, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
   const canManageCanonicalAccount = session?.isOwner === true || (session?.capabilities ?? []).some(cap => cap === "staff.profile.edit" || cap === "staff.accounts.disable");
   const canOpenCanonicalEditor = canManageCanonicalAccount || (session?.capabilities ?? []).includes("staff.permissions.edit");
+  const canOnboardCanonical = session?.isOwner === true || ((session?.capabilities ?? []).includes("hr.staff.manage") && (session?.capabilities ?? []).includes("staff.accounts.create"));
+  const [canonicalOnboardingOpen, setCanonicalOnboardingOpen] = useState(false);
   const canSuspendCanonical = session?.isOwner === true || ((session?.capabilities ?? []).includes("staff.permissions.edit") && (session?.capabilities ?? []).includes("staff.accounts.disable"));
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
@@ -514,7 +519,11 @@ export default function UsersAndDoctorsPage() {
             إضافة موظف / طبيب (الموارد البشرية)
           </a> : null}
           {governed ? (
-            <p className="max-w-xs text-xs text-slate-600">تُدار الحسابات وصلاحياتها من لوحة الطاقم؛ لا يظهر إنشاء حساب جديد قبل اكتمال مساره الموحّد.</p>
+            canOnboardCanonical ? <button type="button" data-testid="open-canonical-user-onboarding"
+              onClick={() => { setAdding(false); setPermissionsPanelUserId(null); closeEditor(); setCanonicalOnboardingOpen(true); }}
+              className="rounded-xl border border-brand-orange/40 bg-brand-orange/10 px-3.5 py-2 text-xs font-extrabold text-brand-orange transition-colors hover:bg-brand-orange/20">
+              + إضافة أو ربط موظف / طبيب
+            </button> : <p className="max-w-xs text-xs text-slate-600">إضافة حساب جديد تتطلب صلاحية إدارة الموظفين وإنشاء الحسابات.</p>
           ) : (<button
             type="button"
             onClick={() => {
@@ -528,6 +537,10 @@ export default function UsersAndDoctorsPage() {
           </button>)}
         </div>
       </header>
+
+      {governed && canOnboardCanonical && canonicalOnboardingOpen && (
+        <UnifiedOnboardingModal onClose={() => setCanonicalOnboardingOpen(false)} onCompleted={() => { void load(); }} />
+      )}
 
       {/* Alerts */}
       {error && (

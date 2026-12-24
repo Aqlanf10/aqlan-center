@@ -405,6 +405,12 @@ export function UnifiedOnboardingModal({
               </div>
             )}
 
+            {catalog?.staffEntryMode === "canonical" && (
+              <p className="rounded-lg border border-navy-100 bg-navy-50 p-2.5 text-xs text-navy-800">
+                قبل إنشاء سجل، تأكد هل للموظف ملف عمل أو حساب قائم. اختر المعرف الموجود صراحةً لإكمال الناقص بدل إنشاء ملف مكرر؛ لا تُربط السجلات بالاسم وحده.
+              </p>
+            )}
+
             {/* Person Kind Switch */}
             <div className="grid grid-cols-2 gap-2">
               <button

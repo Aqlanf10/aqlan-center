@@ -201,7 +201,7 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.getByTestId("canonical-shell").waitFor();
  await expect.poll(() => page.getByTestId("canonical-display-name").textContent()).toBe(ACCOUNTS.owner.display);
  // An unmigrated screen shows the workspace notice, never its legacy UI.
- await page.goto(`${baseUrl}/executive`);
+ await page.goto(`${baseUrl}/settings/ai`);
  await page.getByTestId("canonical-workspace").waitFor();
  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/لم تُنقل بعد/);
  await page.getByRole("link", { name: "صلاحيات الطاقم" }).first().click();
@@ -402,4 +402,83 @@ it("canonical staff self-password HTTP refuses selected targets, revokes all old
  expect(fresh.response.status).toBe(200);
  expect((await me(fresh.cookie)).status).toBe(200);
  expect(await ddlLog()).toEqual([]);
+});
+
+it("canonical users settings restores B2 onboarding with explicit preview and one account", async () => {
+ const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
+ try {
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/login`);
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
+  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
+  await page.locator("#login-submit-btn").click();
+  await page.getByTestId("canonical-shell").waitFor();
+  await page.goto(`${baseUrl}/settings/users`);
+  const catalogPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/hr/onboarding" && response.request().method() === "GET");
+  await page.getByTestId("open-canonical-user-onboarding").click();
+  const catalogResponse = await catalogPromise;
+  expect(catalogResponse.status()).toBe(200);
+  expect(await catalogResponse.json()).toMatchObject({ staffEntryMode: "canonical", b2AccountCreateReserved: false, canCreateAccounts: true, canCreateAdminAccounts: true });
+  const modal = page.getByTestId("unified-onboarding-modal");
+  await modal.getByTestId("onboarding-kind-staff").click();
+  const name = "موظف اصطناعي من شاشة المستخدمين";
+  const username = "canon-b2-browser";
+  const password = httpTestCredential("canon-b2-browser");
+  await modal.getByLabel("الاسم الكامل للموظف أو الطبيب").fill(name);
+  await modal.getByLabel("نوع التعاقد").selectOption("unspecified");
+  await modal.getByLabel(/إنشاء حساب دخول جديد/).check();
+  await modal.getByLabel("اسم الدخول", { exact: true }).fill(username);
+  await modal.getByLabel("كلمة المرور الأولية").fill(password);
+  await modal.getByLabel("سبب التسجيل أو الربط").fill("اختبار التسجيل الموحّد من صفحة المستخدمين");
+  await modal.getByTestId("onboarding-preview-btn").click();
+  await modal.getByTestId("unified-onboarding-preview").waitFor();
+  await modal.getByLabel(/أؤكد مراجعة خطة الإنشاء والربط/).check();
+  const commitPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/hr/onboarding" && response.request().method() === "POST" && response.request().postDataJSON().mode === "commit");
+  await modal.getByTestId("onboarding-commit-btn").click();
+  const committed = await commitPromise;
+  expect(committed.status()).toBe(201);
+  const receipt = await committed.json();
+  await modal.getByTestId("unified-onboarding-receipt").waitFor();
+  expect(receipt.userId).toBeGreaterThan(0);
+  const found = (await db.query("SELECT id,permissions,authorization_mode FROM users WHERE username=$1", [username])).rows;
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ id: receipt.userId, authorization_mode: "canonical" });
+  expect(JSON.parse(found[0].permissions)).toMatchObject({ confirmation: "pending", patientScope: "none", appointmentScope: "none", grants: {} });
+  expect((await db.query("SELECT id FROM hr_staff WHERE full_name=$1", [name])).rows).toHaveLength(1);
+  const owner = await login("owner");
+  const replay = await api("/api/hr/onboarding", owner.cookie, { method: "POST", body: JSON.stringify(committed.request().postDataJSON()) });
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({ userId: receipt.userId, staffId: receipt.staffId, replayed: true });
+  expect((await db.query("SELECT id FROM users WHERE username=$1", [username])).rows).toHaveLength(1);
+  const limited = await login("manager");
+  expect((await api("/api/hr/onboarding", limited.cookie)).status).toBe(403);
+
+  // Exactly zero-grant pending account gets its own password page, but not staff settings.
+  const worker = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+  try {
+   const own = await worker.newPage();
+   await own.goto(`${baseUrl}/login`);
+   await own.getByLabel("اسم المستخدم", { exact: true }).fill(username);
+   await own.getByLabel("كلمة المرور", { exact: true }).fill(password);
+   await own.locator("#login-submit-btn").click();
+   await own.getByTestId("canonical-shell").waitFor();
+   await own.goto(`${baseUrl}/account`);
+   const form = own.getByRole("form", { name: "تغيير كلمة المرور" });
+   await form.waitFor();
+   const nextPassword = httpTestCredential("canon-b2-browser-rotated");
+   await form.getByLabel("كلمة المرور الحالية", { exact: true }).fill(password);
+   await form.getByLabel(/كلمة المرور الجديدة \(8 أحرف/).fill(nextPassword);
+   await form.getByLabel("أعد كتابة كلمة المرور الجديدة").fill(nextPassword);
+   await form.getByRole("button", { name: "غيّر كلمة المرور" }).click();
+   await own.waitForURL("**/login");
+   await own.getByLabel("اسم المستخدم", { exact: true }).fill(username);
+   await own.getByLabel("كلمة المرور", { exact: true }).fill(nextPassword);
+   await own.locator("#login-submit-btn").click();
+   await own.getByTestId("canonical-shell").waitFor();
+   await own.goto(`${baseUrl}/settings/users`);
+   await own.getByTestId("canonical-workspace").waitFor();
+   expect(await own.getByTestId("open-canonical-user-onboarding").count()).toBe(0);
+  } finally { await worker.close(); }
+  expect(await ddlLog()).toEqual([]);
+ } finally { await context.close(); }
 });

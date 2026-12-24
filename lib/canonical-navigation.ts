@@ -24,6 +24,8 @@ export interface CanonicalPage {
  readonly pattern?: RegExp;
  /** Restricted exclusively to the cryptographically bound protected owner. */
  readonly ownerOnly?: boolean;
+ /** Self-only operation available to every admitted canonical subject, including zero grants. */
+ readonly authenticatedSelf?: boolean;
  readonly description: string;
 }
 export interface CanonicalRecordScopes {
@@ -64,6 +66,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/settings", label: "الإعدادات", anyOf: ["settings.view"], exact: true, description: "إعدادات العيادة والتشغيل والمالية؛ تعدّل ما تسمح به صلاحيتك فقط، وما للمالك يبقى للمالك." },
  { href: "/settings/audit", exact: true, label: "سجل التدقيق", anyOf: ["audit.view"], description: "قراءة سجل العمليات بالإسقاط المصرح؛ لا تعديل أو حذف مباشر للسجل." },
  { href: "/settings/history", exact: true, label: "سجل تغييرات الإعدادات", anyOf: ["audit.view"], description: "مراجعة التغييرات؛ استعادة قيمة فقط عند السماح بها من الخادم." },
+ { href: "/account", exact: true, label: "حسابي", anyOf: [], authenticatedSelf: true, description: "تغيير كلمة مرور الحساب الخاص بك فقط؛ تسجيل دخول جديد مطلوب بعد الحفظ." },
  { href: "/settings/owner-setup", exact: true, label: "إعداد حساب المالك", anyOf: [], ownerOnly: true, description: "حالة الملكية الموثقة وربط المالك كطبيب؛ الهوية المختومة لا تعاد تهيئتها من الواجهة." },
  { href: "/settings/patient-numbering", pattern: /^\/settings\/patient-numbering$/, label: "ترقيم ملفات المرضى والأرشفة", anyOf: [], ownerOnly: true, description: "ضبط البادئة ورقم البداية للملفات الجديدة للمالك المحمي وحده." },
  { href: "/inventory", label: "المخزون", anyOf: ["inventory.references.view"], exact: true, description: "رصيد المخزن الحالي وتنبيهات حدّ الطلب والصلاحية وسجل الحركات بحسب صلاحيتك." },
@@ -77,6 +80,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
 /** Whether the current grants and record scopes show this page (owner: every page). */
 export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
  if (page.ownerOnly) return isOwner === true;
+ if (page.authenticatedSelf === true) return true;
  if (isOwner) return true;
  const granted = new Set(capabilities ?? []);
  if (page.anyOf.length > 0 && !page.anyOf.some(capability => granted.has(capability))) return false;

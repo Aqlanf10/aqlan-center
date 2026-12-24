@@ -22,11 +22,16 @@ describe("native chrome keeps canonical authority", () => {
     expect(canonicalDestinationAllowed("/settings/audit", ["audit.view"], false)).toBe(true);
   });
   it("never widens a destination to unknown descendant routes", () => {
-    for (const path of ["/inventory/procurement/unknown", "/staff-access/x", "/account", "/settings/owner-setup/unknown"]) {
+    for (const path of ["/inventory/procurement/unknown", "/staff-access/x", "/account/unknown", "/settings/owner-setup/unknown"]) {
       expect(canonicalDestinationAllowed(path, [], true)).toBe(false);
     }
     expect(canonicalDestinationAllowed("/inventory/procurement/review", ["inventory.requests.view"], false)).toBe(false);
     expect(canonicalDestinationAllowed("/inventory/procurement/review", ["inventory.requests.approve"], false)).toBe(true);
+  });
+  it("allows self-password only for the exact admitted-account destination, even with no grants", () => {
+    expect(canonicalDestinationAllowed("/account", [], false)).toBe(true);
+    expect(canonicalDestinationAllowed("/account/unknown", [], false)).toBe(false);
+    expect(canonicalPagesFor([], false).map(page => page.href)).toEqual(["/account"]);
   });
   it("uses the exact same projection for menu and route access", () => {
     const pages = canonicalPagesFor(["staff.view"], false);
