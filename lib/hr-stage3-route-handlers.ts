@@ -45,6 +45,7 @@ import { currentStaffEntryMode } from "./staff-entry-mode";
 import { selectRequestStaffEnvelope } from "./staff-session-admission";
 import { withTransaction } from "./transactions";
 import { changeCanonicalUserLoginSuspension } from "./canonical-staff-suspension";
+import { changeCanonicalStaffServiceLifecycle } from "./canonical-staff-service-lifecycle";
 
 function json(data: unknown, status = 200): NextResponse {
   return NextResponse.json(data, { status, headers: NO_STORE });
@@ -591,17 +592,9 @@ export async function handleHrStaffLifecyclePost(
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
 
-  let actor: { userId: number; username: string; role: string };
-  if (selected.kind === "canonical") {
-    try {
-      const resolved = await resolveCanonicalHrActor(selected.handle, "hr.staff.manage");
-      actor = { userId: resolved.userId, username: resolved.username, role: resolved.role };
-    } catch (error) {
-      const refusal = staffAdmissionRefusal(error);
-      if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
-      return forbidden("إنهاء الخدمة وإعادة التفعيل للمدير المخوّل وحده.");
-    }
-  } else {
+  let actor: { userId: number; username: string; role: string } | null = null;
+  if (selected.kind !== "canonical") {
+    if ((await currentStaffEntryMode()) === "canonical") return unauthenticated();
     const session = await requireSession();
     if (!session) return unauthenticated();
     const access = await resolveLiveStaffAccess(session);
@@ -633,6 +626,12 @@ export async function handleHrStaffLifecyclePost(
   }
 
   try {
+    if (selected.kind === "canonical") {
+      const action=body.action===undefined?"terminate":body.action;
+      if(action!=="terminate"&&action!=="reactivate") return json({message:"الإجراء غير مدعوم."},400);
+      return json(await changeCanonicalStaffServiceLifecycle(selected.handle,{staffId,action,reason:body.reason,effectiveAt:body.effectiveAt,effectiveDate:body.effectiveDate,immediate:body.immediate===true}));
+    }
+    if (!actor) return unauthenticated();
     if (body.action === "reactivate") {
       const res = await reactivateStaffService(getPool(), {
         staffId,
@@ -657,6 +656,8 @@ export async function handleHrStaffLifecyclePost(
     if (error instanceof StaffLifecycleError) {
       return json({ code: error.code, message: error.message }, error.status);
     }
+    const refusal=staffAdmissionRefusal(error);
+    if(refusal)return json({code:refusal.code,message:refusal.message},refusal.status);
     return json({ message: "تعذّر تحديث حالة خدمة الموظف." }, 500);
   }
 }
