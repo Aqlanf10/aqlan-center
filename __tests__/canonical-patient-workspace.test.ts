@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope } from "../lib/canonical-patient-workspace";
+import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope, readCanonicalWorkspaceLocation } from "../lib/canonical-patient-workspace";
+
+import { patientDestination, patientLocationHref } from "../lib/patient-navigation";
+import { unifiedOrthoIntent } from "../lib/ortho-unit-preview";
 
 const view = { care: true, balances: true, appointments: "all" as const };
 const authority = (...capabilities: string[]) => ({ canonical:true, patientScope:"all" as const, appointmentScope:"none" as const, capabilities });
@@ -37,5 +40,25 @@ describe("canonical familiar patient workspace",()=>{
   });
   it("patient prescription read/write grant stays independent",()=>{
     expect(canonicalPatientWorkspace(authority("clinical.prescriptions.write"),{...view,care:false}).tabs).toEqual(["summary","prescriptions"]);
+  });
+});
+
+
+describe("accepted canonical patient deep links", () => {
+  it("retains the diagnostics pillar and case when temporarily visiting another patient tab", () => {
+    const initial = readCanonicalWorkspaceLocation("?orthoPreview=1&tab=ceph&orthoCaseId=11",5);
+    expect(initial).toMatchObject({tab:"treatment",sub:"ortho",context:{orthoCaseId:11,pillar:"diagnostics"}});
+    const account = patientDestination("account",initial);
+    const href = patientLocationHref("/patients/5?orthoPreview=1",patientDestination("ortho",account));
+    const intent = unifiedOrthoIntent(new URL(href,"https://clinic.invalid").search,5);
+    expect(intent).toMatchObject({open:true,invalid:false,context:{patientId:5,orthoCaseId:11,pillar:"diagnostics"}});
+  });
+  it("does not rewrite invalid or foreign references into a default clinical case", () => {
+    for (const search of ["?tab=ceph&orthoCaseId=no", "?tab=ceph&patientId=8", "?tab=ceph&orthoCaseId=1&orthoCaseId=2"]) {
+      const location = readCanonicalWorkspaceLocation(search,5);
+      expect(location.context?.pillar).toBeUndefined();
+      const href = patientLocationHref("/patients/5",location);
+      expect(unifiedOrthoIntent(new URL(href,"https://clinic.invalid").search,5)).toEqual({open:true,invalid:true});
+    }
   });
 });

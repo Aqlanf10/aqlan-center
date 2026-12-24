@@ -1,4 +1,5 @@
-import type { PatientTab, TreatmentSubTab } from "./patient-navigation";
+import { readPatientLocation, type PatientLocation, type PatientTab, type TreatmentSubTab } from "./patient-navigation";
+import { unifiedOrthoIntent } from "./ortho-unit-preview";
 
 /** The familiar patient navigation is a projection, not authorization.
  * Client role labels must never grant canonical actions or reveal a record.
@@ -61,4 +62,15 @@ export function canonicalPatientWorkspace(authority: CanonicalWorkspaceAuthority
     files: holds("clinical.xrays.view") || holds("clinical.xrays.upload"),
   };
   return { tabs: PATIENT_WORKSPACE_TABS.map(([id]) => id).filter(id => visible[id]), treatmentTabs };
+}
+
+/** Keep the established ceph deep-link alias as an explicit clinical pillar,
+ * not a second editor. Invalid or foreign identifiers remain invalid and are
+ * never translated into an authorized/default case by this presentation helper. */
+export function readCanonicalWorkspaceLocation(search: string, patientId: number): PatientLocation {
+  const location = readPatientLocation(search);
+  const intent = unifiedOrthoIntent(search, patientId);
+  return intent.open && !intent.invalid && intent.context?.pillar
+    ? { ...location, context: { ...location.context, pillar: intent.context.pillar } }
+    : location;
 }

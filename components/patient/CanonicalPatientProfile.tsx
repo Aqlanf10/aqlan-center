@@ -3,8 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope, PATIENT_WORKSPACE_TABS, PATIENT_TREATMENT_TABS } from "@/lib/canonical-patient-workspace";
-import { createPatientNavigation, patientDestination, readPatientLocation, type PatientLocation } from "@/lib/patient-navigation";
+import { canonicalPatientGrant, canonicalPatientWorkspace, hasCanonicalPatientScope, readCanonicalWorkspaceLocation, PATIENT_WORKSPACE_TABS, PATIENT_TREATMENT_TABS } from "@/lib/canonical-patient-workspace";
+import { createPatientNavigation, patientDestination, patientLocationHref, type PatientLocation } from "@/lib/patient-navigation";
 import { PatientPrescriptionHistory, usePatientPrescriptionHistory } from "./PatientPrescriptionHistory";
 import { PrescriptionModal } from "@/components/PrescriptionModal";
 import { CanonicalPatientLabPanel } from "./CanonicalPatientLabPanel";
@@ -110,7 +110,7 @@ export function CanonicalPatientProfile({ patientId, initialSearch = "" }: { pat
 function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: { patientId: string; initialSearch: string; authorityKey: string }) {
   const session = useSession();
   const holds = (capability: string) => canonicalPatientGrant(session, capability);
-  const [location, setLocation] = useState(() => readPatientLocation(initialSearch));
+  const [location, setLocation] = useState(() => readCanonicalWorkspaceLocation(initialSearch, Number(patientId)));
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
   const navigation = useRef<ReturnType<typeof createPatientNavigation> | null>(null);
   const accountGuard = useRef<(() => boolean) | null>(null);
@@ -140,7 +140,8 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
   // context across other patient tabs; raw search preserves the ceph alias.
   const [orthoIntent, setOrthoIntent] = useState(() => unifiedOrthoIntent(initialSearch, Number(patientId)));
   const [orthoOpen, setOrthoOpen] = useState(() => unifiedOrthoIntent(initialSearch, Number(patientId)).open);
-  const acceptLocation = useCallback((next: PatientLocation, search: string) => {
+  const acceptLocation = useCallback((search: string) => {
+    const next = readCanonicalWorkspaceLocation(search, Number(patientId));
     previousLocation.current = next;
     setLocation(next);
     const intent = unifiedOrthoIntent(search, Number(patientId));
@@ -166,17 +167,18 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey }: {
     return true;
   }, []);
   useEffect(() => {
-    const nav = createPatientNavigation(window, { canLeave, onChange: next => acceptLocation(next, window.location.search) });
+    const nav = createPatientNavigation(window, { canLeave: (_from, next) => canLeave(previousLocation.current, next), onChange: () => acceptLocation(window.location.search) });
     navigation.current = nav;
     return () => { nav.dispose(); navigation.current = null; };
   }, [canLeave, acceptLocation]);
   // Same-record links from the studio update Next search params. Preserve the
   // accepted destination and apply the same dirty-draft guard as tab clicks.
   useEffect(() => {
-    const next = readPatientLocation(initialSearch);
+    const next = readCanonicalWorkspaceLocation(initialSearch, Number(patientId));
     if (JSON.stringify(next) === JSON.stringify(previousLocation.current)) return;
-    if (canLeave(previousLocation.current, next)) acceptLocation(next, initialSearch);
-  }, [initialSearch, canLeave, acceptLocation]);
+    if (canLeave(previousLocation.current, next)) acceptLocation(initialSearch);
+    else window.history.replaceState(null, "", patientLocationHref(window.location.href, previousLocation.current));
+  }, [initialSearch, patientId, canLeave, acceptLocation]);
   const workspace = canonicalPatientWorkspace(session, file?.projection ?? { care: false, balances: false, appointments: "none" });
   const tab = workspace.tabs.includes(location.tab) ? location.tab : "summary";
   const sub = workspace.treatmentTabs.includes(location.sub) ? location.sub : workspace.treatmentTabs[0];
