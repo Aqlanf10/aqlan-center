@@ -95,6 +95,20 @@ it("owner suspension and lift rotate only target revision, preserve grants, and 
   expect(await admit(owner)).not.toBeNull();
 });
 
+it("a delegated manager can suspend and lift a lower-authority account without touching grants", async () => {
+  const manager = await login(2);
+  const old = await login(4);
+  const before = await target(4);
+  await change(manager, 4, "suspend");
+  expect(await admit(old)).toBeNull();
+  expect((await target(4)).doc).toEqual({ ...before.doc, revision: before.doc.revision + 1 });
+  await change(manager, 4, "unsuspend");
+  expect((await target(4)).doc).toEqual({ ...before.doc, revision: before.doc.revision + 2 });
+  expect(await admit(old)).toBeNull();
+  expect(await admit(await login(4))).not.toBeNull();
+  expect(await admit(manager)).not.toBeNull();
+});
+
 async function revokeBeforeQueuedChange(managerId: number, targetId: number, action: "suspend" | "unsuspend") {
   const owner = await login(1);
   const stale = await login(managerId);
@@ -140,13 +154,14 @@ it("a queued lift cannot restore access after the earlier revocation commits", a
 });
 it("a failed audit rolls back both suspension and document revision", async () => {
   const owner = await login(1);
-  const before = await target(4);
+  const before = await target(7);
+  const priorAudits = await lifecycleCount(7);
   await pool.query(`ALTER TABLE ${schema}.audit_log ADD CONSTRAINT suspension_audit_refusal CHECK (action<>'user.access.suspend') NOT VALID`);
   try {
-    await expect(change(owner, 4, "suspend")).rejects.toThrow();
-    expect(await target(4)).toEqual(before);
-    expect(await openCount(4)).toBe(0);
-    expect(await lifecycleCount(4)).toBe(0);
+    await expect(change(owner, 7, "suspend")).rejects.toThrow();
+    expect(await target(7)).toEqual(before);
+    expect(await openCount(7)).toBe(0);
+    expect(await lifecycleCount(7)).toBe(priorAudits);
   } finally {
     await pool.query(`ALTER TABLE ${schema}.audit_log DROP CONSTRAINT suspension_audit_refusal`);
   }
