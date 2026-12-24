@@ -10,6 +10,6 @@ export default function FinanceLayout({ children }: { children: React.ReactNode 
   const session = useSession();
   const pathname = usePathname();
   return session?.canonical === true && pathname === "/finance"
-    ? <CanonicalShifts key={session.username} username={session.username} />
+    ? <CanonicalShifts key={JSON.stringify([session.username, session.isOwner, session.patientScope, session.capabilities])} username={session.username} />
     : children;
 }

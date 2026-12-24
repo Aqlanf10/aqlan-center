@@ -37,7 +37,8 @@ import { parsePulseQuery } from "./leadership-pulse";
 import { readLeadershipPulse } from "./leadership-pulse-db";
 import { FinancialCurrencyIntegrityError } from "./money";
 import { dayReport, tomorrowLoad } from "./report";
-import { canAccessUnifiedReport, isDisbursementReport, isKnownUnifiedReport, type UnifiedReportId } from "./report-access";
+import { canAccessUnifiedReport, isKnownUnifiedReport, type UnifiedReportId } from "./report-access";
+import { OPERATIONAL_SUBREPORTS, canAccessCanonicalUnifiedReport, canonicalReportScopeAllowed, projectCanonicalOperationalReport } from "./canonical-report-policy";
 import { REPORT_TEMPLATES, type ReportTemplate } from "./report-templates";
 import {
   buildReportWith,
@@ -640,75 +641,6 @@ export async function canonicalDailyClinicReportGet(
 
 // ─── Unified report sub-capability policy (/api/reports & /api/reports/saved) ─
 
-const OPERATIONAL_SUBREPORTS = new Set<string>([
-  "visits",
-  "appointments",
-  "recall",
-  "appointment-performance",
-  "chair-utilization",
-  "recall-intelligence",
-  "unscheduled-treatment",
-  "internal-referrals",
-  "chair-flow",
-  "provider-utilization",
-  "new-patient-intelligence",
-  "patients",
-  "ortho-duplicate-adjustments",
-]);
-
-function canAccessCanonicalUnifiedReport(
-  report: string,
-  hasCap: (cap: StaffCapability) => boolean,
-  isOwner: boolean,
-): boolean {
-  if (!isKnownUnifiedReport(report)) return false;
-  if (isOwner) return true;
-  if (report === "options") {
-    return hasCap("reports.financial.view") || hasCap("reports.operational.view");
-  }
-  if (report === "doctor-commission" || report === "commission-detail") {
-    return (
-      hasCap("reports.financial.view")
-      && (hasCap("finance.commissions.view-all") || hasCap("finance.commissions.view-own"))
-    );
-  }
-  if (isDisbursementReport(report)) return hasCap("reports.financial.view") && hasCap("finance.expenses.view");
-  if (report === "suppliers") {
-    return hasCap("reports.financial.view") && hasCap("finance.suppliers.view");
-  }
-  if (report === "inventory") {
-    return (
-      (hasCap("reports.operational.view") || hasCap("reports.financial.view"))
-      && hasCap("inventory.costs.view")
-    );
-  }
-  if (report === "lab" || report === "lab-intelligence") {
-    return (
-      hasCap("reports.financial.view")
-      && (hasCap("finance.suppliers.view") || hasCap("finance.cost-prices.view"))
-    );
-  }
-  if (
-    report === "daily"
-    || report === "monthly"
-    || report === "annual"
-    || report === "practice-overview"
-    || report === "practice-trends"
-  ) {
-    return (
-      hasCap("reports.financial.view")
-      && (hasCap("finance.expenses.view") || hasCap("finance.profits.view"))
-    );
-  }
-  if (report === "patient-statement") {
-    return hasCap("reports.financial.view") || hasCap("finance.patient-ledger.view");
-  }
-  if (OPERATIONAL_SUBREPORTS.has(report)) {
-    return hasCap("reports.operational.view");
-  }
-  return hasCap("reports.financial.view");
-}
-
 function canonicalTemplates(
   hasCap: (cap: StaffCapability) => boolean,
   isOwner: boolean,
@@ -757,14 +689,24 @@ export async function readCanonicalUnifiedReport(handle: VerifiedDurableSession,
           );
         }
 
+        if (report !== "patient-statement" && !canonicalReportScopeAllowed(report, {
+          role: scope.role, isOwner, patientScope: scope.patientScope.kind,
+          appointmentScope: scope.appointmentScope.kind, hasCapability: hasCap,
+        })) throw new ReportRouteRefusal(403, "نطاق السجلات لا يسمح بهذا التقرير الشامل.", "report_scope_required");
+
         if (report === "options") {
-          return { kind: "options" as const, data: await reportOptionsWith(q) };
+          const options = await reportOptionsWith(q);
+          return { kind: "options" as const, data: !isOwner && (scope.role === "reception" || !hasCap("reports.financial.view"))
+            ? { ...options, receivers: [], methods: [] } : options };
         }
 
         try {
-          validateCustomReportRange(params);
-
           const effectiveParams = new URLSearchParams(params);
+          const projection = OPERATIONAL_SUBREPORTS.has(report)
+            && !isOwner && (scope.role === "reception" || !hasCap("reports.financial.view"));
+          // A financial predicate can leak the same information as an amount.
+          if (projection) for (const key of ["currency", "debtStatus", "debtMode", "method", "receivedBy", "expenseRecipient", "expenseCategory"]) effectiveParams.delete(key);
+          validateCustomReportRange(effectiveParams);
           // Enforce clinician scoping when the viewer holds `finance.commissions.view-own` without `view-all`.
           if (
             (report === "doctor-commission" || report === "commission-detail")
@@ -819,11 +761,14 @@ export async function readCanonicalUnifiedReport(handle: VerifiedDurableSession,
 
           const filters = parseFilters(effectiveParams, await dbTodayISOWith(q));
           const result = await buildReportWith(q, report, filters);
+          // Apply the same explicit projection to the HTTP response and the
+          // server-generated print document. A receptionist never receives
+          // mixed clinic totals merely by opening an operational report.
           return {
             kind: "report" as const,
             settings: print ? await getSettingsWith(q) : null,
             data: {
-              result,
+              result: projection ? projectCanonicalOperationalReport(result) : result,
               generatedAt: new Date().toISOString(),
               generatedBy: scope.username,
               clinicTimeZone: CLINIC_TIME_ZONE,

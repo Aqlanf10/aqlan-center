@@ -504,7 +504,7 @@ export type ExpenseChoiceScope = {
 };
 
 export function FilterBar({
-  state, onChange, options, showDebtMode, showCompare, disbursementMode, expenseOptions, expenseChoiceScope,
+  state, onChange, options, showDebtMode, showCompare, disbursementMode, expenseOptions, expenseChoiceScope, showFinancialFilters = true,
   onPatientPicked, onApply,
 }: {
   state: FilterState;
@@ -512,6 +512,7 @@ export function FilterBar({
   options: ReportOptions | null;
   showDebtMode: boolean;
   showCompare: boolean;
+  showFinancialFilters?: boolean;
   disbursementMode?: "daily-outflow" | "expense-payees";
   expenseOptions?: ReportResult["expenseFilterOptions"];
   expenseChoiceScope?: ExpenseChoiceScope;
@@ -756,7 +757,7 @@ export function FilterBar({
               </select>
             </label>
 
-            <label className="block">
+            {showFinancialFilters ? (<label className="block">
               <span className="mb-1 block text-[10px] font-bold text-slate-600">العملة</span>
               <select
                 value={state.currency}
@@ -768,7 +769,7 @@ export function FilterBar({
                 <option value="SAR">SAR</option>
                 <option value="USD">USD</option>
               </select>
-            </label>
+            </label>) : null}
 
             <label className="block">
               <span className="mb-1 block text-[10px] font-bold text-slate-600">حالة المريض</span>
@@ -783,7 +784,7 @@ export function FilterBar({
               </select>
             </label>
 
-            <label className="block">
+            {showFinancialFilters ? (<label className="block">
               <span className="mb-1 block text-[10px] font-bold text-slate-600">حالة المديونية</span>
               <select
                 value={state.debtStatus}
@@ -794,9 +795,9 @@ export function FilterBar({
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
-            </label>
+            </label>) : null}
 
-            <label className="block">
+            {showFinancialFilters ? (<label className="block">
               <span className="mb-1 block text-[10px] font-bold text-slate-600">طريقة الدفع</span>
               <select
                 value={state.method ?? ""}
@@ -808,9 +809,9 @@ export function FilterBar({
                   <option key={method.value} value={method.value}>{method.label}</option>
                 ))}
               </select>
-            </label>
+            </label>) : null}
 
-            <label className="block">
+            {showFinancialFilters ? (<label className="block">
               <span className="mb-1 block text-[10px] font-bold text-slate-600">المستلِم</span>
               <select
                 value={state.receivedBy ?? ""}
@@ -822,7 +823,7 @@ export function FilterBar({
                   <option key={receiver} value={receiver}>{receiver}</option>
                 ))}
               </select>
-            </label>
+            </label>) : null}
 
             {/* المريض: بحث واختيار */}
             <div className="relative sm:col-span-2">

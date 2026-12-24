@@ -41,15 +41,16 @@ export function SavedReportsBar({
   currentName,
   reportId,
   sectionId,
-  queryString,
+  queryString, reportAllowed,
 }: {
   currentName: string;
   reportId: string;
   sectionId: string;
   queryString: string;
+  reportAllowed?: (report: string) => boolean;
 }) {
   const session = useSession();
-  const readOnly = session?.role === "accountant";
+  const readOnly = session?.canonical ? !session.isOwner && session.capabilities?.includes("reports.operational.view") !== true : session?.role === "accountant";
   const [saved, setSaved] = useState<SavedReportItem[]>([]);
   const [templates, setTemplates] = useState<TemplateItem[]>([]);
   const [canShare, setCanShare] = useState(false);
@@ -63,12 +64,12 @@ export function SavedReportsBar({
 
   const load = useCallback(async () => {
     const response = await fetch("/api/reports/saved", { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) { setSaved([]); setTemplates([]); setCanShare(false); return; }
     const data = await payload(response);
-    setSaved(Array.isArray(data.saved) ? data.saved as SavedReportItem[] : []);
-    setTemplates(Array.isArray(data.templates) ? data.templates as TemplateItem[] : []);
+    setSaved(Array.isArray(data.saved) ? (data.saved as SavedReportItem[]).filter(item => !reportAllowed || reportAllowed(item.reportId)) : []);
+    setTemplates(Array.isArray(data.templates) ? (data.templates as TemplateItem[]).filter(item => !reportAllowed || reportAllowed(item.reportId)) : []);
     setCanShare(data.canShare === true);
-  }, []);
+  }, [reportAllowed]);
 
   useEffect(() => { void load(); }, [load]);
 
