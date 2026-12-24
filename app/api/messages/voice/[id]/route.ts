@@ -3,6 +3,8 @@ import { voiceMessagePayload } from "@/lib/db";
 import { requireSessionStrict } from "@/lib/session";
 import { requirePortalSession } from "@/lib/portal-server";
 import { canAccessPatient } from "@/lib/patient-access";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalMessageAttachmentResponse } from "@/lib/canonical-message-attachment";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +28,11 @@ export async function GET(
   // (TD-04) الهوية قبل قراءة السجل: بلا جلسة بوابة ولا جلسة طاقم ⇒ 401 دون أن
   // يُقرأ الجسم من القاعدة — فلا يكشف المجهول وجود رسالةٍ برقمها ولا يُحمِّل الخادم جسمها.
   const portal = await requirePortalSession();
+  if (!portal) {
+    const selected = await selectRequestStaffEnvelope();
+    if (selected.kind === "canonical") return canonicalMessageAttachmentResponse(selected.handle, messageId, "voice");
+    if (selected.kind !== "legacy") return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+  }
   const session = portal ? null : await requireSessionStrict();
   if (!portal && !session) {
     return NextResponse.json({ message: "سجّل الدخول لسماع الرسالة." }, { status: 401 });
@@ -78,7 +85,7 @@ function audioResponse(mime: string, base64: string): NextResponse {
     headers: {
       "Content-Type": mime,
       "Content-Length": String(buffer.byteLength),
-      "Cache-Control": "private, max-age=86400",
+      "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "Accept-Ranges": "none",
     },
