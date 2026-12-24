@@ -2,6 +2,7 @@ import { CLINIC_TIME_ZONE, getPool, insertAuditRow, type DbClient, type DbPool }
 import { clinicDateString } from "./schedule";
 import { isUserBlockedByLifecycleOn, resolveProtectedOwnerUserIdOn } from "./staff-lifecycle-check";
 import { withTransaction } from "./transactions";
+import { staffIdentitySchemaName } from "./staff-identity-substrate-schema.mjs";
 
 export { isUserBlockedByLifecycleOn };
 
@@ -190,14 +191,27 @@ export async function loadOpenStaffServiceTerminationsWith(
  * - Never modifies `hr_staff.work_status`, contracts, salary, payroll, or `parties`.
  * - Strictly refuses Verified Sovereign Owner (`403`) and last active admin (`409`).
  */
-export async function suspendUserLoginAccess(
-  pool: DbPool = getPool(),
-  input: {
-    readonly targetUserId: number;
-    readonly reason: unknown;
-    readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
-  },
+export interface UserLoginSuspensionInput {
+  readonly targetUserId: number;
+  readonly reason: unknown;
+  readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
+  /** Canonical writer only: evidence from the locked target document. */
+  readonly sessionRevision?: { readonly previous: number; readonly next: number };
+}
+
+export async function suspendUserLoginAccess(pool: DbPool = getPool(), input: UserLoginSuspensionInput): Promise<UserAccessSuspensionView> {
+  return withTransaction(pool, client => suspendUserLoginAccessOn(client, input));
+}
+
+/** Caller owns the transaction and authorization fence. Used only by legacy
+ * transaction wrapper and the canonical exclusive-first authority writer. */
+export async function suspendUserLoginAccessOn(
+  client: DbClient,
+  input: UserLoginSuspensionInput,
+  schema = "public",
 ): Promise<UserAccessSuspensionView> {
+  const s = staffIdentitySchemaName(schema);
+  const q = s === "public" ? "" : `${s}.`;
   if (!Number.isSafeInteger(input.targetUserId) || input.targetUserId <= 0) {
     throw new StaffLifecycleError("invalid_user_id", 400, "معرّف الحساب غير صالح.");
   }
@@ -206,8 +220,7 @@ export async function suspendUserLoginAccess(
   }
   const reason = normalizeLifecycleReason(input.reason, "اذكر سبب تعليق الدخول الأمني (3 أحرف على الأقل).");
 
-  return withTransaction(pool, async (client) => {
-    const ownerUserId = await resolveProtectedOwnerUserIdOn(client);
+    const ownerUserId = await resolveProtectedOwnerUserIdOn(client, s);
     if (ownerUserId !== null && input.targetUserId === ownerUserId) {
       throw new StaffLifecycleError(
         "owner_account_protected",
@@ -224,7 +237,7 @@ export async function suspendUserLoginAccess(
       authorization_mode: string | null;
     }>(
       `SELECT id, username, role, is_active, to_jsonb(u)->>'authorization_mode' AS authorization_mode
-         FROM users u
+         FROM ${q}users u
         WHERE id = $1
         FOR UPDATE`,
       [input.targetUserId],
@@ -236,11 +249,11 @@ export async function suspendUserLoginAccess(
     if (target.role === "admin" && target.is_active) {
       const { rows: [admins] } = await client.query<{ active_admins: number }>(
         `SELECT COUNT(*)::int AS active_admins
-           FROM users u
+           FROM ${q}users u
           WHERE u.role = 'admin'
             AND u.is_active = TRUE
             AND NOT EXISTS (
-              SELECT 1 FROM user_access_suspensions s WHERE s.user_id = u.id AND s.lifted_at IS NULL
+              SELECT 1 FROM ${q}user_access_suspensions s WHERE s.user_id = u.id AND s.lifted_at IS NULL
             )`,
       );
       if ((admins?.active_admins ?? 0) <= 1) {
@@ -259,7 +272,7 @@ export async function suspendUserLoginAccess(
       suspended_at: Date;
     }>(
       `SELECT id::text AS id, reason, suspended_by, suspended_at
-         FROM user_access_suspensions
+         FROM ${q}user_access_suspensions
         WHERE user_id = $1 AND lifted_at IS NULL
         FOR UPDATE`,
       [target.id],
@@ -278,7 +291,7 @@ export async function suspendUserLoginAccess(
       id: string;
       suspended_at: Date;
     }>(
-      `INSERT INTO user_access_suspensions (user_id, reason, suspended_by_user_id, suspended_by)
+      `INSERT INTO ${q}user_access_suspensions (user_id, reason, suspended_by_user_id, suspended_by)
        VALUES ($1, $2, $3, $4)
        RETURNING id::text AS id, suspended_at`,
       [target.id, reason, input.actor.userId, input.actor.username],
@@ -297,8 +310,9 @@ export async function suspendUserLoginAccess(
         reason,
         hrWorkStatusUntouched: true,
         financialPartyUntouched: true,
+        ...(input.sessionRevision ? { previousPermissionRevision: input.sessionRevision.previous, permissionRevision: input.sessionRevision.next, grantValuesUnchanged: true, sessionsRevoked: true } : {}),
       },
-    });
+    }, s);
 
     return {
       id: inserted.id,
@@ -307,25 +321,27 @@ export async function suspendUserLoginAccess(
       suspendedBy: input.actor.username,
       suspendedAt: inserted.suspended_at.toISOString(),
     };
-  });
 }
 
-export async function liftUserLoginSuspension(
-  pool: DbPool = getPool(),
-  input: {
-    readonly targetUserId: number;
-    readonly reason: unknown;
-    readonly actor: { readonly userId: number; readonly username: string; readonly role: string };
-  },
+export async function liftUserLoginSuspension(pool: DbPool = getPool(), input: UserLoginSuspensionInput): Promise<{ readonly lifted: boolean; readonly userId: number }> {
+  return withTransaction(pool, client => liftUserLoginSuspensionOn(client, input));
+}
+
+/** Same transaction requirement as the suspension helper. */
+export async function liftUserLoginSuspensionOn(
+  client: DbClient,
+  input: UserLoginSuspensionInput,
+  schema = "public",
 ): Promise<{ readonly lifted: boolean; readonly userId: number }> {
+  const s = staffIdentitySchemaName(schema);
+  const q = s === "public" ? "" : `${s}.`;
   if (!Number.isSafeInteger(input.targetUserId) || input.targetUserId <= 0) {
     throw new StaffLifecycleError("invalid_user_id", 400, "معرّف الحساب غير صالح.");
   }
   const reason = normalizeLifecycleReason(input.reason, "اذكر سبب رفع تعليق الدخول الأمني (3 أحرف على الأقل).");
 
-  return withTransaction(pool, async (client) => {
     const { rows: [target] } = await client.query<{ id: number; username: string }>(
-      "SELECT id, username FROM users WHERE id = $1 FOR UPDATE",
+      `SELECT id, username FROM ${q}users WHERE id = $1 FOR UPDATE`,
       [input.targetUserId],
     );
     if (!target) {
@@ -333,7 +349,7 @@ export async function liftUserLoginSuspension(
     }
 
     const updated = await client.query<{ id: string }>(
-      `UPDATE user_access_suspensions
+      `UPDATE ${q}user_access_suspensions
           SET lifted_at = clock_timestamp(),
               lifted_by_user_id = $2,
               lifted_by = $3,
@@ -358,11 +374,11 @@ export async function liftUserLoginSuspension(
         username: target.username,
         reason,
         permissionsUnchanged: true,
+        ...(input.sessionRevision ? { previousPermissionRevision: input.sessionRevision.previous, permissionRevision: input.sessionRevision.next, grantValuesUnchanged: true, sessionsRevoked: true } : {}),
       },
-    });
+    }, s);
 
     return { lifted: true, userId: target.id };
-  });
 }
 
 async function resolveEffectiveInstantOn(

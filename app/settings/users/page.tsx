@@ -77,6 +77,7 @@ export default function UsersAndDoctorsPage() {
   const destinationAllowed = (path: string) => !governed || canonicalDestinationAllowed(path, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
   const canManageCanonicalAccount = session?.isOwner === true || (session?.capabilities ?? []).some(cap => cap === "staff.profile.edit" || cap === "staff.accounts.disable");
   const canOpenCanonicalEditor = canManageCanonicalAccount || (session?.capabilities ?? []).includes("staff.permissions.edit");
+  const canSuspendCanonical = session?.isOwner === true || ((session?.capabilities ?? []).includes("staff.permissions.edit") && (session?.capabilities ?? []).includes("staff.accounts.disable"));
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
   const [doctorParties, setDoctorParties] = useState<DoctorParty[]>([]);
@@ -1027,8 +1028,7 @@ export default function UsersAndDoctorsPage() {
                     >
                       تعديل الملف
                     </button>}
-                    {/* Canonical suspension is held pending a same-transaction authority/write review. */}
-                    {!user.isOwner && !governed && (
+                    {!ownerTarget && (!governed || (canSuspendCanonical && user.username !== session?.username)) && (
                       <UserSecuritySuspensionControl user={user} onUpdated={load} />
                     )}
                     {!ownerTarget ? <OwnerRecordActionMenu
