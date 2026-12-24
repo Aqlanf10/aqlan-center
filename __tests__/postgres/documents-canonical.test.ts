@@ -23,7 +23,8 @@ const ACCOUNTS = {
   doctor: { username: "SYN-DOC-DOC", role: "doctor", doctor: true, patientScope: "own", grants: { "clinical.xrays.view": true, "clinical.xrays.upload": true } },
   intake: { username: "SYN-DOC-INTAKE", role: "reception", patientScope: "all", grants: { "clinical.xrays.upload": true } },
   viewer: { username: "SYN-DOC-VIEW", role: "reception", patientScope: "all", grants: { "clinical.xrays.view": true } },
-  hider: { username: "SYN-DOC-HIDE", role: "reception", patientScope: "all", grants: { "clinical.xrays.view": true, "patients.documents.delete": true, "patients.edit": true } },
+  deskEditor: { username: "SYN-DOC-DESK-EDIT", role: "reception", patientScope: "all", grants: { "clinical.xrays.view": true, "patients.documents.delete": true, "patients.edit": true } },
+  hider: { username: "SYN-DOC-HIDE", role: "doctor", doctor: true, patientScope: "all", grants: { "clinical.xrays.view": true, "patients.documents.delete": true, "patients.edit": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let fx: CanonicalInventoryDatabase<Key>;
@@ -50,9 +51,15 @@ beforeAll(async () => {
 afterAll(async () => { await fx?.close(); rmSync(storageDir, { recursive: true, force: true }); });
 
 describe("upload", () => {
-  it("upload-only reception can file a photo, cannot list or read it, and loses upload when revoked", async () => {
+  it("upload-only reception can file an X-ray but not a patient photograph, cannot list or read it, and loses upload when revoked", async () => {
     const upload = async () => docs.commandCanonicalDocumentUpload(await fx.session("intake"), String(ids.other),
-      form({ kind: "photo", title: "Synthetic intake", requestKey: "syn-doc-intake-0001" }));
+      form({ kind: "xray", title: "Synthetic intake", requestKey: "syn-doc-intake-0001" }));
+    // Include the storage readiness marker in the baseline; refusal must add no document.
+    expect((await (await import("../../lib/files")).storageStatus()).ready).toBe(true);
+    const before = files();
+    expect(await refusal(docs.commandCanonicalDocumentUpload(await fx.session("intake"), String(ids.other),
+      form({ kind: "photo", title: "Synthetic photograph" })))).toMatchObject({ code: "photo_denied", status: 403 });
+    expect(files()).toBe(before);
     const result = await upload();
     expect(result.kind).toBe("stored");
     if (result.kind !== "stored") throw new Error("Missing synthetic document");
@@ -97,7 +104,16 @@ describe("reads, hide and photo", () => {
     const stored = await docs.commandCanonicalDocumentUpload(await fx.session("doctor"), String(ids.mine), form({ kind: "photo", title: "صورة اصطناعية" }));
     if (stored.kind !== "stored") throw new Error("not stored");
     const id = stored.document.id;
-    expect((await docs.readCanonicalDocumentFile(await fx.session("viewer"), String(id))).bytes.equals(PNG)).toBe(true);
+    expect((await docs.readCanonicalDocumentFile(await fx.session("doctor"), String(id))).bytes.equals(PNG)).toBe(true);
+    for (const desk of ["viewer", "deskEditor"] as const) {
+      const session = await fx.session(desk);
+      expect((await docs.readCanonicalPatientDocuments(session, ids.mine)).documents.map(row => row.id)).not.toContain(id);
+      expect(await refusal(docs.readCanonicalDocumentFile(session, String(id)))).toMatchObject({ code: "document_not_found", status: 404 });
+    }
+    expect(await refusal(docs.commandCanonicalPatientPhoto(await fx.session("deskEditor"), String(ids.mine), { documentId: id })))
+      .toMatchObject({ code: "photo_denied", status: 403 });
+    expect(await refusal(docs.commandCanonicalDocumentHide(await fx.session("deskEditor"), String(id), { note: "صورة مكررة" })))
+      .toMatchObject({ code: "document_not_found", status: 404 });
     expect(await refusal(docs.readCanonicalDocumentFile(await fx.session("doctor"), "999999"))).toMatchObject({ code: "document_not_found", status: 404 });
     await expect(docs.commandCanonicalDocumentHide(await fx.session("viewer"), String(id), { note: "مكرر" })).rejects.toThrow("CAPABILITY_DENIED");
     expect(await refusal(docs.commandCanonicalDocumentHide(await fx.session("hider"), String(id), { note: "x" }))).toMatchObject({ status: 400, field: "note" });
@@ -108,7 +124,7 @@ describe("reads, hide and photo", () => {
     expect((await q("SELECT actor FROM audit_log WHERE action='document.remove' AND entity_id=$1::text", [id])).map(row => row.actor)).toEqual(["SYN-DOC-HIDE"]);
     expect((await docs.readCanonicalPatientDocuments(await fx.session("viewer"), ids.mine)).documents.map(row => row.id)).not.toContain(id);
     expect((await docs.readCanonicalPatientDocuments(await fx.session("hider"), ids.mine)).documents.map(row => row.id)).toContain(id);
-    expect(await refusal(docs.readCanonicalDocumentFile(await fx.session("viewer"), String(id)))).toMatchObject({ code: "document_hidden" });
+    expect(await refusal(docs.readCanonicalDocumentFile(await fx.session("doctor"), String(id)))).toMatchObject({ code: "document_hidden" });
   });
   it("a document of a patient outside the scope reads as missing; revocation refuses an earlier session", async () => {
     const otherDoc = await docs.commandCanonicalDocumentUpload(await fx.session("owner"), String(ids.other), form({ kind: "xray" }));

@@ -36,7 +36,7 @@ export function hasCanonicalPatientScope(authority: CanonicalWorkspaceAuthority 
 export function canonicalPatientGrant(authority: CanonicalWorkspaceAuthority | null | undefined, capability: string): boolean {
   return hasCanonicalPatientScope(authority) && (authority?.isOwner === true || authority?.capabilities?.includes(capability) === true);
 }
-export function canonicalPatientWorkspace(authority: CanonicalWorkspaceAuthority | null | undefined, projection: CanonicalWorkspaceProjection) {
+export function canonicalPatientWorkspace(authority: CanonicalWorkspaceAuthority | null | undefined, projection: CanonicalWorkspaceProjection, checkoutAllowed = false) {
   if (!hasCanonicalPatientScope(authority)) return { tabs: [] as PatientTab[], treatmentTabs: [] as TreatmentSubTab[] };
   // Require both the current authority and the accepted server projection, so a
   // stale care/balance flag cannot reveal sections after a grant is removed.
@@ -56,8 +56,8 @@ export function canonicalPatientWorkspace(authority: CanonicalWorkspaceAuthority
   const visible: Record<PatientTab, boolean> = {
     summary: true,
     treatment: treatmentTabs.length > 0,
-    today: care,
-    account: projection.balances === true && holds("finance.patient-ledger.view"),
+    today: care || checkoutAllowed,
+    account: (projection.balances === true && holds("finance.patient-ledger.view")) || (holds("finance.invoices.view") && holds("clinical.lab.view")),
     prescriptions: holds("clinical.prescriptions.write"),
     files: holds("clinical.xrays.view") || holds("clinical.xrays.upload"),
   };

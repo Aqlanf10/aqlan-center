@@ -14,6 +14,7 @@ import {
   type DbClient,
 } from "./db";
 import { putFile, removeFileByKey } from "./files";
+import { imageSize } from "./imageSize";
 import {
   bodyErrorResponse,
   readBoundedBody,
@@ -457,12 +458,18 @@ export async function canonicalOrthoMediaPost(
                     ? "application/dicom"
                     : "application/octet-stream";
 
+        // Persist only byte-derived dimensions. Unsupported metadata must not enable tracing.
+        const size = kind === "ceph" && canonicalMime.startsWith("image/")
+          && !bytes.includes("Exif\0\0") && !bytes.includes("eXIf") && !bytes.includes("EXIF")
+          && !bytes.includes("acTL") && !bytes.includes("ANIM") ? imageSize(bytes) : null;
         const doc = await recordDocumentOn(client, {
           patientId: orthoCase.patientId,
           visitId: resolvedVisitId,
           kind,
           title,
           mimeType: canonicalMime,
+          width: size && size.width <= 2147483647 ? size.width : null,
+          height: size && size.height <= 2147483647 ? size.height : null,
           sizeBytes: stored.sizeBytes,
           sha256: stored.sha256,
           storageKey: stored.key,
@@ -1005,6 +1012,18 @@ export async function canonicalOrthoWorkspacePut(
             perms.fieldMatrix.measurements_photo.canRead ||
             perms.fieldMatrix.measurements_3d.canRead ||
             perms.fieldMatrix.measurements_cast.canRead;
+          // A redacted form may include a new cast or Ceph measurement, but no
+          // photo history. Keep that hidden slice entirely server-owned.
+          const photoAccess = perms.fieldMatrix.measurements_photo;
+          let analyses = canReadAnyAnalyses
+            ? (body.workspace.analyses ?? existing.workspace.analyses)
+            : existing.workspace.analyses;
+          if (canReadAnyAnalyses && !photoAccess.canRead && !photoAccess.canWrite && Array.isArray(body.workspace.analyses)) {
+            if (analyses.some(a => a.analysisType === "photo_analysis")) {
+              throw new CanonicalOrthoCoreRefusal("ortho_write_denied", 403, "لا تملك صلاحية تعديل قياسات الصور.");
+            }
+            analyses = [...analyses, ...existing.workspace.analyses.filter(a => a.analysisType === "photo_analysis")];
+          }
           targetWorkspace = {
             ...existing.workspace,
             ...body.workspace,
@@ -1017,9 +1036,7 @@ export async function canonicalOrthoWorkspacePut(
             media: perms.fieldMatrix.media.canRead
               ? (body.workspace.media ?? existing.workspace.media)
               : existing.workspace.media,
-            analyses: canReadAnyAnalyses
-              ? (body.workspace.analyses ?? existing.workspace.analyses)
-              : existing.workspace.analyses,
+            analyses,
             problems: perms.fieldMatrix.diagnosis.canRead
               ? (body.workspace.problems ?? existing.workspace.problems)
               : existing.workspace.problems,
@@ -1045,6 +1062,7 @@ export async function canonicalOrthoWorkspacePut(
           {
             caseId,
             workspace: targetWorkspace,
+            requireCephRaster: true,
             actor: identity.username,
             actorRole: identity.role,
             expectedVersion,

@@ -42,7 +42,7 @@ export function PatientCockpit({
   fallbackAlert: string | null;
   confirmedAlert?: ConfirmedPatientAlert;
   summary: WorkflowSummary | null;
-  onOpenTab: (tab: SpecialtyTab) => void;
+  onOpenTab?: (tab: SpecialtyTab) => void;
   onChanged: () => void;
   /** Presentation slots reuse the patient page's existing identity and actions. */
   compact?: boolean;
@@ -61,7 +61,7 @@ export function PatientCockpit({
     const timer = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const suggestion = suggestSpecialtyTab({
+  const suggestion = onOpenTab && suggestSpecialtyTab({
     orthoActive: summary?.counts.orthoCase === true,
     plannedTodayTitle: summary?.openVisit?.plannedTitle ?? null,
     planSpecialty: summary?.activePlans[0]?.specialty ?? null,
@@ -150,7 +150,7 @@ export function PatientCockpit({
             </span>
           ) : null}
           {!compact && suggestion ? (
-            <button type="button" onClick={() => onOpenTab(suggestion.tab)} title={suggestion.reason}
+            <button type="button" onClick={() => onOpenTab?.(suggestion.tab)} title={suggestion.reason}
               className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-900">
               مقترح: {suggestion.label} ←
             </button>
@@ -163,7 +163,7 @@ export function PatientCockpit({
           <summary className="cursor-pointer font-bold text-slate-600">مراحل الزيارة</summary>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             {visitSteps}
-            {suggestion ? <button type="button" onClick={() => onOpenTab(suggestion.tab)} title={suggestion.reason}
+            {suggestion ? <button type="button" onClick={() => onOpenTab?.(suggestion.tab)} title={suggestion.reason}
               className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 font-bold text-indigo-900">
               مقترح: {suggestion.label}
             </button> : null}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { Language, MeasurementAnalysis, PatientCase, RecordStage, UserRole } from "@/lib/orthocore/types";
+import { photoScope, selectPhoto } from "@/lib/orthocore/photoImageScope";
 import { tr } from "@/lib/orthocore/translations";
 import type { OrthoPermissionKey } from "@/lib/orthocore/orthoPermissions";
 import {
@@ -33,6 +34,7 @@ interface PhotoAnalysisStudioProps {
   lang: Language;
   role: UserRole;
   actorName: string;
+  actorUserId?: string;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
@@ -140,79 +142,49 @@ const PHOTO_MODES: PhotoModeMeta[] = [
   },
 ];
 
-const EMPTY_LANDMARKS_BY_MODE = (): Record<PhotoModeId, Record<string, Point2D>> => ({
-  frontal: {},
-  profile: {},
-  smile: {},
-  intraoral_frontal: {},
-  intraoral_right: {},
-  intraoral_left: {},
-  intraoral_upper: {},
-  intraoral_lower: {},
-});
+type Landmarks = Record<string, Point2D>;
 
-const loadLandmarksFromAnalyses = (
-  analyses: MeasurementAnalysis[],
-): Record<PhotoModeId, Record<string, Point2D>> => {
-  const res = EMPTY_LANDMARKS_BY_MODE();
-  (Object.keys(res) as PhotoModeId[]).forEach((mId) => {
-    const found = analyses.find((a) => a.analysisType === 'photo_analysis' && a.photoViewMode === mId);
-    if (found?.landmarks) res[mId] = found.landmarks;
-  });
-  return res;
-};
+export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = props => (
+  <CasePhotos key={JSON.stringify([props.patient.id, props.patient.patientNumericId, props.patient.caseNumericId, props.actorUserId])} {...props} />
+);
 
-export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
-  patient,
-  stage,
-  lang,
-  role,
-  actorName,
-  orthoPerms,
-  onChange,
-}) => {
+function CasePhotos(props: PhotoAnalysisStudioProps) {
+  const { patient, stage } = props;
   const [mode, setMode] = useState<PhotoModeId>('smile');
-  const [saveError, setSaveError] = useState<string>('');
-  const photoOptions = useMemo(
-    () => patient.media.filter((m) => m.mediaKind === 'photo' || m.mediaKind === 'radiograph'),
-    [patient.media],
-  );
-
-  const pickBestPhoto = (mId: PhotoModeId) => {
-    const viewMap: Record<PhotoModeId, string[]> = {
-      frontal: ['extraoral_frontal'],
-      profile: ['extraoral_profile'],
-      smile: ['extraoral_smile', 'intraoral_frontal'],
-      intraoral_frontal: ['intraoral_frontal', 'extraoral_smile'],
-      intraoral_right: ['intraoral_right'],
-      intraoral_left: ['intraoral_left'],
-      intraoral_upper: ['intraoral_upper'],
-      intraoral_lower: ['intraoral_lower'],
-    };
-    for (const vt of viewMap[mId]) {
-      const match = photoOptions.find((m) => m.viewType === vt);
-      if (match) return match;
-    }
-    return photoOptions[0] || null;
+  const [selected, setSelected] = useState(() => new Map<string, string>());
+  const [drafts, setDrafts] = useState(() => new Map<string, Landmarks>());
+  const scope = useMemo(() => photoScope(patient), [patient]);
+  const selection = JSON.stringify([stage, mode]);
+  const view = selectPhoto(scope, stage, mode, selected.get(selection));
+  const imageKey = JSON.stringify([stage, mode, view.image?.id]);
+  const draftKey = JSON.stringify([imageKey, view.current?.id]);
+  const landmarks = drafts.get(draftKey) ?? view.current?.landmarks ?? {};
+  const setLandmarks = (next: Landmarks) => {
+    if (view.image) setDrafts(prev => new Map(prev).set(draftKey, next));
   };
+  // Drop partial rulers, drags and zoom before painting the next image; retain only its own draft.
+  return <ImageAnalysis key={imageKey} {...props} mode={mode} setMode={setMode} scope={scope} view={view}
+    selectImage={id => setSelected(prev => new Map(prev).set(selection, id))}
+    landmarks={landmarks} setLandmarks={setLandmarks} />;
+}
 
-  const [selectedMediaId, setSelectedMediaId] = useState<string>(() => pickBestPhoto('smile')?.id || '');
-  const selectedMedia = patient.media.find((m) => m.id === selectedMediaId) || pickBestPhoto(mode);
-
-  const savedForMode = useMemo(
-    () => patient.analyses.find((a) => a.analysisType === 'photo_analysis' && a.photoViewMode === mode) || null,
-    [patient.analyses, mode],
-  );
-
-  const [landmarksByMode, setLandmarksByMode] = useState<Record<PhotoModeId, Record<string, Point2D>>>(() =>
-    loadLandmarksFromAnalyses(patient.analyses),
-  );
-
-  useEffect(() => {
-    setLandmarksByMode(loadLandmarksFromAnalyses(patient.analyses));
-  }, [patient.id]);
-
-  const landmarks = landmarksByMode[mode] || {};
+function ImageAnalysis({
+  patient, stage, lang, role, actorName, orthoPerms, onChange, mode, setMode,
+  scope, view, selectImage, landmarks, setLandmarks,
+}: PhotoAnalysisStudioProps & {
+  mode: PhotoModeId;
+  setMode: (mode: PhotoModeId) => void;
+  scope: ReturnType<typeof photoScope>;
+  view: ReturnType<typeof selectPhoto>;
+  selectImage: (id: string) => void;
+  landmarks: Landmarks;
+  setLandmarks: (next: Landmarks) => void;
+}) {
+  const { image: selectedMedia, current: savedForMode, options: photoOptions } = view;
+  const currentModeInfo = PHOTO_MODES.find(pm => pm.id === mode)!;
+  const [saveError, setSaveError] = useState('');
+  const [loaded, setLoaded] = useState('');
+  const ready = !!selectedMedia && loaded === selectedMedia.originalUrl;
   const catalog = PHOTO_LANDMARKS_CATALOG[mode];
   const [activeKey, setActiveKey] = useState<string>(catalog[0].key);
   const [showGuides, setShowGuides] = useState(true);
@@ -220,19 +192,9 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
 
   const [calibrating, setCalibrating] = useState(false);
   const [calPts, setCalPts] = useState<Point2D[]>([]);
-  const [knownMm, setKnownMm] = useState<number>(8.5);
+  const [knownMm, setKnownMm] = useState(currentModeInfo.defaultKnownMm);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const modeInfo = PHOTO_MODES.find((pm) => pm.id === mode);
-    if (modeInfo) setKnownMm(modeInfo.defaultKnownMm);
-    const best = pickBestPhoto(mode);
-    if (best) setSelectedMediaId(best.id);
-    setActiveKey(PHOTO_LANDMARKS_CATALOG[mode][0].key);
-    setCalibrating(false);
-    setCalPts([]);
-  }, [mode, patient.id]);
 
   const pixelsPerMm = selectedMedia?.calibration.isCalibrated ? selectedMedia.calibration.pixelsPerMm : null;
 
@@ -242,8 +204,9 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
   );
 
   const toNorm = (clientX: number, clientY: number): Point2D | null => {
-    if (!stageRef.current) return null;
+    if (!ready || !stageRef.current) return null;
     const rect = stageRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
     return {
       x: Math.max(0, Math.min(1, Number(((clientX - rect.left) / rect.width).toFixed(4)))),
       y: Math.max(0, Math.min(1, Number(((clientY - rect.top) / rect.height).toFixed(4)))),
@@ -288,14 +251,11 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
     }
 
     setSaveError('');
-    setLandmarksByMode((prev) => {
-      const cur = { ...prev[mode], [activeKey]: pt };
-      const idx = catalog.findIndex((c) => c.key === activeKey);
-      const nextUnplaced =
-        catalog.slice(idx + 1).find((c) => !cur[c.key]) || catalog.find((c) => !cur[c.key]);
-      if (nextUnplaced) setActiveKey(nextUnplaced.key);
-      return { ...prev, [mode]: cur };
-    });
+    const cur = { ...landmarks, [activeKey]: pt };
+    const idx = catalog.findIndex(c => c.key === activeKey);
+    const next = catalog.slice(idx + 1).find(c => !cur[c.key]) || catalog.find(c => !cur[c.key]);
+    setLandmarks(cur);
+    if (next) setActiveKey(next.key);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -303,13 +263,11 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
     const pt = toNorm(e.clientX, e.clientY);
     if (!pt) return;
     setSaveError('');
-    setLandmarksByMode((prev) => ({
-      ...prev,
-      [mode]: { ...prev[mode], [draggingKey]: pt },
-    }));
+    setLandmarks({ ...landmarks, [draggingKey]: pt });
   };
 
   const handleSavePhotoAnalysis = () => {
+    if (!ready || !selectedMedia || calibrating || draggingKey) return;
     const validMetricsCount = liveMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
     if (validMetricsCount === 0) {
       setSaveError(
@@ -346,7 +304,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
         ? 'Intraoral Occlusal, Sagittal & Arch Form Photogrammetry'
         : 'Arnett / Sarver / Ricketts Facial & Smile Aesthetics',
       scientificSource: refMeta.citation,
-      linkedMediaId: selectedMedia?.id,
+      linkedMediaId: selectedMedia.id,
       calibrationValid: Boolean(selectedMedia?.calibration.isCalibrated),
       calibrationSource: selectedMedia?.calibration.source || tr(lang, 'غير معاير', 'Uncalibrated'),
       pixelsPerMm: pixelsPerMm ?? undefined,
@@ -373,12 +331,11 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
   };
 
   const activeDef = catalog.find((c) => c.key === activeKey);
-  const currentModeInfo = PHOTO_MODES.find((pm) => pm.id === mode)!;
   const extraoralModes = PHOTO_MODES.filter((pm) => pm.group === 'extraoral');
   const intraoralModes = PHOTO_MODES.filter((pm) => pm.group === 'intraoral');
 
   return (
-    <div className="space-y-4">
+    <div data-testid="photo-analysis-studio" className="space-y-4">
       {/* Studio Top Strip */}
       <div className="bg-navy-900 text-white rounded-xl border border-navy-800 p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -410,7 +367,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
                 {tr(lang, 'داخل الفم:', 'Intraoral:')}
               </span>
               {intraoralModes.map((pm) => {
-                const hasSaved = patient.analyses.some((a) => a.analysisType === 'photo_analysis' && a.photoViewMode === pm.id);
+                const hasSaved = !!selectPhoto(scope, stage, pm.id, selectedMedia?.id).current;
                 return (
                   <button
                     key={pm.id}
@@ -431,19 +388,15 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
           </div>
 
           <select
+            aria-label={tr(lang, 'صورة التحليل السريري', 'Clinical analysis image')}
             value={selectedMedia?.id || ''}
-            onChange={(e) => setSelectedMediaId(e.target.value)}
+            onChange={(e) => selectImage(e.target.value)}
             className="px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
           >
-            {photoOptions.length === 0 ? (
-              <option value="">{tr(lang, 'لا توجد صور مرفوعة', 'No photos uploaded')}</option>
-            ) : (
-              photoOptions.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title} ({m.stage})
-                </option>
-              ))
-            )}
+            <option value="">{photoOptions.length
+              ? tr(lang, 'اختر صورة لهذه المرحلة', 'Choose an image for this stage')
+              : tr(lang, 'لا توجد صور لهذه المرحلة', 'No images for this stage')}</option>
+            {photoOptions.map(m => <option key={m.id} value={m.id}>{m.title} ({m.stage})</option>)}
           </select>
         </div>
 
@@ -464,6 +417,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
               <span className="text-navy-300 text-[11px]">mm</span>
               <button
                 type="button"
+                disabled={!ready}
                 onClick={() => {
                   setCalibrating((v) => !v);
                   setCalPts([]);
@@ -559,7 +513,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
             {Object.keys(landmarks).length > 0 && (
               <button
                 type="button"
-                onClick={() => setLandmarksByMode((prev) => ({ ...prev, [mode]: {} }))}
+                onClick={() => setLandmarks({})}
                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50 rounded-md"
               >
                 <Trash2 className="w-3 h-3" />
@@ -578,6 +532,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
                   type="button"
                   onClick={() => {
                     setActiveKey(lm.key);
+                    setCalPts([]);
                     setCalibrating(false);
                   }}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs rounded-lg border transition-colors text-start ${
@@ -616,7 +571,9 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
                 }}
               >
                 <div
+                  data-testid="photo-analysis-surface"
                   ref={stageRef}
+                  onPointerCancel={() => setDraggingKey(null)}
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={() => setDraggingKey(null)}
@@ -625,12 +582,14 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
                 >
                   <img
                     src={selectedMedia.originalUrl}
+                    onLoad={e => setLoaded(e.currentTarget.naturalWidth > 0 ? selectedMedia.originalUrl : '')}
+                    onError={() => setLoaded('')}
                     alt={selectedMedia.title}
                     draggable={false}
                     className="w-full h-full object-contain pointer-events-none"
                   />
 
-                  <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+                  {ready && <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
                     {showGuides && mode === 'frontal' && (
                       <g pointerEvents="none">
                         {/* Horizontal Facial Third Lines */}
@@ -1014,7 +973,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
                         </text>
                       </g>
                     ))}
-                  </svg>
+                  </svg>}
                 </div>
               </div>
 
@@ -1028,7 +987,9 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
             </>
           ) : (
             <div className="p-10 text-center text-xs text-navy-300 border border-dashed border-navy-700 rounded-lg">
-              {tr(lang, 'ارفع صورة وجه أو ابتسامة في تبويب الصور لبدء التحليل.', 'Upload a clinical facial or smile photo first.')}
+              {photoOptions.length
+                ? tr(lang, 'اختر صورة للمرحلة الحالية.', 'Select a photo for the current stage.')
+                : tr(lang, 'ارفع صورة وجه أو ابتسامة في تبويب الصور لبدء التحليل.', 'Upload a clinical facial or smile photo first.')}
             </div>
           )}
         </div>
@@ -1050,6 +1011,7 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
             </div>
             <button
               type="button"
+              disabled={!ready || calibrating || !!draggingKey}
               onClick={handleSavePhotoAnalysis}
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold rounded-lg"
             >
@@ -1088,4 +1050,4 @@ export const PhotoAnalysisStudio: React.FC<PhotoAnalysisStudioProps> = ({
       </div>
     </div>
   );
-};
+}

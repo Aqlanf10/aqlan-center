@@ -189,7 +189,25 @@ export interface CalibrationData {
   p2?: { x: number; y: number };
 }
 
+export interface CephRaster {
+  version: "original-pixels-v1";
+  caseId: number;
+  mediaId: string;
+  stage: RecordStage;
+  width: number;
+  height: number;
+}
+
+export interface CephRuler {
+  raster: CephRaster;
+  knownMm: number;
+  p1: { x: number; y: number };
+  p2: { x: number; y: number };
+}
+
 export interface MediaRecord {
+  cephRaster?: CephRaster;
+  cephRuler?: CephRuler;
   id: string;
   title: string;
   mediaKind: MediaKind;
@@ -239,6 +257,8 @@ export interface AnalysisMetric {
 }
 
 export interface MeasurementAnalysis {
+  cephRaster?: CephRaster;
+  cephRuler?: CephRuler;
   id: string;
   title?: string;
   version: number;

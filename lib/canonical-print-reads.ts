@@ -573,7 +573,9 @@ export async function readCanonicalDossierPrint(
           showFinance ? patientLedgerInSnapshot(patientId, q as DbClient).catch(() => null) : Promise.resolve(null),
           showFinance ? patientPlanCurrencies(patientId, q as DbClient).catch(() => null) : Promise.resolve(null),
           getSettingsWith(q),
-          listPatientEndoWith(q, patientId).catch(() => []),
+          // A failed read is not an empty clinical history. The dossier
+          // renders a visible incomplete-section warning for null.
+          listPatientEndoWith(q, patientId).catch(() => null),
         ]);
       return {
         patientData: { patient, visits, appointments },
@@ -664,7 +666,7 @@ export async function readCanonicalPostOpPrint(
         getSettingsWith(q),
       ]);
       if (!patient) return null;
-      return { patient, settings, actorUsername: scope.username };
+      return { patient, settings };
     },
     { errorPrefix: "PRINT_POST_OP", maxBytes: PRINT_MAX_BYTES },
   );

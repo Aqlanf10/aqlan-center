@@ -6,6 +6,9 @@ import { PageHeader } from "./PageHeader";
 import { BUCKET_LABEL, BUCKET_ORDER, sinceAdjustmentText, type FollowupBucket, type NextAppointmentInfo } from "@/lib/ortho-followup";
 import { CLINICAL_FOLLOWUP_BUCKETS, isCanonicalOrthoFollowups, type CanonicalOrthoFollowups as Feed } from "@/lib/canonical-ortho-followup-projection";
 
+const tabClass = (active: boolean) =>
+  `min-h-11 rounded-xl border px-3 text-xs font-extrabold ${active ? "border-navy-800 bg-navy-800 text-white" : "border-slate-300 bg-white text-navy-900 hover:bg-navy-50"}`;
+
 const label = (bucket: FollowupBucket) => bucket === "no_show" ? "غياب مسجّل سابقًا" : bucket === "no_appointment" ? "بلا موعد متابعة دورية مؤكّد" : BUCKET_LABEL[bucket];
 function Booking({ appointment, title }: { appointment: NextAppointmentInfo; title: string }) {
   return <div className="mt-2 rounded-lg bg-slate-50 p-2 text-xs"><p className="font-bold">{title}</p>
@@ -53,10 +56,10 @@ export function CanonicalOrthoFollowups() {
           : <p className="text-xs text-slate-600">«بلا موعد متابعة دورية مؤكّد» لا تعني عدم وجود حجوزات أخرى أو حجوزات تحتاج مراجعة. الغياب المعروض واقعة مسجّلة سابقة.</p>}
       {feed.hasMore ? <p role="status" className="text-sm font-bold text-amber-800">تظهر أول 300 حالة جارية حسب تاريخ بدء الحالة؛ القائمة والأعداد غير كاملة.</p> : null}
       <nav aria-label="فئات متابعة التقويم" className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={selected === "all"} className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm" onClick={() => setActive("all")}>الحالات المعروضة ({feed.rows.length})</button>
-        {allowedBuckets.map(bucket => <button type="button" key={bucket} aria-pressed={selected === bucket} onClick={() => setActive(bucket)} className="min-h-11 rounded-xl border border-navy-200 bg-white px-3 text-sm text-navy-900">{label(bucket)} ({feed.rows.filter(row => row.buckets.includes(bucket)).length})</button>)}
+        <button type="button" aria-pressed={selected === "all"} className={tabClass(selected === "all")} onClick={() => setActive("all")}>الحالات المعروضة ({feed.rows.length})</button>
+        {allowedBuckets.map(bucket => <button type="button" key={bucket} aria-pressed={selected === bucket} onClick={() => setActive(bucket)} className={tabClass(selected === bucket)}>{label(bucket)} ({feed.rows.filter(row => row.buckets.includes(bucket)).length})</button>)}
       </nav>
-      {rows.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-4">لا توجد حالات ضمن الفئة المعروضة.</p> : <ul className="grid gap-3 lg:grid-cols-2">{rows.map(row => <li key={row.caseId} data-testid="canonical-ortho-followup-row" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
+      {rows.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-4">لا توجد حالات ضمن الفئة المعروضة.</p> : <ul className="space-y-2">{rows.map(row => <li key={row.caseId} data-testid="canonical-ortho-followup-row" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
         <Link href={`/patients/${row.patientId}`} className="font-bold text-navy-900 underline underline-offset-4">{row.patientName}</Link>
         <p className="mt-2 text-sm">{row.status === "retention" ? "التثبيت" : "العلاج الجاري"} · آخر شدّة: {row.lastAdjustmentDate ? sinceAdjustmentText(row.daysSinceLast) : "لم تُسجّل شدّة بعد"}</p>
         <p className="text-xs text-slate-600">الاستحقاق وفق فترة المتابعة المسجلة: <bdi>{row.dueDate}</bdi> · {row.nextWeeks} أسابيع</p>
@@ -65,6 +68,8 @@ export function CanonicalOrthoFollowups() {
         {row.schedule?.pastUnresolvedAppointment ? <Booking appointment={row.schedule.pastUnresolvedAppointment} title="موعد متابعة مضى ولم يُغلق" /> : null}
         {row.schedule?.reviewAppointments.map(appointment => <Booking key={appointment.id} appointment={appointment} title="حجز يحتاج مراجعة ارتباطه بالمتابعة" />)}
         {row.schedule?.otherAppointments.map(appointment => <Booking key={appointment.id} appointment={appointment} title="حجز آخر ضمن نطاقك" />)}
+        <Link prefetch={false} href={`/patients/${row.patientId}?tab=treatment&sub=ortho&orthoCaseId=${row.caseId}&orthoPreview=1`}
+          className="mt-2 inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-navy-50">ملف التقويم</Link>
       </li>)}</ul>}
     </>}
   </div>;
