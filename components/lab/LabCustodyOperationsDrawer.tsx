@@ -32,11 +32,15 @@ export function LabCustodyOperationsDrawer({
   staffDirectory = [],
   onClose,
   onMutated,
+  canWrite = true,
+  canLoadStaff = true,
 }: {
   orderId: number | null;
   staffDirectory?: StaffMember[];
   onClose: () => void;
   onMutated?: () => void;
+  canWrite?: boolean;
+  canLoadStaff?: boolean;
 }) {
   const [detail, setDetail] = useState<LabOrderCustodyDetail | null>(null);
   const [staff, setStaff] = useState<StaffMember[]>(staffDirectory);
@@ -77,6 +81,7 @@ export function LabCustodyOperationsDrawer({
       const res = await fetch(`/api/lab/operations?orderId=${id}`, { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) {
+        setDetail(null);
         setError(data.message ?? "تعذّر تحميل سلسلة الحيازة.");
         return;
       }
@@ -88,7 +93,7 @@ export function LabCustodyOperationsDrawer({
       setStorageDrawer(d.storageDrawer ?? "");
       setStorageSlot(d.storageSlot ?? "");
       setError(null);
-      if (staffDirectory.length === 0) {
+      if (canLoadStaff && staffDirectory.length === 0) {
         const dashRes = await fetch("/api/lab/operations", { cache: "no-store" });
         if (dashRes.ok) {
           const dash = await dashRes.json();
@@ -98,7 +103,7 @@ export function LabCustodyOperationsDrawer({
     } catch {
       setError("حدث خطأ أثناء تحميل بيانات الحيازة.");
     }
-  }, [staffDirectory.length]);
+  }, [staffDirectory.length, canLoadStaff]);
 
   useEffect(() => {
     if (!orderId) return;
@@ -135,6 +140,7 @@ export function LabCustodyOperationsDrawer({
   if (!orderId) return null;
 
   async function postOp(payload: Record<string, unknown>, okMessage: string) {
+    if (!canWrite) return;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -208,8 +214,9 @@ export function LabCustodyOperationsDrawer({
         {error && <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 font-bold text-red-700">{error}</div>}
         {message && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 font-bold text-emerald-800">{message}</div>}
 
+        {!canWrite ? <p className="text-sm text-slate-600">السجل للقراءة فقط؛ توثيق الحركات يتطلب صلاحية تعديل أعمال المختبر.</p> : null}
         {detail && (
-          <>
+          <fieldset disabled={!canWrite} className="min-w-0 space-y-4">
             {detail.linkedAppointments.filter((a) => a.needsCustodyReview).map((a) => (
               <div key={a.id} role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-bold text-amber-950">
                 على منسق المعامل مراجعة موعد التركيب النهائي ({a.scheduledDate}، {a.scheduledTime}): القطعة النهائية ليست في درج العيادة الآن. الموعد لم يُلغَ ولم تُرسل رسالة.
@@ -253,7 +260,7 @@ export function LabCustodyOperationsDrawer({
             )}
 
             {/* Responsibility assignment + Substitute handover */}
-            <section className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2">
+            {canLoadStaff ? <section className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <h4 className="font-black text-navy-950">تعيين المسؤولين من حسابات النظام</h4>
                 <div className="grid gap-2 sm:grid-cols-3">
@@ -339,7 +346,7 @@ export function LabCustodyOperationsDrawer({
                   </button>
                 </div>
               </div>
-            </section>
+            </section> : null}
 
             {/* 8 Handoffs + 9th Doctor Sign-Off Form */}
             <section className="space-y-3 rounded-xl border border-slate-200 p-3">
@@ -506,7 +513,7 @@ export function LabCustodyOperationsDrawer({
                 </ul>
               )}
             </section>
-          </>
+          </fieldset>
         )}
       </div>
     </div>

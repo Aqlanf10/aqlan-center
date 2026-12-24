@@ -57,7 +57,7 @@ export default async function LabOrderPrintPage({
       const res = await readTaskDispatch(selected.handle,Number(task),orderId).catch(()=>notFound());
       return { order: res.order, settings: res.settings, custody: null };
     }
-    try {
+    {
       const {selectRequestStaffEnvelope} = await import("@/lib/staff-session-admission");
       const selected = await selectRequestStaffEnvelope();
       if (selected.kind === "denied") notFound();
@@ -70,9 +70,8 @@ export default async function LabOrderPrintPage({
         if (!ctx) notFound();
         return ctx;
       }
-    } catch {
-      // Unit tests without Next.js request context fall through cleanly to legacy mock session.
     }
+    // Only an explicitly admitted legacy session reaches this reader.
     const session = await requireSession();
     const allowedLegacy = mode === "dispatch"
       ? Boolean(session && (session.role === "admin" || session.role === "doctor"))
