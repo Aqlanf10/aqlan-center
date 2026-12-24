@@ -73,7 +73,7 @@ import {
 } from "./dental/invoice-display-groups";
 import { newIdempotencyKey } from "@/lib/idempotency-key";
 import { invoiceCatalogPrice, type InvoiceCatalogService } from "@/lib/invoice-catalog-price";
-import { SavedInvoiceLabOrders, LabWorkOrderLink, LabWorkDraftFields, appendLabRetirement, newLabWorkDraft, useLabWorkCapability } from "./LabWorkDraftFields";
+import { CanonicalInvoiceLabOrders, SavedInvoiceLabOrders, LabWorkOrderLink, LabWorkDraftFields, appendLabRetirement, newLabWorkDraft, useLabWorkCapability } from "./LabWorkDraftFields";
 import type { LabWorkDraft, LabWorkRetirement } from "@/lib/lab-work-intent-contract";
 import { hasExactLabOriginReceipt } from "@/lib/lab-origin-receipt";
 import { serializeLabTeeth, type LabToothMap } from "@/lib/lab";
@@ -394,6 +394,7 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
   const [error, setError] = useState<string | null>(null);
   const [collectOpen, setCollectOpen] = useState(false);
   const [receipt, setReceipt] = useState<number | null>(null);
+  const [labOrdersOpen,setLabOrdersOpen]=useState(false);
   const [collectionNotice,setCollectionNotice]=useState<string|null>(null);
   const pendingReceipt=useRef<number|null>(null);
   const sequence = useRef(0);
@@ -470,6 +471,10 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
         <p className="text-xs text-slate-500">{formatClinicDate(invoice.createdAt, ledger.clinicTimeZone ?? CLINIC_ZONE_FALLBACK)}</p>
       </li>)}</ul>}
     </section> : null}
+    {canInvoice && has("clinical.lab.view") && <details data-testid="canonical-invoice-lab-orders" className="rounded-2xl border border-slate-200 bg-white p-4" onToggle={event=>setLabOrdersOpen(event.currentTarget.open)}>
+      <summary className="min-h-11 cursor-pointer text-sm font-bold text-navy-900">إرساليات المختبر المرتبطة بالفواتير</summary>
+      {labOrdersOpen && <div className="mt-3"><CanonicalInvoiceLabOrders patientId={patientId}/></div>}
+    </details>}
     {canPayment ? <section aria-label="الدفعات"><h3 className="mb-2 text-sm font-bold">الدفعات ({ledger.payments.length})</h3>
       {ledger.payments.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-500">لا دفعات.</p> : <ul className="space-y-2">{ledger.payments.map(payment => <li key={payment.id} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm">
         <div className="flex flex-wrap justify-between gap-2"><span className="font-bold"><bdi>{payment.receiptNumber}</bdi> · {payment.kind === "refund" ? "مرتجع" : "قبض"}</span><bdi className="font-extrabold">{formatMoney(payment.amountMinor, payment.currency)}</bdi>
