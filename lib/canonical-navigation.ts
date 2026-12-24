@@ -40,6 +40,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/ortho", label: "متابعة التقويم", anyOf: ["clinical.ortho.view"], record: "patient", exact: true, description: "حالات المتابعة ضمن نطاق مرضاك؛ تفاصيل المواعيد حسب نطاق مواعيدك المستقل." },
  { href: "/lab", label: "المختبر", anyOf: ["clinical.lab.view"], record: "patient", exact: true, description: "أعمال المختبر ضمن نطاق مرضاك: المتأخر والمستحق اليوم وما وصل ولم يُركّب؛ والمتابعة الشاملة لمن نطاقه كل المرضى." },
  { href: "/my-work", label: "عملي السريري", anyOf: ["clinical.referrals.manage"], record: "patient", exact: true, description: "الإحالات إليك ومنك وما عاد إليك ضمن نطاق مرضاك، وجدول مواعيدك اليوم؛ لحساب مرتبط بطبيب." },
+ { href: "/messages", label: "الرسائل", anyOf: ["messages.use"], exact: true, description: "محادثات الطاقم والمرضى ضمن الصلاحية والنطاق." },
  { href: "/reports", label: "التقارير", anyOf: ["reports.operational.view", "reports.financial.view"], exact: true, description: "التقارير التشغيلية والمالية بحسب الإذن ونطاق كل تقرير." },
  { href: "/finance", label: "الصندوق والورديات", anyOf: ["finance.shifts.view"], exact: true, description: "إجماليات الصندوق، تفاصيل الحركات المسموحة، وفتح الوردية وإقفالها بحسب صلاحياتك." },
  { href: "/finance/insurance", label: "ذمم شركات التأمين", anyOf: ["reports.financial.view"], exact: true, description: "كشف ذمم وموافقات وتحصيلات شركات التأمين مصنّفة بكل عملة على حدة." },

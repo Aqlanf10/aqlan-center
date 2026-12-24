@@ -29,6 +29,7 @@ const db = await import("../../lib/db");
 const settingsUsers = await import("../../lib/canonical-settings-users");
 const reportsAuditExec = await import("../../lib/canonical-reports-audit-executive");
 const messagesMod = await import("../../lib/canonical-messages");
+const messageAttachments = await import("../../lib/canonical-message-attachment");
 const inventoryMod = await import("../../lib/canonical-inventory-remaining");
 
 const ACCOUNTS = {
@@ -335,6 +336,30 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect(denied.status).toBe(403); // patient-all is not appointment-all.
     const scoped = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base), await asHandle("ownCommissionDoctor"));
     expect(scoped.status).toBe(403);
+  });
+
+  it("requires attachment participation, current messages grant and patient scope; deleted bytes never leave the server", async () => {
+    const sender = fx.ids.settingsOps, recipient = fx.ids.ownCommissionDoctor;
+    const file = await fx.pool.query<{ id: number }>(`INSERT INTO messages(sender_type,sender_user_id,recipient_type,recipient_user_id,kind,file_name,file_mime,file_size,file_data)
+      VALUES('user',$1,'user',$2,'file','SYN.pdf','application/pdf',5,'JVBERi0=') RETURNING id`, [sender, recipient]);
+    const id = file.rows[0].id;
+    const mine = await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), id, "file");
+    expect(mine.status).toBe(200);
+    expect(mine.headers.get("cache-control")).toBe("private, no-store");
+    expect(await mine.text()).toBe("%PDF-");
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), id, "file")).status).toBe(200);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("owner"), id, "file")).status).toBe(404);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("costViewer"), id, "file")).status).toBe(403);
+    const patient = await fx.pool.query<{ id: number }>(`INSERT INTO patients(patient_number,full_name) VALUES('SYN-MSG-P','SYN attachment patient') RETURNING id`);
+    const voice = await fx.pool.query<{ id: number }>(`INSERT INTO messages(sender_type,sender_patient_id,recipient_type,kind,voice_mime,voice_data,voice_ms)
+      VALUES('patient',$1,'staff_all','voice','audio/webm','YWJjZA==',1000) RETURNING id`, [patient.rows[0].id]);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), voice.rows[0].id, "voice")).status).toBe(200);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), voice.rows[0].id, "voice")).status).toBe(404);
+    await fx.pool.query("UPDATE messages SET deleted_at=NOW() WHERE id=$1", [id]);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), id, "file")).status).toBe(404);
+    const thread = await asActor("settingsOps", () => messagesMod.canonicalMessagesGet(new Request(`http://localhost/api/messages?withUser=${recipient}`)));
+    expect(thread?.status).toBe(200);
+    expect((await thread!.json()).messages.find((entry: { id: number }) => entry.id === id)).toMatchObject({ fileName: null, fileMime: null, fileSize: null, body: null });
   });
 
   it("supports canonical colleague messaging, saved reports ownership, and guarded legacy inventory item creation", async () => {

@@ -174,6 +174,16 @@ export async function loadLockedSessionAuthority(client: DbClient, session: Veri
  if(!revalidateVerifiedDurableSession(session))refuse("SESSION_EXPIRED");
  return proof;
 }
+/** Exclusive self-credential writer: only the subject of the signed session,
+ * never an administrator-selected target or a role-based identity. There is no
+ * staff-management capability gate for changing one's OWN password; the writer
+ * must verify the current credential and preserve the entire authority tuple. */
+export async function loadExclusiveSelfPasswordAuthority(client: DbClient, session: VerifiedDurableSession, schema: string) {
+ const proof = await proveSession(client, session, schema, " FOR SHARE");
+ if (!revalidateVerifiedDurableSession(session)) refuse("SESSION_EXPIRED");
+ return proof;
+}
+
 /** Writer evidence for a transaction that already holds the EXCLUSIVE lifecycle
  * fence (authority writers). Row locks are FOR UPDATE-free shares: the exclusive
  * fence already excludes every other authority writer and admitted reader. */
