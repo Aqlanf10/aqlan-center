@@ -3,7 +3,8 @@
  * owned PostgreSQL database and server. Synthetic data only; zero DDL on requests.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
+import { httpTestCredential } from "./_credentials";
+import { openCanonicalJourney, journeyPassword, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
   owner: {
@@ -11,6 +12,7 @@ const ACCOUNTS = {
     role: "admin",
     display: "المالك التجريبي",
   },
+  adminZero: { username: "canon-f50-admin-zero", role: "admin", display: "مدير دون منح", grants: {} },
   opsCoord: {
     username: "canon-f50-ops",
     role: "reception",
@@ -162,5 +164,31 @@ it("restores the classic daily report link and full view only for the canonical 
       await context.close();
     }
   }
+  expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("owner setup status is restricted to the protected canonical owner, not administrator label", async () => {
+  const owner = await journey.login("owner");
+  const admin = await journey.login("adminZero");
+  const doctor = await journey.login("ownDoc");
+  const path = "/api/settings/owner-setup";
+  const result = await journey.api(path, owner.cookie);
+  expect(result.status).toBe(200);
+  expect(result.headers.get("cache-control")).toContain("no-store");
+  const payload = await result.json();
+  expect(payload).toMatchObject({ entryMode: "canonical", currentUserIsOwner: true, currentUserEligible: false, pendingChallengeExpiresAt: null });
+  expect(payload.environmentLabel).not.toMatch(/db=|proj=|renv=/);
+  for (const login of [admin, doctor]) {
+    expect(login.status).toBe(200);
+    const refusal = await journey.api(path, login.cookie);
+    expect(refusal.status).toBe(403);
+    expect(refusal.headers.get("cache-control")).toContain("no-store");
+    expect(await refusal.json()).not.toHaveProperty("ownerSummary");
+  }
+  const changed = await journey.api("/api/auth/password", admin.cookie, { method:"POST", body: JSON.stringify({currentPassword:journeyPassword(ACCOUNTS.adminZero.username),newPassword:httpTestCredential("canon-f50-new-admin-password")})});
+  expect(changed.status).toBe(200);
+  const stale = await journey.api(path, admin.cookie);
+  expect(stale.status).toBe(401);
+  expect(stale.headers.get("cache-control")).toContain("no-store");
   expect(await journey.ddlLog()).toEqual([]);
 });

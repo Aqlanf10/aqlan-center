@@ -403,7 +403,22 @@ it("governed HR: identity reconcile is explicit, owner-protected and rotates the
    await limited.goto(journey.baseUrl+"/hr?tab=identity");
    await limited.getByTestId("identity-gap-summary").waitFor();
    expect(await limited.getByTestId("identity-reconcile-section").count()).toBe(0);
+   await limited.goto(journey.baseUrl+"/hr?tab=staff");
+   await limited.getByRole("link", { name:"ملف هوية من حساب دليل اصطناعي", exact:true }).click();
+   await limited.getByRole("button", { name:"تعديل بيانات الموظف", exact:true }).click();
+   const editor = limited.getByRole("dialog");
+   await editor.getByLabel("الاسم الكامل", {exact:true}).fill("ملف هوية اصطناعي مصحح");
+   const before = (await journey.db.query("SELECT work_status,hire_date,end_date FROM hr_staff WHERE id=$1",[receipt.people[0].staffId])).rows[0];
+   const [patched] = await Promise.all([
+     limited.waitForResponse(r=>new URL(r.url()).pathname==="/api/hr/staff/"+receipt.people[0].staffId && r.request().method()==="PATCH"),
+     editor.getByRole("button",{name:"حفظ",exact:true}).click(),
+   ]);
+   expect(patched.status()).toBe(200);
+   const submitted=patched.request().postDataJSON();
+   for (const key of ["workStatus","hireDate","endDate","contractKind"]) expect(submitted).not.toHaveProperty(key);
+   expect((await journey.db.query("SELECT full_name,work_status,hire_date,end_date FROM hr_staff WHERE id=$1",[receipt.people[0].staffId])).rows[0]).toMatchObject({...before,full_name:"ملف هوية اصطناعي مصحح"});
+   expect((await journey.api("/api/auth/me",fresh.cookie)).status).toBe(200);
   }finally{await limited.close();}
   expect(await journey.ddlLog()).toEqual([]);
  }finally{await owner.close();}
-});
+}, 90_000);
