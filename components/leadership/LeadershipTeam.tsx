@@ -172,36 +172,36 @@ function InventoryAlerts() {
   );
 }
 
-export function LeadershipTeam() {
+export function LeadershipTeam({allowTasks=true,allowAttendance=true,allowInventory=true,showModuleLinks=true}: {allowTasks?:boolean;allowAttendance?:boolean;allowInventory?:boolean;showModuleLinks?:boolean}={}) {
   const [attendance, setAttendance] = useState(false);
   const [inventory, setInventory] = useState(false);
   return (
     <div className={styles.stack}>
-      <LeadershipTasks />
-      <nav className={styles.moduleLinks} aria-label="مصادر الفريق">
+      {allowTasks ? <LeadershipTasks /> : null}
+      {showModuleLinks ? <nav className={styles.moduleLinks} aria-label="مصادر الفريق">
         <a href="/hr?tab=staff">ملفات الطاقم</a>
         <a href="/hr?tab=leaves">الإجازات</a>
         <a href="/appointments">أوقات الأطباء وقواعد الحجز</a>
         <a href="/settings/audit">سجل الإجراءات</a>
-      </nav>
-      <button
+      </nav> : null}
+      {allowAttendance ? <button
         type="button"
         className={styles.disclosure}
         aria-expanded={attendance}
         onClick={() => setAttendance((v) => !v)}
       >
         الحضور المسجّل <span>{attendance ? "إخفاء" : "عرض القراءة"}</span>
-      </button>
-      {attendance && <Attendance />}
-      <button
+      </button> : null}
+      {attendance && allowAttendance && <Attendance />}
+      {allowInventory ? <button
         type="button"
         className={styles.disclosure}
         aria-expanded={inventory}
         onClick={() => setInventory((v) => !v)}
       >
         تنبيهات المخزون <span>{inventory ? "إخفاء" : "عرض القراءة"}</span>
-      </button>
-      {inventory && <InventoryAlerts />}
+      </button> : null}
+      {inventory && allowInventory && <InventoryAlerts />}
     </div>
   );
 }
