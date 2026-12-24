@@ -69,6 +69,28 @@ function coherentVisit(snapshot: Snapshot, patientId: number): boolean {
     && activeRows.every((row) => row.id === snapshot.visit?.visitId);
 }
 
+// The canonical response explicitly identifies which groups it omitted.
+// Never treat a missing clinical checklist as empty, or let the client infer
+// "paid" from an omitted financial group. The server owns the stepper.
+function adaptGovernedVisit(payload: { projection?: { checklist?: string; balances?: boolean }; visit?: CockpitVisit | null }) {
+  const projection = payload?.projection;
+  if (!projection || !["care", "operational", "none"].includes(projection.checklist ?? "")
+    || typeof projection.balances !== "boolean" || !Object.hasOwn(payload, "visit")) return undefined;
+  const row = payload.visit;
+  if (row === null) return null;
+  if (!row || !Array.isArray(row.stepper?.steps)) return undefined;
+  if (projection.checklist !== "none" && (!Array.isArray(row.checklist) || !Number.isInteger(row.attention))) return undefined;
+  if (projection.checklist === "care" && !Array.isArray(row.alerts)) return undefined;
+  if (projection.balances && !Array.isArray(row.balances)) return undefined;
+  if (!projection.balances && (row.stepper.current === "paid" || row.stepper.steps.some(step => step?.key === "paid"))) return undefined;
+  return {
+    ...row,
+    ...(projection.checklist === "none" ? { checklist: null, attention: null } : {}),
+    ...(projection.checklist !== "care" ? { alerts: null, historyAlerts: null, editableAlert: null } : {}),
+    ...(projection.balances ? {} : { balances: null }),
+  };
+}
+
 /** Read/command ownership for the existing cockpit, not a second visit engine. */
 export function usePatientCockpitReadiness({ patientId, patientName, patientPhone, fallbackAlert, confirmedAlert, summary, chairCount, onChanged }: {
   patientId: number; patientName: string; patientPhone: string | null; fallbackAlert: string | null;
@@ -76,7 +98,9 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
   summary: WorkflowSummary | null; chairCount: number; onChanged: () => void;
 }) {
   const session = useSession();
-  const authority = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
+  const governed = session?.canonical === true;
+  const principal = session?.username;
+  const authority = JSON.stringify([principal, session?.role, session?.permissions ?? null, governed, session?.isOwner, session?.patientScope, session?.capabilities]);
   const alertScope = patientAlertScope(patientId, session);
   const confirmed = confirmedAlert?.scope === alertScope ? confirmedAlert : undefined;
   const confirmedRevision = confirmed?.revision ?? 0;
@@ -91,8 +115,9 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
   const generation = useRef(0);
   const actionGeneration = useRef(0);
   const controller = useRef<AbortController | null>(null);
-  const canOperate = !!session && ["admin", "reception", "doctor"].includes(session.role);
-  const canRead = !!session && ["admin", "reception", "doctor", "assistant"].includes(session.role);
+  // A filtered "own" queue is never evidence that a chair is free.
+  const managesAll = session?.isOwner === true || (session?.patientScope === "all" && session.capabilities?.includes("visits.manage") === true);
+  const canRead = governed ? managesAll : !!session && ["admin", "reception", "doctor", "assistant"].includes(session.role);
   // Re-entering an earlier principal after A→B→A must obtain a new grant too.
   // Changing summary/alert text alone does not discard clinical warning history.
   useLayoutEffect(() => () => { setCachedAlerts(null); }, [alertScope]);
@@ -129,11 +154,13 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
         const payload = await response.json();
         if (!current()) return;
         if (next.denied) { publish(); return; }
+        if (governed && payload) payload.visit = adaptGovernedVisit(payload);
         if (!payload || !Object.hasOwn(payload, "visit") || !validReadiness(payload.visit, patientId)) throw new Error("readiness");
         // A 200 may still carry the API's deliberately redacted clinical view.
         // It cannot grant a cached/local warning or restore a denied scope.
-        if (payload.visit !== null && payload.visit.alerts === null) { deny(); publish(); return; }
+        if (!governed && payload.visit !== null && payload.visit.alerts === null) { deny(); publish(); return; }
         next.visit = payload.visit; next.readiness = "ready";
+        if (governed && payload.projection.checklist !== "care") { setCachedAlerts(null); publish(); return; }
         setCachedAlerts({ scope: alertScope, sources: {
           alerts: payload.visit?.alerts ?? [], historyAlerts: payload.visit?.historyAlerts,
           editableAlert: payload.visit?.editableAlert, confirmedAlertRevision: confirmedRevision,
@@ -155,8 +182,21 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
         }
         const payload = await response.json();
         if (!current()) return;
-        if (!validChairs(payload)) throw new Error("chairs");
-        next.chairs = payload; next.chairsState = "ready";
+        if (governed) {
+          // Re-check the principal and full scope before interpreting any
+          // projected rows as a complete chair map, including on each move.
+          const me = await fetch("/api/auth/me", { cache: "no-store", signal: abort.signal });
+          const actor = me.ok ? await me.json() : null;
+          if (!current()) return;
+          if (actor?.canonical !== true || actor.username !== principal ||
+            (actor.isOwner !== true && (actor.patientScope !== "all" || !Array.isArray(actor.capabilities) || !actor.capabilities.includes("visits.manage"))) ||
+            payload?.canManage !== true || typeof payload.projection?.note !== "boolean") {
+            next.chairsState = "unavailable"; deny(); publish(); return;
+          }
+        }
+        const rows = governed ? payload.visits : payload;
+        if (!validChairs(rows)) throw new Error("chairs");
+        next.chairs = rows; next.chairsState = "ready";
       } catch {
         if (!current()) return;
         next.chairsState = "unavailable";
@@ -185,7 +225,7 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
       }
       return next;
     } finally { if (timeout !== undefined) clearTimeout(timeout); }
-  }, [alive, canRead, patientId, scope, alertScope, confirmedRevision]);
+  }, [alive, canRead, governed, principal, patientId, scope, alertScope, confirmedRevision]);
 
   useLayoutEffect(() => {
     lifetime.current = { scope, mounted: true };
@@ -221,6 +261,7 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
   const chairsState = canRead ? current?.chairsState ?? "loading" : "unavailable";
   const visit = readiness === "ready" ? current?.visit ?? null : null;
   const coherent = current !== null && coherentVisit(current, patientId);
+  const canOperate = governed ? managesAll && coherent && !current?.denied : !!session && ["admin", "reception", "doctor"].includes(session.role);
   const freeChairs = coherent && current ? availableChairs(current.chairs, visit, chairCount) : [];
   const selectedChair = chairChoice?.scope === scope && freeChairs.includes(chairChoice.chair) ? chairChoice.chair : freeChairs[0] ?? null;
   // Workflow's openVisit can be from an earlier day or a stale parent read. It
@@ -250,6 +291,7 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
     try {
       const fresh = await reload();
       if (!actionAlive() || fresh?.readiness !== "ready") return;
+      if (governed && (fresh.denied || !coherentVisit(fresh, patientId))) return;
       if ((fresh.visit?.visitId ?? null) !== expectedVisit || (fresh.visit && (fresh.visit.signedAt !== null || fresh.visit.status === "done"))) {
         showMessage({ tone: "warn", text: "تغيّرت الزيارة؛ راجع الحالة الجديدة قبل إعادة الإجراء." }); return;
       }
@@ -260,7 +302,7 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
         rejectDenied(response);
         const payload = await response.json().catch(() => null);
         if (!actionAlive()) return;
-        if (!response.ok) throw new Error(payload?.message ?? "تعذّر إقرار الجاهزية.");
+        if (!response.ok || (governed && (payload?.ok !== true || !dateValid(payload?.clearedAt)))) throw new Error(payload?.message ?? "تعذّر إقرار الجاهزية.");
         showMessage({ tone: "ok", text: "حُفظ إقرار المراجعة؛ تُحدّث الحالة من الخادم." });
       } else {
         if (!coherentVisit(fresh, patientId) || requestedChair === null || (fresh.visit && !["waiting", "called"].includes(fresh.visit.status))
@@ -275,7 +317,7 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
           const payload = await response.json().catch(() => null);
           if (!actionAlive()) return; // A sent write is not rolled back by retiring its UI owner.
           if (!response.ok) throw new Error(payload?.message ?? "لم يتأكد تسجيل الوصول؛ راجع زيارة اليوم قبل المحاولة التالية.");
-          if (!positiveId(payload?.id) || payload.patientId !== patientId) throw new Error("نتيجة تسجيل الوصول غير مكتملة؛ راجع زيارة اليوم.");
+          if (!positiveId(payload?.id) || payload.patientId !== patientId || (governed && payload.status !== "waiting")) throw new Error("نتيجة تسجيل الوصول غير مكتملة؛ راجع زيارة اليوم.");
           visitId = payload.id;
           const verified = await reload();
           if (!actionAlive()) return;
@@ -297,7 +339,8 @@ export function usePatientCockpitReadiness({ patientId, patientName, patientPhon
         rejectDenied(response);
         const payload = await response.json().catch(() => null);
         if (!actionAlive()) return;
-        if (!response.ok) throw new Error(payload?.message ?? "تعذّر الإدخال إلى الكرسي.");
+        if (!response.ok || (governed && (payload?.id !== visitId || payload.patientId !== patientId ||
+            payload.status !== "in_chair" || payload.chair !== requestedChair))) throw new Error(payload?.message ?? "تعذّر الإدخال إلى الكرسي.");
         showMessage(typeof payload?.warning === "string" ? { tone: "warn", text: payload.warning } : { tone: "ok", text: `على الكرسي ${requestedChair}` });
       }
       if (actionAlive()) onChanged();

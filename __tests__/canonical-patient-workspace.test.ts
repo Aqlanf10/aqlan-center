@@ -38,6 +38,16 @@ describe("canonical familiar patient workspace",()=>{
     expect(canonicalPatientWorkspace(authority("clinical.xrays.upload"),{...view,care:false}).tabs).toEqual(["summary","files"]);
     expect(canonicalPatientGrant(authority("clinical.xrays.upload"),"clinical.xrays.view")).toBe(false);
   });
+  it("adds only the signed checkout tab for a separately admitted checkout account; never creates clinical or finance scope",()=>{
+    expect(canonicalPatientWorkspace(authority(),{...view,care:false,balances:false},true)).toEqual({tabs:["summary","today"],treatmentTabs:[]});
+    expect(canonicalPatientWorkspace({...authority(),patientScope:"none"},{...view,care:false,balances:false},true)).toEqual({tabs:[],treatmentTabs:[]});
+  });
+  it("admits the invoice/lab viewer without giving ledger access or payment authority",()=>{
+    const grants=authority("finance.invoices.view","clinical.lab.view");
+    expect(canonicalPatientWorkspace(grants,{...view,balances:false}).tabs).toEqual(["summary","treatment","account"]);
+    expect(canonicalPatientGrant(grants,"finance.patient-ledger.view")).toBe(false);
+    expect(canonicalPatientGrant(grants,"finance.payments.collect")).toBe(false);
+  });
   it("patient prescription read/write grant stays independent",()=>{
     expect(canonicalPatientWorkspace(authority("clinical.prescriptions.write"),{...view,care:false}).tabs).toEqual(["summary","prescriptions"]);
   });

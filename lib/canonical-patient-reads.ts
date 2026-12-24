@@ -197,7 +197,7 @@ export interface CanonicalPatientFile {
   readonly visits?: readonly Visit[];
   /** Present only with an appointment scope; `own` lists this clinician's appointments. */
   readonly appointments?: readonly Appointment[];
-  readonly projection: PatientDirectoryProjection & { readonly appointments: "none" | "own" | "all" };
+  readonly projection: PatientDirectoryProjection & { readonly appointments: "none" | "own" | "all"; readonly canPrescribe?: boolean };
 }
 
 export async function readCanonicalPatientFile(session: VerifiedDurableSession, patientId: number): Promise<CanonicalPatientFile> {
@@ -218,7 +218,12 @@ export async function readCanonicalPatientFile(session: VerifiedDurableSession, 
       ...(appointmentScope.kind === "none" ? {} : {
         appointments: await listPatientAppointmentsWith(query, patientId, appointmentScope.kind === "own" ? appointmentScope.clinicianPartyId : null),
       }),
-      projection: { ...projection, appointments: appointmentScope.kind },
+      // The dialog needs a verified clinical context, not merely a role label.
+      // The write transaction independently rechecks the clinician and the grant.
+      projection: { ...projection, appointments: appointmentScope.kind,
+        ...(projection.care && scope.clinicianPartyId !== null && scope.granted("clinical.prescriptions.write")
+          ? { canPrescribe: true } : {}),
+      },
     };
   });
 }

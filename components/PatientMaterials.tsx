@@ -29,8 +29,10 @@ interface MaterialMovement {
 export function PatientMaterials({
   patientId,
   visits = [],
+  readOnly = false,
 }: {
   patientId: number;
+  readOnly?: boolean;
   visits?: { id: number; arrivedAt: string }[];
 }) {
   const [consumptions, setConsumptions] = useState<MaterialMovement[]>([]);
@@ -51,15 +53,16 @@ export function PatientMaterials({
     try {
       const [matRes, invRes] = await Promise.all([
         fetch(`/api/patients/${patientId}/materials`, { cache: "no-store" }),
-        fetch("/api/inventory", { cache: "no-store" }),
+        readOnly ? null : fetch("/api/inventory", { cache: "no-store" }),
       ]);
 
+      if (readOnly && !matRes.ok) throw new Error("materials_unavailable");
       if (matRes.ok) {
         const data = await matRes.json();
         setConsumptions(Array.isArray(data) ? data : data.movements ?? []);
       }
 
-      if (invRes.ok) {
+      if (invRes?.ok) {
         const invData = await invRes.json();
         const rawItems = (invData.items ?? invData) as InventoryItem[];
         setItems(rawItems.filter((i) => i.isActive !== false));
@@ -70,7 +73,7 @@ export function PatientMaterials({
     } finally {
       setLoading(false);
     }
-  }, [patientId]);
+  }, [patientId, readOnly]);
 
   useEffect(() => {
     void load();
@@ -123,20 +126,20 @@ export function PatientMaterials({
           <h3 className="text-sm font-bold text-navy-900">المستهلكات والمواد الطبية المصروفة للمريض</h3>
           <p className="text-xs text-slate-500">تتبع المواد المستخدمة في جلسات العلاج وربطها بالمخزن المباشر</p>
         </div>
-        <button
+        {!readOnly ? <button
           type="button"
           onClick={() => setShowAdd(!showAdd)}
           className="rounded-xl bg-navy-800 px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-90"
         >
           {showAdd ? "إلغاء" : "+ صرف مادة من المخزن"}
-        </button>
+        </button> : null}
       </div>
 
       {error ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>
       ) : null}
 
-      {showAdd ? (
+      {!readOnly && showAdd ? (
         <form onSubmit={submitConsumption} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
           <h4 className="text-xs font-bold text-navy-900">تسجيل صرف مادة سنية لعلاج المريض</h4>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -219,16 +222,16 @@ export function PatientMaterials({
         </form>
       ) : null}
 
-      {loading ? (
+      {readOnly && error ? null : loading ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-400">
           جارٍ التحميل…
         </p>
       ) : consumptions.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center">
           <p className="text-sm font-bold text-slate-600">لا توجد مواد مسجلة مصروفة لهذا المريض بعد</p>
-          <p className="mt-1 text-xs text-slate-400">
+          {!readOnly ? <p className="mt-1 text-xs text-slate-400">
             يمكنك تسجيل استهلاك المواد (البنج، الحشوات، الغرسات، مستلزمات التقويم) لحفظ سجل دقيق لتكلفة علاج المريض
-          </p>
+          </p> : null}
         </div>
       ) : (
         <div className="space-y-2">

@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { rasterForMedia, rulerScale, sameRaster } from '@/lib/orthocore/cephRaster';
+import { cephScope, selectCephImage } from '@/lib/orthocore/cephImageScope';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -93,52 +95,49 @@ function computeToothPolygon(apex: Point2D, tip: Point2D, widthNorm = 0.018): st
   return `${p1} ${p2} ${p3} ${p4} ${p5} ${p6}`;
 }
 
-export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
-  patient,
-  stage,
-  lang,
-  role,
-  actorName,
-  actorUserId,
-  orthoPerms,
-  onChange,
-}) => {
-  const cephMediaOptions = patient.media.filter((m) => m.mediaKind === 'radiograph' || m.mediaKind === 'photo');
-  const defaultCephMedia =
-    cephMediaOptions.find((m) => m.viewType === 'lateral_ceph' && m.stage === stage) ||
-    cephMediaOptions.find((m) => m.viewType === 'lateral_ceph') ||
-    cephMediaOptions[0] ||
-    null;
+export const CephTracingStudio: React.FC<CephTracingStudioProps> = props => (
+  <CaseTracing key={JSON.stringify([props.patient.id, props.patient.patientNumericId, props.patient.caseNumericId, props.actorUserId])} {...props} />
+);
 
-  const [selectedMediaId, setSelectedMediaId] = useState<string>(defaultCephMedia?.id || '');
-  const selectedMedia = patient.media.find((m) => m.id === selectedMediaId) || defaultCephMedia;
+type Landmarks = Record<string, Point2D>;
 
-  const cephHistory = useMemo(
-    () => patient.analyses.filter((a) => a.analysisType === 'cephalometric' && !a.isManualEntry && a.analysisSystem !== 'manual'),
-    [patient.analyses],
-  );
-  const existingCeph = cephHistory.find((a) => a.stage === stage) || null;
+function CaseTracing(props: CephTracingStudioProps) {
+  const { patient, stage } = props;
+  const [selected, setSelected] = useState<Partial<Record<RecordStage, string>>>({});
+  const [drafts, setDrafts] = useState(() => new Map<string, Landmarks>());
+  const scope = useMemo(() => cephScope(patient), [patient]);
+  // Keep old square-grid studies in history, never seed their marks onto a native raster.
+  const linked = scope.linked.filter(a => sameRaster(a.cephRaster,
+    rasterForMedia(scope.images.find(m => m.id === a.linkedMediaId))));
+  const view = selectCephImage({ ...scope, linked }, stage, selected[stage]);
+  const axis = rasterForMedia(view.image);
+  const imageKey = JSON.stringify([stage, view.image?.id, view.image?.originalUrl, axis?.width, axis?.height]);
+  const draftKey = JSON.stringify([imageKey, view.current?.id]);
+  const landmarks = drafts.get(draftKey) ?? view.current?.landmarks ?? {};
+  const setLandmarks = (next: Landmarks) => {
+    if (view.image) setDrafts(previous => new Map(previous).set(draftKey, next));
+  };
 
-  const [landmarks, setLandmarks] = useState<Record<string, Point2D>>(existingCeph?.landmarks || {});
+  // Remount before paint: discard pointer capture, half-calibrations, loupe, errors and overlays.
+  return <ImageTracing key={imageKey} {...props} view={view} historyLength={scope.history.length}
+    selectImage={id => setSelected(previous => ({ ...previous, [stage]: id }))}
+    landmarks={landmarks} setLandmarks={setLandmarks} />;
+}
+
+function ImageTracing({
+  patient, stage, lang, role, actorName, actorUserId, orthoPerms, onChange,
+  view, historyLength, selectImage, landmarks, setLandmarks,
+}: CephTracingStudioProps & {
+  view: ReturnType<typeof selectCephImage>;
+  historyLength: number;
+  selectImage: (id: string) => void;
+  landmarks: Landmarks;
+  setLandmarks: (next: Landmarks) => void;
+}) {
+  const { options: cephMediaOptions, image: selectedMedia, current: existingCeph } = view;
   const [activeLandmark, setActiveLandmark] = useState<string>('S');
   const [system, setSystem] = useState<CephSystemId>('all');
   const [saveError, setSaveError] = useState<string>('');
-
-  useEffect(() => {
-    const matchForStage =
-      cephMediaOptions.find((m) => m.viewType === 'lateral_ceph' && m.stage === stage) ||
-      cephMediaOptions.find((m) => m.mediaKind === 'radiograph' && m.stage === stage) ||
-      cephMediaOptions.find((m) => m.viewType === 'lateral_ceph') ||
-      cephMediaOptions[0] ||
-      null;
-    setSelectedMediaId(matchForStage?.id || '');
-    const stageAnalysis = patient.analyses.find(
-      (a) => a.analysisType === 'cephalometric' && !a.isManualEntry && a.analysisSystem !== 'manual' && a.stage === stage,
-    );
-    setLandmarks(stageAnalysis?.landmarks || {});
-    setSaveError('');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patient.id, stage]);
 
   // Viewport & Radiography Filters
   const [zoom, setZoom] = useState(1);
@@ -174,18 +173,16 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const panStartRef = useRef<{ clientX: number; clientY: number; origX: number; origY: number } | null>(null);
 
-  const pixelsPerMm: number | null =
-    selectedMedia?.calibration.isCalibrated && selectedMedia.calibration.pixelsPerMm
-      ? selectedMedia.calibration.pixelsPerMm
-      : null;
+  const original = rasterForMedia(selectedMedia);
+  const [decoded, setDecoded] = useState(false);
+  const raster = decoded && original?.caseId === patient.caseNumericId ? original : undefined;
+  const ruler = selectedMedia?.cephRuler;
+  const pixelsPerMm = rulerScale(raster, ruler);
+  const calibrationSource = pixelsPerMm && ruler ? `معايرة نقطتين (${ruler.knownMm} مم)` : tr(lang, 'غير معاير', 'Uncalibrated');
+  const liveMetrics = raster ? computeCephalometricMetrics(landmarks, raster.width, raster.height, pixelsPerMm, system) : [];
+  const allComputedMetrics = raster ? computeCephalometricMetrics(landmarks, raster.width, raster.height, pixelsPerMm, 'all') : [];
 
-  const liveMetrics = computeCephalometricMetrics(landmarks, 1000, 1000, pixelsPerMm, system);
-  const allComputedMetrics = computeCephalometricMetrics(landmarks, 1000, 1000, pixelsPerMm, 'all');
-
-  const superImposeRef = useMemo(() => {
-    if (!showSuperimpose || cephHistory.length === 0) return null;
-    return cephHistory.find((a) => a.stage === 'T0') || cephHistory[cephHistory.length - 1];
-  }, [showSuperimpose, cephHistory]);
+  const superImposeRef = showSuperimpose ? view.baseline : undefined;
 
   // Compute S-N registered superimposed landmarks for comparison
   const alignedSuperLandmarks = useMemo(() => {
@@ -212,7 +209,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   }, [superImposeRef, landmarks.S, landmarks.N]);
 
   const toNormalizedCoords = (clientX: number, clientY: number): Point2D | null => {
-    if (!stageRef.current) return null;
+    if (!raster || !stageRef.current) return null;
     const rect = stageRef.current.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, Number(((clientX - rect.left) / rect.width).toFixed(4))));
     const ny = Math.max(0, Math.min(1, Number(((clientY - rect.top) / rect.height).toFixed(4))));
@@ -220,6 +217,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!raster) return;
     if (panMode || e.button === 1) {
       panStartRef.current = { clientX: e.clientX, clientY: e.clientY, origX: pan.x, origY: pan.y };
       setCursorLoupe(null);
@@ -234,25 +232,10 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     if (calibrating) {
       const next = [...calPts, pt];
       if (next.length === 2) {
-        const distPxOn1000 = Math.hypot((next[1].x - next[0].x) * 1000, (next[1].y - next[0].y) * 1000);
-        const pxPerMm = knownMm > 0 ? Number((distPxOn1000 / knownMm).toFixed(3)) : 0;
-        if (selectedMedia && pxPerMm > 0) {
-          const updatedMedia = patient.media.map((m) =>
-            m.id === selectedMedia.id
-              ? {
-                  ...m,
-                  calibration: {
-                    isCalibrated: true,
-                    pixelsPerMm: pxPerMm,
-                    source: `معايرة نقطتين (${knownMm} مم)`,
-                    unit: 'mm' as const,
-                    knownMm,
-                    p1: next[0],
-                    p2: next[1],
-                  },
-                }
-              : m,
-          );
+        const cephRuler = { raster, p1: next[0], p2: next[1], knownMm };
+        if (selectedMedia && rulerScale(raster, cephRuler)) {
+          // The separate ruler never overwrites an earlier square-grid or photo calibration.
+          const updatedMedia = patient.media.map(m => m.id === selectedMedia.id ? { ...m, cephRuler } : m);
           onChange({ ...patient, media: updatedMedia });
         }
         setCalPts([]);
@@ -264,15 +247,13 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     }
 
     // Place active landmark and advance to next unplaced
-    setLandmarks((prev) => {
-      const nextMap = { ...prev, [activeLandmark]: pt };
-      const idx = CEPH_LANDMARKS_CATALOG.findIndex((l) => l.key === activeLandmark);
-      const nextUnplaced =
-        CEPH_LANDMARKS_CATALOG.slice(idx + 1).find((l) => !nextMap[l.key]) ||
-        CEPH_LANDMARKS_CATALOG.find((l) => !nextMap[l.key]);
-      if (nextUnplaced) setActiveLandmark(nextUnplaced.key);
-      return nextMap;
-    });
+    const nextMap = { ...landmarks, [activeLandmark]: pt };
+    const idx = CEPH_LANDMARKS_CATALOG.findIndex((l) => l.key === activeLandmark);
+    const nextUnplaced =
+      CEPH_LANDMARKS_CATALOG.slice(idx + 1).find((l) => !nextMap[l.key]) ||
+      CEPH_LANDMARKS_CATALOG.find((l) => !nextMap[l.key]);
+    setLandmarks(nextMap);
+    if (nextUnplaced) setActiveLandmark(nextUnplaced.key);
   };
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -300,7 +281,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
     if (draggingKey) {
       const pt = toNormalizedCoords(e.clientX, e.clientY);
       if (pt) {
-        setLandmarks((prev) => ({ ...prev, [draggingKey]: pt }));
+        setLandmarks({ ...landmarks, [draggingKey]: pt });
       }
     }
   };
@@ -314,21 +295,21 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   };
 
   const placedCount = Object.keys(landmarks).length;
-  const isCalibrated = Boolean(selectedMedia?.calibration.isCalibrated && selectedMedia.calibration.pixelsPerMm && selectedMedia.calibration.pixelsPerMm > 0);
+  const isCalibrated = pixelsPerMm !== null;
   const isValidCephImage = Boolean(
     selectedMedia && (selectedMedia.mediaKind === 'radiograph' || selectedMedia.viewType === 'lateral_ceph'),
   );
   const stageMatchesMedia = Boolean(selectedMedia && selectedMedia.stage === stage);
   const canApproveMeasurements = orthoPerms ? Boolean(orthoPerms['ortho.measurement.approve']) : role === 'doctor';
-  const cephValidation = validateAndRecomputeCephAnalysis({
+  const cephValidation = raster ? validateAndRecomputeCephAnalysis({
     landmarks,
     calibrationValid: isCalibrated,
     pixelsPerMm,
     analysisSystem: system,
-    imgW: 1000,
-    imgH: 1000,
+    imgW: raster.width,
+    imgH: raster.height,
     minLandmarksForApproval: MIN_CEPH_LANDMARKS_FOR_APPROVAL,
-  });
+  }) : { validForApproval: false, validLandmarkCount: 0, missingRequiredLandmarks: [], reasonAr: '' };
   const meetsApprovalGate = cephValidation.validForApproval && isValidCephImage && stageMatchesMedia;
   const isSameDoctorAsPrimary = Boolean(
     existingCeph &&
@@ -340,6 +321,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
   );
 
   const handleSaveCeph = (approveOfficial: boolean) => {
+    if (!raster || !selectedMedia || !stageMatchesMedia) return;
     const validMetricsCount = allComputedMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
     if (cephValidation.validLandmarkCount === 0 || validMetricsCount === 0) {
       setSaveError(
@@ -369,7 +351,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       return;
     }
     setSaveError('');
-    const version = cephHistory.length + 1;
+    const version = historyLength + 1;
     const sysLabel = SYSTEMS.find((s) => s.id === system)?.en || 'Comprehensive';
     const nowIso = new Date().toISOString();
     const cephRef = CLINICAL_ANALYSIS_REFERENCES.cephalometrics_multi_school;
@@ -389,9 +371,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       templateName: `Aqlan Ceph Studio — ${sysLabel}`,
       normSource: 'Steiner (1953) / Tweed (1954) / Downs (1948) / Ricketts (1960) / McNamara (1984) / Jarabak (1972) / Kim (1994)',
       scientificSource: CEPH_SCIENTIFIC_SOURCE,
-      linkedMediaId: selectedMedia?.id,
+      linkedMediaId: selectedMedia.id,
       calibrationValid: isCalibrated,
-      calibrationSource: selectedMedia?.calibration.source || tr(lang, 'غير معاير', 'Uncalibrated'),
+      cephRaster: raster,
+      cephRuler: ruler,
+      calibrationSource,
       pixelsPerMm: pixelsPerMm ?? undefined,
       measurementSource: 'ceph_tracing_landmarks',
       unitSystem: 'metric_mm_deg',
@@ -423,7 +407,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
 
   const handleSecondaryApprove = () => {
     if (
-      !existingCeph ||
+      !raster || !existingCeph ||
       existingCeph.isManualEntry ||
       existingCeph.analysisSystem === 'manual' ||
       !existingCeph.approvedBy ||
@@ -499,19 +483,21 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       <div className="bg-navy-900 text-white rounded-xl border border-navy-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           <select
+            aria-label={tr(lang, 'صورة السيفالومتري', 'Cephalogram')}
             value={selectedMedia?.id || ''}
-            onChange={(e) => setSelectedMediaId(e.target.value)}
+            onChange={(e) => selectImage(e.target.value)}
             className="min-w-0 max-w-full px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
           >
-            {cephMediaOptions.length === 0 ? (
-              <option value="">{tr(lang, 'لا توجد صور أشعة مرفوعة', 'No radiographs uploaded')}</option>
-            ) : (
-              cephMediaOptions.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title} ({m.stage})
-                </option>
-              ))
-            )}
+            {!selectedMedia && <option value="" disabled>
+              {cephMediaOptions.length === 0
+                ? tr(lang, 'لا توجد صورة متاحة لهذه المرحلة', 'No image available for this stage')
+                : tr(lang, 'اختر صورة لهذه المرحلة', 'Choose an image for this stage')}
+            </option>}
+            {cephMediaOptions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.title} ({m.stage})
+              </option>
+            ))}
           </select>
 
           <div
@@ -548,6 +534,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
             <span className="text-navy-300 text-[11px]">mm</span>
             <button
               type="button"
+              disabled={!raster}
               onClick={() => {
                 setCalibrating((v) => !v);
                 setCalPts([]);
@@ -702,7 +689,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
             <span>{tr(lang, 'خطوط التتبع', 'Tracing')}</span>
           </button>
 
-          {cephHistory.length > 0 && (
+          {view.baseline && (
             <button
               type="button"
               onClick={() => setShowSuperimpose((v) => !v)}
@@ -735,7 +722,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       </div>
 
       {/* Calibration Banner */}
-      {selectedMedia && !selectedMedia.calibration.isCalibrated ? (
+      {selectedMedia && !raster ? (
+        <p role="status" className="px-4 py-2 text-xs text-amber-800">
+          {tr(lang, 'القياس متوقف حتى تتطابق أبعاد الصورة الأصلية. إن لم تتطابق، أرفق الأصل دون تدوير. الدراسات السابقة محفوظة في السجل.', 'Measurements are paused until original dimensions match. Use an unrotated original. Previous studies remain in history.')}
+        </p>
+      ) : selectedMedia && !isCalibrated ? (
         <div className="px-4 py-2.5 bg-accent-50 border border-accent-200 rounded-xl flex items-center gap-2 text-xs text-accent-900">
           <AlertTriangle className="w-4 h-4 text-brand-orange shrink-0" />
           <span>
@@ -751,11 +742,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
           <span className="inline-flex items-center gap-1.5 font-medium">
             <CheckCircle2 className="w-4 h-4 text-brand-blue" />
             <span>
-              {tr(lang, 'المعايرة:', 'Calibration:')} {selectedMedia.calibration.source}
+              {tr(lang, 'المعايرة:', 'Calibration:')} {calibrationSource}
             </span>
           </span>
           <span className="font-mono tabular-nums text-navy-700 font-semibold">
-            {selectedMedia.calibration.pixelsPerMm} px/mm · {placedCount}/{CEPH_LANDMARKS_CATALOG.length}{' '}
+            {pixelsPerMm} px/mm · {placedCount}/{CEPH_LANDMARKS_CATALOG.length}{' '}
             {tr(lang, 'معلم محدد', 'landmarks placed')}
           </span>
         </div>
@@ -835,13 +826,11 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                           {placed && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLandmarks((prev) => {
-                                  const next = { ...prev };
-                                  delete next[lm.key];
-                                  return next;
-                                })
-                              }
+                              onClick={() => {
+                                const next = { ...landmarks };
+                                delete next[lm.key];
+                                setLandmarks(next);
+                              }}
                               className="p-1 text-navy-400 hover:text-rose-600 rounded"
                               title={tr(lang, 'حذف المعلم', 'Remove')}
                             >
@@ -866,9 +855,13 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                 ref={viewportRef}
                 dir="ltr"
                 onPointerLeave={() => setCursorLoupe(null)}
-                className="relative w-full aspect-square max-h-[560px] bg-black rounded-lg overflow-hidden select-none mx-auto border border-navy-800"
+                className="relative w-full bg-black rounded-lg overflow-hidden select-none mx-auto ring-1 ring-navy-800"
+                style={original
+                  ? { aspectRatio: `${original.width} / ${original.height}`, maxWidth: 560 * original.width / original.height }
+                  : { height: 360 }}
               >
                 <div
+                  data-testid="ceph-tracing-surface"
                   ref={stageRef}
                   onPointerDown={handleStagePointerDown}
                   onPointerMove={handleStagePointerMove}
@@ -888,14 +881,17 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                   <img
                     src={selectedMedia.originalUrl}
                     alt={selectedMedia.title}
+                    onLoad={e => setDecoded(!!original && e.currentTarget.naturalWidth === original.width
+                      && e.currentTarget.naturalHeight === original.height)}
+                    onError={() => setDecoded(false)}
                     draggable={false}
                     style={{
-                      filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
+                      imageOrientation: 'none', filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
                     }}
                     className="w-full h-full object-contain pointer-events-none"
                   />
 
-                  <svg viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
+                  <svg preserveAspectRatio="none" visibility={raster ? "visible" : "hidden"} viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
                     {/* Optional Superimposition Layer (T0 reference aligned on S-N) */}
                     {showSuperimpose && alignedSuperLandmarks && (
                       <g opacity="0.7" pointerEvents="none">
@@ -1199,10 +1195,10 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                             width: '100%',
                             height: '100%',
                             objectFit: 'contain',
-                            filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
+                            imageOrientation: 'none', filter: `brightness(${brightness}%) contrast(${contrast}%) ${invertGray ? 'invert(1)' : ''}`,
                           }}
                         />
-                        <svg viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
+                        <svg preserveAspectRatio="none" visibility={raster ? "visible" : "hidden"} viewBox="0 0 1000 1000" className="absolute inset-0 w-full h-full">
                           {showTracing && (
                             <g>
                               {landmarks.S && landmarks.N && (
@@ -1378,6 +1374,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                disabled={!raster}
                 onClick={() => handleSaveCeph(false)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-navy-900 text-[11px] font-semibold rounded-lg shrink-0"
               >
@@ -1487,7 +1484,7 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
                   </p>
                 )}
               </div>
-              {canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
+              {raster && canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
                 <button
                   type="button"
                   disabled={isSameDoctorAsPrimary}
@@ -1583,4 +1580,4 @@ export const CephTracingStudio: React.FC<CephTracingStudioProps> = ({
       </div>
     </div>
   );
-};
+}

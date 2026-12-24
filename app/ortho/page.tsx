@@ -50,7 +50,7 @@ export default function OrthoFollowupPage() {
   const session = useSession();
   if (!session) return null;
   const canReadDecisions = session.isOwner === true || session.capabilities?.includes("clinical.ortho.view") && (session.patientScope === "own" || session.patientScope === "all");
-  return session.canonical ? <>{canReadDecisions ? <CanonicalOrthoPendingDecisions key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}`} /> : null}<CanonicalOrthoFollowups /></> : <LegacyOrthoFollowupPage />;
+  return session.canonical ? <div className="mx-auto max-w-5xl p-4">{canReadDecisions ? <CanonicalOrthoPendingDecisions key={`${session.username}:${session.patientScope}:${session.capabilities?.join(",")}`} /> : null}<CanonicalOrthoFollowups /></div> : <LegacyOrthoFollowupPage />;
 }
 
 function LegacyOrthoFollowupPage() {
