@@ -7,7 +7,9 @@ import { CLINIC_ZONE_FALLBACK, resolveClinicZone } from "@/lib/clinicZone";
 import { useSession } from "@/components/SessionProvider";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
-import { canHandleMoney, isAdmin } from "@/lib/roles";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { canHandleMoney } from "@/lib/roles";
 import type { ShiftReadState } from "@/components/finance/FinanceKpis";
 import { ShiftCloseStatus } from "@/components/finance/ShiftCloseStatus";
 
@@ -19,7 +21,7 @@ interface CashierShift {
   closedBy: string | null;
   closedAt: string | null;
   counted: Record<Currency, number> | null;
-  note: string | null;
+  note?: string | null;
   status: "open" | "closed";
   difference?: Record<Currency, number> | null;
   differenceReason?: string | null;
@@ -40,8 +42,11 @@ interface OpenShiftData {
 
 export default function ReconciliationPage() {
   const session = useSession();
-  const principalKey = `${session?.username ?? ""}:${session?.role ?? ""}`;
-  const canMutate = canHandleMoney(session?.role);
+  const access=session?.canonical?canonicalFinanceScreenAccess(session):null;
+  const governed=!!access;
+  const canRead=access?.reconciliation??true;
+  const principalKey = governed?JSON.stringify([session?.username,session?.role,session?.isOwner,[...(session?.capabilities??[])].sort(),session?.patientScope]):`${session?.username??""}:${session?.role??""}`;
+  const canMutate=access?.operateShift??canHandleMoney(session?.role);
   const [openShift, setOpenShift] = useState<OpenShiftData | null>(null);
   const [shifts, setShifts] = useState<CashierShift[]>([]);
   const [baseCurrency, setBaseCurrency] = useState<Currency>("YER");
@@ -70,6 +75,7 @@ export default function ReconciliationPage() {
   const [showOpenModal, setShowOpenModal] = useState(false);
 
   const loadData = useCallback(async () => {
+    if(!canRead)return;
     const requestId = ++shiftRequest.current.id;
     shiftRequest.current.ready = false;
     setShiftReadState("loading");
@@ -104,10 +110,11 @@ export default function ReconciliationPage() {
       setShiftReadState("ready");
     } catch (err) {
       if (requestId !== shiftRequest.current.id) return;
+      if(governed){setOpenShift(null);setShifts([]);setShowCloseModal(false);setShowOpenModal(false);}
       setError(err instanceof Error ? err.message : "حدث خطأ غير متوقع.");
       setShiftReadState("error");
     }
-  }, [principalKey]);
+  }, [principalKey,canRead,governed]);
 
   useEffect(() => {
     const request = shiftRequest.current;
@@ -117,7 +124,7 @@ export default function ReconciliationPage() {
 
   const handleOpenShift = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || !shiftRequest.current.ready || openShift) return;
+    if (!canMutate || busy || !shiftRequest.current.ready || openShift) return;
     setBusy(true);
     try {
       const res = await fetch("/api/shifts", {
@@ -125,18 +132,20 @@ export default function ReconciliationPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           opening: {
-            YER: Number(openAmounts.YER || 0),
-            SAR: Number(openAmounts.SAR || 0),
-            USD: Number(openAmounts.USD || 0),
+            YER: governed ? openAmounts.YER : Number(openAmounts.YER || 0),
+            SAR: governed ? openAmounts.SAR : Number(openAmounts.SAR || 0),
+            USD: governed ? openAmounts.USD : Number(openAmounts.USD || 0),
           },
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.message || "فشل فتح الوردية.");
+      if(governed&&(res.status!==201||!Number.isSafeInteger(data?.id)||data.status!=="open"))throw new Error("لم يتأكد فتح الوردية؛ ستُراجع الحالة من الخادم.");
       setShowOpenModal(false);
       await loadData();
     } catch (err) {
       alert(err instanceof Error ? err.message : "فشل فتح الوردية.");
+      if(governed)await loadData();
     } finally {
       setBusy(false);
     }
@@ -144,7 +153,7 @@ export default function ReconciliationPage() {
 
   const handleCloseShift = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!openShift || busy || !shiftRequest.current.ready) return;
+    if (!canMutate || !openShift || busy || !shiftRequest.current.ready) return;
     setBusy(true);
     try {
       const res = await fetch("/api/shifts", {
@@ -153,9 +162,9 @@ export default function ReconciliationPage() {
         body: JSON.stringify({
           id: openShift.shift.id,
           counted: {
-            YER: Number(counted.YER || 0),
-            SAR: Number(counted.SAR || 0),
-            USD: Number(counted.USD || 0),
+            YER: governed ? counted.YER : Number(counted.YER || 0),
+            SAR: governed ? counted.SAR : Number(counted.SAR || 0),
+            USD: governed ? counted.USD : Number(counted.USD || 0),
           },
           note: closeNote.trim() || null,
           differenceReason: reasonNeeded ? differenceReason.trim() || undefined : undefined,
@@ -167,6 +176,7 @@ export default function ReconciliationPage() {
         setCloseError(data?.message || "فشل إغلاق الوردية ومطابقة الصندوق.");
         return;
       }
+      if(governed&&(data?.id!==openShift.shift.id||data.status!=="closed"))throw new Error("لم يتأكد إقفال الوردية؛ ستُراجع الحالة من الخادم.");
       setShowCloseModal(false);
       setDifferenceReason("");
       setReasonNeeded(false);
@@ -176,17 +186,20 @@ export default function ReconciliationPage() {
       await loadData();
     } catch (err) {
       alert(err instanceof Error ? err.message : "فشل إغلاق الوردية.");
+      if(governed)await loadData();
     } finally {
       setBusy(false);
     }
   };
 
+  if(!canRead)return <p role="alert">لا تملك صلاحية عرض المطابقة المالية.</p>;
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 py-5">
+    <main data-testid="canonical-reconciliation-workspace" className="mx-auto w-full max-w-5xl px-4 py-5">
+      {governed&&<FinanceNavigation currentHref="/finance/reconciliation"/>}
       <PageHeader
         title="إقفال ومطابقة اليومية"
         subtitle="المطابقة اليومية والرقابة النقدية وفق المعايير العالمية لضبط حركة الصندوق والورديات"
-        links={financeLinks("/finance/reconciliation")}
+        links={governed?undefined:financeLinks("/finance/reconciliation")}
       />
 
       {error ? (
@@ -257,7 +270,7 @@ export default function ReconciliationPage() {
           </div> : null}
         </div>
 
-        {shiftReady && openShift ? (
+        {shiftReady && openShift && (!governed||!showCloseModal) ? (
           <div className="mt-5">
             <div className="grid gap-4 sm:grid-cols-3">
               {CURRENCIES.map((cur) => {
@@ -321,7 +334,7 @@ export default function ReconciliationPage() {
       </section>
 
       {/* سجل إقفال الورديات السابقة والمطابقات */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
+      {(!governed||!showCloseModal)&&<section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
         <h3 className="mb-4 text-base font-bold text-navy-900">سجل إقفال الورديات والمطابقة الرقابية</h3>
 
         {loading ? (
@@ -367,16 +380,16 @@ export default function ReconciliationPage() {
                       )}
                     </td>
                     <td className="py-3">
-                      <ShiftCloseStatus shift={s} />
+                      <ShiftCloseStatus shift={s} showPrint={!governed||session?.isOwner||session?.capabilities?.includes("finance.shifts.view")===true} />
                     </td>
-                    <td className="py-3 pl-2 text-slate-400 max-w-xs truncate">{s.note || "—"}</td>
+                    <td className="py-3 pl-2 text-slate-400 max-w-xs truncate">{governed&&s.note===undefined?"غير متاحة":s.note||"—"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </section>
+      </section>}
 
       {/* Modal: فتح وردية جديدة */}
       {canMutate && shiftReady && !openShift && showOpenModal ? (
@@ -439,8 +452,9 @@ export default function ReconciliationPage() {
                     <span>المبلغ الفعلي في الدرج ({cur})</span>
                   </div>
                   <input
-                    type="number"
-                    step="any"
+                    type={governed?"text":"number"}
+                    inputMode="decimal"
+                    step={governed?undefined:"any"}
                     required
                     aria-label={`المعدود ${cur}`}
                     value={counted[cur]}

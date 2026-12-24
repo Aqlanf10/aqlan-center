@@ -5,6 +5,7 @@
 import type { StaffCapability } from "./staff-capability-catalogue";
 import { HR_ENTRY_GRANTS } from "./hr-navigation";
 import { canonicalLeadershipAccess } from "./canonical-leadership-ui";
+import { canonicalFinanceScreenAccess } from "./canonical-finance-ui";
 
 export type CanonicalRecordScopeView = "none" | "own" | "all";
 export interface CanonicalPage {
@@ -66,6 +67,11 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/finance", label: "الصندوق والورديات", anyOf: ["finance.shifts.view"], exact: true, description: "إجماليات الصندوق، تفاصيل الحركات المسموحة، وفتح الوردية وإقفالها بحسب صلاحياتك." },
  { href: "/finance/reports", label: "التقارير المالية", anyOf: ["reports.financial.view"], exact: true, description: "التقارير المالية لمن يملك المنحة المناسبة." },
  { href: "/finance/commissions", label: "العمولات", anyOf: ["finance.commissions.view-all", "finance.commissions.view-own"], exact: true, description: "عمولاتك أو عمولات الفريق بحسب المنحة والربط المثبت." },
+ { href: "/finance/accounting", label: "الدفاتر المحاسبية", anyOf: ["reports.financial.view"], exact: true, description: "قراءة دفتر الأستاذ وفق الحوكمة؛ الكتابة مستقلة." },
+ { href: "/finance/debts", label: "مديونية المرضى", anyOf: ["finance.patient-ledger.view"], record: "patient", exact: true, description: "مديونية المرضى ضمن نطاق الحساب." },
+ { href: "/finance/parties", label: "الجهات", anyOf: ["finance.suppliers.view"], exact: true, description: "حسابات الجهات والموردين وأوامر السداد المصرح بها." },
+ { href: "/finance/parties/[id]", label: "كشف الجهة", anyOf: ["finance.suppliers.view"], pattern: /^\/finance\/parties\/[1-9]\d*$/, description: "كشف الجهة المحددة ضمن الإذن." },
+ { href: "/finance/reconciliation", label: "إقفال ومطابقة اليومية", anyOf: ["finance.reconciliation.view"], exact: true, description: "المطابقة والإقفال وفق المنح المستقلة." },
  { href: "/finance/insurance", label: "ذمم شركات التأمين", anyOf: ["reports.financial.view"], exact: true, description: "كشف ذمم وموافقات وتحصيلات شركات التأمين مصنّفة بكل عملة على حدة." },
  { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", anyOf: ["finance.parties.manage"], exact: true, description: "شركات التأمين المتعاقدة ونسب التغطية والحسابات المحاسبية المرتبطة." },
  { href: "/patients/[id]", label: "ملف المريض", anyOf: [], record: "patient", pattern: /^\/patients\/[1-9][0-9]{0,9}$/, description: "ملف مريضٍ ضمن نطاق مرضاك." },
@@ -107,6 +113,13 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
  if (page.href === "/executive") {
   const a = canonicalLeadershipAccess({role: scopes.role ?? "reception", isOwner, capabilities, patientScope: scopes.patientScope, appointmentScope: scopes.appointmentScope});
   return a.finance || a.day || a.lanes.length > 0 || a.lab || a.tasks || a.attendance || a.inventory;
+ }
+ if (["/finance/accounting", "/finance/debts", "/finance/parties", "/finance/parties/[id]", "/finance/reconciliation"].includes(page.href)) {
+  const a=canonicalFinanceScreenAccess({role:scopes.role ?? "reception",isOwner,capabilities,patientScope:scopes.patientScope,linkedClinician:scopes.linkedClinician});
+  if(page.href==="/finance/accounting") return a.accounting;
+  if(page.href==="/finance/debts") return a.debt;
+  if(page.href==="/finance/reconciliation") return a.reconciliation;
+  return a.parties;
  }
  if (page.href === "/finance/reports") return isOwner === true || (typeof scopes.role === "string" && scopes.role !== "reception" && capabilities?.includes("reports.financial.view") === true);
  if (page.href === "/finance/commissions" || page.href === "/print/commission-statement/[id]") {

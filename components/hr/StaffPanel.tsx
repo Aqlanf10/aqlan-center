@@ -388,6 +388,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   const [endDate, setEndDate] = useState(existing?.endDate ?? "");
   const [contractKind, setContractKind] = useState<HrContractKind>(existing?.contractKind ?? "commission");
   const requiresSalary = contractKind === "salary" || contractKind === "salary_commission";
+  const employmentFieldsReadOnly = Boolean(existing && (existing.operationalEmployment?.revision || (access && (existing.workStatus === "unconfirmed" || existing.contractKind === "unspecified"))));
   // الإدخال بوحدات المبلغ البشرية (1,500,000 ريال) لا وحداتٍ صغرى — التحويل بأدوات
   // المال المعتمدة حسب العملة (اليمني وحدة، والسعودي والدولار هللة/سنت).
   const [amount, setAmount] = useState(existing?.payTerms ? toInputAmount(existing.payTerms.amountMinor, (isApprovedCurrency(existing.payTerms.currency) ? existing.payTerms.currency : "YER")) : "");
@@ -424,13 +425,16 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
     if (canPay && existing && (payReadPending || !currentPay)) return { error: "انتظر اكتمال التحقق من مصدر الأجر قبل حفظ الملف؛ لم تُرسل تغييرات." };
     const body: Record<string, unknown> = {
       fullName: fullName.trim(), jobTitle: jobTitle.trim(), department,
-      hireDate: hireDate || null,
-      endDate: endDate || null,
       ...(payLocked || (existing && contractKind === "unspecified") ? {} : { contractKind }),
       phone: phone.trim() || null, note: note.trim() || null,
     };
-    // حالة العمل تُرسل دائمًا: ما اختاره المستخدم هو ما يُحفظ (وفي الإنشاء والتعديل).
-    body.workStatus = workStatus;
+    // Canonical metadata-only edits never resubmit old employment facts. They may
+    // be undocumented or superseded by the separately governed history/lifecycle.
+    if (!access || !existing || !employmentFieldsReadOnly) {
+      if (!access || !existing || hireDate !== (existing.hireDate ?? "")) body.hireDate = hireDate || null;
+      if (!access || !existing || endDate !== (existing.endDate ?? "")) body.endDate = endDate || null;
+      if (!access || !existing || workStatus !== existing.workStatus) body.workStatus = workStatus;
+    }
     if (payLocked) {
       // Metadata edits must not resubmit the obsolete secondary wage snapshot.
     } else if (requiresSalary) {
@@ -533,8 +537,8 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
               </select>
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
-              {existing?.operationalEmployment?.revision ? "ملاحظة الحالة القديمة — التغيير من تاريخ العمل" : "حالة العمل"}
-              <select disabled={Boolean(existing?.operationalEmployment?.revision)} value={workStatus} onChange={(event) => setWorkStatus(event.target.value as HrWorkStatus)}
+              {employmentFieldsReadOnly ? "ملاحظة الحالة القديمة — التغيير من تاريخ العمل" : access ? "حالة العمل الإدارية" : "حالة العمل"}
+              <select disabled={employmentFieldsReadOnly} value={workStatus} onChange={(event) => setWorkStatus(event.target.value as HrWorkStatus)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal">
                 {(Object.keys(HR_WORK_STATUS_LABEL) as HrWorkStatus[]).map((status) => (
                   <option key={status} value={status}>{HR_WORK_STATUS_LABEL[status]}</option>
@@ -543,16 +547,17 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
               تاريخ الالتحاق
-              <input disabled={Boolean(existing?.operationalEmployment?.revision)} type="date" value={hireDate} onChange={(event) => setHireDate(event.target.value)}
+              <input disabled={employmentFieldsReadOnly} type="date" value={hireDate} onChange={(event) => setHireDate(event.target.value)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal ltr-nums" />
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
               تاريخ الانتهاء
-              <input disabled={Boolean(existing?.operationalEmployment?.revision)} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)}
+              <input disabled={employmentFieldsReadOnly} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal ltr-nums" />
             </label>
           </div>
 
+          {access && <p className="mt-2 text-xs text-slate-600">حالة العمل الإدارية لا توقف تسجيل الدخول؛ قرار إنهاء أو إعادة تفعيل الخدمة له إجراء مستقل حسب صلاحيتك.</p>}
           {canPay && existing && <CurrentPaySummary pay={currentPay} staffId={existing.id} />}
           {canPay && payLocked && <p className="rounded-xl bg-info-50 p-3 text-sm text-info-900">{currentPay?.profilePayLocked ? "شروط أجر الملف مقفلة لوجود عقد حاكم. لتغيير الأجر افتح «مراجعة العقد وإضافة ملحق» أعلاه؛ باقي بيانات الملف قابلة للتحرير." : "شروط الأجر مقفلة حتى يكتمل التحقق من مصدرها الحالي."}</p>}
           {canPay && <fieldset disabled={payLocked} className="rounded-xl border border-navy-100 p-3 disabled:opacity-60">

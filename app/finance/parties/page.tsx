@@ -9,6 +9,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { useSession } from "@/components/SessionProvider";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { canHandleMoney, canViewMoney } from "@/lib/roles";
 
 /**
@@ -22,7 +24,7 @@ interface Party {
   kind: PartyKind;
   phone: string | null;
   note: string | null;
-  commissionPercent: number;
+  commissionPercent?: number;
   isActive: boolean;
   effectiveCommissionPolicy?: DoctorEffectiveCommissionPolicyView | null;
 }
@@ -32,13 +34,15 @@ const DISPLAY_KINDS: PartyKind[] = ["lab", "supplier", "doctor", "employee"];
 
 export default function PartiesPage() {
   const session = useSession();
-  // Remount in the identity-changing render, before any effect can expose the
-  // previous principal's financial snapshot. Cleanup also rejects late reads.
-  return <PartyList key={JSON.stringify([session?.username, session?.role, session?.permissions ?? null])}
-    canMutate={canHandleMoney(session?.role)} canRead={canViewMoney(session?.role)} />;
+  const access=session?.canonical ? canonicalFinanceScreenAccess(session) : null;
+  if(access&&!access.parties)return <p role="alert">لا تملك صلاحية عرض أرصدة الجهات.</p>;
+  // Remount in the identity-changing render before exposing a previous snapshot.
+  return <PartyList key={JSON.stringify([session?.username,session?.role,session?.permissions??null,session?.isOwner,[...(session?.capabilities??[])].sort()])}
+    canonical={!!access} canMutate={access?.manageParties??canHandleMoney(session?.role)} canRead={access?.parties??canViewMoney(session?.role)}
+    showHr={access?.hrOnboard??true} showCommissions={access?.commissionAll??true}/>;
 }
 
-function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolean }) {
+function PartyList({canMutate,canRead,canonical=false,showHr=true,showCommissions=true}:{canMutate:boolean;canRead:boolean;canonical?:boolean;showHr?:boolean;showCommissions?:boolean}) {
   const [parties, setParties] = useState<Party[]>([]);
   const [balances, setBalances] = useState<Map<number, PartyNativeBalance[]> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,6 +61,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
     const active = new AbortController();
     controller.current = active;
     setLoading(true);
+    if(canonical)setParties([]);
     setBalances(null);
     setLoadError(null);
     const read = async (url: string): Promise<unknown> => {
@@ -87,7 +92,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
     } finally {
       setLoading(false);
     }
-  }, [canRead]);
+  }, [canRead,canonical]);
 
   useEffect(() => {
     mounted.current = true;
@@ -100,7 +105,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
   }, [load]);
 
   const send = useCallback(async (run: () => Promise<Response>) => {
-    if (busy) return false;
+    if (busy || !canMutate) return false;
     setBusy(true);
     try {
       const response = await run();
@@ -116,10 +121,11 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [busy, load]);
+  }, [busy, canMutate,load]);
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
+    if(!canMutate)return;
     const ok = await send(() => fetch("/api/parties", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -130,10 +136,11 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
 
   return (
     <main data-testid="party-native-balances" className="mx-auto max-w-3xl p-4 pb-24">
+      {canonical&&<FinanceNavigation currentHref="/finance/parties"/>}
       <PageHeader
         title="الجهات"
         subtitle="المختبرات والموردون وكشوف الأطباء والموظفين"
-        links={financeLinks("/finance/parties")}
+        links={canonical?undefined:financeLinks("/finance/parties")}
       />
 
       {error ? (
@@ -153,13 +160,13 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
       {canMutate ? <form onSubmit={add} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold">جهة خارجية جديدة (مختبر / مورّد)</h2>
-          <a
+          {showHr&&<a
             href="/hr?tab=staff&onboarding=1"
             data-testid="parties-hr-onboarding-link"
             className="rounded-xl border border-navy-200 bg-navy-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-navy-100"
           >
             + إضافة موظف / طبيب (المسار الموحّد في الموارد البشرية)
-          </a>
+          </a>}
         </div>
         <div className="mb-2 flex gap-1.5">
           {CREATE_KINDS.map((kind) => (
@@ -230,11 +237,11 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
                               {policy.effectiveFrom ? ` · منذ ${policy.effectiveFrom}` : ""}
                             </span>
                           )
-                        ) : (
+                        ) : typeof party.commissionPercent==="number" ? (
                           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
                             عمولة {party.commissionPercent}%
                           </span>
-                        )
+                        ) : null
                       ) : null}
                       {kind === "employee" ? (
                         <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
@@ -253,12 +260,12 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
                           </span>
                         ))
                       ) : null}
-                      {kind === "doctor" ? (
+                      {kind === "doctor" && showCommissions ? (
                         <a href="/finance/commissions" className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-navy-800">
                           عمولاته
                         </a>
                       ) : null}
-                      {canMutate ? <button
+                      {canMutate && (!canonical||kind==="lab"||kind==="supplier") ? <button
                         onClick={() => send(() => fetch(`/api/parties/${party.id}`, {
                           method: "PATCH",
                           headers: { "Content-Type": "application/json" },
@@ -273,7 +280,7 @@ function PartyList({ canMutate, canRead }: { canMutate: boolean; canRead: boolea
                         entityId={party.id}
                         entityLabel={`${party.name} (${PARTY_KIND_LABEL[party.kind]})`}
                         onTriggerAlternative={
-                          canMutate && party.isActive
+                          canMutate && party.isActive && (!canonical||kind==="lab"||kind==="supplier")
                             ? () =>
                                 void send(() =>
                                   fetch(`/api/parties/${party.id}`, {

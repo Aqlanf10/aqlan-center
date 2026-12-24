@@ -23,9 +23,9 @@ interface QuoteResponse {
 }
 
 export default function PayBillForm({
-  partyId, payable, isAdmin, onPaid, onCancel,
+  partyId, payable, isAdmin, onPaid, onCancel, governed=false,
 }: {
-  partyId: number; payable: PayableRow; isAdmin: boolean;
+  partyId: number; payable: PayableRow; isAdmin: boolean; governed?:boolean;
   onPaid: () => Promise<void> | void; onCancel: () => void;
 }) {
   const [amount, setAmount] = useState("");
@@ -38,6 +38,7 @@ export default function PayBillForm({
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uncertain,setUncertain]=useState(false);
 
   const body = useMemo(() => ({
     category: payable.category === "lab" ? "lab" : "supplier",
@@ -50,7 +51,7 @@ export default function PayBillForm({
   const key = JSON.stringify(body);
 
   const requestPreview = async () => {
-    if (busy) return;
+    if (busy||uncertain) return;
     setBusy(true);
     setError(null);
     try {
@@ -69,7 +70,7 @@ export default function PayBillForm({
   };
 
   const confirm = async () => {
-    if (busy || !preview?.ok || previewKey !== key || !preview.quote) return;
+    if (busy || uncertain || !preview?.ok || previewKey !== key || !preview.quote) return;
     setBusy(true);
     try {
       /* التأكيد يحمل ما رآه المستخدم: إن تغيّر السعر أو المتبقي منذ المعاينة يرفض
@@ -89,13 +90,16 @@ export default function PayBillForm({
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
+        if(governed&&response.status>=500){setUncertain(true);setPreview(null);setPreviewKey(null);setError("لم تتأكد نتيجة تسجيل الصرف. أغلق النموذج وراجع كشف الجهة؛ لا تكرّر السداد.");return;}
         if (payload?.code === "stale_quote") { setPreview(null); setPreviewKey(null); }
         setError(payload?.message ?? "تعذّر تسجيل الصرف.");
         return;
       }
+      if(governed&&(response.status!==201||!Number.isSafeInteger(payload?.id)||payload.id<=0||payload.payableId!==payable.id)){setUncertain(true);setPreview(null);setPreviewKey(null);setError("لم تتأكد نتيجة تسجيل الصرف. أغلق النموذج وراجع كشف الجهة؛ لا تكرّر السداد.");return;}
       await onPaid();
     } catch {
-      setError("تعذّر الاتصال بالخادم.");
+      if(governed){setUncertain(true);setPreview(null);setPreviewKey(null);setError("انقطع الاتصال قبل إقرار الصرف. أغلق النموذج وراجع كشف الجهة؛ لا تكرّر السداد.");}
+      else setError("تعذّر الاتصال بالخادم.");
     } finally {
       setBusy(false);
     }
@@ -160,15 +164,15 @@ export default function PayBillForm({
       {error ? <p role="alert" className="mb-2 text-xs font-bold text-red-700">{error}</p> : null}
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={requestPreview} disabled={busy || !amount.trim()}
+        <button type="button" onClick={requestPreview} disabled={busy || uncertain || !amount.trim()}
           className="rounded-xl border border-navy-800 bg-white px-4 py-2 text-sm font-bold text-navy-800 disabled:opacity-50">
           معاينة
         </button>
-        <button type="button" onClick={confirm} disabled={busy || !fresh || !preview?.ok}
+        <button type="button" onClick={confirm} disabled={busy || uncertain || !fresh || !preview?.ok}
           className="flex-1 rounded-xl bg-navy-800 py-2 text-sm font-extrabold text-white disabled:opacity-50">
           تأكيد الصرف
         </button>
-        <button type="button" onClick={onCancel}
+        <button type="button" onClick={onCancel} disabled={busy}
           className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-600">
           إلغاء
         </button>

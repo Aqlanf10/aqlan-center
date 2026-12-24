@@ -13,7 +13,10 @@ describe('Classic finance links use existing governed grants',()=>{
   expect(canonicalPageAllowed(page,['finance.commissions.view-all'],false)).toBe(true);
   expect(canonicalPageAllowed(page,['finance.shifts.view'],false)).toBe(false);
   expect(canonicalPageAllowed(page,[],true)).toBe(true);
-  expect(canonicalPageFor('/finance/accounting')).toBeNull();
+  expect(canonicalPageFor('/finance/accounting')).not.toBeNull();
+  expect(canonicalPageAllowed(canonicalPageFor('/finance/accounting')!,['finance.commissions.view-all'],false,{role:'accountant'})).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor('/finance/accounting')!,['reports.financial.view'],false,{role:'reception'})).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor('/finance/accounting')!,['reports.financial.view'],false,{role:'accountant'})).toBe(true);
  });
  it('commission statement link inherits only existing commission read grants and is not a navigation entry',()=>{
   const print=canonicalPageFor('/print/commission-statement/12')!;

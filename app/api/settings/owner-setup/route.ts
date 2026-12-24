@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { NO_STORE } from "@/lib/canonical-patient-http";
+import { canonicalPatientReadFailure, NO_STORE } from "@/lib/canonical-patient-http";
 import { ensureSchema, getPool } from "@/lib/db";
 import { bodyErrorResponse, hasJsonContentType, readJsonBody } from "@/lib/http-body";
 import { completeOwnerAccountSetupOn, readOwnerSetupStatusOn } from "@/lib/owner-setup";
@@ -7,7 +7,8 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { consumeSecurityLimit } from "@/lib/security-rate-limit";
 import { requireSession } from "@/lib/session";
 import { SESSION_COOKIE, staffSessionCookieSecure } from "@/lib/sessionCookie";
-import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { readCanonicalOwnerSetupStatus } from "@/lib/canonical-owner-setup-read";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -19,20 +20,14 @@ export async function GET() {
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthorized();
   if (selected.kind === "canonical") {
-    const view = await admitCanonicalStaffSession(selected.handle).catch(() => null);
-    if (!view) return unauthorized();
-    if (!view.isOwner && view.roleLabel !== "admin") {
-      return NextResponse.json(
-        { message: "إعداد حساب المالك متاح لحساب الإدارة المعتمد فقط." },
-        { status: 403, headers: NO_STORE },
-      );
+    try {
+      // Owner status comes from the very same proved, bounded snapshot; no
+      // second pool reader, role-label authority, environment IDs or challenge.
+      const status = await readCanonicalOwnerSetupStatus(selected.handle);
+      return NextResponse.json(status, { headers: NO_STORE });
+    } catch (error) {
+      return canonicalPatientReadFailure(error, "تعذّر تحميل حالة المالك الموثّق.");
     }
-    const status = await readOwnerSetupStatusOn(getPool(), {
-      userId: view.userId,
-      username: view.username,
-      role: view.roleLabel,
-    });
-    return NextResponse.json(status, { headers: NO_STORE });
   }
 
   const session = await requireSession();
