@@ -380,3 +380,26 @@ it("familiar governed desktop and mobile chrome keeps settings and owner navigat
  await delegated.close();
  expect(await ddlLog()).toEqual([]);
 });
+
+it("canonical staff self-password HTTP refuses selected targets, revokes all old credentials and requires fresh login", async () => {
+ const old = ACCOUNTS.target.password, next = httpTestCredential("canonical-target-rotated");
+ const first = await login("target"), second = await login("target");
+ const owner = await login("owner");
+ const change = (cookie: string, body: Record<string, unknown>) => api("/api/auth/password", cookie, { method: "POST", body: JSON.stringify(body) });
+ const bad = await change(first.cookie, { currentPassword: "invalid-current-password", newPassword: next });
+ expect(bad.status).toBe(403);
+ expect((await change(first.cookie, { currentPassword: old, newPassword: next, userId: ids.owner })).status).toBe(400);
+ const ok = await change(first.cookie, { currentPassword: old, newPassword: next });
+ expect(ok.status).toBe(200);
+ expect(await ok.json()).toEqual(expect.objectContaining({ ok: true, reloginRequired: true }));
+ expect(ok.headers.get("cache-control")).toContain("no-store");
+ expect(ok.headers.get("set-cookie")).toContain("Max-Age=0");
+ expect((await me(first.cookie)).status).toBe(401);
+ expect((await me(second.cookie)).status).toBe(401);
+ expect((await me(owner.cookie)).status).toBe(200);
+ expect((await login("target", old)).response.status).toBe(401);
+ const fresh = await login("target", next);
+ expect(fresh.response.status).toBe(200);
+ expect((await me(fresh.cookie)).status).toBe(200);
+ expect(await ddlLog()).toEqual([]);
+});
