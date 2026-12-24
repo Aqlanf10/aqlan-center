@@ -220,13 +220,23 @@ describe("Slice 97: parties, payables, expenses, categories, openings, FX & reco
       ).rejects.toMatchObject({ status: 403 });
 
       // Valid expense succeeds and writes atomic audit
-      const expense = await ops.commandCanonicalExpenseCreate(await fx.session("expCreator"), {
-        category: "materials",
-        payableId: payable.id,
-        currency: "YER",
-        amount: "5000",
-      });
+      expect(quote.quote?.payable).toBeTruthy();
+      const confirmed={
+        category:"materials",payableId:payable.id,currency:"YER",amount:"5000",
+        expected:{
+          paymentExchangeRate:quote.quote!.paymentExchangeRate,
+          payableExchangeRate:quote.quote!.payable!.exchangeRate,
+          payableSettledMinor:quote.quote!.payable!.settledMinor,
+          payableRemainingBeforeMinor:quote.quote!.payable!.remainingBeforeMinor,
+        },
+      };
+      const expense = await ops.commandCanonicalExpenseCreate(await fx.session("expCreator"),confirmed);
       expect(expense.amountMinor).toBe(5000);
+      // A retry following a lost acknowledgment cannot spend the same quoted
+      // amount again even when the invoice has a remaining balance.
+      await expect(ops.commandCanonicalExpenseCreate(await fx.session("expCreator"),confirmed))
+        .rejects.toMatchObject({code:"stale_quote",status:409});
+      expect(await q("SELECT id FROM expenses WHERE payable_id=$1",[payable.id])).toEqual([{id:expense.id}]);
 
       // Failing audit rolls back expense creation completely
       await fx.pool.query(

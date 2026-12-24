@@ -1,0 +1,157 @@
+/** Real built-app, synthetic PostgreSQL records: accounting authority and scoped debt read. */
+import { afterAll,beforeAll,expect,it } from "vitest";
+import { openCanonicalJourney,type CanonicalJourney } from "./_canonical-journey-harness";
+const ACCOUNTS={
+  owner:{username:"syn-daily-fin-owner",role:"admin",display:"مالك اصطناعي"},
+  reader:{username:"syn-daily-fin-reader",role:"accountant",display:"محاسب القراءة",grants:{"reports.financial.view":true}},
+  writer:{username:"syn-daily-fin-writer",role:"accountant",display:"محاسب القيد",grants:{"reports.financial.view":true,"finance.journal.post":true}},
+  receptor:{username:"syn-daily-fin-reception",role:"reception",display:"استقبال",patientScope:"all",grants:{"reports.financial.view":true}},
+  buyer:{username:"syn-daily-fin-buyer",role:"accountant",display:"مسؤول المورد",grants:{"finance.suppliers.view":true,"finance.payables.record":true,"finance.expenses.create":true,"finance.expenses.view":true}},
+  supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
+  reconcileRead:{username:"syn-daily-fin-reconcile-ro",role:"accountant",display:"قراءة المطابقة",grants:{"finance.reconciliation.view":true}},
+  reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.operate":true}},
+  own:{username:"syn-daily-fin-doctor",role:"doctor",display:"طبيب نطاقه",doctor:true,patientScope:"own",grants:{"finance.patient-ledger.view":true}},
+} as const;
+type Key=keyof typeof ACCOUNTS;
+let j:CanonicalJourney<Key>;
+let mine=0,theirs=0,supplier=0;
+beforeAll(async()=>{
+  j=await openCanonicalJourney({portOffset:303,accounts:ACCOUNTS,ownerKey:"owner",async seed(q,_ids,parties){
+    supplier=(await q.query("INSERT INTO parties(name,kind) VALUES('SYN daily supplier','supplier') RETURNING id")).rows[0].id;
+    for(const [n,doctor] of [[1,parties.own],[2,null]] as const){
+      const id=(await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id",["SYN-DAILY-FIN-"+n,n===1?"مدين ضمن النطاق":"مدين خارج النطاق",doctor])).rows[0].id;
+      if(n===1)mine=id; else theirs=id;
+      await q.query("INSERT INTO patient_opening_balances(patient_id,currency,amount_minor,as_of_date,note,created_by) VALUES($1,'YER',$2,'2026-01-01','SYN','synthetic')",[id,n===1?3000:8000]);
+    }
+  }});
+},300_000);
+afterAll(async()=>{await j?.close()},60_000);
+it("accounting: read-only, denied receptionist and a balanced manual post use explicit grants",async()=>{
+  const denied=await j.login("receptor");
+  expect((await j.api("/api/accounting",denied.cookie)).status).toBe(403);
+  const before=await j.db.query("SELECT count(*)::int AS n FROM audit_log WHERE action='journal.manual'");
+  for(const role of ["reader","writer"] as const){
+    const c=await j.browser.newContext({viewport:{width:role==="reader"?390:1280,height:900},locale:"ar"});try{
+      const page=await c.newPage();await j.browserLogin(page,role);
+      await page.locator('a[href="/finance/accounting"]:visible').first().click();
+      const main=page.getByTestId("canonical-accounting-workspace");
+      await main.getByRole("button",{name:"ميزان المراجعة",exact:true}).waitFor();
+      await main.getByRole("button",{name:"دفتر الأستاذ",exact:true}).click();
+      expect(await main.getByRole("button",{name:"فحص توازن الميزانية الآن"}).count()).toBe(0);
+      if(role==="reader")expect(await main.getByRole("button",{name:"قيد يدوي"}).count()).toBe(0);
+      else {
+        await main.getByRole("button",{name:"قيد يدوي"}).click();
+        await main.getByLabel("بيان القيد").fill("Synthetic balanced journal");
+        await main.getByLabel("الحساب",{exact:true}).nth(0).selectOption("5901");
+        await main.getByLabel("الحساب",{exact:true}).nth(1).selectOption("2101");
+        await main.getByLabel("المبلغ",{exact:true}).nth(0).fill("300");
+        await main.getByLabel("المبلغ",{exact:true}).nth(1).fill("300");
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/accounting"&&r.request().method()==="POST");
+        await main.locator('button[type="submit"]').click();
+        expect((await response).status()).toBe(201);
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+    } finally {await c.close()}
+  }
+  expect((await j.db.query("SELECT count(*)::int AS n FROM audit_log WHERE action='journal.manual'")).rows[0].n).toBe(before.rows[0].n+1);
+});
+it("debt list only reads the granted patient's rows and shows no false clinic-wide total",async()=>{
+  const own=await j.login("own"), no=await j.login("receptor");
+  const r=await j.api("/api/finance/debts",own.cookie);expect(r.status).toBe(200);
+  const result=await r.json();expect(result.rows.map((x:{patientId:number})=>x.patientId)).toEqual([mine]);
+  expect(result.rows.some((x:{patientId:number})=>x.patientId===theirs)).toBe(false);
+  expect((await j.api("/api/finance/debts",no.cookie)).status).toBe(403);
+  const c=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
+    const page=await c.newPage();await j.browserLogin(page,"own");expect(await page.locator('a[href="/finance/accounting"]').count()).toBe(0);await page.locator('a[href="/finance/debts"]:visible').first().click();
+    const main=page.getByTestId("canonical-debts-workspace");await main.getByText("مدين ضمن النطاق",{exact:true}).waitFor();
+    expect(await main.getByText("مدين خارج النطاق").count()).toBe(0);
+    expect(await main.getByText(/إجمالي المديونية ضمن مرضاك/).count()).toBe(1);
+    expect(await main.locator('a[href*="wa.me"]').count()).toBe(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+  } finally {await c.close()}
+  expect(await j.ddlLog()).toEqual([]);
+});
+
+it("party statement: create one liability, quote and settle exactly once, read-only supplier cannot write",async()=>{
+  const owner=await j.login("owner");
+  expect((await j.api("/api/shifts",owner.cookie,{method:"POST",body:JSON.stringify({opening:{YER:"1000",SAR:"0",USD:"0"}})})).status).toBe(201);
+  const reader=await j.login("supplierRead");
+  expect((await j.api("/api/payables",reader.cookie,{method:"POST",body:JSON.stringify({partyId:supplier,description:"denied synthetic liability",amount:"50",currency:"YER"})})).status).toBe(403);
+  const c=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
+    const page=await c.newPage();await j.browserLogin(page,"buyer");expect(await page.locator('a[href="/finance/accounting"]').count()).toBe(0);await page.locator('a[href="/finance/parties"]:visible').first().click();
+    await page.getByTestId("party-native-balances").getByRole("link",{name:"SYN daily supplier",exact:true}).click();
+    const main=page.getByTestId("canonical-party-statement");
+    await main.getByRole("button",{name:/سجّل التزامًا/}).click();
+    await main.getByLabel("البيان").fill("Synthetic supplier liability");
+    await main.getByLabel("المبلغ",{exact:true}).fill("200");
+    const created=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/payables"&&r.request().method()==="POST");
+    await main.getByRole("button",{name:"احفظ",exact:true}).click();
+    const response=await created;expect(response.status()).toBe(201);
+    const payable=await response.json();expect(payable.partyId).toBe(supplier);
+    await main.getByText("Synthetic supplier liability",{exact:true}).waitFor();
+    await main.getByRole("button",{name:"سداد",exact:true}).click();
+    const form=main.getByLabel("سداد الفاتورة");
+    await form.getByLabel("المبلغ المدفوع").fill("200");
+    const quoted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/expenses/quote");
+    await form.getByRole("button",{name:"معاينة",exact:true}).click();expect((await quoted).status()).toBe(200);
+    const paid=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/expenses"&&r.request().method()==="POST");
+    await form.getByRole("button",{name:"تأكيد الصرف",exact:true}).click();expect((await paid).status()).toBe(201);
+    await main.getByText("مسدَّدة",{exact:true}).waitFor();
+    expect((await j.db.query("SELECT count(*)::int n FROM expenses WHERE payable_id=$1",[payable.id])).rows[0].n).toBe(1);
+    // Lost acknowledgment after the real synthetic write. Verify the UI refuses
+    // replay, then replay the same quoted body directly to prove stale quote protection.
+    await main.getByRole("button",{name:/سجّل التزامًا/}).click();
+    await main.getByLabel("البيان").fill("Synthetic lost response liability");
+    await main.getByLabel("المبلغ",{exact:true}).fill("100");
+    const secondResponse=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/payables"&&r.request().method()==="POST");
+    await main.getByRole("button",{name:"احفظ",exact:true}).click();
+    const second=await (await secondResponse).json();
+    const secondRow=main.locator("li").filter({hasText:"Synthetic lost response liability"});
+    await secondRow.getByRole("button",{name:"سداد",exact:true}).click();
+    const secondForm=main.getByLabel("سداد الفاتورة");
+    await secondForm.getByLabel("المبلغ المدفوع").fill("100");
+    await secondForm.getByRole("button",{name:"معاينة",exact:true}).click();
+    await secondForm.getByText(/يُخصم من الفاتورة/).waitFor();
+    let sentBody:unknown, committedStatus=0;
+    await page.route("**/api/expenses",async route=>{
+      if(route.request().method()!=="POST")return route.continue();
+      sentBody=route.request().postDataJSON();
+      const committed=await route.fetch(); committedStatus=committed.status();
+      await route.abort();
+    },{times:1});
+    await secondForm.getByRole("button",{name:"تأكيد الصرف",exact:true}).click();
+    await secondForm.getByRole("alert").filter({hasText:/لا تكرّر السداد/}).waitFor();
+    expect(committedStatus).toBe(201);
+    expect(await secondForm.getByRole("button",{name:"تأكيد الصرف"}).isDisabled()).toBe(true);
+    expect(await secondForm.getByRole("button",{name:"معاينة"}).isDisabled()).toBe(true);
+    const buyer=await j.login("buyer");
+    const replay=await j.api("/api/expenses",buyer.cookie,{method:"POST",body:JSON.stringify(sentBody)});
+    expect(replay.status).toBe(409);
+    expect((await j.db.query("SELECT count(*)::int n FROM expenses WHERE payable_id=$1",[second.id])).rows[0].n).toBe(1);
+    await secondForm.getByRole("button",{name:"إلغاء",exact:true}).click();
+    await secondRow.getByText("مسدَّدة",{exact:true}).waitFor();
+  }finally{await c.close()}
+  const ro=await j.browser.newContext({viewport:{width:1280,height:900},locale:"ar"});try{
+    const page=await ro.newPage();await j.browserLogin(page,"supplierRead");await page.goto(j.baseUrl+"/finance/parties/"+supplier);
+    const main=page.getByTestId("canonical-party-statement");await main.getByText("Synthetic supplier liability",{exact:true}).waitFor();
+    expect(await main.getByRole("button",{name:/سجّل التزامًا|سداد/}).count()).toBe(0);
+    expect(await main.locator('a[href^="/print/voucher/"]').count()).toBe(0);
+  }finally{await ro.close()}
+});
+it("shift reconciliation: read-only sees no operation, blind count removes expected balances, operator closes the same drawer",async()=>{
+  const ro=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
+    const page=await ro.newPage();await j.browserLogin(page,"reconcileRead");expect(await page.locator('a[href="/finance/parties"]').count()).toBe(0);await page.locator('a[href="/finance/reconciliation"]:visible').first().click();
+    const main=page.getByTestId("canonical-reconciliation-workspace");await main.getByText("الرصيد النظري (المحسوب):",{exact:true}).first().waitFor();
+    expect(await main.getByRole("button",{name:"جرد وإقفال الوردية"}).count()).toBe(0);
+  }finally{await ro.close()}
+  const act=await j.browser.newContext({viewport:{width:1280,height:900},locale:"ar"});try{
+    const page=await act.newPage();await j.browserLogin(page,"reconcileOperator");await page.goto(j.baseUrl+"/finance/reconciliation");
+    const main=page.getByTestId("canonical-reconciliation-workspace");await main.getByRole("button",{name:"جرد وإقفال الوردية"}).click();
+    expect(await main.getByText("الرصيد النظري (المحسوب):",{exact:true}).count()).toBe(0);
+    await main.getByLabel("المعدود YER").fill("700");await main.getByLabel("المعدود SAR").fill("0");await main.getByLabel("المعدود USD").fill("0");
+    const closed=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/shifts"&&r.request().method()==="PATCH");
+    await main.getByRole("button",{name:"تأكيد الإقفال والمطابقة"}).click();expect((await closed).status()).toBe(200);
+    expect((await j.db.query("SELECT count(*)::int n FROM cashier_shifts WHERE status='open'")).rows[0].n).toBe(0);
+  }finally{await act.close()}
+  expect(await j.ddlLog()).toEqual([]);
+});

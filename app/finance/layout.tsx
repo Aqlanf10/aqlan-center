@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { usePathname } from "next/navigation";
 import { useSession } from "@/components/SessionProvider";
 import { FinanceNavigation } from "@/components/FinanceNavigation";
@@ -12,5 +13,5 @@ export default function FinanceLayout({ children }: { children: React.ReactNode 
   const pathname = usePathname();
   return session?.canonical === true && pathname === "/finance"
     ? <><FinanceNavigation currentHref="/finance" /><CanonicalShifts key={JSON.stringify([session.username, session.isOwner, session.patientScope, session.capabilities])} username={session.username} /></>
-    : children;
+    : session?.canonical ? <Fragment key={JSON.stringify([pathname,session.username,session.role,session.isOwner,[...(session.capabilities??[])].sort(),session.patientScope,session.appointmentScope])}>{children}</Fragment> : children;
 }
