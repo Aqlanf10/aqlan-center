@@ -80,3 +80,41 @@ describe("Railway database project scope", () => {
     expect(databaseUrlForProject(local, {})).toBe(local);
   });
 });
+
+describe("Exact isolated Claude rehearsal", () => {
+  const url = "postgresql://test:synthetic-password@postgres-8e0p.railway.internal:5432/aqlan_center_mini_v2";
+  const environment = {
+    RAILWAY_PROJECT_ID: "b10feae8-07db-461b-b898-1f73c2714d57",
+    RAILWAY_ENVIRONMENT_ID: "2bf9b6b2-7837-42cf-bd35-6cecf9bac397",
+    RAILWAY_SERVICE_ID: "58cc25ef-67ba-41b7-ab97-e3d9a1e8e7ae",
+    DATABASE_ENVIRONMENT: "staging",
+    DATABASE_URL: url,
+  };
+  it("allows only the approved isolated target at runtime", () => {
+    expect(() => assertCorrectDatabaseProject(environment)).not.toThrow();
+    expect(databaseUrlForProject(url, environment)).toBe(url);
+    expect(() => assertCorrectDatabaseProject(environment, "provision")).toThrow();
+  });
+  it.each(["RAILWAY_PROJECT_ID", "RAILWAY_ENVIRONMENT_ID", "RAILWAY_SERVICE_ID", "DATABASE_ENVIRONMENT"] as const)(
+    "fails closed for a mismatched or absent %s",
+    (key) => {
+      expect(() => databaseUrlForProject(url, { ...environment, [key]: "wrong" })).toThrow();
+      expect(() => databaseUrlForProject(url, { ...environment, [key]: "" })).toThrow();
+    },
+  );
+  it.each([
+    url.replace("postgres-8e0p", "postgres"),
+    url.replace("aqlan_center_mini_v2", "railway"),
+    url.replace(":5432", ":5433"),
+    url + "?sslmode=disable",
+    url + "#unexpected",
+    url.replace("postgresql:", "http:"),
+  ])("rejects every other database target", (other) => {
+    expect(() => databaseUrlForProject(other, environment)).toThrow();
+    expect(() => assertCorrectDatabaseProject({ ...environment, DATABASE_URL: other })).toThrow();
+  });
+  it("does not accept a URL different from the configured isolated target", () => {
+    expect(() => databaseUrlForProject(url.replace("synthetic-password", "other-password"), environment)).toThrow();
+    expect(() => assertCorrectDatabaseProject({ ...environment, DATABASE_URL: undefined })).toThrow();
+  });
+});

@@ -12,7 +12,7 @@ import {
 } from "../lib/db";
 
 async function main(): Promise<void> {
-  assertCorrectDatabaseProject();
+  assertCorrectDatabaseProject(process.env, "provision");
 
   const configuredConnectionString = rawConnectionStringFromEnv();
   if (!configuredConnectionString) {
