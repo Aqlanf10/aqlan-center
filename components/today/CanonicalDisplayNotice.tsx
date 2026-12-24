@@ -38,9 +38,17 @@ export function CanonicalDisplayNotice() {
     } catch { setNotice(null); setMessage("لم يتأكد الحفظ؛ نحدّث الحالة قبل أي محاولة جديدة."); }
     finally { await reload(); setBusy(false); }
   }
-  return <div data-testid="canonical-display-controls" className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
-    <a href="/display" target="_blank" rel="noopener noreferrer" className="font-bold text-brand-blue">فتح شاشة الصالة العامة</a>
-    {mayRead && notice ? <><span>رسالة التأخير: {notice.on ? "مفعّلة" : "متوقفة"}</span>{notice.canEdit ? <button disabled={busy} onClick={() => void toggle()} className="rounded-lg border border-slate-300 px-3 py-1.5 font-bold disabled:opacity-50">{notice.on ? "إيقاف رسالة التأخير" : "تشغيل رسالة التأخير"}</button> : null}</> : null}
-    {message ? <span role="status">{message}</span> : null}
+  return <div data-testid="canonical-display-controls" className="mt-2 flex flex-wrap items-center gap-2">
+    <a href="/display" target="_blank" rel="noopener noreferrer" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">شاشة الصالة ↗</a>
+    {mayRead && notice?.canEdit ? (
+      <button type="button" disabled={busy} onClick={() => void toggle()}
+        aria-label={notice.on ? "إيقاف رسالة التأخير" : "تشغيل رسالة التأخير"}
+        className={`rounded-xl border px-3 py-1.5 text-xs font-bold disabled:opacity-40 ${
+          notice.on ? "border-amber-300 bg-amber-100 text-amber-900" : "border-slate-200 bg-white text-slate-600"
+        }`}>
+        {notice.on ? "رسالة الاعتذار معروضة ✓ — إيقاف" : "رسالة الاعتذار — تشغيل"}
+      </button>
+    ) : mayRead && notice ? <span className="text-xs text-slate-600">رسالة التأخير: {notice.on ? "مفعّلة" : "متوقفة"}</span> : null}
+    {message ? <span role="status" className="text-xs">{message}</span> : null}
   </div>;
 }

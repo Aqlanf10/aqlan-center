@@ -454,7 +454,7 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
       <button type="button" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-navy-800" onClick={() => void read()}>تحديث الحساب</button>
       {receipt !== null && (canPrintOwn || canPrintAll) ? <a href={`/print/receipt/${receipt}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-xs font-bold text-emerald-800">طباعة آخر سند</a> : null}
     </div>
-    {canCollect ? <CollectPaymentModal patientId={patientId} patientName={displayPatientName ?? "المريض"} isOpen={collectOpen}
+    {canCollect ? <CollectPaymentModal patientId={patientId} patientName={displayPatientName ?? "المريض"} isOpen={collectOpen} receiptAllowed={false}
       onClose={() => setCollectOpen(false)} onSuccess={id => { setCollectOpen(false); setReceipt(null); pendingReceipt.current=id; setCollectionNotice("وصل إقرار الحفظ؛ جارٍ التحقق من السند في الحساب. لا تكرّر التحصيل."); void read(); onClinicalChange?.(); }}
       invoices={ledger.invoices.filter(invoice => invoice.status === "open")}
       plans={ledger.plans.filter(plan => plan.status === "active" && !plan.legacy).map(plan => ({ id: plan.id, title: canPlan ? plan.title : `اتفاق رقم ${plan.id}`, baseCurrency: plan.baseCurrency }))}
