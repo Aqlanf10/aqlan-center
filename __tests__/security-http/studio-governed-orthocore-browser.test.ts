@@ -180,10 +180,37 @@ it("records one adjustment and report in the same case, resolves its responsible
     expect(uploaded.status).toBe(201);
     const { documentId } = uploaded.body;
     const media = `/api/documents/${documentId}`;
-    expect(await page.evaluate(async path => (await fetch(path)).status, media)).toBe(200);
+    const originalBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Ff9kAAAAASUVORK5CYII=";
+    for (const url of [media, media + "?download=1"]) {
+      const original = await page.evaluate(async path => {
+        const response = await fetch(path);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return { status: response.status, base64: btoa(String.fromCharCode(...bytes)) };
+      }, url);
+      expect(original).toEqual({status:200,base64:originalBase64});
+    }
+    // The original document remains accessible from the familiar patient-file tab.
+    await page.getByTestId("patient-tab-files").click();
+    const documents = page.getByTestId("canonical-documents");
+    await documents.locator("summary").click();
+    await documents.getByText("وسيط تقويم اختباري", {exact:true}).waitFor();
+    expect(await documents.locator(`a[href="${media}?download=1"]`).count()).toBe(1);
     const desk = await journey.login("desk");
     expect(desk.status).toBe(200);
     expect((await journey.api(media, desk.cookie)).status).toBe(403);
+    expect((await journey.api(media + "?download=1", desk.cookie)).status).toBe(403);
+    const deskContext = await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"});
+    try {
+      const deskPage = await deskContext.newPage();
+      await journey.browserLogin(deskPage,"desk");
+      const requests: string[] = [];
+      deskPage.on("request", req => requests.push(new URL(req.url()).pathname));
+      await deskPage.goto(`${journey.baseUrl}/patients/${patientId}?tab=files`);
+      const deskProfile = deskPage.getByTestId("canonical-patient-profile");
+      await deskProfile.getByRole("heading",{name:"ملف تقويم اصطناعي"}).waitFor();
+      expect(await deskProfile.getByTestId("patient-tab-files").count()).toBe(0);
+      expect(requests.some(path => /\/documents(?:\/|$)|\/ceph(?:\/|$)/.test(path))).toBe(false);
+    } finally { await deskContext.close(); }
     expect((await journey.api(`/api/ortho/${caseId}/workspace`, desk.cookie)).status).toBe(403);
     const deniedPrint = await journey.api("/api/settings/ortho-privacy/audit-export", desk.cookie, {
       method: "POST", body: JSON.stringify({ caseId, format: "pdf", anonymized: false, approvedOnly: true }),

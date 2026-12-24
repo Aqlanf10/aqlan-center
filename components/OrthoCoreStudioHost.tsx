@@ -114,7 +114,10 @@ export function OrthoCoreStudioHost({
   const holds = (capability: string) => canonicalPatientGrant(session, capability);
   const canCreateOrEditCase = canonical ? holds("clinical.ortho.edit") : session?.role !== "assistant";
   const canReadLab = canonical ? holds("clinical.lab.view") : session?.role !== "assistant";
-  const canBookAppointment = canonical ? holds("appointments.create") && (session?.isOwner === true || session?.appointmentScope === "all" || session?.appointmentScope === "own") : true;
+  // The case-linked follow-up modal reads both the service catalogue and the doctor directory.
+  // A general booking capability alone does not admit those independent reads; do not silently
+  // substitute an unrelated appointment or give the patient a broken follow-up action.
+  const canBookAppointment = canonical ? holds("appointments.create") && (session?.isOwner === true || session?.appointmentScope === "all" || session?.appointmentScope === "own") && holds("settings.view") && (holds("finance.suppliers.view") || holds("finance.payments.view") || holds("inventory.references.view")) : true;
   const canSeeFiles = canonical ? holds("clinical.xrays.view") || holds("clinical.xrays.upload") : true;
   const clinicName = useClinicName();
 
