@@ -79,6 +79,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/settings/lab-pricing", label: "أسعار المختبرات", anyOf: ["finance.cost-prices.view", "finance.lab-prices.edit"], exact: true, description: "أسعار خدمات كل مختبر وتواريخ سريانها؛ الأسعار لمن يملك رؤية التكلفة فقط، والتعديل لمن يملك تعديل الأسعار." },
  { href: "/settings/lab-services", label: "خدمات المختبر", anyOf: ["clinical.lab.view"], exact: true, description: "دليل خدمات المختبر ومددها؛ الإضافة والتعديل لمن يملك تعديل أسعار المختبر. لا أسعار هنا." },
  { href: "/settings", label: "الإعدادات", anyOf: ["settings.view"], exact: true, description: "إعدادات العيادة والتشغيل والمالية؛ تعدّل ما تسمح به صلاحيتك فقط، وما للمالك يبقى للمالك." },
+ { href: "/settings/readiness", exact: true, label: "جاهزية التشغيل", anyOf: ["audit.view"], description: "فحص الإعدادات والتخزين والجاهزية بحسب صلاحية التدقيق؛ لا يشغّل النسخ أو الاستعادة." },
  { href: "/settings/audit", exact: true, label: "سجل التدقيق", anyOf: ["audit.view"], description: "قراءة سجل العمليات بالإسقاط المصرح؛ لا تعديل أو حذف مباشر للسجل." },
  { href: "/settings/history", exact: true, label: "سجل تغييرات الإعدادات", anyOf: ["audit.view"], description: "مراجعة التغييرات؛ استعادة قيمة فقط عند السماح بها من الخادم." },
  { href: "/account", exact: true, label: "حسابي", anyOf: [], authenticatedSelf: true, description: "تغيير كلمة مرور الحساب الخاص بك فقط؛ تسجيل دخول جديد مطلوب بعد الحفظ." },

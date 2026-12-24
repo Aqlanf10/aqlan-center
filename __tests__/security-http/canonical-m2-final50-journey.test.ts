@@ -114,6 +114,27 @@ it("HTTP: enforces money visibility (rule 6615124926) and capability gates acros
 
   const readinessRes = await journey.api("/api/settings/readiness", ops.cookie);
   expect(readinessRes.status).toBe(200);
+  expect(readinessRes.headers.get("cache-control")).toContain("no-store");
+  const readiness = await readinessRes.json();
+  expect(readiness.checks.find((check: {id: string}) => check.id === "backup_system")).toMatchObject({status: "warn"});
+  expect((await journey.api("/api/settings/readiness", doc.cookie)).status).toBe(403);
+  // The original readiness screen is safe for audit.view, not an admission to
+  // held backup/restore/export. Both owner and delegated operator see honest status.
+  for (const [key, viewport] of [["owner", {width: 1280, height: 820}], ["opsCoord", {width: 390, height: 844}]] as const) {
+    const page = await journey.browser.newPage({viewport});
+    try {
+      await journey.browserLogin(page, key);
+      await page.goto(journey.baseUrl + "/settings/readiness");
+      await page.getByRole("heading", {name: "جاهزية الإطلاق والتشغيل"}).waitFor();
+      await page.getByText("لم تُعتمد مسارات إنشاء أو تنزيل النسخ", {exact: false}).waitFor();
+      expect(await page.locator("a[href='/settings/export'],a[href='/settings/backup'],a[href='/display'],a[href='/settings/ai']").count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  }
+  for (const path of ["/api/settings/backup", "/api/backup", "/api/backup/full", "/api/backup/documents", "/api/export?kind=patients"]) {
+    expect((await journey.api(path, owner.cookie)).ok).toBe(false);
+  }
 
   expect(await journey.ddlLog()).toEqual([]);
 });
