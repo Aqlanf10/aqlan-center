@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import {
   ClipboardCheck,
   Clock,
@@ -94,7 +96,7 @@ const OWNER_OPERATION_LABELS: Record<OwnerOnlyOperation, string> = {
 const GOVERNANCE_MILESTONES = [
   { id: "M0", title: "جرد التحويل والجاهزية", status: "متحقق", detail: "فحص آلي للمسارات والصفحات ومراجع الجلسات القديمة (0 مراجع مباشرة)." },
   { id: "M1", title: "بوابة الإصدار والقبول ومحرر الطاقم", status: "متحقق", detail: "جلسات موحّدة مختومة، ودليل صلاحيات CAS، ومحرر حسابات ذري." },
-  { id: "M2", title: "توحيد جميع مسارات العيادة (344 مسارًا)", status: "متحقق", detail: "344 canonical-done / 0 existing مع تطبيق قاعدة حجب المال 6615124926." },
+  { id: "M2", title: "توحيد مسارات العيادة", status: "قيد الاستكمال", detail: "جرد الشيفرة وتغطية الحراس منفصلان عن قبول رحلة التشغيل؛ يلزم إثبات الواجهة والخادم لكل صلاحية." },
   { id: "D1", title: "سياج تهيئة النظام القديم", status: "متحقق", detail: "اتصال مالك واحد، سياج مشترك على الجلسة قبل قفل الهجرات، وبذور ذرية." },
   { id: "M3a/M3b", title: "المشتريات والعهدة وتقييم استهلاك المريض", status: "متحقق", detail: "أوامر موحّدة، قفل الوحدة التاريخية، منع صرف المنتهي، وقارئ تكلفة المريض." },
   { id: "M4/M5", title: "تسجيل الهجرات وتمرين الترقية وخطة Staging", status: "قيد الاستكمال", detail: "لا نشر على الإنتاج قبل اجتياز كل البوابات وتجربة المالك على Staging." },
@@ -120,10 +122,11 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
     isOwner: boolean | null;
   }>({ canEdit: null, canAudit: null, canReadSettings: null, isOwner: null });
 
-  const isOwnerEffective = session?.isOwner === true || actorFlags.isOwner === true;
+  const canonical = session?.canonical === true;
+  const isOwnerEffective = session?.isOwner === true || (!canonical && actorFlags.isOwner === true);
   const canEdit =
     isOwnerEffective
-    || actorFlags.canEdit === true
+    || (!canonical && actorFlags.canEdit === true)
     || (session?.capabilities ?? []).includes("staff.permissions.edit");
   const canManage =
     canEdit
@@ -132,11 +135,11 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
     );
   const canAudit =
     isOwnerEffective
-    || actorFlags.canAudit === true
+    || (!canonical && actorFlags.canAudit === true)
     || (session?.capabilities ?? []).includes("audit.view");
   const canReadSettings =
     isOwnerEffective
-    || actorFlags.canReadSettings === true
+    || (!canonical && actorFlags.canReadSettings === true)
     || (session?.capabilities ?? []).includes("settings.view");
 
   const [rows, setRows] = useState<DirectoryRow[]>([]);
@@ -165,10 +168,16 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
       const body = await response.json().catch(() => null);
       if (!live.current) return;
       if (!response.ok) {
+        if (canonical) { setRows([]); setNext(null); setSelected(null); }
         setMessage(body?.message ?? "تعذّر تحميل دليل الطاقم.");
         return;
       }
       const normalized = normalizeStaffDirectoryResponse(body);
+      if (canonical && normalized.mode !== "canonical") {
+        setRows([]); setNext(null); setSelected(null);
+        setMessage("استجابة دليل الطاقم لا تتوافق مع الهوية الموحّدة.");
+        return;
+      }
       setDirectoryMode(normalized.mode);
       if (normalized.mode === "legacy") {
         setActorFlags({
@@ -181,11 +190,14 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
       setRows((previous) => (after ? [...previous, ...normalized.rows] : normalized.rows));
       setNext(normalized.nextAfterUserId);
     } catch {
-      if (live.current) setMessage("تعذّر الاتصال بالخادم. أعد المحاولة.");
+      if (live.current) {
+        if (canonical) { setRows([]); setNext(null); setSelected(null); }
+        setMessage("تعذّر الاتصال بالخادم. أعد المحاولة.");
+      }
     } finally {
       if (live.current) setLoading(false);
     }
-  }, []);
+  }, [canonical]);
 
   useEffect(() => {
     void load(null);
@@ -222,6 +234,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canonical && canonicalDestinationAllowed("/settings/users", session?.capabilities, session?.isOwner) ? <Link href="/settings/users" prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700">قائمة حسابات الطاقم</Link> : null}
           <button
             type="button"
             onClick={() => void load(null)}
@@ -405,7 +418,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
           </section>
 
           <section aria-label="محرّر الصلاحيات" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
-            {selected === null ? (
+            {selected === null || !canManage ? (
               <div className="space-y-3 py-6 text-center">
                 <ShieldCheck className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
                 <p className="text-sm text-slate-600">

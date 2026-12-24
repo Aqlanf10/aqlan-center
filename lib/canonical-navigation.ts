@@ -54,20 +54,23 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/print/party/[id]", pattern: /^\/print\/party\/[1-9]\d*$/, label: "كشف الجهة", anyOf: ["finance.suppliers.view"], description: "طباعة كشف حساب الجهة." },
  { href: "/print/report", pattern: /^\/print\/report$/, label: "طباعة التقرير", anyOf: ["reports.export", "finance.export"], description: "يشترط الخادم أيضًا صلاحية التقرير المُختار." },
  { href: "/executive", exact: true, label: "القيادة", anyOf: ["reports.operational.view", "reports.financial.view"], description: "لوحة قيادة المركز بالتقارير التي يتيحها نطاق الحساب." },
- { href: "/staff-access", label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "دليل الطاقم وتعديل صلاحيات كل موظف بمراجعة وتدقيق." },
+ { href: "/staff-access", exact: true, label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "دليل الطاقم وتعديل صلاحيات كل موظف بمراجعة وتدقيق." },
  { href: "/settings/ortho-privacy", label: "خصوصية التقويم", anyOf: ["staff.permissions.edit"], exact: true, description: "قواعد الخصوصية الدقيقة لوحدة تقويم الأسنان، وضع الإدخال الأعمى، والتفويض المقيّد." },
  { href: "/settings/laboratories", label: "دليل المختبرات", anyOf: ["clinical.laboratories.manage"], exact: true, description: "المختبرات وبيانات التواصل ومدة التسليم؛ الحسابات والعملة من شاشة الحسابات." },
  { href: "/settings/lab-pricing", label: "أسعار المختبرات", anyOf: ["finance.cost-prices.view", "finance.lab-prices.edit"], exact: true, description: "أسعار خدمات كل مختبر وتواريخ سريانها؛ الأسعار لمن يملك رؤية التكلفة فقط، والتعديل لمن يملك تعديل الأسعار." },
  { href: "/settings/lab-services", label: "خدمات المختبر", anyOf: ["clinical.lab.view"], exact: true, description: "دليل خدمات المختبر ومددها؛ الإضافة والتعديل لمن يملك تعديل أسعار المختبر. لا أسعار هنا." },
  { href: "/settings", label: "الإعدادات", anyOf: ["settings.view"], exact: true, description: "إعدادات العيادة والتشغيل والمالية؛ تعدّل ما تسمح به صلاحيتك فقط، وما للمالك يبقى للمالك." },
+ { href: "/settings/audit", exact: true, label: "سجل التدقيق", anyOf: ["audit.view"], description: "قراءة سجل العمليات بالإسقاط المصرح؛ لا تعديل أو حذف مباشر للسجل." },
+ { href: "/settings/history", exact: true, label: "سجل تغييرات الإعدادات", anyOf: ["audit.view"], description: "مراجعة التغييرات؛ استعادة قيمة فقط عند السماح بها من الخادم." },
+ { href: "/settings/owner-setup", exact: true, label: "إعداد حساب المالك", anyOf: [], ownerOnly: true, description: "حالة الملكية الموثقة وربط المالك كطبيب؛ الهوية المختومة لا تعاد تهيئتها من الواجهة." },
  { href: "/settings/patient-numbering", pattern: /^\/settings\/patient-numbering$/, label: "ترقيم ملفات المرضى والأرشفة", anyOf: [], ownerOnly: true, description: "ضبط البادئة ورقم البداية للملفات الجديدة للمالك المحمي وحده." },
  { href: "/inventory", label: "المخزون", anyOf: ["inventory.references.view"], exact: true, description: "رصيد المخزن الحالي وتنبيهات حدّ الطلب والصلاحية وسجل الحركات بحسب صلاحيتك." },
  { href: "/inventory/review", label: "مراجعة تقييم المخزون", anyOf: ["inventory.costs.view"], exact: true, description: "تقييم المخزون الحالي بالعملة الأساسية وحالات التكلفة المعلومة والتقديرية والمجهولة." },
- { href: "/inventory/procurement", label: "طلبات الشراء", anyOf: ["inventory.requests.view"], description: "طلب مواد جديدة ومتابعة طلباتك أو طلبات المركز بحسب صلاحيتك." },
- { href: "/inventory/procurement/review", label: "اعتماد طلبات الشراء", anyOf: ["inventory.requests.approve"], description: "مراجعة قيم الطلبات واعتمادها أو رفضها باعتماد مستقل." },
- { href: "/inventory/procurement/operations", label: "أوامر الشراء والاستلام", anyOf: ["inventory.orders.view"], description: "إصدار أوامر الموردين، الاستلام والفحص، الحجر، ومطابقة فواتير الموردين." },
- { href: "/inventory/custody", label: "عهدة الأطباء", anyOf: ["inventory.custody.view"], description: "صرف المواد للعهدة، الاستلام، الاستهلاك، الجرد، التالف، والتسوية السنوية." },
- { href: "/inventory/procurement/setup", label: "تهيئة المواد والمواقع", anyOf: ["inventory.references.view"], description: "المواد ووحدات العبوات ومواقع التخزين وحدود اعتماد المشتريات." },
+ { href: "/inventory/procurement", exact: true, label: "طلبات الشراء", anyOf: ["inventory.requests.view"], description: "طلب مواد جديدة ومتابعة طلباتك أو طلبات المركز بحسب صلاحيتك." },
+ { href: "/inventory/procurement/review", exact: true, label: "اعتماد طلبات الشراء", anyOf: ["inventory.requests.approve"], description: "مراجعة قيم الطلبات واعتمادها أو رفضها باعتماد مستقل." },
+ { href: "/inventory/procurement/operations", exact: true, label: "أوامر الشراء والاستلام", anyOf: ["inventory.orders.view"], description: "إصدار أوامر الموردين، الاستلام والفحص، الحجر، ومطابقة فواتير الموردين." },
+ { href: "/inventory/custody", exact: true, label: "عهدة الأطباء", anyOf: ["inventory.custody.view"], description: "صرف المواد للعهدة، الاستلام، الاستهلاك، الجرد، التالف، والتسوية السنوية." },
+ { href: "/inventory/procurement/setup", exact: true, label: "تهيئة المواد والمواقع", anyOf: ["inventory.references.view"], description: "المواد ووحدات العبوات ومواقع التخزين وحدود اعتماد المشتريات." },
 ]);
 /** Whether the current grants and record scopes show this page (owner: every page). */
 export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
@@ -94,4 +97,11 @@ export function canonicalPageFor(pathname: string): CanonicalPage | null {
 }
 export function isCanonicalPage(pathname: string): boolean {
  return canonicalPageFor(pathname) !== null;
+}
+
+/** Shared projection for settings cards, header links and other navigation
+ * affordances. Absolute exact destinations only; it grants no server rights. */
+export function canonicalDestinationAllowed(href: string, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
+ const page = canonicalPageFor(href);
+ return page !== null && canonicalPageAllowed(page, capabilities, isOwner, scopes);
 }

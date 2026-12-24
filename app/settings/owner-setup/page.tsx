@@ -6,6 +6,7 @@ import { ArrowRight, CheckCircle2, KeyRound, ShieldAlert, ShieldCheck } from "lu
 import { PageHeader } from "@/components/PageHeader";
 import { useSessionActions } from "@/components/SessionProvider";
 import { OwnerSelfClinicianBindingCard } from "@/components/settings/OwnerSelfClinicianBindingCard";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 
 interface OwnerSetupStatusPayload {
   entryMode: "legacy" | "canonical";
@@ -56,7 +57,7 @@ export default function OwnerSetupPage() {
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || !token.trim()) return;
+    if (session?.canonical === true || status?.entryMode === "canonical" || busy || !token.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -91,7 +92,7 @@ export default function OwnerSetupPage() {
 
       <PageHeader
         title="إعداد حساب المالك"
-        subtitle="ربط الحساب الإداري المحدّد بملكية النظام عبر اعتماد صريح ومؤقت من المشغّل المخوّل للبيئة الحالية."
+        subtitle={session?.canonical === true ? "حالة ملكية الحساب المختوم وربطه المهني؛ لا تفعّل أو تعيد ربط السلطة من هذه الشاشة." : "ربط الحساب الإداري المحدّد بملكية النظام عبر اعتماد صريح ومؤقت من المشغّل المخوّل للبيئة الحالية."}
       />
 
       {completedMessage ? (
@@ -197,12 +198,12 @@ export default function OwnerSetupPage() {
                   >
                     الطاقم والصلاحيات
                   </Link>
-                  <Link
+                  {(!session?.canonical || canonicalDestinationAllowed("/hr", session.capabilities, session.isOwner, { patientScope: session.patientScope, appointmentScope: session.appointmentScope })) ? <Link
                     href="/hr"
                     className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     الموارد البشرية وسلة محذوفات المالك
-                  </Link>
+                  </Link> : null}
                 </div>
               </section>
 

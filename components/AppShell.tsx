@@ -279,7 +279,7 @@ export function AppShell({ children, clinicTimeZone }: { children: React.ReactNo
     return <LoginPage />;
   }
 
-  if (canonical) return <CanonicalShell>{children}</CanonicalShell>;
+  if (canonical) return <CanonicalShell clinicTimeZone={clinicTimeZone}>{children}</CanonicalShell>;
 
   const signOut = async () => {
     await logout();

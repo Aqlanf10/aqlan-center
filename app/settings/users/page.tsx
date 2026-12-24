@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { StaffGovernanceWorkspace } from "@/components/staff/StaffGovernanceWorkspace";
 import { ROLES, ROLE_LABEL, type Role } from "@/lib/roles";
@@ -73,6 +74,9 @@ const EMPTY_SPECIAL_RATE = {
 export default function UsersAndDoctorsPage() {
   const session = useSession();
   const governed = session?.canonical === true;
+  const destinationAllowed = (path: string) => !governed || canonicalDestinationAllowed(path, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
+  const canManageCanonicalAccount = session?.isOwner === true || (session?.capabilities ?? []).some(cap => cap === "staff.profile.edit" || cap === "staff.accounts.disable");
+  const canOpenCanonicalEditor = canManageCanonicalAccount || (session?.capabilities ?? []).includes("staff.permissions.edit");
   const [users, setUsers] = useState<StaffAccount[]>([]);
   const [clinicServices, setClinicServices] = useState<ClinicServiceItem[]>([]);
   const [doctorParties, setDoctorParties] = useState<DoctorParty[]>([]);
@@ -162,6 +166,7 @@ export default function UsersAndDoctorsPage() {
       }
       setError(null);
     } catch (loadError) {
+      if (governed) { setUsers([]); setPermissionsPanelUserId(null); }
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
       setLoading(false);
@@ -301,6 +306,7 @@ export default function UsersAndDoctorsPage() {
 
   const openEditor = (user: StaffAccount, initialTab: "basic" | "permissions" | "commission" = "basic") => {
     if (governed) {
+      if (!canOpenCanonicalEditor) return;
       setPermissionsPanelUserId(user.id);
       closeEditor();
       setAdding(false);
@@ -460,12 +466,12 @@ export default function UsersAndDoctorsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a
+          {destinationAllowed("/settings") ? <a
             href="/settings"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-navy-800 transition-colors hover:bg-slate-50"
           >
             ‹ رجوع للإعدادات
-          </a>
+          </a> : null}
           {!governed && session?.role === "admin" && !session?.isOwner ? (
             <a
               href="/settings/owner-setup"
@@ -474,14 +480,14 @@ export default function UsersAndDoctorsPage() {
               إعداد حساب المالك
             </a>
           ) : null}
-          {users.length > 0 ? (
+          {users.length > 0 && (!governed || canOpenCanonicalEditor) ? (
             <button
               type="button"
               onClick={() => {
                 if (permissionsPanelUserId !== null) {
                   setPermissionsPanelUserId(null);
                 } else {
-                  const firstEditable = users.find((u) => !u.isOwner) ?? users[0];
+                  const firstEditable = users.find((u) => !u.isOwner && !(governed && session?.isOwner === true && u.username === session.username)) ?? users[0];
                   setPermissionsPanelUserId(firstEditable.id);
                   setAdding(false);
                   closeEditor();
@@ -499,15 +505,15 @@ export default function UsersAndDoctorsPage() {
               </span>
             </button>
           ) : null}
-          <a
+          {destinationAllowed("/hr") ? <a
             href="/hr?tab=staff&onboarding=1"
             data-testid="settings-hr-onboarding-link"
             className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
           >
             إضافة موظف / طبيب (الموارد البشرية)
-          </a>
+          </a> : null}
           {governed ? (
-            <p className="max-w-xs text-xs text-slate-600">إنشاء حساب دخول جديد بعد تثبيت الهوية محجوز لـ B2؛ يمكن ربط وإدارة الحسابات أدناه أو عبر الموارد البشرية.</p>
+            <p className="max-w-xs text-xs text-slate-600">تُدار الحسابات وصلاحياتها من لوحة الطاقم؛ لا يظهر إنشاء حساب جديد قبل اكتمال مساره الموحّد.</p>
           ) : (<button
             type="button"
             onClick={() => {
@@ -807,6 +813,7 @@ export default function UsersAndDoctorsPage() {
         <div className="space-y-3">
           {filteredUsers.map((user) => {
             const isDoctor = user.role === "doctor";
+            const ownerTarget = user.isOwner === true || (governed && session?.isOwner === true && session.username === user.username);
             const comm = parseDoctorCommissionConfig(user.commissionConfig);
             const perms = parseDoctorPermissions(user.permissions, user.role);
 
@@ -849,7 +856,7 @@ export default function UsersAndDoctorsPage() {
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                           {ROLE_LABEL[user.role]}
                         </span>
-                        {user.isOwner ? (
+                        {ownerTarget ? (
                           <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
                             المالك الموثّق
                           </span>
@@ -980,7 +987,7 @@ export default function UsersAndDoctorsPage() {
                     </div>
                   )}
 
-                  {!isDoctor && user.role === "reception" && (
+                  {!governed && !isDoctor && user.role === "reception" && (
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-1.5 text-right">
                         <div className="text-[10px] font-bold text-indigo-800">المساعد الذكي</div>
@@ -993,7 +1000,7 @@ export default function UsersAndDoctorsPage() {
 
                   {/* Action Buttons */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
+                    {(!governed || canOpenCanonicalEditor) ? <button
                       type="button"
                       onClick={() => {
                         setPermissionsPanelUserId(user.id);
@@ -1004,8 +1011,8 @@ export default function UsersAndDoctorsPage() {
                     >
                       <Shield className="h-3.5 w-3.5" />
                       <span>الأذونات التفصيلية</span>
-                    </button>
-                    {isDoctor ? (
+                    </button> : null}
+                    {isDoctor && !governed ? (
                       <button
                         onClick={() => openEditor(user, "commission")}
                         className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
@@ -1014,20 +1021,21 @@ export default function UsersAndDoctorsPage() {
                       </button>
                     ) : null}
 
-                    <button
+                    {(!governed || (canManageCanonicalAccount && !ownerTarget)) && <button
                       onClick={() => openEditor(user, "basic")}
                       className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
                     >
                       تعديل الملف
-                    </button>
-                    {!user.isOwner && (
+                    </button>}
+                    {/* Canonical suspension is held pending a same-transaction authority/write review. */}
+                    {!user.isOwner && !governed && (
                       <UserSecuritySuspensionControl user={user} onUpdated={load} />
                     )}
-                    <OwnerRecordActionMenu
+                    {!ownerTarget ? <OwnerRecordActionMenu
                       entityKind="user"
                       entityId={user.id}
                       entityLabel={`${user.displayName} (@${user.username})`}
-                    />
+                    /> : null}
                   </div>
                 </div>
               </div>
