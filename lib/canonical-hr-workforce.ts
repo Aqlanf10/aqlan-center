@@ -1,4 +1,5 @@
 import "server-only";
+import { changeCanonicalHrAccountLink } from "./canonical-hr-account-link";
 import { NextResponse } from "next/server";
 import { CanonicalHrRefusal, canonicalHrFailure, canonicalHrRoute } from "./canonical-hr-http";
 import { NO_STORE } from "./canonical-patient-http";
@@ -16,7 +17,6 @@ import {
   isHrWorkStatus,
   listStaffDirectoryWith,
   listStaffWith,
-  setStaffUserLinkOn,
   updateStaffOn,
   validatePayTermsInput,
   type CreateStaffInput,
@@ -248,26 +248,7 @@ export async function canonicalHrStaffPatch(request: Request, rawId: string): Pr
           ? null
           : parsePositiveId(source.userId, "اختر حساب الدخول الموجود المطلوب ربطه.");
 
-        return withStaffOperation(getPool(), handle, "hr.staff.manage", async (client, opHandle) => {
-          const caps = await staffOperationCapabilities(client, opHandle, "hr.staff.manage", ["staff.profile.edit", "hr.payroll.manage"]);
-          if (!caps.has("staff.profile.edit")) {
-            throw new CanonicalHrRefusal("STAFF_OPERATION_CAPABILITY_DENIED", 403, "ربط أو فكّ حساب الدخول يتطلب صلاحية تعديل ملف الحساب.");
-          }
-          const identity = await staffOperationIdentity(client, opHandle, "hr.staff.manage");
-          const result = await setStaffUserLinkOn(
-            client,
-            id,
-            targetUserId,
-            reason,
-            identity,
-            caps.has("hr.payroll.manage"),
-            () => assertStaffOperation(client, opHandle, "hr.staff.manage"),
-          );
-          if (!result.ok) {
-            throw new CanonicalHrRefusal("staff_link_refused", result.status as 400 | 404 | 409 | 503, result.error);
-          }
-          return result.staff;
-        });
+        return changeCanonicalHrAccountLink(handle,{staffId:id,userId:targetUserId,reason});
       }
 
       const patch: UpdateStaffPatch = {};

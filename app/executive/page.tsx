@@ -126,7 +126,7 @@ export function ExecutiveWorkspace({ financial = true, operational = true, allow
               <Icon name="chart" className="h-4 w-4" />
               <span>مركز التقارير</span>
             </a>}
-            {!canonicalAccess && <a className={styles.heroActionButton} href="/reports/daily-clinic">
+            {(!canonicalAccess || canonicalAccess.owner) && <a className={styles.heroActionButton} href="/reports/daily-clinic">
               <Icon name="clipboard" className="h-4 w-4" />
               <span>كشف إقفال اليوم</span>
             </a>}

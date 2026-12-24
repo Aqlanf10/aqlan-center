@@ -38,6 +38,8 @@ describe("native chrome keeps canonical authority", () => {
     expect(canonicalMyWorkAccess(grants,true,{linkedClinician:false})).toEqual({schedule:false,referrals:false,care:false});
     expect(canonicalDestinationAllowed("/my-work",grants,false,{patientScope:"all",appointmentScope:"all",linkedClinician:false})).toBe(false);
     expect(canonicalMyWorkAccess(grants,false,{patientScope:"none",appointmentScope:"own",linkedClinician:true})).toEqual({schedule:true,referrals:false,care:false});
+    expect(canonicalDestinationAllowed("/my-work",[],false,{patientScope:"none",appointmentScope:"own",linkedClinician:true})).toBe(true);
+    expect(canonicalDestinationAllowed("/my-work",[],false,{patientScope:"none",appointmentScope:"own",linkedClinician:false})).toBe(false);
     expect(canonicalDestinationAllowed("/my-work",grants,false,{patientScope:"own",appointmentScope:"none",linkedClinician:true})).toBe(true);
   });
   it("uses the exact same projection for menu and route access", () => {

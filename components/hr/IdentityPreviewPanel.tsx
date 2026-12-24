@@ -12,7 +12,7 @@ function makeReconcileRequestId(): string {
 }
 
 /** Read-only identity preview + explicitly gated, audited reconciliation workflow. */
-export function HrIdentityPreviewPanel({ canReconcile = true }: { canReconcile?: boolean }) {
+export function HrIdentityPreviewPanel({ canReconcile = true, canLinkParty = true }: { canReconcile?: boolean; canLinkParty?: boolean }) {
   const [preview, setPreview] = useState<IdentityPreview | null>(null);
   const [userIds, setUserIds] = useState<number[]>([]), [partyIds, setPartyIds] = useState<number[]>([]);
   const [staffId, setStaffId] = useState(''), [confirmed, setConfirmed] = useState(false);
@@ -149,10 +149,10 @@ export function HrIdentityPreviewPanel({ canReconcile = true }: { canReconcile?:
       const decision = {
         key: targetStaff ? `staff:${targetStaff.id}` : `new:${recUserIds.join(',') || recPartyId || 'staff'}`,
         staffId: targetStaff ? targetStaff.id : null,
-        expectedRevision: targetStaff?.identityRevision ?? 0,
+        expectedRevision: targetStaff ? targetStaff.identityRevision ?? 0 : null,
         fullName: targetStaff ? null : recFullName.trim() || null,
         userIds: recUserIds,
-        partyId: recPartyId ? Number(recPartyId) : null,
+        partyId: canLinkParty && recPartyId ? Number(recPartyId) : null,
         confirmedSamePerson: recConfirmedSamePerson,
         reason: recReason.trim(),
         sourceRef: recSourceRef.trim() || 'manual-hr-reconcile',
@@ -371,9 +371,10 @@ export function HrIdentityPreviewPanel({ canReconcile = true }: { canReconcile?:
               </label>
             )}
             <label className="min-w-0 space-y-1 text-xs font-semibold">
-              <span>الجهة السريرية/المالية المقصودة (اختياري)</span>
+              <span>الجهة السريرية/المالية المقصودة (اختياري){!canLinkParty ? " — تتطلب إدارة الرواتب" : ""}</span>
               <select
-                value={recPartyId}
+                disabled={!canLinkParty}
+                value={canLinkParty ? recPartyId : ""}
                 onChange={(e) => {
                   setRecPartyId(e.target.value);
                   invalidateReconcilePlan();
@@ -505,7 +506,7 @@ export function HrIdentityPreviewPanel({ canReconcile = true }: { canReconcile?:
           </div>
         )}
       </details>}
-      {!canReconcile && <p className="rounded-xl border bg-white p-3 text-sm text-slate-600">اعتماد تسوية روابط الهوية مؤجل حتى إثبات كاتب الهوية الموحّدة.</p>}
+      {!canReconcile && <p className="rounded-xl border bg-white p-3 text-sm text-slate-600">اعتماد تسوية روابط الهوية يتطلب صلاحية إدارة ملفات الحسابات.</p>}
 
       <div className="space-y-3" aria-label="مرشحو الهوية">
         {!preview.candidates.length && <p className="rounded-xl border bg-white p-4">لا توجد مصادر هوية للمراجعة.</p>}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { CATEGORY_LABEL } from "@/lib/services-catalog";
+import { commissionReadIdentity } from "@/lib/commission-ui-scope";
 import { useSession } from "@/components/SessionProvider";
 
 /**
@@ -71,11 +72,6 @@ type DetailState =
   | { key: string; status: "ready"; data: DetailPayload }
   | { key: string; status: "error"; message: string; denied: boolean };
 
-/* الصلاحيات التي يقرأ منها الخادم نطاق العمولات (`resolveCommissionViewer`) — جزءٌ من هوية القراءة. */
-const COMMISSION_READ_PERMISSIONS = [
-  "canViewOwnCommissions", "canViewClinicRevenue", "canViewClinicFinance", "canViewOtherDoctorsAccounts",
-] as const;
-
 /* رسائلنا نحن — لا نصّ استثناء ولا رسالة خادمٍ خام قد تحمل تفاصيل داخلية. */
 const FAILURE = {
   network: "تعذّر الاتصال بالخادم لتحميل تفصيل العمولة.",
@@ -100,11 +96,7 @@ export function CommissionDetailPanel({ from, to, base }: { from: string; to: st
 
   /* هوية القراءة: المستخدم والدور والصلاحيات التي تغيّر ما يعيده الخادم. سحبُ «حسابات الأطباء
      الآخرين» مثلًا يجعل ما على الشاشة بياناتٍ لم يعد له حقّ رؤيتها — فتُسحب فورًا. */
-  const readIdentity = JSON.stringify([
-    session?.username ?? "",
-    session?.role ?? "",
-    COMMISSION_READ_PERMISSIONS.map((key) => Boolean((session?.permissions as Record<string, unknown> | null | undefined)?.[key])),
-  ]);
+  const readIdentity = commissionReadIdentity(session);
   const scopeBase = JSON.stringify([readIdentity, from, to, doctorId, specialty, currency]);
 
   /* لكل انتقال نطاقٍ هويةٌ جديدة (revision) تُحسب في التصيير نفسه الذي يرى التغيير، وتُسحب معه

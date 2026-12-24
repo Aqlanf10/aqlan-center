@@ -117,3 +117,29 @@ it("HTTP: enforces money visibility (rule 6615124926) and capability gates acros
 
   expect(await journey.ddlLog()).toEqual([]);
 });
+
+it("restores the classic daily report link and full view only for the canonical owner", async () => {
+  for (const who of ["owner", "opsCoord"] as const) {
+    const context = await journey.browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await journey.browserLogin(page, who);
+      const nav = page.getByRole("navigation", { name: "شاشات الهوية الموحّدة" });
+      const reportLink = nav.getByRole("link", { name: "كشف إقفال اليوم", exact: true });
+      if (who === "owner") {
+        await reportLink.waitFor();
+        await reportLink.click();
+        await page.getByTestId("daily-clinic-result").waitFor();
+        await page.getByTestId("daily-clinic-print").waitFor();
+      } else {
+        expect(await reportLink.count()).toBe(0);
+        await page.goto(`${journey.baseUrl}/reports/daily-clinic?date=2026-12-01`);
+        expect(await page.getByTestId("daily-clinic-result").count()).toBe(0);
+        expect(await page.getByTestId("daily-clinic-print").count()).toBe(0);
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  expect(await journey.ddlLog()).toEqual([]);
+});

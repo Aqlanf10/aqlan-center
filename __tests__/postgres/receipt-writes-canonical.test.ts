@@ -15,6 +15,7 @@ stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-receipt-writes-secret-90b");
 const db = await import("../../lib/db");
 const rc = await import("../../lib/canonical-receipt-writes");
+const account = await import("../../lib/canonical-patient-account");
 
 const ACCOUNTS = {
   owner: { username: "SYN-RW-OWNER", role: "admin" },
@@ -58,6 +59,8 @@ describe("receipts", () => {
     const payment = made.payment as unknown as { id: number; amountMinor: number; createdBy: string };
     expect(made.replayed).toBe(false);
     expect(payment).toMatchObject({ amountMinor: 1310, createdBy: "SYN-RW-COLL" });
+    const ledger=await account.readCanonicalPatientLedger(await fx.session("viewer"),p);
+    expect(ledger.payments).toMatchObject([{id:payment.id,patientId:p,createdBy:"SYN-RW-COLL",amountMinor:1310}]);
     expect(await auditsOf("payment.create", payment.id)).toEqual([{ actor: "SYN-RW-COLL" }]);
     const again = await rc.commandCanonicalReceipt(await fx.session("collector"), receipt(p, 1310, k));
     expect(again).toMatchObject({ replayed: true, payment: { id: payment.id } });

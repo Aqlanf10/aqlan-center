@@ -192,7 +192,7 @@ function HrPageView() {
         <Fragment key={projection}>
         {tab === "tasks" && <HrTasksPanel session={session} />}
         {tab === "staff" && <HrStaffPanel lifecycleReady={!access || access.has("staff.accounts.disable")} key={`${owner}:${staffId}:${trashRefreshEpoch}`} />}
-        {tab === "identity" && <HrIdentityPreviewPanel canReconcile={!access} key={`${owner}:${trashRefreshEpoch}`} />}
+        {tab === "identity" && <HrIdentityPreviewPanel canReconcile={!access || access.canLink} canLinkParty={!access || access.canPay} key={`${owner}:${trashRefreshEpoch}`} />}
         {tab === "contracts" && <HrContractsPanel key={`${owner}:${staffId}:${contractId}`} session={session} pendingSave={contractSaves[owner]} saveAdmission={saveAdmission} mountSaveAdmission={saveAdmissionGate.mount} onReserveSave={reserveContractSave} onSettleSave={settleContractSave} refreshTrigger={trashRefreshEpoch} />}
         {tab === "attendance" && <HrAttendancePanel key={`${owner}:${staffId}`} isAdmin={access ? access.has('hr.attendance.correct') : admin} />}
         {tab === "leaves" && <HrLeavesPanel key={`${owner}:${staffId}`} isAdmin={access ? access.has('hr.leaves.approve') : admin} />}

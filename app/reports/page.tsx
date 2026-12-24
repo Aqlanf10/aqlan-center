@@ -205,13 +205,6 @@ function filterStateFromParams(params: URLSearchParams, fallback: FilterState): 
 }
 
 export default function ReportsPage() {
-  const session = useSession();
-  // A revoked/switching canonical principal cannot retain any prior report rows,
-  // saved filters, export controls, or an in-flight load from a previous session.
-  const key = session?.canonical ? JSON.stringify([session.username, session.role, session.isOwner, session.capabilities, session.patientScope, session.appointmentScope]) : "legacy";
-  return <ReportsPageContent key={key} />;
-}
-function ReportsPageContent() {
   const clinicName = useClinicName();
   const session = useSession();
   const sessionRole = session?.role;
@@ -220,12 +213,19 @@ function ReportsPageContent() {
   const viewCommissions = session?.permissions?.financeAccess?.viewCommissions !== false;
   const canonical = session?.canonical === true;
   const admin = canonical ? session?.isOwner === true : sessionRole === "admin";
-  const allowedReport = useCallback((report: string) => canonical && session
+  // Canonical layout remounts on real grant changes. A new SessionInfo object
+  // with identical grants must not cause another report query on every render.
+  const capabilityKey = JSON.stringify([...(session?.capabilities ?? [])].sort());
+  const reportGrants = useMemo(() => new Set<string>(JSON.parse(capabilityKey)), [capabilityKey]);
+  const reportOwner = session?.isOwner === true;
+  const patientScope = session?.patientScope ?? "none";
+  const appointmentScope = session?.appointmentScope ?? "none";
+  const allowedReport = useCallback((report: string) => canonical && sessionRole
     ? canonicalReportVisible(report, {
-      role: session.role, isOwner: session.isOwner === true, patientScope: session.patientScope ?? "none",
-      appointmentScope: session.appointmentScope ?? "none", hasCapability: cap => session.capabilities?.includes(cap) === true,
+      role: sessionRole, isOwner: reportOwner, patientScope, appointmentScope,
+      hasCapability: cap => reportGrants.has(cap),
     })
-    : reportVisibleToRole(sessionRole, report, { viewCommissions }), [canonical, session, sessionRole, viewCommissions]);
+    : reportVisibleToRole(sessionRole, report, { viewCommissions }), [canonical, sessionRole, reportOwner, patientScope, appointmentScope, reportGrants, viewCommissions]);
   const canExport = !canonical || session?.isOwner === true || session?.capabilities?.includes("reports.export") === true || session?.capabilities?.includes("finance.export") === true;
   const canFollow = (href: string) => {
     if (!canonical) return true;

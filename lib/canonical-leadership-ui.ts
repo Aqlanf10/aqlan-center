@@ -15,5 +15,5 @@ export function canonicalLeadershipAccess(actor:{role:string;isOwner?:boolean;ca
   const canExpenses=finance&&(has("finance.expenses.view")||profit);
   const canPayables=finance&&(has("finance.suppliers.view")||profit);
   const canExport=finance&&canExpenses&&canPayables&&(has("reports.export")||has("finance.export"));
-  return {day,lanes,lab,tasks,attendance,inventory,finance,canExport};
+  return {owner,day,lanes,lab,tasks,attendance,inventory,finance,canExport};
 }

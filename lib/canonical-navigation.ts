@@ -4,6 +4,7 @@
  * never grants: every route re-proves the exact capability server-side. */
 import type { StaffCapability } from "./staff-capability-catalogue";
 import { HR_ENTRY_GRANTS } from "./hr-navigation";
+import { canonicalLeadershipAccess } from "./canonical-leadership-ui";
 
 export type CanonicalRecordScopeView = "none" | "own" | "all";
 export interface CanonicalPage {
@@ -61,7 +62,10 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/my-work", label: "عملي السريري", anyOf: ["clinical.referrals.manage"], record: "patient", exact: true, description: "الإحالات إليك ومنك وما عاد إليك ضمن نطاق مرضاك، وجدول مواعيدك اليوم؛ لحساب مرتبط بطبيب." },
  { href: "/messages", label: "الرسائل", anyOf: ["messages.use"], exact: true, description: "محادثات الطاقم والمرضى ضمن الصلاحية والنطاق." },
  { href: "/reports", label: "التقارير", anyOf: ["reports.operational.view", "reports.financial.view"], exact: true, description: "التقارير التشغيلية والمالية بحسب الإذن ونطاق كل تقرير." },
+ { href: "/reports/daily-clinic", label: "كشف إقفال اليوم", anyOf: [], ownerOnly: true, exact: true, description: "التقرير الكامل للمالك الموثّق وحده." },
  { href: "/finance", label: "الصندوق والورديات", anyOf: ["finance.shifts.view"], exact: true, description: "إجماليات الصندوق، تفاصيل الحركات المسموحة، وفتح الوردية وإقفالها بحسب صلاحياتك." },
+ { href: "/finance/reports", label: "التقارير المالية", anyOf: ["reports.financial.view"], exact: true, description: "التقارير المالية لمن يملك المنحة المناسبة." },
+ { href: "/finance/commissions", label: "العمولات", anyOf: ["finance.commissions.view-all", "finance.commissions.view-own"], exact: true, description: "عمولاتك أو عمولات الفريق بحسب المنحة والربط المثبت." },
  { href: "/finance/insurance", label: "ذمم شركات التأمين", anyOf: ["reports.financial.view"], exact: true, description: "كشف ذمم وموافقات وتحصيلات شركات التأمين مصنّفة بكل عملة على حدة." },
  { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", anyOf: ["finance.parties.manage"], exact: true, description: "شركات التأمين المتعاقدة ونسب التغطية والحسابات المحاسبية المرتبطة." },
  { href: "/patients/[id]", label: "ملف المريض", anyOf: [], record: "patient", pattern: /^\/patients\/[1-9][0-9]{0,9}$/, description: "ملف مريضٍ ضمن نطاق مرضاك." },
@@ -73,6 +77,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/print/invoice/[id]", pattern: /^\/print\/invoice\/[1-9]\d*$/, label: "الفاتورة", anyOf: ["finance.invoices.view"], record: "patient", description: "طباعة فاتورة المريض." },
  { href: "/print/statement/[id]", pattern: /^\/print\/statement\/[1-9]\d*$/, label: "كشف المريض", anyOf: ["finance.patient-ledger.view"], record: "patient", description: "طباعة كشف حساب المريض." },
  { href: "/print/party/[id]", pattern: /^\/print\/party\/[1-9]\d*$/, label: "كشف الجهة", anyOf: ["finance.suppliers.view"], description: "طباعة كشف حساب الجهة." },
+ { href: "/print/commission-statement/[id]", pattern: /^\/print\/commission-statement\/[1-9]\d*$/, label: "كشف العمولة", anyOf: ["finance.commissions.view-all", "finance.commissions.view-own"], description: "كشف العمولات داخل نطاق الإذن." },
  { href: "/print/report", pattern: /^\/print\/report$/, label: "طباعة التقرير", anyOf: ["reports.export", "finance.export"], description: "يشترط الخادم أيضًا صلاحية التقرير المُختار." },
  { href: "/executive", exact: true, label: "القيادة", anyOf: ["reports.operational.view", "reports.financial.view"], description: "لوحة قيادة المركز بالتقارير التي يتيحها نطاق الحساب." },
  { href: "/staff-access", exact: true, label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "دليل الطاقم وتعديل صلاحيات كل موظف بمراجعة وتدقيق." },
@@ -96,8 +101,17 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
 ]);
 /** Whether the current grants and record scopes show this page (owner: every page). */
 export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): boolean {
- if (page.href === "/my-work") return canonicalMyWorkAccess(capabilities, isOwner, scopes).referrals;
+ if (page.href === "/my-work") { const a = canonicalMyWorkAccess(capabilities, isOwner, scopes); return a.schedule || a.referrals; }
  if (page.ownerOnly) return isOwner === true;
+ if (page.href === "/executive") {
+  const a = canonicalLeadershipAccess({role: scopes.role ?? "reception", isOwner, capabilities, patientScope: scopes.patientScope, appointmentScope: scopes.appointmentScope});
+  return a.finance || a.day || a.lanes.length > 0 || a.lab || a.tasks || a.attendance || a.inventory;
+ }
+ if (page.href === "/finance/reports") return isOwner === true || (typeof scopes.role === "string" && scopes.role !== "reception" && capabilities?.includes("reports.financial.view") === true);
+ if (page.href === "/finance/commissions" || page.href === "/print/commission-statement/[id]") {
+  return isOwner === true || capabilities?.includes("finance.commissions.view-all") === true
+    || (scopes.linkedClinician === true && capabilities?.includes("finance.commissions.view-own") === true);
+ }
  if (page.authenticatedSelf === true) return true;
  if (isOwner) return true;
  const granted = new Set(capabilities ?? []);
