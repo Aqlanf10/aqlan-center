@@ -54,7 +54,7 @@ it("HTTP: one saved intent cannot be replayed and cannot edit an approved study"
   expect((await patch(cookie, studyId, { expectedVersion: latest, diagnosis: { ...diagnosis, finalDx: "SYN forbidden overwrite" } })).status).toBe(409); expect(await audits()).toBe(1);
 });
 async function openEditor(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false, arm = true) {
-  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=files`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click();
   const editor = page.getByTestId("canonical-ceph-draft-diagnosis"); await editor.waitFor();
   if (arm) { await editor.getByRole("button", { name: "تعديل تشخيص المسودة", exact: true }).click(); await editor.getByLabel("الاستنتاج السيفالومتري (مطلوب)", { exact: true }).fill("SYN browser draft conclusion"); }
@@ -71,7 +71,7 @@ it("browser: 390px explicit diagnosis edit leaves calibration, landmarks and mea
   } finally { await context.close(); }
 });
 it("browser: imaging reader sees the saved draft but has no edit control", async () => {
-  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-draft-diagnosis").count()).toBe(0); } finally { await context.close(); }
+  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=files`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("button", { name: "عرض الدراسة المحفوظة", exact: true }).click(); await page.getByTestId("canonical-ceph-saved").waitFor(); expect(await page.getByTestId("canonical-ceph-draft-diagnosis").count()).toBe(0); } finally { await context.close(); }
 });
 it("browser: committed lost reply survives reload without resend or claiming a request receipt", async () => {
   const context = await journey.browser.newContext(); try { const page = await context.newPage(), editor = await openEditor(page); let sends = 0;

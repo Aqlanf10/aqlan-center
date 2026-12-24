@@ -80,7 +80,7 @@ it("browser: the canonical patient file lists the X-ray", async () => {
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
   const documentCalls: string[] = [];
   page.on("request", request => { const path = new URL(request.url()).pathname; if (path.includes("/documents")) documentCalls.push(path); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=files`);
   const section = page.getByTestId("canonical-documents");
   await section.waitFor();
   // Nothing (no list, no image) is read until the section is opened.
@@ -117,7 +117,7 @@ it("browser: saves a presentation copy without rewriting the X-ray or granting r
     expect(first.status).toBe(201);
     const originalId: number = (await first.json()).id;
     await journey.browserLogin(page, "owner");
-    await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+    await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=files`);
     const section = page.getByTestId("canonical-documents");
     await section.locator("summary").click();
     await section.getByText(title, { exact: true }).first().waitFor();

@@ -49,7 +49,7 @@ it("HTTP: unsafe granted prices fail generically while hidden prices do not affe
   } finally { await journey.db.query("UPDATE services SET price_minor=9900123 WHERE id=$1", [ids.service]); }
 });
 async function openCatalog(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "clinical") {
-  await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patient}`);
+  await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patient}?tab=treatment&sub=plans`);
   await page.getByRole("button", { name: "عرض الخطط السريرية", exact: true }).click();
   await page.getByRole("button", { name: "عرض دليل القوالب والخدمات", exact: true }).click();
   const panel = page.getByTestId("canonical-plan-template-catalog"); await panel.getByTestId("canonical-template-service").getByText("خدمة اصطناعية", { exact: true }).waitFor(); return panel;

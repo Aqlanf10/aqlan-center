@@ -63,7 +63,7 @@ it("browser: issue from the file; the receiver sees it in «عملي السري�
   const failures: string[] = [];
   await journey.browserLogin(page, "referrer");
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=referrals`);
   const work = page.getByTestId("referral-work");
   await work.getByTestId("referral-issue-open").click();
   const form = work.getByTestId("referral-issue-form");

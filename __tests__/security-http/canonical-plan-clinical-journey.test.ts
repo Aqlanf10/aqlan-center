@@ -59,7 +59,7 @@ it("HTTP: malformed historical references fail without private details or partia
 });
 async function openPlans(page: import("playwright").Page, key: Key = "own", signed = false) {
   if (!signed) await journey.browserLogin(page, key);
-  await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=plans`);
   await page.getByRole("button", { name: "عرض الخطط السريرية", exact: true }).click();
   const panel = page.getByTestId("canonical-clinical-plans");
   await panel.getByText("SYN recorded service", { exact: true }).waitFor();
@@ -83,7 +83,7 @@ it("browser: clinical facts at 390px, actual completed sessions, no financial nu
 });
 it("browser: an adjacent imaging grant and admin role do not expose the plan entrance", async () => {
   const context = await journey.browser.newContext();
-  try { const page = await context.newPage(); await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري" }).waitFor(); expect(await page.getByRole("button", { name: "عرض الخطط السريرية" }).count()).toBe(0); }
+  try { const page = await context.newPage(); await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=files`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري" }).waitFor(); await page.getByTestId("patient-tab-treatment").click(); expect(await page.getByTestId("patient-subtab-plans").count()).toBe(0); expect(await page.getByRole("button", { name: "عرض الخطط السريرية" }).count()).toBe(0); }
   finally { await context.close(); }
 });
 it("browser: failed refresh clears old clinical values without claiming an empty patient", async () => {

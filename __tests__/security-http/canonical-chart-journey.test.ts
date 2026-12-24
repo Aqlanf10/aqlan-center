@@ -90,7 +90,7 @@ it("browser: the canonical patient file shows the chart read-only for a viewer a
   const writes: string[] = [];
   page.on("request", request => { if (request.method() !== "GET" && new URL(request.url()).pathname.includes("/chart")) writes.push(request.url()); });
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=treatment&sub=chart`);
   const chart = page.getByTestId("canonical-dental-chart");
   const chartReads: string[] = [];
   page.on("request", request => { if (new URL(request.url()).pathname.endsWith("/chart")) chartReads.push(request.method()); });

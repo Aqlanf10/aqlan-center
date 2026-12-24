@@ -70,7 +70,7 @@ it("HTTP: completed and child-edited studies refuse a stale intent without chang
   expect((await discard(cookie, studyId, { expectedVersion, note: null })).status).toBe(409); expect(await state()).toBe("completed"); expect(await audits()).toBe(0);
 });
 async function openDiscard(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false, arm = true) {
-  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=files`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click();
   const editor = page.getByTestId("canonical-ceph-discard"); await editor.waitFor();
   if (arm) { await editor.getByRole("button", { name: "مراجعة رفض المسودة الحالية", exact: true }).click(); await editor.getByLabel("ملاحظة الرفض (اختيارية)").waitFor(); }
@@ -92,7 +92,7 @@ it("browser: 390px explicit discard survives rapid double-click with one effect 
 });
 it("browser: imaging reader has saved history but no discard control", async () => {
   const context = await journey.browser.newContext();
-  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("heading", { name: "مسودة غير معتمدة — قبل العلاج", exact: true }).waitFor(); expect(await page.getByTestId("canonical-ceph-discard").count()).toBe(0); }
+  try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=files`); await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click(); await page.getByRole("heading", { name: "مسودة غير معتمدة — قبل العلاج", exact: true }).waitFor(); expect(await page.getByTestId("canonical-ceph-discard").count()).toBe(0); }
   finally { await context.close(); }
 });
 it("browser: committed lost reply remains recoverable after draft disappearance and reload without claiming success", async () => {

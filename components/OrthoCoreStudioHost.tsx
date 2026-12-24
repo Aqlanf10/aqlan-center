@@ -22,6 +22,7 @@ import { QuickAppointmentModal } from "./QuickAppointmentModal";
 import { useSession } from "./SessionProvider";
 import { useClinicName } from "./SettingsProvider";
 import { canViewMoney } from "@/lib/roles";
+import { canonicalPatientGrant } from "@/lib/canonical-patient-workspace";
 import type { ClinicalNavigationContext } from "@/lib/patient-navigation";
 import {
   APPLIANCE_LABEL,
@@ -109,13 +110,22 @@ export function OrthoCoreStudioHost({
   savedCaseDetails?: ReactNode;
 }) {
   const session = useSession();
+  const canonical = session?.canonical === true;
+  const holds = (capability: string) => canonicalPatientGrant(session, capability);
+  const canCreateOrEditCase = canonical ? holds("clinical.ortho.edit") : session?.role !== "assistant";
+  const canReadLab = canonical ? holds("clinical.lab.view") : session?.role !== "assistant";
+  const canBookAppointment = canonical ? holds("appointments.create") && (session?.isOwner === true || session?.appointmentScope === "all" || session?.appointmentScope === "own") : true;
+  const canSeeFiles = canonical ? holds("clinical.xrays.view") || holds("clinical.xrays.upload") : true;
   const clinicName = useClinicName();
 
   const [cases, setCases] = useState<OrthoCaseSummary[]>([]);
   const [activeCaseId, setActiveCaseId] = useState<number | null>(unified ? null : context?.orthoCaseId ?? null);
   const [receivedWorkspace, setWorkspaceData] = useState<WorkspacePayload | null>(null);
-  const workspaceData = !unified || (receivedWorkspace?.caseId === activeCaseId && receivedWorkspace?.patientId === patientId)
+  const workspaceData = !unified && !canonical || (receivedWorkspace?.caseId === activeCaseId && receivedWorkspace?.patientId === patientId)
     ? receivedWorkspace : null;
+  const canWriteWorkspace = !canonical || (canCreateOrEditCase && !!workspaceData &&
+    ["ortho.data.edit", "ortho.data.create", "ortho.data.blind_create", "ortho.adjustments.record",
+      "ortho.measurement.perform", "ortho.measurement.edit", "ortho.presentation.create"].some(key => workspaceData.permissions?.[key as OrthoPermissionKey] === true));
   const [labOrders, setLabOrders] = useState<LabOrderSummary[]>([]);
   const [loadingCases, setLoadingCases] = useState(true);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
@@ -161,11 +171,12 @@ export function OrthoCoreStudioHost({
       const res = await fetch(`/api/ortho?patientId=${patientId}`, { cache: "no-store" });
       const data = (await res.json().catch(() => ({}))) as { cases?: OrthoCaseSummary[]; message?: string };
       if (!res.ok) {
+        if (canonical && [401, 403, 404].includes(res.status)) { setCases([]); setActiveCaseId(null); setWorkspaceData(null); }
         throw new Error(data.message || "تعذّر تحميل حالات التقويم.");
       }
       const list = data.cases ?? [];
       setCases(list);
-      if (unified && requestedOrthoCaseId && !list.some((c) => c.id === requestedOrthoCaseId)) {
+      if ((unified || canonical) && requestedOrthoCaseId && !list.some((c) => c.id === requestedOrthoCaseId)) {
         setActiveCaseId(null);
         setError("حالة التقويم المطلوبة غير متاحة. لم تُفتح حالة بديلة.");
         return;
@@ -183,19 +194,19 @@ export function OrthoCoreStudioHost({
     } finally {
       setLoadingCases(false);
     }
-  }, [patientId, requestedOrthoCaseId, unified]);
+  }, [patientId, requestedOrthoCaseId, unified, canonical]);
 
   const loadLabOrders = useCallback(async () => {
-    if (session?.role === "assistant") return;
+    if (!canReadLab) { setLabOrders([]); return; }
     try {
       const res = await fetch(`/api/lab?patientId=${patientId}`, { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) { if (canonical) setLabOrders([]); return; }
       const data = (await res.json().catch(() => ({}))) as { orders?: LabOrderSummary[] };
       setLabOrders(Array.isArray(data.orders) ? data.orders : []);
     } catch {
       // Non-blocking connected module enrichment
     }
-  }, [patientId, session?.role]);
+  }, [patientId, canReadLab, canonical]);
 
   useEffect(() => {
     void loadCases();
@@ -229,7 +240,7 @@ export function OrthoCoreStudioHost({
         if (!res.ok) {
           throw new Error(data.message || "تعذّر تحميل مساحة التقويم المتقدمة.");
         }
-        if (unified && (data.caseId !== caseId || data.patientId !== patientId || !data.workspace)) {
+        if ((unified || canonical) && (data.caseId !== caseId || data.patientId !== patientId || !data.workspace)) {
           throw new Error("بيانات التقويم لا تطابق الحالة المطلوبة.");
         }
         if (
@@ -255,12 +266,12 @@ export function OrthoCoreStudioHost({
         }
       }
     },
-    [patientId, unified],
+    [patientId, unified, canonical],
   );
 
   const switchCase = useCallback(
     (nextCaseId: number) => {
-      if (unified && (creatingCase || !mayLeaveWorkspace.current())) return;
+      if ((unified || canonical) && (creatingCase || !mayLeaveWorkspace.current())) return;
       workspaceAbortRef.current?.abort();
       workspaceAbortRef.current = null;
       workspaceReqSeqRef.current += 1;
@@ -270,7 +281,7 @@ export function OrthoCoreStudioHost({
       setActiveCaseId(nextCaseId);
       onContextChange?.({ patientId, orthoCaseId: nextCaseId });
     },
-    [patientId, onContextChange, creatingCase, unified],
+    [patientId, onContextChange, creatingCase, unified, canonical],
   );
 
   useEffect(() => {
@@ -336,6 +347,7 @@ export function OrthoCoreStudioHost({
   );
 
   const handleSavePatient = async (next: PatientCase, opts?: { clientRequestId?: string }) => {
+    if (!canWriteWorkspace) throw new Error("حسابك مصرح بالعرض فقط.");
     const targetCaseId = activeCaseIdRef.current ?? activeCaseId;
     if (!targetCaseId || !workspaceData) throw new Error("لا توجد حالة نشطة للحفظ.");
     const requestGeneration = workspaceReqSeqRef.current;
@@ -412,6 +424,7 @@ export function OrthoCoreStudioHost({
 
   const handleCreateCase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canCreateOrEditCase) return;
     setCreatingCase(true);
     setError(null);
     try {
@@ -444,8 +457,12 @@ export function OrthoCoreStudioHost({
     }
   };
 
-  const canLinkPlan = session?.role === "admin" || session?.role === "doctor" || session?.role === "reception";
-  const showMoney = Boolean(session?.role && canViewMoney(session.role as never));
+  const canLinkPlan = canonical ? holds("clinical.ortho.edit") && holds("clinical.plans.edit") : session?.role === "admin" || session?.role === "doctor" || session?.role === "reception";
+  const showMoney = canonical ? holds("finance.patient-ledger.view") && !!workspaceData &&
+    (workspaceData.isOwner || workspaceData.permissions?.["ortho.finance.view"] === true) && !workspaceData.blindEntryMode
+    : Boolean(session?.role && canViewMoney(session.role as never));
+  const canManagePrivacy = canonical ? holds("staff.permissions.edit") && (session?.isOwner === true || workspaceData?.canManagePrivacy === true) : session?.role === "admin" || workspaceData?.canManagePrivacy;
+  const canReadPlan = canonical ? holds("clinical.plans.view") : session?.role !== "assistant";
 
   const openLabOrdersCount = useMemo(
     () => labOrders.filter((o) => o.status !== "delivered" && o.status !== "cancelled").length,
@@ -488,16 +505,16 @@ export function OrthoCoreStudioHost({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          {canBookAppointment && <button
             type="button"
             onClick={() => setShowBookingModal(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-navy-50 px-3 py-1.5 text-xs font-bold text-navy-900 hover:bg-navy-100"
           >
             <CalendarPlus className="h-3.5 w-3.5 text-brand-orange" />
             <span>حجز موعد شدّة / متابعة</span>
-          </button>
+          </button>}
 
-          {session?.role !== "assistant" && (
+          {(canonical ? holds("clinical.ortho.view") : session?.role !== "assistant") && (
             <Link
               href="/ortho"
               prefetch={false}
@@ -508,7 +525,7 @@ export function OrthoCoreStudioHost({
             </Link>
           )}
 
-          {session?.role !== "assistant" && (
+          {canCreateOrEditCase && (
             <button
               type="button"
               onClick={() => setShowNewCaseForm((v) => !v)}
@@ -529,7 +546,7 @@ export function OrthoCoreStudioHost({
             <span>{lang === "ar" ? "EN" : "عربي"}</span>
           </button>
 
-          {(session?.role === "admin" || workspaceData?.canManagePrivacy) && (
+          {canManagePrivacy && (
             <Link
               href="/settings/ortho-privacy"
               prefetch={false}
@@ -547,7 +564,7 @@ export function OrthoCoreStudioHost({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/90 px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {/* Next Appointment Sync */}
-            <button
+            {canBookAppointment && <button
               type="button"
               onClick={() => setShowBookingModal(true)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 font-bold transition-colors ${
@@ -562,7 +579,7 @@ export function OrthoCoreStudioHost({
                   ? `الموعد القادم: ${workspaceData.workspace.nextAppointmentDate}`
                   : "بلا موعد متابعة قادم — اضغط للحجز"}
               </span>
-            </button>
+            </button>}
 
             {/* Current Archwires Synced with /ortho */}
             {(activeCase.upperWire || activeCase.lowerWire) && (
@@ -578,7 +595,7 @@ export function OrthoCoreStudioHost({
             )}
 
             {/* Connected Lab Orders (Retainers / Aligners / Appliances) */}
-            {session?.role !== "assistant" && (
+            {canReadLab && (
               <Link
                 href={`/patients/${patientId}?tab=treatment&sub=lab`}
                 prefetch={false}
@@ -593,14 +610,14 @@ export function OrthoCoreStudioHost({
             )}
 
             {/* Connected Patient Documents & X-Rays Archive */}
-            <Link
+            {canSeeFiles && <Link
               href={`/patients/${patientId}?tab=files`}
               prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 font-bold text-slate-700 hover:bg-slate-100"
             >
               <FolderOpen className="h-3.5 w-3.5 text-sky-600" />
-              <span>أرشيف الأشعة والصور ({workspaceData.workspace.media.length})</span>
-            </Link>
+              <span>أرشيف الأشعة والصور {(!canonical || holds("clinical.xrays.view")) ? `(${workspaceData.workspace.media.length})` : ""}</span>
+            </Link>}
 
             {/* Synced Medical Alert from Patient File */}
             {medicalAlertBanner && (
@@ -667,7 +684,7 @@ export function OrthoCoreStudioHost({
       )}
 
       {/* Create New Ortho Case Form */}
-      {session?.role !== "assistant" && (showNewCaseForm || (!loadingCases && cases.length === 0)) && (
+      {canCreateOrEditCase && (showNewCaseForm || (!loadingCases && cases.length === 0)) && (
         <form onSubmit={handleCreateCase} className="space-y-3 rounded-2xl border border-navy-200 bg-white p-5 shadow-card">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -777,9 +794,9 @@ export function OrthoCoreStudioHost({
       )}
 
       {/* Native AQLAN Center Mini Financial & Package Integration for Active Ortho Case */}
-      {activeCase && session?.role !== "assistant" && (
+      {activeCase && (canReadPlan || showMoney) && (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <OrthoPackageLink
+          {canReadPlan && <OrthoPackageLink
             caseId={activeCase.id}
             patientId={patientId}
             planId={activeCase.planId}
@@ -788,13 +805,13 @@ export function OrthoCoreStudioHost({
               void loadCases();
               onClinicalChange?.();
             }}
-          />
+          />}
           {showMoney && (
             <div className="space-y-1">
               <TreatmentFinancialContext
                 patientId={patientId}
                 canView={showMoney}
-                authorityKey={`${session?.username ?? ""}:${session?.role ?? ""}`}
+                authorityKey={JSON.stringify([session?.username,session?.role,session?.isOwner,session?.patientScope,session?.capabilities])}
                 planId={activeCase.planId}
                 orthoCaseId={activeCase.id}
                 onOpenClinicalContext={onContextChange}
@@ -830,18 +847,20 @@ export function OrthoCoreStudioHost({
             unified={unified}
             savedCephStudies={savedCephStudies}
             savedCaseDetails={savedCaseDetails}
-            onNavigationGuardChange={unified ? registerWorkspaceGuard : undefined}
+            onNavigationGuardChange={unified || canonical ? registerWorkspaceGuard : undefined}
+            strictPermissions={canonical}
+            canWrite={canWriteWorkspace}
             orthoPerms={workspaceData.permissions}
             blindEntryMode={workspaceData.blindEntryMode}
             onBack={() => {
-              if (!unified || mayLeaveWorkspace.current()) void loadWorkspace(activeCase.id);
+              if ((!unified && !canonical) || mayLeaveWorkspace.current()) void loadWorkspace(activeCase.id);
             }}
             onSavePatient={handleSavePatient}
           />
         </div>
       ) : null}
 
-      {showBookingModal && (
+      {showBookingModal && canBookAppointment && (
         <QuickAppointmentModal
           bookingIntent="ortho_follow_up"
           returnBookingSource={activeCaseId ? { kind: "ortho_case", id: activeCaseId } : undefined}

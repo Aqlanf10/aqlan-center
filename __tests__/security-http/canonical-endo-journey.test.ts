@@ -85,7 +85,7 @@ it("browser: nothing is read until the section opens, then the episode shows at 
   const endoCalls: string[] = [];
   page.on("request", request => { const path = new URL(request.url()).pathname; if (path.includes("/endo")) endoCalls.push(`${request.method()} ${path}`); });
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
-  await page.goto(`${journey.baseUrl}/patients/${ids.mine}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.mine}?tab=treatment&sub=endo`);
   const section = page.getByTestId("canonical-endo");
   await section.waitFor();
   expect(endoCalls).toEqual([]);
