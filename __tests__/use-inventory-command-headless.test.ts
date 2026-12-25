@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { SessionInfo } from "../components/SessionProvider";
 import type { InventoryCommandJournal } from "../lib/inventory-command-journal";
 import type { InventoryRecoveryCommand } from "../lib/inventory-command-recovery";
 // Production hook with controlled React lifecycle/storage adapters. This proves
 // execution ordering and recovery state; it is not real-browser/IDB acceptance.
 const mock = vi.hoisted(() => ({
   journal: { revision: 0, command: null } as InventoryCommandJournal,
+  session:{username:"synthetic-owner",role:"doctor"} as SessionInfo,
   read: vi.fn(), reserve: vi.fn(), acknowledge: vi.fn(), fetch: vi.fn(), post: vi.fn(),
   cleanups: [] as (() => void)[], events: new Map<string, () => void>(),
 }));
@@ -14,7 +16,7 @@ vi.mock("react", () => ({
   useLayoutEffect: (fn: () => unknown) => { const cleanup = fn(); if (typeof cleanup === "function") mock.cleanups.push(cleanup as () => void); },
   useEffect: (fn: () => unknown) => { fn(); },
 }));
-vi.mock("../components/SessionProvider", () => ({ useSession: () => ({ username: "synthetic-owner", role: "doctor" }) }));
+vi.mock("../components/SessionProvider", () => ({ useSession: () => mock.session }));
 vi.mock("../lib/inventory-command-journal", async importOriginal => ({
   ...await importOriginal<typeof import("../lib/inventory-command-journal")>(),
   readInventoryCommandJournal: mock.read, reserveInventoryRecoveryCommand: mock.reserve, acknowledgeInventoryRecoveryCommand: mock.acknowledge,
@@ -32,7 +34,7 @@ function receipt(command: InventoryRecoveryCommand, patch: Record<string, unknow
 }
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
-  mock.journal = { revision: 0, command: null }; mock.cleanups = []; mock.events.clear();
+  mock.journal = { revision: 0, command: null };mock.session={username:"synthetic-owner",role:"doctor"}; mock.cleanups = []; mock.events.clear();
   mock.read.mockImplementation(async () => structuredClone(mock.journal));
   mock.reserve.mockImplementation(async (_scope: unknown, revision: number, command: InventoryRecoveryCommand) => {
     if (mock.journal.command) return structuredClone(mock.journal);
@@ -41,7 +43,7 @@ beforeEach(() => {
   });
   mock.acknowledge.mockImplementation(async () => { mock.journal = { revision: mock.journal.revision + 1, command: null }; return structuredClone(mock.journal); });
   mock.fetch.mockImplementation(async (url: string, init?: RequestInit) => url === "/api/auth/me"
-    ? Response.json({ id: 7, username: "synthetic-owner", role: "doctor" }) : mock.post(url, init));
+    ? Response.json({ id: 7, username: "synthetic-owner", role: mock.session.role }) : mock.post(url, init));
   vi.stubGlobal("fetch", mock.fetch);
   vi.stubGlobal("window", { addEventListener: (name: string, fn: () => void) => mock.events.set(name, fn), removeEventListener: vi.fn(), dispatchEvent: vi.fn() });
   vi.stubGlobal("BroadcastChannel", class { onmessage = null; postMessage() {} close() {} });
@@ -154,4 +156,21 @@ it("an observed principal replacement revokes old continuations and retains dura
   mock.fetch.mockResolvedValueOnce(Response.json({ id: 8, username: "another-user", role: "doctor" }));
   await hook.refresh(); await hook.retry(); await hook.send("custody.consume", input);
   expect(mock.post).toHaveBeenCalledTimes(1); expect(mock.journal.command).toEqual(saved);
+});
+
+it("lets a canonically granted accountant send only the exact custody action, despite the legacy role label",async()=>{
+ mock.session={username:"synthetic-owner",role:"accountant",canonical:true,capabilities:["inventory.custody.view","inventory.custody.use"]};
+ const hook=await mount();
+ expect(await hook.send("custody.dispatch",input)).toBeNull();expect(mock.reserve).not.toHaveBeenCalled();expect(mock.post).not.toHaveBeenCalled();
+ mock.post.mockImplementation(()=>receipt(mock.journal.command!));
+ expect(await hook.send("custody.consume",input)).toMatchObject({id:"synthetic"});expect(mock.journal.command).toBeNull();
+});
+it("keeps a pending command durable but never replays it after the action grant is revoked",async()=>{
+ mock.session={username:"synthetic-owner",role:"doctor",canonical:true,capabilities:["inventory.custody.view","inventory.custody.use"]};
+ mock.post.mockRejectedValueOnce(new Error("lost response"));
+ const first=await mount();await first.send("custody.consume",input);
+ const saved=structuredClone(mock.journal.command!);expect(saved).not.toBeNull();
+ mock.cleanups.splice(0).forEach(fn=>fn());mock.read.mockClear();vi.resetModules();
+ mock.session={...mock.session,capabilities:["inventory.custody.view","inventory.custody.stocktake"]};
+ const changed=await mount();expect(await changed.retry()).toBeNull();expect(mock.post).toHaveBeenCalledTimes(1);expect(mock.journal.command).toEqual(saved);
 });
