@@ -29,6 +29,7 @@ import {
 } from "@/lib/settings-ui";
 import { CLINIC_HOURS_KEYS, validateSettingSet, validateTypedSetting } from "@/lib/settings-validate";
 import { SETTING_KEY_CLASSES, SETTING_WRITE_REQUIREMENT } from "@/lib/settings-capabilities";
+import { canonicalAnnouncementsAccess } from "@/lib/canonical-announcements-access";
 import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 
 interface SettingsSnapshot {
@@ -186,6 +187,7 @@ export default function SettingsPage() {
   // Canonical identity (owner decision 5): editability comes from the server's
   // per-key answer, never from a role label; screens not yet canonical are not linked.
   const canonical = session?.canonical === true;
+  const announcementsAccess = canonicalAnnouncementsAccess(session?.capabilities, session?.isOwner);
   const categories = useMemo(() => visibleCategories(), []);
   const [selectedCategory, setSelectedCategory] = useState<SettingCategory>(categories[0] ?? "general");
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>({ values: {}, versions: {}, secrets: {}, canWrite: null });
@@ -525,11 +527,11 @@ export default function SettingsPage() {
               </div>
             ) : null}
 
-            {!canonical && !query && selectedCategory === "reception" && canManageCategory(role, "reception") ? (
+            {!query && selectedCategory === "reception" && (canonical ? announcementsAccess.read : canManageCategory(role, "reception")) ? (
               <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
                 <h2 className="mb-2 text-sm font-black text-navy-950">إعلانات شاشة الصالة</h2>
                 <p className="mb-3 text-xs text-slate-500">الإعلانات سجلات مستقلة؛ الحقل النصّي القديم مقفل للقراءة حفاظًا على التوافق.</p>
-                <AnnouncementsManager />
+                <AnnouncementsManager key={canonical ? String(announcementsAccess.write) : "legacy"} canWrite={!canonical || announcementsAccess.write} />
               </div>
             ) : null}
 

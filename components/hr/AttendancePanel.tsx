@@ -50,8 +50,9 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
   const canRecord = access?.has("hr.attendance.record") ?? true;
   const canListStaff = access?.has("hr.directory.view") ?? true;
   const canReadProfiles = access?.allows("staff") ?? isAdmin;
-  const canSchedule = access?.has("hr.schedules.manage") ?? isAdmin;
-  const [subTab, setSubTab] = useState<"records" | "corrections" | "schedules">(canRecord ? "records" : "schedules");
+  const canCorrect = access ? canRecord && access.has("hr.attendance.correct") : isAdmin;
+  const canSchedule = access ? canListStaff && access.has("hr.schedules.manage") : isAdmin;
+  const [subTab, setSubTab] = useState<"records" | "corrections" | "schedules">(canRecord ? "records" : canCorrect ? "corrections" : "schedules");
   const [records, setRecords] = useState<AttendanceItem[]>([]);
   const [corrections, setCorrections] = useState<CorrectionItem[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
@@ -117,7 +118,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
   const [scheduleFormError, setScheduleFormError] = useState<string | null>(null);
 
   const loadAttendance = useCallback(async () => {
-    if (!alive.current) return;
+    if (!alive.current || !canRecord) return;
     const sequence = ++readSequence.current;
     setLoading(true);
     setRecords([]);
@@ -146,7 +147,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     } finally {
       if (alive.current && sequence === readSequence.current) setLoading(false);
     }
-  }, [selectedDate, rangeMode, selectedStaff, statusFilter]);
+  }, [canRecord, selectedDate, rangeMode, selectedStaff, statusFilter]);
 
   useLayoutEffect(() => {
     setRecords([]);
@@ -157,7 +158,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
   }, [loadAttendance]);
 
   const loadCorrections = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canCorrect) return;
     try {
       const res = await fetch("/api/hr/attendance/corrections", { cache: "no-store" });
       if (res.ok) {
@@ -167,9 +168,10 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     } catch {
       // Non-fatal auxiliary load
     }
-  }, [isAdmin]);
+  }, [canCorrect]);
 
   const loadSchedules = useCallback(async () => {
+    if (!canListStaff) return;
     try {
       const res = await fetch("/api/hr/schedules", { cache: "no-store" });
       if (res.ok) {
@@ -179,9 +181,10 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     } catch {
       // Non-fatal auxiliary load
     }
-  }, []);
+  }, [canListStaff]);
 
   const loadStaff = useCallback(async () => {
+    if (!canListStaff) return;
     try {
       const res = await fetch(canReadProfiles ? "/api/hr/staff" : "/api/hr/directory", { cache: "no-store" });
       if (res.ok) {
@@ -193,19 +196,20 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     } catch {
       // Non-fatal auxiliary load
     }
-  }, [canReadProfiles]);
+  }, [canListStaff, canReadProfiles]);
 
   useEffect(() => {
     if (canRecord) void loadAttendance();
-    if (canRecord && isAdmin) void loadCorrections();
+    if (canCorrect) void loadCorrections();
     if (canListStaff) {
       void loadSchedules();
       void loadStaff();
     }
-  }, [canRecord, isAdmin, canListStaff, loadAttendance, loadCorrections, loadSchedules, loadStaff]);
+  }, [canRecord, canCorrect, canListStaff, loadAttendance, loadCorrections, loadSchedules, loadStaff]);
 
   const handlePunch = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canRecord || !canListStaff) return;
     if (!punchStaffId) {
       setPunchError("يرجى اختيار الموظف.");
       return;
@@ -247,6 +251,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
   };
 
   const handleQuickCheckOut = async (record: AttendanceItem) => {
+    if (!canRecord) return;
     if (submitting) return;
     setSubmitting(true);
     setError(null);
@@ -278,7 +283,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const handleRequestCorrection = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRecordForCorrection || !reqReason) return;
+    if (!canCorrect || !selectedRecordForCorrection || !reqReason) return;
     setSubmitting(true);
     setCorrectionFormError(null);
     try {
@@ -320,6 +325,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
     decision: "approved" | "rejected",
     reason: string,
   ) => {
+    if (!canCorrect) return;
     setSubmitting(true);
     setDecisionError(null);
     try {
@@ -365,6 +371,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
 
   const handleCreateSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSchedule || !canListStaff) return;
     if (!schedName) return;
     const targetStaffId = schedStaffId || selectedStaff;
     if (!targetStaffId) {
@@ -490,7 +497,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
           >
             سجل الحضور اليومي
           </button>}
-          {isAdmin && (
+          {canCorrect && (
             <button
               type="button"
               onClick={() => setSubTab("corrections")}
@@ -520,7 +527,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {subTab === "records" && (access?.canExport ?? true) && filteredRecords.length > 0 && (
+          {canRecord && subTab === "records" && (access?.canExport ?? true) && filteredRecords.length > 0 && (
             <button
               type="button"
               onClick={exportAttendanceCsv}
@@ -556,7 +563,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
         </div>
       )}
 
-      {subTab === "records" && (
+      {canRecord && subTab === "records" && (
         <div className="space-y-4">
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -679,7 +686,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
                     <th className="px-4 py-3">ساعات العمل</th>
                     <th className="px-4 py-3">تأخير / إضافي</th>
                     <th className="px-4 py-3">الحالة</th>
-                    {isAdmin && <th className="px-4 py-3 text-center">إجراءات</th>}
+                    {(canCorrect || (access && canRecord)) && <th className="px-4 py-3 text-center">إجراءات</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-navy-100">
@@ -730,10 +737,10 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
                             {HR_ATTENDANCE_STATUS_LABELS[r.status] || r.status}
                           </span>
                         </td>
-                        {isAdmin && (
+                        {(canCorrect || (access && canRecord)) && (
                           <td className="px-4 py-3 text-center">
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
-                              {isIncomplete && !r.checkOutActual && (
+                              {(access ? canRecord : isAdmin) && isIncomplete && !r.checkOutActual && (
                                 <button
                                   type="button"
                                   disabled={submitting}
@@ -744,13 +751,13 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
                                   <span>تسجيل انصراف</span>
                                 </button>
                               )}
-                              <button
+                              {canCorrect && <button
                                 type="button"
                                 onClick={() => openCorrectionForRecord(r)}
                                 className="rounded-lg border border-navy-200 px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 text-navy-700 hover:bg-navy-100"
                               >
                                 طلب تصحيح
-                              </button>
+                              </button>}
                             </div>
                           </td>
                         )}
@@ -765,7 +772,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
       )}
 
       {/* Corrections SubTab */}
-      {subTab === "corrections" && (
+      {canCorrect && subTab === "corrections" && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-navy-100 bg-white p-4 shadow-sm">
             <h3 className="mb-3 text-sm font-bold text-navy-900">طلبات تعديل وتصحيح بصمات الحضور</h3>
@@ -891,7 +898,7 @@ export function HrAttendancePanel({ isAdmin = false }: { isAdmin?: boolean }) {
       )}
 
       {/* Schedules SubTab */}
-      {subTab === "schedules" && (
+      {canListStaff && subTab === "schedules" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-navy-900">جداول العمل وأنماط الورديات</h3>

@@ -296,3 +296,19 @@ it("native template settings protect clinical-only reads, and material mapping i
  }
  expect(await journey.ddlLog()).toEqual([]);
 },120_000);
+
+it("native announcement settings display read-only records without edit actions",async()=>{
+ for(const key of ["costReader","opsCoord"] as const) {
+  const page=await journey.browser.newPage({viewport:{width:390,height:844}});
+  try{
+   await journey.browserLogin(page,key);
+   await page.goto(journey.baseUrl+"/settings");
+   const search=page.getByLabel("بحث في الإعدادات");await search.waitFor();
+   await page.getByRole("button",{name:/الفئات/}).click();
+   await page.locator("#settings-categories").getByRole("button",{name:/الاستقبال/}).click();
+   await page.getByText("الإعلانات المتناوبة",{exact:false}).first().waitFor();
+   expect(await page.getByRole("button",{name:"إضافة إعلان",exact:true}).count()).toBe(key==="opsCoord"?1:0);
+   if(key==="costReader") expect(await page.getByRole("button",{name:"تحريك الإعلان للأعلى"}).count()).toBe(0);
+  }finally{await page.close()}
+ }
+},60000);
