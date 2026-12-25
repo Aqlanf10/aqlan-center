@@ -57,7 +57,7 @@ review, not automatic regeneration.
 The installation check reconciles the root package/lock declarations and all
 installed package identities/dependency maps. The root override object must equal
 the separately reviewed exact pair for Tailwind 3.4.19/postcss-nested 6.2.0 to
-official postcss-selector-parser 7.1.6. Missing, additional, ranged, renamed or
+official postcss-selector-parser 7.1.8. Missing, additional, ranged, renamed or
 changed overrides and workspaces fail. This dependency resolution repair adds no
 advisory exception and never overrides braces. See
 [repair evidence and scope](DEPENDENCY_RESOLUTION_REPAIR.md).
