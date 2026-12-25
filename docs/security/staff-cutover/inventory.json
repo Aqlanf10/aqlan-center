@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "db81a525904b44374ce39b882d26c241620b068dc849765a4c6f31520a02402c",
+  "sourceDigest": "90feccc42a418e0e60e0e72100df06e7dea4cc43d62d49c0a18dc59a00742df5",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -3472,15 +3472,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -3488,7 +3488,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -19753,15 +19753,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19769,7 +19769,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -19811,15 +19811,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19827,7 +19827,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -19869,15 +19869,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19885,7 +19885,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -22255,10 +22255,10 @@
       "data": {
         "resource": "/api/settings/backup",
         "operation": "GET",
-        "projection": "Backup/restore stays owner-only and is gated by the restore protocol (M4)."
+        "projection": "Protected canonical owner can read bounded, redacted status metadata only with settings.view and clinic.backup.manage; no probes, archives, writes or restore. All other backup commands remain held for M4."
       },
       "boundary": "read",
-      "reason": "Backup/restore stays owner-only and is gated by the restore protocol (M4).",
+      "reason": "Protected canonical owner can read bounded, redacted status metadata only with settings.view and clinic.backup.manage; no probes, archives, writes or restore. All other backup commands remain held for M4.",
       "directHelperEvidence": []
     },
     {
