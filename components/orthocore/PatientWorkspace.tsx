@@ -77,6 +77,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<TabId>(blindEntryMode ? 'sessions' : initialTab);
   const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [aiOpen, setAiOpen] = useState(false);
+  // An admitted read-only Ceph image picker is navigation, not a clinical mutation.
+  const [readOnlyCephPickerHost, setReadOnlyCephPickerHost] = useState<HTMLDivElement | null>(null);
   const [printState, setPrintState] = useState<{
     open: boolean;
     anonymize?: boolean;
@@ -466,6 +468,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         ) : (
           <>
           {!canWrite ? <p role="note" className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">{tr(lang, "عرض فقط حسب صلاحيات الحساب.", "Read-only for this account.")}</p> : null}
+          {!canWrite && activeTab === 'analysis' && visibleTabs.some(t => t.id === 'analysis')
+            ? <div ref={setReadOnlyCephPickerHost} className="rounded-xl bg-navy-900 p-3" /> : null}
           <fieldset disabled={!canWrite} className="min-w-0 border-0 p-0">
             {activeTab === 'overview' && visibleTabs.some((t) => t.id === 'overview') && (
               <div className="space-y-3"><OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} /></div>
@@ -496,6 +500,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 actorName={actorName}
                 actorUserId={user.id}
                 orthoPerms={orthoPerms}
+                readOnly={!canWrite}
+                readOnlyCephPickerHost={readOnlyCephPickerHost}
                 onChange={handleUpdate}
               />
               </div>

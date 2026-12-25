@@ -415,6 +415,11 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
     const reader = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
     try {
       const mobile = await reader.newPage();
+      let readerWrites = 0;
+      mobile.on("request", req => {
+        if (req.method() === "PUT" && new URL(req.url()).pathname === path) readerWrites++;
+      });
+      const savedBeforeReader = (await journey.db.query("SELECT workspace_json FROM ortho_case_workspaces WHERE case_id=$1", [caseId])).rows;
       await journey.browserLogin(mobile, "doctor");
       await mobile.goto(url);
       const mobileUnit = mobile.getByTestId("unified-ortho-unit");
@@ -425,7 +430,21 @@ it("keeps same-stage tracing drafts and calibration on their own image across sw
         await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(320);
         expect(await mobileUnit.getByText("المعايرة: معايرة نقطتين (30 مم)", { exact: true }).count()).toBe(id === first.id ? 1 : 0);
         expect(await mobileUnit.getByTitle("حذف المعلم", { exact: true }).count()).toBe(count);
+        expect(await mobileUnit.getByTitle("حذف المعلم", { exact: true }).first().isDisabled()).toBe(true);
+        expect(await mobileUnit.getByRole("button", { name: "حفظ مسودة", exact: true }).isDisabled()).toBe(true);
+        await mobileUnit.getByTestId("ceph-tracing-surface").click({ position: { x: 5, y: 5 } });
+        expect(await mobileUnit.getByTitle("حذف المعلم", { exact: true }).count()).toBe(count);
       }
+      expect(readerWrites).toBe(0);
+      expect((await journey.db.query("SELECT workspace_json FROM ortho_case_workspaces WHERE case_id=$1", [caseId])).rows).toEqual(savedBeforeReader);
+      const doctorSession = await journey.login("doctor");
+      expect((await journey.api(path, doctorSession.cookie, {
+        method: "PUT", body: JSON.stringify({ command: "save_analysis" }),
+      })).status).toBe(403);
+      expect(Number.isInteger(journey.parties.photoDoctor)).toBe(true);
+      const foreign = await syntheticCase("SYN-CEPH-PAIR-FOREIGN", journey.parties.photoDoctor!);
+      // Out-of-scope records must be indistinguishable from missing records.
+      expect((await journey.api(`/api/ortho/${foreign.caseId}/workspace`, doctorSession.cookie)).status).toBe(404);
     } finally { await reader.close(); }
   } finally { await context.close(); }
 }, 90_000);

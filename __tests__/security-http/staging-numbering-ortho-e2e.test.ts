@@ -535,9 +535,18 @@ it("enforces owner-only EXP-01200 configuration, issues unique EXP numbers acros
       await page.getByTestId("canonical-shell").waitFor();
 
       await page.goto(`${baseUrl}/patients/${orthoPatientId}?orthoPreview=1`);
+      await page.getByTestId("patient-tab-treatment").click();
+      if (width < 640) {
+        await page.getByTestId("patient-treatment-section").selectOption("ortho");
+      } else {
+        await page.getByTestId("patient-subtab-ortho").click();
+      }
       const treatmentSection = page.getByRole("region", { name: "العلاج" });
       await treatmentSection.waitFor();
-      await treatmentSection.getByRole("button", { name: "وحدة التقويم", exact: true }).click();
+      const orthoToggle = treatmentSection.getByRole("button", { name: "وحدة التقويم", exact: true });
+      // Entering the dedicated tab opens its workspace. Exercise the same guarded toggle.
+      if (await orthoToggle.getAttribute("aria-expanded") === "true") await orthoToggle.click();
+      await orthoToggle.click();
       const unit = page.getByTestId("unified-ortho-unit");
       await unit.waitFor();
 

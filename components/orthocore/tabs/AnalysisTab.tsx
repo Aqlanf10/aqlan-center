@@ -53,6 +53,8 @@ interface AnalysisTabProps {
   actorName: string;
   actorUserId?: string;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
+  readOnly?: boolean;
+  readOnlyCephPickerHost?: HTMLElement | null;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
 
@@ -278,6 +280,8 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
   actorName,
   actorUserId,
   orthoPerms,
+  readOnly = false,
+  readOnlyCephPickerHost,
   onChange,
 }) => {
   const [subMode, setSubMode] = useState<AnalysisSubMode>('ceph');
@@ -3298,6 +3302,8 @@ export const AnalysisTab: React.FC<AnalysisTabProps> = ({
           actorName={actorName}
           actorUserId={actorUserId}
           orthoPerms={orthoPerms}
+          readOnly={readOnly}
+          readOnlyPickerHost={readOnlyCephPickerHost}
           onChange={onChange}
         />
       )}
