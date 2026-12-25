@@ -27,6 +27,14 @@ function guardRefusal(message: string): CanonicalPlanRefusal {
   return message === PLAN_MISSING ? new CanonicalPlanRefusal("plan_not_found", 404, PLAN_MISSING) : new CanonicalPlanRefusal("plan_refused", 409, message);
 }
 
+/** M2 §9: agreement total needs either of the two independent money-read grants.
+ * A clinical writer or price-override writer does not gain either by writing.
+ * Check live capabilities on the operation's own connection after writer waits. */
+async function totalForRead(client: DbClient, handle: StaffOperationHandle, totalMinor: number | undefined) {
+  const held = await staffOperationCapabilities(client, handle, ACTION, ["finance.invoices.view", "finance.patient-ledger.view"] as const);
+  return held.size > 0 && totalMinor !== undefined ? { totalMinor } : {};
+}
+
 async function priceGrants(client: DbClient, handle: StaffOperationHandle) {
   const held = await staffOperationCapabilities(client, handle, ACTION, PRICE);
   return { discount: held.has("finance.discounts.apply"), discountOverride: held.has("finance.discounts.override"), increase: held.has("finance.price-increases.apply") };
@@ -82,7 +90,7 @@ export async function commandCanonicalPlanItemAdd(session: VerifiedDurableSessio
       await insertAuditRow(client, { action: "plan.price_override", entity: "treatment_plan", entityId: planId, entityLabel: service.name,
         details: { العملة: planCurrency, أسعار_معدلة: formatPriceOverrides(overrides) }, actor: identity.username, actorRole: identity.role });
     }
-    return { totalMinor: result.totalMinor };
+    return { ok: true as const, ...await totalForRead(client, handle, result.totalMinor) };
   });
 }
 
@@ -126,7 +134,7 @@ export async function commandCanonicalPlanConsent(session: VerifiedDurableSessio
     const admit = lockedAdmission(client, handle, ACTION, PLAN_MISSING);
     const consent = await recordPlanConsentOn(client, { planId, actor: identity.username, note }, admit);
     if (!consent.ok) throw guardRefusal(consent.message);
-    if (!schedule) return { kind: "consented" as const, totalMinor: consent.totalMinor, installments: 0 };
+    if (!schedule) return { kind: "consented" as const, ...await totalForRead(client, handle, consent.totalMinor), installments: 0 };
     await client.query("SAVEPOINT plan_consent_schedule");
     const scheduled = await schedulePlanInstallmentsOn(client, { planId, ...schedule }, admit);
     if (!scheduled.ok) {
@@ -134,6 +142,6 @@ export async function commandCanonicalPlanConsent(session: VerifiedDurableSessio
       return { kind: "schedule_refused" as const, message: `سُجّلت الموافقة، وتعذّرت الجدولة: ${scheduled.message}` };
     }
     await client.query("RELEASE SAVEPOINT plan_consent_schedule");
-    return { kind: "consented" as const, totalMinor: consent.totalMinor, installments: scheduled.count };
+    return { kind: "consented" as const, ...await totalForRead(client, handle, consent.totalMinor), installments: scheduled.count };
   });
 }
