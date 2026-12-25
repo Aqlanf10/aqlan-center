@@ -31,7 +31,6 @@ import {
   listLabAccountingMappingsWith,
   listLabOrdersWith,
   listOpeningBalanceHistoryWith,
-  listOpeningBalancesWith,
   listPartiesWith,
   listPartyOpeningsWith,
   listShiftExpensesWith,
@@ -895,6 +894,10 @@ export async function commandCanonicalPartyUpdate(
 // ─── Patient Opening Balances ───────────────────────────────────────────────
 
 export async function readCanonicalOpeningBalances(session: VerifiedDurableSession, search: URLSearchParams) {
+  const allowed=search.get("preview")==="1"?["preview","patientId","currency","clear","amount"]:search.has("history")?["history"]:["offset"];
+  if([...search.keys()].some(k=>!allowed.includes(k)||search.getAll(k).length!==1))throw badRequest("invalid_query","مرشح الأرصدة غير صالح.");
+  if(search.has("history")&&!positiveId(search.get("history")))throw badRequest("invalid_patient_id","رقم المريض غير صالح.");
+
   if (search.get("preview") === "1") {
     const patientId = positiveId(search.get("patientId"));
     const currency = search.get("currency") || CLINIC_BASE_CURRENCY;
@@ -936,19 +939,25 @@ export async function readCanonicalOpeningBalances(session: VerifiedDurableSessi
 
   return runCanonicalReadSnapshot(session, "finance.reconciliation.view", async (query, scope) => {
     if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
-    let balances = await listOpeningBalancesWith(query);
-    if (scope.patientScope.kind === "own") {
-      const owned = new Set(await patientIdsInDoctorScopeWith(query, scope.patientScope.clinicianPartyId));
-      balances = balances.filter((row) => owned.has(row.patientId));
-    }
-    const totalsByCurrency: Record<string, number> = {};
-    for (const row of balances) totalsByCurrency[row.currency] = (totalsByCurrency[row.currency] ?? 0) + row.amountMinor;
-    return {
-      balances,
-      baseCurrency: CLINIC_BASE_CURRENCY,
-      totalMinor: totalsByCurrency[CLINIC_BASE_CURRENCY] ?? 0,
-      totalsByCurrency,
-    };
+    const rawOffset=search.get("offset")??"0";
+    if(!/^(0|[1-9]\d{0,8})$/.test(rawOffset))throw badRequest("invalid_offset","صفحة الأرصدة غير صالحة.");
+    const offset=Number(rawOffset),limit=100;
+    const owned=scope.patientScope.kind==="own"?await patientIdsInDoctorScopeWith(query,scope.patientScope.clinicianPartyId):null;
+    const args=[owned===null?null:owned];
+    const filter="WHERE ($1::int[] IS NULL OR o.patient_id = ANY($1::int[]))";
+    const exactInteger=(raw:unknown)=>{const n=Number(raw);if(!Number.isSafeInteger(n))throw new Error("OPENING_AMOUNT_OUT_OF_RANGE");return n;};
+    // Totals independent of the detail LIMIT and in the same owning RR snapshot.
+    const grouped=await query.query<{currency:string;amount:string}>(`SELECT o.currency, SUM(o.amount_minor)::text AS amount FROM patient_opening_balances o JOIN patients p ON p.id=o.patient_id ${filter} GROUP BY o.currency ORDER BY o.currency`,args);
+    const counts=await query.query<{rows:string;patients:string}>(`SELECT COUNT(*)::text AS rows, COUNT(DISTINCT o.patient_id)::text AS patients FROM patient_opening_balances o JOIN patients p ON p.id=o.patient_id ${filter}`,args);
+    const detail=await query.query<{patientId:number;patientName:string;phone:string|null;currency:string;amountMinor:string;asOfDate:string;note:string|null;createdBy:string|null;updatedAt:Date}>(
+      `SELECT o.patient_id AS "patientId",p.full_name AS "patientName",p.phone,o.currency,o.amount_minor::text AS "amountMinor",o.as_of_date::text AS "asOfDate",o.note,o.created_by AS "createdBy",o.updated_at AS "updatedAt"
+       FROM patient_opening_balances o JOIN patients p ON p.id=o.patient_id ${filter}
+       ORDER BY o.amount_minor DESC,o.patient_id,o.currency LIMIT $2 OFFSET $3`,[...args,limit,offset]);
+    const totalsByCurrency:Record<string,number>={};
+    for(const row of grouped.rows){if(!isCurrency(row.currency))throw new Error("OPENING_CURRENCY_INVALID");totalsByCurrency[row.currency]=exactInteger(row.amount);}
+    const balances=detail.rows.map(row=>{if(!isCurrency(row.currency))throw new Error("OPENING_CURRENCY_INVALID");return {...row,amountMinor:exactInteger(row.amountMinor),currency:row.currency,updatedAt:row.updatedAt.toISOString()};});
+    return {balances,baseCurrency:CLINIC_BASE_CURRENCY,totalMinor:totalsByCurrency[CLINIC_BASE_CURRENCY]??0,totalsByCurrency,
+      page:{offset,limit,total:exactInteger(counts.rows[0].rows),patientCount:exactInteger(counts.rows[0].patients)}};
   }, { errorPrefix: "STAFF_READ", maxBytes: MAX_BYTES });
 }
 

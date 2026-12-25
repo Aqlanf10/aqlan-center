@@ -40,6 +40,16 @@ describe('Classic finance links use existing governed grants',()=>{
   expect(canonicalPageAllowed(page,['finance.reconciliation.view'],false,{role:'accountant'})).toBe(true);
   expect(canonicalPageAllowed(page,[],true)).toBe(true);
  });
+ it('opening entries are independent for scoped patients and explicitly permitted parties',()=>{
+  const page=canonicalPageFor('/finance/opening')!;
+  expect(page).not.toBeNull();
+  expect(canonicalPageFor('/finance/opening/extra')).toBeNull();
+  expect(canonicalPageAllowed(page,[],false,{role:'admin'})).toBe(false);
+  expect(canonicalPageAllowed(page,['finance.reconciliation.view'],false,{patientScope:'none'})).toBe(false);
+  expect(canonicalPageAllowed(page,['finance.reconciliation.view'],false,{patientScope:'own'})).toBe(true);
+  expect(canonicalPageAllowed(page,['finance.opening-balances.manage'],false,{patientScope:'none'})).toBe(true);
+  expect(canonicalPageAllowed(page,[],true)).toBe(true);
+ });
  it('commission statement link inherits only existing commission read grants and is not a navigation entry',()=>{
   const print=canonicalPageFor('/print/commission-statement/12')!;
   expect(print).not.toBeNull();expect(canonicalPageAllowed(print,[],false)).toBe(false);
