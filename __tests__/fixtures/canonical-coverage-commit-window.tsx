@@ -60,7 +60,7 @@ function Fixture() {
       source: command.source, sourceFingerprint: command.expectedSourceFingerprint, decision: command.decision, reason: command.reason,
       createdAt: "2026-11-01T00:00:00Z", createdBy: originalScope.actor, commandId: command.commandId } });
     void (async () => { for (let tick = 0; tick < 8; tick++) await Promise.resolve(); early = { passiveEpoch, saved, acknowledgments }; events.push("microtasks:1"); })();
-  }, [state.epoch, state.mode]);
+  }, [state.epoch, state.mode, state.owner, state.allowed]);
   useEffect(() => { passiveEpoch = state.epoch; events.push(`passive:${state.epoch}`); }, [state.epoch]);
   return <SessionProvider key={`${state.owner}:${state.allowed}`} value={fixtureSession(state.owner, state.allowed)}>
     {state.mounted ? <OrthoFollowupCoveragePanel key={state.epoch} canonical patientId={801} orthoCaseId={802} draftOwner={draftOwner} onSaved={() => { saved++; events.push("saved"); }} /> : null}
