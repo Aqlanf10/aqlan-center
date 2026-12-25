@@ -8,6 +8,7 @@ const ACCOUNTS={
   receptor:{username:"syn-daily-fin-reception",role:"reception",display:"استقبال",patientScope:"all",grants:{"reports.financial.view":true}},
   buyer:{username:"syn-daily-fin-buyer",role:"accountant",display:"مسؤول المورد",grants:{"finance.suppliers.view":true,"finance.payables.record":true,"finance.expenses.create":true,"finance.expenses.view":true}},
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
+  installmentReader:{username:"syn-daily-fin-installment",role:"accountant",patientScope:"all",grants:{"finance.invoices.view":true,"finance.patient-ledger.view":true,"appointments.create":true,"messages.use":true}},
   openingPatientReader:{username:"syn-daily-fin-opening-patient",role:"accountant",display:"قراءة أرصدة المرضى",patientScope:"all",grants:{"finance.reconciliation.view":true}},
   openingPartyEditor:{username:"syn-daily-fin-opening-party",role:"accountant",display:"أرصدة الجهات",grants:{"finance.opening-balances.manage":true}},
   labMappingEditor:{username:"syn-daily-fin-labmap",role:"accountant",display:"محرر ربط المعمل",grants:{"finance.reconciliation.view":true,"finance.reconciliation.manage":true}},
@@ -29,6 +30,7 @@ beforeAll(async()=>{
       if(n===1)mine=id; else theirs=id;
       await q.query("INSERT INTO patient_opening_balances(patient_id,currency,amount_minor,as_of_date,note,created_by) VALUES($1,'YER',$2,'2026-01-01','SYN','synthetic')",[id,n===1?3000:8000]);
     }
+    await q.query("INSERT INTO treatment_plans(patient_id,title,total_minor,base_currency,start_date,created_by) VALUES($1,'SYN installment plan',10000,'YER','2026-01-01','synthetic')",[mine]);
   }});
 },300_000);
 afterAll(async()=>{await j?.close()},60_000);
@@ -237,4 +239,14 @@ it("opening balances loads exactly the admitted tab with no hidden unauthorized 
       const login=await j.login(role);expect((await j.api(blocked,login.cookie)).status).toBe(403);
     }finally{await c.close()}
   }
+});
+
+it("governed installment view requires both money groups and never calls an external reminder",async()=>{
+  const c=await j.browser.newContext({viewport:{width:390,height:900},locale:"ar"});try{
+    const page=await c.newPage();await j.browserLogin(page,"installmentReader");const external:string[]=[];
+    page.on("request",r=>{if(new URL(r.url()).hostname==="wa.me"||new URL(r.url()).pathname==="/api/plans/reminders")external.push(r.url());});
+    const ready=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plans");await page.goto(j.baseUrl+"/finance/plans");expect((await ready).status()).toBe(200);
+    await page.locator("#plans-filter-all").click();await page.locator("#plans-installments-table").waitFor();
+    expect(await page.locator("#plans-batch-whatsapp-btn").count()).toBe(0);expect(await page.locator('[id^="plan-reminder-btn-"]').count()).toBe(0);expect(external).toEqual([]);
+  }finally{await c.close()}
 });

@@ -33,7 +33,7 @@ const q = async (sql: string, args: unknown[] = []) => (await fx.pool.query(sql,
 const refusal = (promise: Promise<unknown>) => promise.then(() => null, (error: { code?: string; message?: string }) => error);
 const denied = { message: expect.stringMatching(/CAPABILITY_DENIED$/) };
 const ids = { mine: 0, other: 0, minePlan: 0, otherPlan: 0 };
-type Listed = { plans: Array<Record<string, unknown> & { id: number; items?: Array<Record<string, unknown>> }>; canSeeFinancial: boolean; projection: Record<string, boolean> };
+type Listed = { listCoverage?:{returned:number;total:number;complete:boolean}; plans: Array<Record<string, unknown> & { id: number; items?: Array<Record<string, unknown>> }>; canSeeFinancial: boolean; projection: Record<string, boolean> };
 const read = async (key: Key, patientId: number | null) => await plans.readCanonicalPlanList(await fx.session(key), patientId === null ? null : String(patientId)) as unknown as Listed;
 
 // One sentinel per group: the clinical text, the prices amounts, the account reminder date.
@@ -144,4 +144,14 @@ describe("the plan list", () => {
     } finally { await fx.setGrants("full", { ...CLINICAL, ...PRICES, ...ACCOUNT }, { patientScope: "all" }); }
     expect((await read("full", ids.mine)).projection).toEqual({ clinical: true, prices: true, account: true });
   });
+});
+
+it("reports the exact scoped active-plan count when the 300 plan result is incomplete",async()=>{
+  const ownBefore=await read("doctor",null),allBefore=await read("full",null);
+  await q(`INSERT INTO treatment_plans(patient_id,title,total_minor,base_currency,start_date,note,created_by)
+    SELECT $1,'SYN bounded plan '||g,10000,'YER','2026-01-01',NULL,'synthetic' FROM generate_series(1,305) g`,[ids.other]);
+  const all=await read("full",null);expect(all.plans.length).toBe(300);
+  expect(all.listCoverage).toEqual({returned:300,total:allBefore.plans.length+305,complete:false});
+  const own=await read("doctor",null);expect(own.plans.map(p=>p.id)).toEqual(ownBefore.plans.map(p=>p.id));expect(own.listCoverage).toEqual({returned:ownBefore.plans.length,total:ownBefore.plans.length,complete:true});
+  expect((await read("full",ids.mine)).listCoverage).toBeUndefined();
 });

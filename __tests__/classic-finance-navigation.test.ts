@@ -50,6 +50,17 @@ describe('Classic finance links use existing governed grants',()=>{
   expect(canonicalPageAllowed(page,['finance.opening-balances.manage'],false,{patientScope:'none'})).toBe(true);
   expect(canonicalPageAllowed(page,[],true)).toBe(true);
  });
+ it('installment overview requires both financial read grants and a patient scope',()=>{
+  const page=canonicalPageFor('/finance/plans')!;
+  expect(page).not.toBeNull();
+  expect(canonicalPageFor('/finance/plans/extra')).toBeNull();
+  const grants=['finance.invoices.view','finance.patient-ledger.view'];
+  expect(canonicalPageAllowed(page,[grants[0]],false,{patientScope:'all'})).toBe(false);
+  expect(canonicalPageAllowed(page,[grants[1]],false,{patientScope:'own'})).toBe(false);
+  expect(canonicalPageAllowed(page,grants,false,{patientScope:'none'})).toBe(false);
+  expect(canonicalPageAllowed(page,grants,false,{patientScope:'own'})).toBe(true);
+  expect(canonicalPageAllowed(page,[],true)).toBe(true);
+ });
  it('commission statement link inherits only existing commission read grants and is not a navigation entry',()=>{
   const print=canonicalPageFor('/print/commission-statement/12')!;
   expect(print).not.toBeNull();expect(canonicalPageAllowed(print,[],false)).toBe(false);

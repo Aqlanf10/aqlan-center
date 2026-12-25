@@ -35,3 +35,11 @@ it("opens only the independently admitted opening balance tab",()=>{
   expect(access({role:"doctor",patientScope:"own",capabilities:["finance.reconciliation.view"]})).toMatchObject({patientOpening:true,partyOpening:false});
   expect(access({role:"accountant",capabilities:["finance.opening-balances.manage"]})).toMatchObject({patientOpening:false,partyOpening:true});
 });
+
+it("requires both money groups and the patient scope for financial installment plans",()=>{
+  for(const capabilities of [["clinical.plans.view"],["finance.invoices.view"],["finance.patient-ledger.view"]]){
+    expect(access({role:"doctor",patientScope:"own",capabilities}).installmentPlans).toBe(false);
+  }
+  expect(access({role:"accountant",patientScope:"all",capabilities:["finance.invoices.view","finance.patient-ledger.view"]}).installmentPlans).toBe(true);
+  expect(access({role:"admin",patientScope:"none",capabilities:["finance.invoices.view","finance.patient-ledger.view"]}).installmentPlans).toBe(false);
+});
