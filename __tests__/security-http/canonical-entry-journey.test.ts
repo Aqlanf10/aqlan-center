@@ -190,9 +190,22 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  const ownerContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
  const page = await ownerContext.newPage();
  const legacyCalls: string[] = [];
+ // The governed native Today landing is now part of entry. Explicit methods and
+ // paths only: no blanket visits/settings/appointments prefix exceptions, no
+ // clinical/financial writers, and no direct legacy UI API fallback.
+ const allowed = new Set([
+  "POST /api/auth/login", "GET /api/auth/me", "POST /api/auth/logout",
+  "GET /api/staff-access", `GET /api/staff-access/${ids.target}`, `PATCH /api/staff-access/${ids.target}`,
+  "GET /api/visits", "GET /api/visits/readiness", "GET /api/appointments", "GET /api/display/notice",
+ ]);
  page.on("request", request => {
   const path = new URL(request.url()).pathname;
-  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|staff-access)/.test(path)) legacyCalls.push(path);
+  const operation = `${request.method()} ${path}`;
+  if (path.startsWith("/api/") && !allowed.has(operation)) legacyCalls.push(operation);
+ });
+ const queueReply = page.waitForResponse(response => {
+  const url = new URL(response.url());
+  return url.pathname === "/api/visits" && !url.search && response.request().method() === "GET";
  });
  await page.goto(`${baseUrl}/login`);
  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
@@ -200,6 +213,11 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
  await expect.poll(() => page.getByTestId("canonical-display-name").textContent()).toBe(ACCOUNTS.owner.display);
+ const queueResponse = await queueReply;
+ expect(queueResponse.status()).toBe(200);
+ expect(queueResponse.headers()["cache-control"]).toMatch(/no-store/);
+ expect(await queueResponse.json()).toMatchObject({ visits: expect.any(Array), projection: { note: true }, canManage: true });
+ await page.getByTestId("queue-summary").waitFor();
  // An unmigrated screen shows the workspace notice, never its legacy UI.
  await page.goto(`${baseUrl}/settings/ai`);
  await page.getByTestId("canonical-workspace").waitFor();
@@ -254,11 +272,19 @@ it("mobile shell keeps navigation usable and logout clears the browser cookie", 
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.manager.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
- const link = page.getByRole("link", { name: "صلاحيات الطاقم" }).first();
+ const mobileNav = page.getByTestId("canonical-native-mobile-nav");
+ const more = mobileNav.getByRole("button", { name: "المزيد", exact: true });
+ // The restored Today/appointments/patients/waiting-list entries occupy the
+ // primary bar for this exact manager scope. The staff link is in More.
+ await more.click();
+ expect(await more.getAttribute("aria-expanded")).toBe("true");
+ const link = mobileNav.getByRole("link", { name: "صلاحيات الطاقم", exact: true });
  await link.waitFor();
  const box = await link.boundingBox();
  expect(box && box.height >= 44).toBe(true);
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+ await link.click();
+ await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
  await page.getByRole("button", { name: "تسجيل الخروج" }).click();
  await page.waitForURL(/\/login/);
  expect((await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE && cookie.value)).toBeUndefined();
