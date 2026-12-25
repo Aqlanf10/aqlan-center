@@ -14,6 +14,7 @@ stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-plan-items-secret-94c");
 const db = await import("../../lib/db");
 const items = await import("../../lib/canonical-plan-items");
+const layoutReads = await import("../../lib/canonical-plan-reads");
 
 const EDIT = { "clinical.plans.edit": true, "clinical.plans.view": true };
 const ACCOUNTS = {
@@ -108,6 +109,67 @@ describe("plan items", () => {
     await items.commandCanonicalPlanConsent(session, p, null, null);
     expect(await refusal(items.commandCanonicalPlanItemRemove(session, p, first.id))).toMatchObject({ code: "plan_refused", status: 409 });
     expect(await itemsOf(p)).toHaveLength(1);
+  });
+
+  it("layout changes require an actually unused draft and stale source is refused without mutating any clinical/financial history", async () => {
+    const own=await patient(fx.parties.doctor!), outside=await patient(), p=await plan(own), foreign=await plan(outside);
+    const doctor=await fx.session("doctor"), owner=await fx.session("owner");
+    await items.commandCanonicalPlanItemAdd(doctor,p,item());
+    await items.commandCanonicalPlanItemAdd(owner,foreign,item());
+    const [row]=await itemsOf(p),[external]=await itemsOf(foreign);
+    const original={plannedVisitNumber:1,sessionCount:1,note:null};
+    const available=await layoutReads.readCanonicalClinicalPlans(doctor,own);
+    expect(available.plans[0].items[0]).toMatchObject({id:row.id,layoutEditable:true});
+    expect((await layoutReads.readCanonicalClinicalPlans(await fx.session("viewer"),own)).plans[0].items[0]).not.toHaveProperty("layoutEditable");
+    const change={itemId:row.id,plannedVisitNumber:2,sessionCount:3,note:"SYN draft layout",expectedLayout:original};
+    expect(await items.commandCanonicalPlanItemUpdate(doctor,p,change)).toEqual({ok:true});
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{...change,note:"SYN stale overwrite"}))).toMatchObject({code:"plan_refused",status:409,message:expect.stringContaining("تغيّر البند")});
+    const read=()=>q("SELECT planned_visit_number,session_count,note,unit_price_minor::int AS price,status FROM plan_items WHERE id=$1",[row.id]);
+    const accepted=await read();
+    expect(accepted).toEqual([{planned_visit_number:2,session_count:3,note:"SYN draft layout",price:20000,status:"planned"}]);
+    const exact={itemId:row.id,plannedVisitNumber:4};
+    for(const key of ["viewer","pricer","label"] as const) expect(await refusal(items.commandCanonicalPlanItemUpdate(await fx.session(key),p,exact))).toMatchObject(denied);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(doctor,foreign,{itemId:external.id,note:"SYN foreign"}))).toMatchObject({code:"plan_not_found",status:404});
+    const missing=await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:2147483647,note:"SYN missing"}));
+    const foreignItem=await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:external.id,note:"SYN foreign"}));
+    expect({code:foreignItem?.code,message:foreignItem?.message,status:foreignItem?.status}).toEqual({code:missing?.code,message:missing?.message,status:missing?.status});
+    // Existing session row, even still planned, makes the independent layout unavailable.
+    await q("INSERT INTO treatment_sessions(plan_item_id,sequence,status) VALUES($1,1,'planned')",[row.id]);
+    expect((await layoutReads.readCanonicalClinicalPlans(doctor,own)).plans[0].items[0]).not.toHaveProperty("layoutEditable");
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,exact))).toMatchObject({code:"plan_refused",status:409});
+    await q("DELETE FROM treatment_sessions WHERE plan_item_id=$1",[row.id]);
+    await q("UPDATE treatment_plans SET status='completed' WHERE id=$1",[p]);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN completed"}))).toMatchObject({code:"plan_refused",status:409});
+    await q("UPDATE treatment_plans SET status='active' WHERE id=$1",[p]);
+    // Financial lineage without currently posted cash still protects note/layout.
+    const invoice=(await q("INSERT INTO invoices(invoice_number,patient_id,created_by) VALUES($1,$2,'SYN-PI-OWNER') RETURNING id",["SYN-PI-DRAFT-"+(++serial),own]))[0].id;
+    await q("UPDATE plan_items SET billed_invoice_id=$1 WHERE id=$2",[invoice,row.id]);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN financial"}))).toMatchObject({code:"plan_refused",status:409});
+    await q("UPDATE plan_items SET billed_invoice_id=NULL WHERE id=$1",[row.id]);
+    await items.commandCanonicalPlanConsent(doctor,p,null,null);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN signed"}))).toMatchObject({code:"plan_refused",status:409});
+    expect(await read()).toEqual(accepted);
+    await fx.setGrants("doctor",{"clinical.plans.view":true},{patientScope:"own"});
+    try {expect(await refusal(items.commandCanonicalPlanItemUpdate(await fx.session("doctor"),p,exact))).toMatchObject(denied);}
+    finally {await fx.setGrants("doctor",EDIT,{patientScope:"own"});}
+    expect((await q("SELECT actor FROM audit_log WHERE action='plan.item_update' AND entity_id=$1::text",[row.id])).map(x=>x.actor)).toEqual(["SYN-PI-DR"]);
+  });
+
+  it("a waiting layout writer observes newly committed consent before mutating", async () => {
+    const pid=await patient(fx.parties.doctor!), p=await plan(pid), doctor=await fx.session("doctor");
+    await items.commandCanonicalPlanItemAdd(doctor,p,item());const [row]=await itemsOf(p);
+    const blocker=await blockers.connect();let pending:Promise<unknown>|undefined;
+    try{
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM patients WHERE id=$1 FOR NO KEY UPDATE",[pid]);
+      await blocker.query("UPDATE treatment_plans SET consent_at=NOW(),consent_by='SYN OWNER' WHERE id=$1",[p]);
+      pending=refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:row.id,sessionCount:4}));
+      let waiting=false;
+      for(let i=0;i<500&&!waiting;i++){waiting=(await q("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM patients WHERE id = $1 FOR NO KEY UPDATE%'")).length>0;if(!waiting)await new Promise(r=>setTimeout(r,10));}
+      expect(waiting).toBe(true);await blocker.query("COMMIT");
+      expect(await pending).toMatchObject({code:"plan_refused",status:409});
+    } finally {await blocker.query("ROLLBACK");blocker.release();await pending;}
+    expect((await q("SELECT session_count FROM plan_items WHERE id=$1",[row.id]))[0].session_count).toBe(1);
   });
 
   it("view grants, price grants alone and the label never write; outside reads like missing; revocation", async () => {

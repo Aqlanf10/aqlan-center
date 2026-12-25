@@ -13,6 +13,7 @@ import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-h
 import type { VerifiedDurableSession } from "@/lib/staff-durable-session";
 import { commandCanonicalPlanItemAdd, commandCanonicalPlanItemUpdate, commandCanonicalPlanItemRemove } from "@/lib/canonical-plan-items";
 import { CanonicalPlanRefusal } from "@/lib/canonical-plan-writes";
+import { isPlanLayoutSnapshot } from "@/lib/plan-layout-policy";
 const canonicalDenied = () => NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
 
 function canonicalItemFailure(error: unknown, fallback: string) {
@@ -51,8 +52,11 @@ async function canonicalUpdate(request: Request, planId: number, handle: Verifie
   if (source instanceof NextResponse) return source;
   const itemId = Number(source.itemId);
   if (!Number.isInteger(itemId) || itemId <= 0) return NextResponse.json({ message: "رقم البند غير صالح." }, { status: 400, headers: NO_STORE });
+  const expectedLayout=source.expectedLayout;
+  if (expectedLayout !== undefined && !isPlanLayoutSnapshot(expectedLayout)) return NextResponse.json({message:"أعد تحميل البند قبل تعديله."},{status:400,headers:NO_STORE});
   try {
     return NextResponse.json(await commandCanonicalPlanItemUpdate(handle, planId, {
+      ...(expectedLayout !== undefined ? { expectedLayout } : {}),
       itemId,
       plannedVisitNumber: source.plannedVisitNumber !== undefined ? normalizeCount(source.plannedVisitNumber, 1, 30) : undefined,
       billingRule: source.billingRule !== undefined ? billingRuleFrom(source.billingRule) : undefined,

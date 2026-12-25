@@ -9,6 +9,8 @@ export interface CanonicalClinicalPlanItem {
   quantity: number; status: PlanItemStatus; doneAt: string | null; note: string | null;
   plannedVisitNumber: number | null; sessionCount: number | null; sessionsCompleted: number;
   doctorName: string | null; caseSite: string | null;
+  /** Present only as true on the admitted, eligible draft item. */
+  layoutEditable?: true;
 }
 export interface CanonicalClinicalPlan {
   id: number; title: string; status: PlanStatus; startDate: string; createdAt: string; note: string | null;
@@ -39,6 +41,7 @@ export function isCanonicalClinicalPlans(value: unknown, patientId: number): val
     return plan.items.every(item => {
       if (!item || !integer(item.id, 1) || items.has(item.id)) return false;
       items.add(item.id);
+      if (item.layoutEditable !== undefined && (item.layoutEditable !== true || plan.status !== "active" || plan.consentAt !== null || item.status !== "planned" || item.doneAt !== null || item.sessionsCompleted !== 0)) return false;
       return items.size <= CLINICAL_PLAN_TOTAL_ITEM_LIMIT && text(item.serviceName) && nullableText(item.category) && nullableText(item.surfaces)
         && (item.toothCode === null || integer(item.toothCode)) && integer(item.quantity) && ["planned", "done", "cancelled"].includes(item.status)
         && (item.doneAt === null || timestamp(item.doneAt)) && nullableText(item.note) && nullableText(item.doctorName) && nullableText(item.caseSite)
