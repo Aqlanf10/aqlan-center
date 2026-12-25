@@ -59,7 +59,12 @@ it("browser: the desk opens «المتابعة», closes a past booking, records
   page.on("response", response => { const path = new URL(response.url()).pathname; if (path.startsWith("/api/") && response.status() >= 400) failures.push(`${response.status()} ${path}`); });
   await journey.browserLogin(page, "desk");
   apiCalls.length = 0; failures.length = 0;
-  await page.getByRole("link", { name: "المتابعة" }).first().click();
+  const mobileNav = page.getByTestId("canonical-native-mobile-nav");
+  const recallLink = mobileNav.getByRole("link", { name: "المتابعة", exact: true });
+  if (!(await recallLink.isVisible())) await mobileNav.getByRole("button", { name: "المزيد", exact: true }).click();
+  await expect.poll(() => recallLink.isVisible()).toBe(true);
+  expect(await recallLink.getAttribute("href")).toBe("/recall");
+  await recallLink.click();
   await page.waitForURL(/\/recall$/);
   const pending = page.getByRole("region", { name: "مواعيد معلّقة" });
   await pending.getByRole("button", { name: "تمّت" }).click();
