@@ -603,6 +603,10 @@ it("browser: owner reviews readiness and seats the exact visit in the patient co
       const profile = page.getByTestId("canonical-patient-profile");
       await profile.getByRole("heading", { name: "اختبار قمرة المريض" }).waitFor();
       const cockpit = profile.getByTestId("patient-context-strip");
+      if (role === "owner") {
+        await profile.getByTestId("patient-tab-today").getByTestId("patient-today-open-badge").waitFor();
+        expect(await profile.getByTestId("patient-tab-today").getAttribute("aria-description")).toBe("توجد زيارة مفتوحة اليوم");
+      }
       if (role === "limitedQueue") {
         expect(await cockpit.count()).toBe(0);
         expect(writes).toEqual([]);

@@ -319,8 +319,10 @@ function CanonicalPatientWorkspace({ patientId, initialSearch, authorityKey, che
         {PATIENT_WORKSPACE_TABS.filter(([id]) => workspace.tabs.includes(id)).map(([id, label, icon]) => (
           <button key={id} type="button" onClick={() => go(id)} data-testid={`patient-tab-${id}`}
             aria-current={tab === id ? "page" : undefined}
+            aria-description={id === "today" && openToday ? "توجد زيارة مفتوحة اليوم" : undefined}
             className={`min-h-11 rounded-xl px-3 py-2 text-xs font-bold transition-colors ${tab === id ? "bg-navy-800 text-white shadow-xs" : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"}`}>
             <span aria-hidden="true" className="ml-1">{icon}</span>{label}
+            {id === "today" && openToday ? <span aria-hidden="true" data-testid="patient-today-open-badge"> ●</span> : null}
           </button>
         ))}
       </nav>
