@@ -34,7 +34,7 @@ const NATIVE_ORDER: ReadonlyArray<{ href: string; icon: IconName; label?: string
   { href: "/reports", icon: "chart" },
   { href: "/executive", icon: "crown" },
   { href: "/settings", icon: "settings" },
-  { href: "/staff-access", icon: "user" },
+  { href: "/settings/users", icon: "user" },
   { href: "/account", icon: "user" },
 ];
 function chromeItem(page: CanonicalPage) {
@@ -90,11 +90,17 @@ export function CanonicalShell({ children, clinicTimeZone }: {
   // Root uses the governed native Today queue, never the legacy business board.
   const home = pathname === "/";
   const isActive = (item: ChromeItem) => current?.href === item.href
+    || (current?.href === "/staff-access" && item.href === "/settings/users")
+    || (item.href === "/settings" && (current?.href === "/settings/users" || current?.href === "/staff-access") && !pages.some(page => page.href === "/settings/users"))
     || (current?.pattern !== undefined && current.href.startsWith(`${item.href}/`));
   const primary = pages.slice(0, 4);
   const secondary = pages.slice(4);
   const roleLabel = ROLE_LABEL[session.role as Role] ?? session.role;
-  const results = search.trim() ? pages.filter(page =>
+  // Search can reach a permitted Settings subpage without introducing a duplicate sidebar entry.
+  const directory = canonicalPageFor("/settings/users");
+  const searchPages = directory && !pages.some(page => page.href === directory.href)
+    && canonicalPageAllowed(directory, session.capabilities, session.isOwner, scopes) ? [...pages, chromeItem(directory)] : pages;
+  const results = search.trim() ? searchPages.filter(page =>
     `${page.label} ${page.description}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : [];
   async function signOut() {
     await logout();
@@ -205,7 +211,7 @@ export function CanonicalShell({ children, clinicTimeZone }: {
       {moreOpen ? <button type="button" aria-label="إغلاق القائمة" onClick={() => setMoreOpen(false)} className="fixed inset-0 z-20 bg-navy-900/20 lg:hidden" /> : null}
       <nav aria-label="تنقّل الهاتف" data-testid="canonical-native-mobile-nav" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden print:hidden">
         {moreOpen ? (
-          <div className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
+          <div id="canonical-more-navigation" className="max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain border-b border-slate-100 p-2">
             {secondary.map(item => <Link key={item.href} href={item.href} prefetch={false} className={linkClass(isActive(item))} aria-current={isActive(item) ? "page" : undefined} onClick={() => setMoreOpen(false)}>
               <Icon name={item.icon} className="h-[18px] w-[18px] shrink-0" /><span className="flex-1">{item.label}</span>
             </Link>)}
@@ -218,7 +224,7 @@ export function CanonicalShell({ children, clinicTimeZone }: {
             className={`relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-bold ${isActive(item) ? "text-navy-900" : "text-slate-600"}`}>
             <Icon name={item.icon} className="h-5 w-5" /><span>{item.mobileLabel ?? item.label}</span>
           </Link>)}
-          <button type="button" onClick={() => setMoreOpen(open => !open)} aria-expanded={moreOpen} className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-bold ${moreOpen || secondary.some(isActive) ? "text-navy-900" : "text-slate-600"}`}>
+          <button type="button" onClick={() => setMoreOpen(open => !open)} aria-expanded={moreOpen} aria-controls={moreOpen ? "canonical-more-navigation" : undefined} className={`flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-bold ${moreOpen || secondary.some(isActive) ? "text-navy-900" : "text-slate-600"}`}>
             <Icon name="menu" className="h-5 w-5" /> المزيد
           </button>
         </div>

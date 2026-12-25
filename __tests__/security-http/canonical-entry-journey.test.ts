@@ -196,7 +196,9 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  const allowed = new Set([
   "POST /api/auth/login", "GET /api/auth/me", "POST /api/auth/logout",
   "GET /api/staff-access", `GET /api/staff-access/${ids.target}`, `PATCH /api/staff-access/${ids.target}`,
+  `GET /api/staff-access/${ids.target}/account`,
   "GET /api/visits", "GET /api/visits/readiness", "GET /api/appointments", "GET /api/display/notice",
+  "GET /api/settings", "GET /api/users",
  ]);
  page.on("request", request => {
   const path = new URL(request.url()).pathname;
@@ -222,8 +224,14 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.goto(`${baseUrl}/settings/ai`);
  await page.getByTestId("canonical-workspace").waitFor();
  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/لم تُنقل بعد/);
- await page.getByRole("link", { name: "صلاحيات الطاقم" }).first().click();
+ const desktopNav = page.getByTestId("canonical-native-sidebar");
+ expect(await desktopNav.locator('a[href="/staff-access"], a[href="/settings/users"]').count()).toBe(0);
+ await desktopNav.getByRole("link", { name: "الإعدادات", exact: true }).click();
+ await page.getByTestId("settings-pending-areas").getByRole("link", { name: "الطاقم والصلاحيات", exact: true }).click();
+ await page.waitForURL(/\/settings\/users$/);
+ await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
  await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
+ expect(await page.getByTestId("staff-accounts-list").count()).toBe(0);
  const row = page.getByTestId("staff-directory").locator("li", { hasText: ACCOUNTS.target.username });
  await row.getByRole("button", { name: "الصلاحيات" }).click();
  const editor = page.getByTestId("capability-editor");
@@ -283,7 +291,10 @@ it("mobile shell keeps navigation usable and logout clears the browser cookie", 
  const box = await link.boundingBox();
  expect(box && box.height >= 44).toBe(true);
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+ expect(await link.getAttribute("href")).toBe("/settings/users");
  await link.click();
+ await page.waitForURL(/\/settings\/users$/);
+ await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
  await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
  await page.getByRole("button", { name: "تسجيل الخروج" }).click();
  await page.waitForURL(/\/login/);
@@ -363,7 +374,7 @@ it("familiar governed desktop and mobile chrome keeps settings and owner navigat
  expect(await sidebar.locator("nav a[href='/settings/audit']").count()).toBe(1);
  const header = page.getByTestId("canonical-native-header");
  await header.getByRole("searchbox", { name: "بحث عن شاشة مسموحة" }).fill("صلاحيات");
- await expect.poll(() => header.locator("a[href='/staff-access']").count()).toBe(1);
+ await expect.poll(() => header.locator("a[href='/settings/users']").count()).toBe(1);
  await header.getByRole("searchbox", { name: "بحث عن شاشة مسموحة" }).fill("");
  await page.goto(`${baseUrl}/settings/users`);
  await page.getByRole("heading", { name: "الطاقم والصلاحيات" }).waitFor();

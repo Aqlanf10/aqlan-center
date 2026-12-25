@@ -83,7 +83,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", anyOf: ["finance.parties.manage"], exact: true, description: "شركات التأمين المتعاقدة ونسب التغطية والحسابات المحاسبية المرتبطة." },
  { href: "/patients/[id]", label: "ملف المريض", anyOf: [], record: "patient", pattern: /^\/patients\/[1-9][0-9]{0,9}$/, description: "ملف مريضٍ ضمن نطاق مرضاك." },
  { href: "/visits/[id]", label: "الزيارة", anyOf: ["clinical.plans.view", "clinical.visits.document", "clinical.xrays.view"], record: "patient", pattern: /^\/visits\/[1-9][0-9]{0,9}$/, description: "زيارةٌ ضمن نطاق مرضاك: التوثيق والإجراءات، والمبالغ لمن يملك عرض الفواتير." },
- { href: "/settings/users", pattern: /^\/settings\/users$/, label: "الطاقم والصلاحيات", anyOf: ["staff.view"], description: "إدارة حساب الموظف وصلاحياته الموثّقة." },
+ { href: "/settings/users", exact: true, label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "إدارة حساب الموظف وصلاحياته الموثّقة." },
  // Print links are opened from their source records. The server checks the document,
  // its owner, the current actor and its projections before rendering any private data.
  { href: "/print/receipt/[id]", pattern: /^\/print\/receipt\/[1-9]\d*$/, label: "سند القبض", anyOf: ["finance.receipts.print-own", "finance.receipts.print-all"], record: "patient", description: "طباعة السند المصرح به." },
@@ -93,7 +93,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/print/commission-statement/[id]", pattern: /^\/print\/commission-statement\/[1-9]\d*$/, label: "كشف العمولة", anyOf: ["finance.commissions.view-all", "finance.commissions.view-own"], description: "كشف العمولات داخل نطاق الإذن." },
  { href: "/print/report", pattern: /^\/print\/report$/, label: "طباعة التقرير", anyOf: ["reports.export", "finance.export"], description: "يشترط الخادم أيضًا صلاحية التقرير المُختار." },
  { href: "/executive", exact: true, label: "القيادة", anyOf: ["reports.operational.view", "reports.financial.view"], description: "لوحة قيادة المركز بالتقارير التي يتيحها نطاق الحساب." },
- { href: "/staff-access", exact: true, label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "دليل الطاقم وتعديل صلاحيات كل موظف بمراجعة وتدقيق." },
+ { href: "/staff-access", pattern: /^\/staff-access$/, label: "صلاحيات الطاقم", anyOf: ["staff.view"], description: "دليل الطاقم وتعديل صلاحيات كل موظف بمراجعة وتدقيق." },
  { href: "/settings/ortho-privacy", label: "خصوصية التقويم", anyOf: ["staff.permissions.edit"], exact: true, description: "قواعد الخصوصية الدقيقة لوحدة تقويم الأسنان، وضع الإدخال الأعمى، والتفويض المقيّد." },
  { href: "/settings/laboratories", label: "دليل المختبرات", anyOf: ["clinical.laboratories.manage"], exact: true, description: "المختبرات وبيانات التواصل ومدة التسليم؛ الحسابات والعملة من شاشة الحسابات." },
  { href: "/settings/lab-pricing", label: "أسعار المختبرات", anyOf: ["finance.cost-prices.view", "finance.lab-prices.edit"], exact: true, description: "أسعار خدمات كل مختبر وتواريخ سريانها؛ الأسعار لمن يملك رؤية التكلفة فقط، والتعديل لمن يملك تعديل الأسعار." },
@@ -158,7 +158,9 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
 }
 /** Navigation entries: allowed pages that are not parameterised. */
 export function canonicalPagesFor(capabilities: readonly string[] | undefined, isOwner: boolean | undefined, scopes: CanonicalRecordScopes = {}): CanonicalPage[] {
- return CANONICAL_PAGES.filter(page => !page.pattern && canonicalPageAllowed(page, capabilities, isOwner, scopes));
+ // Staff-only readers need a direct link; those with clinic settings use its familiar Users panel.
+ const viaSettings = isOwner === true || capabilities?.includes("settings.view") === true;
+ return CANONICAL_PAGES.filter(page => !page.pattern && !(viaSettings && page.href === "/settings/users") && canonicalPageAllowed(page, capabilities, isOwner, scopes));
 }
 /** The most specific registered page for a path (nested pages never inherit a parent's grant). */
 export function canonicalPageFor(pathname: string): CanonicalPage | null {

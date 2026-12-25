@@ -52,7 +52,10 @@ describe("native chrome keeps canonical authority", () => {
   });
   it("uses the exact same projection for menu and route access", () => {
     const pages = canonicalPagesFor(["staff.view"], false);
-    expect(pages.map(page => page.href)).toContain("/staff-access");
+    expect(pages.map(page => page.href)).toContain("/settings/users");
+    expect(pages.map(page => page.href)).not.toContain("/staff-access");
+    expect(canonicalDestinationAllowed("/staff-access", ["staff.view"], false)).toBe(true);
+    expect(canonicalDestinationAllowed("/staff-access", ["settings.view"], false)).toBe(false);
     expect(pages.every(page => canonicalDestinationAllowed(page.href, ["staff.view"], false))).toBe(true);
     expect(pages.map(page => page.href)).not.toContain("/settings/owner-setup");
   });

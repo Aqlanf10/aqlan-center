@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import {
+  ArrowRight,
   ClipboardCheck,
   Clock,
   Lock,
@@ -112,7 +113,8 @@ function formatDateAr(iso: string): string {
   }
 }
 
-export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUserId?: number | null }) {
+export function StaffGovernanceWorkspace({ initialUserId = null, onClose }: { initialUserId?: number | null; onClose?: () => void }) {
+  const embedded = Boolean(onClose);
   const session = useSession();
   const [directoryMode, setDirectoryMode] = useState<StaffGovernanceTransportMode>("canonical");
   const [actorFlags, setActorFlags] = useState<{
@@ -150,7 +152,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
   const [staffSearch, setStaffSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [activeFilter, setActiveFilter] = useState("");
-  const [subView, setSubView] = useState<"workspace" | "history" | "governance" | "policies">("workspace");
+  const [subView, setSubView] = useState<"workspace" | "history" | "governance" | "policies">(initialUserId !== null && canAudit && !canManage ? "history" : "workspace");
 
   const live = useRef(true);
   useEffect(() => {
@@ -219,8 +221,14 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
   }, [rows, staffSearch, roleFilter, activeFilter]);
 
   return (
-    <div dir="rtl" className="mx-auto max-w-6xl max-w-full space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+    <section dir="rtl" aria-label="لوحة صلاحيات الطاقم" data-testid={embedded ? "embedded-staff-governance" : undefined} className={embedded ? "rounded-2xl border border-slate-200 bg-white p-3 space-y-4" : "mx-auto max-w-6xl max-w-full space-y-4"}>
+      {onClose ? <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={onClose} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-bold"><ArrowRight aria-hidden="true" className="h-4 w-4" />قائمة الحسابات</button>
+          <div><h2 className="text-base font-black text-navy-900">صلاحيات الطاقم حسب الوحدات</h2><p className="text-xs text-slate-600">{STAFF_CAPABILITIES.length} صلاحية دقيقة؛ الخادم يتحقق من المنح قبل الحفظ والتدقيق.</p></div>
+        </div>
+        <button type="button" onClick={() => void load(null)} disabled={loading} className="inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-bold"><RefreshCw aria-hidden="true" className="h-4 w-4" />تحديث الدليل</button>
+      </header> : <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Shield className="h-5 w-5 shrink-0 text-navy-900" aria-hidden="true" />
@@ -245,12 +253,12 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
             <span>تحديث</span>
           </button>
         </div>
-      </header>
+      </header>}
 
       {/* Lazy Sub-View Bar — zero network calls until user explicitly switches view */}
-      {(canAudit || canReadSettings || session?.isOwner === true) && rows.length > 0 ? (
+      {(canAudit || (!embedded && canReadSettings) || session?.isOwner === true) && rows.length > 0 ? (
         <nav
-          aria-label="أقسام استوديو الحوكمة"
+          aria-label={embedded ? "أقسام صلاحيات الطاقم" : "أقسام استوديو الحوكمة"}
           className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-1.5 text-xs"
         >
           <button
@@ -261,7 +269,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
             }`}
           >
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>محرّر الموظفين والوحدات</span>
+            <span>{embedded ? "الصلاحيات" : "محرّر الموظفين والوحدات"}</span>
           </button>
           {canAudit ? (
             <button
@@ -275,7 +283,7 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
               <span>سجل تغييرات الوصول</span>
             </button>
           ) : null}
-          {canReadSettings ? (
+          {!embedded && canReadSettings ? (
             <button
               type="button"
               onClick={() => setSubView("governance")}
@@ -308,19 +316,19 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
         </p>
       ) : null}
 
-      {subView === "history" ? (
+      {subView === "history" && canAudit ? (
         <StaffAccessAuditView selectedUserId={selected} />
-      ) : subView === "governance" ? (
+      ) : subView === "governance" && !embedded && canReadSettings ? (
         <GovernanceReadinessView />
-      ) : subView === "policies" ? (
+      ) : subView === "policies" && session?.isOwner === true ? (
         <OwnerGovernancePoliciesView />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]">
+        <div className={embedded ? "grid gap-4 lg:grid-cols-[270px_minmax(0,1fr)]" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]"}>
           <section aria-label="دليل الطاقم" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-card">
             {rows.length > 0 ? (
               <div className="mb-3 space-y-2 border-b border-slate-100 pb-3">
                 <div className="flex items-center justify-between text-xs text-slate-600">
-                  <span className="font-bold text-navy-900">دليل الحسابات الموحّدة</span>
+                  <span className="font-bold text-navy-900">{embedded ? "اختر الموظف" : "دليل الحسابات الموحّدة"}</span>
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] tabular-nums">
                     {filteredRows.length} / {rows.length}
                   </span>
@@ -436,17 +444,17 @@ export function StaffGovernanceWorkspace({ initialUserId = null }: { initialUser
                     وضع التشغيل الحالي يعمل على حسابات النظام التقليدية — يمكنك تعديل الصلاحيات الدقيقة أدناه، أو إدارة بيانات الدخول والربط من شاشة المستخدمين.
                   </p>
                 )}
-                {canEdit ? <CapabilityEditor key={selected} userId={selected} /> : null}
+                {canEdit ? <CapabilityEditor key={selected} userId={selected} canonicalOnly={canonical} /> : null}
               </div>
             )}
           </section>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
-function CapabilityEditor({ userId }: { userId: number }) {
+function CapabilityEditor({ userId, canonicalOnly }: { userId: number; canonicalOnly: boolean }) {
   const uid = useId();
   const [view, setView] = useState<TargetView | null>(null);
   const [grants, setGrants] = useState<Set<StaffCapability>>(new Set());
@@ -512,15 +520,15 @@ function CapabilityEditor({ userId }: { userId: number }) {
     if (!response.ok) {
       return { ok: false, message: body?.message ?? "تعذّر تحميل الصلاحيات." };
     }
-    if (body && typeof body === "object" && body.actor && typeof body.actor === "object") {
+    if (!canonicalOnly && body && typeof body === "object" && body.actor && typeof body.actor === "object") {
       legacyActorRef.current = body.actor;
     }
     const normalized = normalizeStaffTargetResponse(body, legacyActorRef.current);
-    if (!normalized) {
+    if (!normalized || (canonicalOnly && normalized.transportMode !== "canonical")) {
       return { ok: false, message: "تعذّر قراءة بيانات صلاحيات الموظف من الخادم." };
     }
     return { ok: true, target: normalized };
-  }, [userId]);
+  }, [userId, canonicalOnly]);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -546,7 +554,7 @@ function CapabilityEditor({ userId }: { userId: number }) {
   }, [load]);
 
   async function save(overrideExpectedRevision?: number) {
-    if (!view || busy) return;
+    if (!view || busy || (canonicalOnly && view.transportMode !== "canonical")) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -587,7 +595,7 @@ function CapabilityEditor({ userId }: { userId: number }) {
         if (response.status === 409) {
           // QA-23: لا نمسح تعديلات المستخدم عند 409 — نعرض أحدث نسخة خادم والفرق ونترك له قرار إعادة المحاولة أو التجاهل.
           const inlineCurrent = normalizeStaffTargetResponse(body, legacyActorRef.current);
-          if (inlineCurrent) {
+          if (inlineCurrent && (!canonicalOnly || inlineCurrent.transportMode === "canonical")) {
             setConflictServer(inlineCurrent);
           } else {
             const latest = await fetchTargetSnapshot().catch(() => null);
@@ -600,11 +608,14 @@ function CapabilityEditor({ userId }: { userId: number }) {
       }
       const confirmed = view.confirmation === "pending";
       const savedTarget = normalizeStaffTargetResponse(body, legacyActorRef.current);
-      if (savedTarget) {
+      if (savedTarget && (!canonicalOnly || savedTarget.transportMode === "canonical")) {
         adopt(savedTarget);
         setMessage(
           `${confirmed ? "أُكّدت صلاحيات الحساب الأولية وحُفظت" : "حُفظت الصلاحيات"} (المراجعة ${savedTarget.revision}). جلسات الموظف القائمة سقطت، ويدخل من جديد بصلاحياته الحالية.`,
         );
+      } else if (canonicalOnly) {
+        setView(null);
+        setError("لم تتأكد صيغة الاستجابة الموحّدة بعد الحفظ؛ حدّث الدليل قبل أي إعادة محاولة.");
       } else {
         await load();
         setMessage("حُفظت الصلاحيات بنجاح.");
