@@ -280,3 +280,33 @@ describe("expense manager export selection", () => {
     expect(params.baseCurrency).toBe("YER");
   });
 });
+
+describe("canonical expense budget grants",()=>{
+  it("refuses the full report before any network request without the view grant",async()=>{
+    hooks.session={username:"synthetic",role:"admin",canonical:true,capabilities:["settings.finance.edit"]};
+    noBudget(render().html);
+    expect((await settle()).html).toContain("لا تملك صلاحية");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("separates view, edit and export, then immediately removes all budget data on revoke",async()=>{
+    hooks.session={username:"synthetic",role:"accountant",canonical:true,capabilities:["finance.expenses.view"]};
+    fetchMock.mockResolvedValueOnce(response(full));render();
+    let view=await settle();
+    expect(view.html).toContain('data-testid="expense-budget-manager"');
+    expect(view.html).not.toContain("إضافة بند مصروف جديد");
+    expect(view.html).not.toContain("تصدير Excel");
+    expect(view.html).not.toContain("تقرير وتدقيق الميزانية (PDF)");
+    hooks.session={...hooks.session,capabilities:["finance.expenses.view","settings.finance.edit","reports.export"]};
+    fetchMock.mockResolvedValueOnce(response(full));render();
+    view=await settle();
+    expect(view.html).toContain("إضافة بند مصروف جديد");
+    expect(view.html).toContain("تصدير Excel");
+    expect(view.html).toContain("تقرير وتدقيق الميزانية (PDF)");
+    const before=fetchMock.mock.calls.length;
+    hooks.session={...hooks.session,capabilities:["reports.export","settings.finance.edit","finance.expenses.view"]};
+    render();expect(fetchMock.mock.calls.length).toBe(before);
+    hooks.session={...hooks.session,capabilities:[]};
+    noBudget(render().html);
+    expect(fetchMock.mock.calls.length).toBe(before);
+  });
+});

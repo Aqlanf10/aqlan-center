@@ -10,6 +10,8 @@ const ACCOUNTS={
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
   reconcileRead:{username:"syn-daily-fin-reconcile-ro",role:"accountant",display:"قراءة المطابقة",grants:{"finance.reconciliation.view":true}},
   reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.operate":true}},
+  priceRead:{username:"syn-daily-fin-price-ro",role:"accountant",display:"قراءة الأسعار",grants:{"finance.service-prices.view":true}},
+  priceEdit:{username:"syn-daily-fin-price-edit",role:"reception",display:"تحرير الأسعار",grants:{"finance.service-prices.view":true,"finance.service-prices.edit":true}},
   own:{username:"syn-daily-fin-doctor",role:"doctor",display:"طبيب نطاقه",doctor:true,patientScope:"own",grants:{"finance.patient-ledger.view":true}},
 } as const;
 type Key=keyof typeof ACCOUNTS;
@@ -153,5 +155,45 @@ it("shift reconciliation: read-only sees no operation, blind count removes expec
     await main.getByRole("button",{name:"تأكيد الإقفال والمطابقة"}).click();expect((await closed).status()).toBe(200);
     expect((await j.db.query("SELECT count(*)::int n FROM cashier_shifts WHERE status='open'")).rows[0].n).toBe(0);
   }finally{await act.close()}
+  expect(await j.ddlLog()).toEqual([]);
+});
+
+it("FX translation, expense budgets and price catalogue use independent live capability controls",async()=>{
+  for(const [actor,path,selector] of [
+    ["reconcileRead","/finance/fx",'[data-testid="fx-SAR"]'],
+    ["buyer","/finance/expense-categories",'[data-testid="expense-budget-manager"]'],
+    ["priceRead","/finance/services","main"],
+  ] as const){
+    const c=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
+      const page=await c.newPage();await j.browserLogin(page,actor);
+      await page.locator(`a[href="${path}"]:visible`).first().click();
+      const main=page.locator(selector).first();await main.waitFor();
+      if(actor==="reconcileRead"){
+        expect(await page.getByText(/غير مرحَّلة/).count()).toBeGreaterThan(0);
+        expect(await page.getByRole("button",{name:/ترحيل|إعادة تقييم/}).count()).toBe(0);
+      }else if(actor==="buyer"){
+        expect(await main.getByRole("button",{name:"إضافة بند مصروف جديد"}).count()).toBe(0);
+        expect(await main.getByRole("button",{name:"تصدير Excel"}).count()).toBe(0);
+      }else{
+        await page.getByRole("heading",{name:"دليل الخدمات وقائمة الأسعار"}).waitFor();
+        expect(await page.getByRole("button",{name:"إضافة للدليل"}).count()).toBe(0);
+        expect(await page.getByRole("button",{name:"تعديل السعر"}).count()).toBe(0);
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+    }finally{await c.close();}
+  }
+  const c=await j.browser.newContext({viewport:{width:1280,height:900},locale:"ar"});try{
+    const page=await c.newPage();await j.browserLogin(page,"priceEdit");
+    await page.locator('a[href="/finance/services"]:visible').first().click();
+    await page.getByLabel("اسم الخدمة",{exact:true}).fill("Synthetic price entry from UI");
+    await page.getByLabel("السعر",{exact:true}).fill("١٢٣٤");
+    const created=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/services"&&r.request().method()==="POST");
+    await page.getByRole("button",{name:"إضافة للدليل",exact:true}).click();
+    expect((await created).status()).toBe(201);
+    await page.getByText("Synthetic price entry from UI",{exact:true}).waitFor();
+    expect((await j.db.query("SELECT price_minor::int AS n FROM services WHERE name=$1",["Synthetic price entry from UI"])).rows).toEqual([{n:1234}]);
+    expect(await page.locator('a[href="/finance/fx"]').count()).toBe(0);
+    expect(await page.locator('a[href="/finance/expense-categories"]').count()).toBe(0);
+  }finally{await c.close();}
   expect(await j.ddlLog()).toEqual([]);
 });

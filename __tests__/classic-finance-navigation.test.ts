@@ -18,6 +18,19 @@ describe('Classic finance links use existing governed grants',()=>{
   expect(canonicalPageAllowed(canonicalPageFor('/finance/accounting')!,['reports.financial.view'],false,{role:'reception'})).toBe(false);
   expect(canonicalPageAllowed(canonicalPageFor('/finance/accounting')!,['reports.financial.view'],false,{role:'accountant'})).toBe(true);
  });
+ it('registers only exact FX, expense categories, and financial service price routes with their distinct read grants',()=>{
+  const cases=[['/finance/fx','finance.reconciliation.view'],['/finance/expense-categories','finance.expenses.view'],['/finance/services','finance.service-prices.view']] as const;
+  for(const [path,grant] of cases){
+   const page=canonicalPageFor(path)!;
+   expect(page).not.toBeNull();
+   expect(canonicalPageFor(path+'/unknown')).toBeNull();
+   expect(canonicalPageAllowed(page,[],false,{role:'admin'})).toBe(false);
+   expect(canonicalPageAllowed(page,['settings.finance.edit','finance.service-prices.edit'],false,{role:'admin'})).toBe(false);
+   expect(canonicalPageAllowed(page,[grant],false,{role:'assistant'})).toBe(true);
+   expect(canonicalPageAllowed(page,[],true)).toBe(true);
+   for(const [,other] of cases) if(other!==grant) expect(canonicalPageAllowed(page,[other],false,{role:'accountant'})).toBe(false);
+  }
+ });
  it('commission statement link inherits only existing commission read grants and is not a navigation entry',()=>{
   const print=canonicalPageFor('/print/commission-statement/12')!;
   expect(print).not.toBeNull();expect(canonicalPageAllowed(print,[],false)).toBe(false);
