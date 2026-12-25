@@ -22,3 +22,10 @@ it("gates the three familiar price/budget/FX views independently of role labels 
   expect(access({role:"admin",capabilities:["settings.finance.edit","finance.export","finance.fx.manage"]})).toMatchObject({fx:false,expenseCategories:false,editExpenseCategories:false,exportExpenseCategories:false});
   expect(access({role:"admin",isOwner:true})).toMatchObject({fx:true,expenseCategories:true,editExpenseCategories:true,exportExpenseCategories:true,services:true,editServices:true});
 });
+
+it("separates lab-account mapping read/edit from unrelated payments and journal grants",()=>{
+  expect(access({role:"admin",capabilities:[]})).toMatchObject({labAccounting:false,editLabAccounting:false});
+  expect(access({role:"accountant",capabilities:["finance.reconciliation.view"]})).toMatchObject({labAccounting:true,editLabAccounting:false,accounting:false,parties:false});
+  expect(access({role:"accountant",capabilities:["finance.reconciliation.manage"]})).toMatchObject({labAccounting:false,editLabAccounting:false});
+  expect(access({role:"accountant",capabilities:["finance.reconciliation.view","finance.reconciliation.manage"]})).toMatchObject({labAccounting:true,editLabAccounting:true,settlePayable:false});
+});

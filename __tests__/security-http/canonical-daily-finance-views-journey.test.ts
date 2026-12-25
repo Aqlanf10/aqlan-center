@@ -8,6 +8,7 @@ const ACCOUNTS={
   receptor:{username:"syn-daily-fin-reception",role:"reception",display:"استقبال",patientScope:"all",grants:{"reports.financial.view":true}},
   buyer:{username:"syn-daily-fin-buyer",role:"accountant",display:"مسؤول المورد",grants:{"finance.suppliers.view":true,"finance.payables.record":true,"finance.expenses.create":true,"finance.expenses.view":true}},
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
+  labMappingEditor:{username:"syn-daily-fin-labmap",role:"accountant",display:"محرر ربط المعمل",grants:{"finance.reconciliation.view":true,"finance.reconciliation.manage":true}},
   reconcileRead:{username:"syn-daily-fin-reconcile-ro",role:"accountant",display:"قراءة المطابقة",grants:{"finance.reconciliation.view":true}},
   reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.operate":true}},
   priceRead:{username:"syn-daily-fin-price-ro",role:"accountant",display:"قراءة الأسعار",grants:{"finance.service-prices.view":true}},
@@ -16,9 +17,10 @@ const ACCOUNTS={
 } as const;
 type Key=keyof typeof ACCOUNTS;
 let j:CanonicalJourney<Key>;
-let mine=0,theirs=0,supplier=0;
+let mine=0,theirs=0,supplier=0,labMappingId=0;
 beforeAll(async()=>{
   j=await openCanonicalJourney({portOffset:303,accounts:ACCOUNTS,ownerKey:"owner",async seed(q,_ids,parties){
+    labMappingId=(await q.query("INSERT INTO parties(name,kind) VALUES('SYN daily lab mapping','lab') RETURNING id")).rows[0].id;
     supplier=(await q.query("INSERT INTO parties(name,kind) VALUES('SYN daily supplier','supplier') RETURNING id")).rows[0].id;
     for(const [n,doctor] of [[1,parties.own],[2,null]] as const){
       const id=(await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES($1,$2,$3) RETURNING id",["SYN-DAILY-FIN-"+n,n===1?"مدين ضمن النطاق":"مدين خارج النطاق",doctor])).rows[0].id;
@@ -196,4 +198,26 @@ it("FX translation, expense budgets and price catalogue use independent live cap
     expect(await page.locator('a[href="/finance/expense-categories"]').count()).toBe(0);
   }finally{await c.close();}
   expect(await j.ddlLog()).toEqual([]);
+});
+
+it("lab mapping page preserves base currency meaning, separates editing and holds unrelated workflows",async()=>{
+  const denied=await j.login("reader");
+  expect((await j.api("/api/finance/lab-accounting",denied.cookie)).status).toBe(403);
+  for(const role of ["reconcileRead","labMappingEditor"] as const){
+    const c=await j.browser.newContext({viewport:{width:role==="reconcileRead"?390:1280,height:900},locale:"ar"});try{
+      const page=await c.newPage();await j.browserLogin(page,role);await page.goto(j.baseUrl+"/finance/lab-accounting");
+      const main=page.locator("#lab-accounting-page"),input=main.getByPlaceholder("افتراضي: SYN daily lab mapping");
+      await input.waitFor();expect(await main.getByText(/مكافئات محاسبية بعملة الأساس/).count()).toBe(1);
+      expect(await main.getByRole("button",{name:"مطابقة RX"}).count()).toBe(0);
+      expect(await main.getByRole("button",{name:"الاتفاقية"}).count()).toBe(0);
+      expect(await main.getByRole("button",{name:"Excel",exact:true}).count()).toBe(0);
+      if(role==="reconcileRead")expect(await input.isDisabled()).toBe(true);
+      else{
+        await input.fill("SYN new GL mapping");
+        const tr=input.locator("xpath=ancestor::tr");const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/finance/lab-accounting"&&r.request().method()==="PATCH");
+        await tr.getByRole("button",{name:"حفظ",exact:true}).click();expect((await response).status()).toBe(200);
+        expect((await j.db.query("SELECT custom_account_name FROM parties WHERE id=$1",[labMappingId])).rows[0].custom_account_name).toBe("SYN new GL mapping");
+      }
+    }finally{await c.close()}
+  }
 });

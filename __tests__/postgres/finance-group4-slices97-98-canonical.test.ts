@@ -50,6 +50,7 @@ const ACCOUNTS = {
       "finance.reconciliation.view": true,
     },
   },
+  labMappingReader: { username:"SYN-G497-LABMAP-READ",role:"accountant",grants:{"finance.reconciliation.view":true} },
   reconciler: {
     username: "SYN-G497-RECON",
     role: "accountant",
@@ -508,4 +509,20 @@ it("FX and expense categories HTTP: exact grants, no-store, no posting, malforme
     await check(await categories.PATCH(request("/api/finance/expense-categories","PATCH",{updates:[{id,monthlyBudgetMinor:0}]})),200);
     expect(await q("SELECT monthly_budget_minor::int AS n FROM expense_categories WHERE id=$1",[id])).toEqual([{n:0}]);
   }finally{activeEnvelope={kind:"denied"};}
+});
+
+it("admits laboratory mapping read and edit independently, preserving journal and payable rows",async()=>{
+  const route=await import("../../app/api/finance/lab-accounting/route");
+  const read=async(key:Key)=>{activeEnvelope={kind:"canonical",handle:await fx.session(key)};return route.GET();};
+  const patch=async(key:Key,body:unknown)=>{activeEnvelope={kind:"canonical",handle:await fx.session(key)};return route.PATCH(new NextRequest("http://localhost/api/finance/lab-accounting",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify(body)}));};
+  try{
+    const denied=await read("labelOnly");expect(denied.status).toBe(403);expect(denied.headers.get("cache-control")).toContain("no-store");
+    const allowed=await read("labMappingReader");expect(allowed.status).toBe(200);
+    const payload=await allowed.json();expect(payload.mappings.find((m:{id:number})=>m.id===ctx.labPartyId)).toBeTruthy();
+    const before=await q("SELECT count(*)::int AS n FROM payables");
+    const refused=await patch("labMappingReader",{id:ctx.labPartyId,customAccountName:"SYN denied edit"});expect(refused.status).toBe(403);
+    const write=await patch("reconciler",{id:ctx.labPartyId,customAccountName:"SYN mapping title"});expect(write.status).toBe(200);
+    const reread=await read("labMappingReader");expect((await reread.json()).mappings.find((m:{id:number})=>m.id===ctx.labPartyId).customAccountName).toBe("SYN mapping title");
+    expect(await q("SELECT count(*)::int AS n FROM payables")).toEqual(before);
+  }finally{activeEnvelope={kind:"denied"}}
 });
