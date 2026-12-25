@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useSession } from "@/components/SessionProvider";
+import { usePathname } from "next/navigation";
 import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { StaffGovernanceWorkspace } from "@/components/staff/StaffGovernanceWorkspace";
@@ -77,9 +78,14 @@ const EMPTY_SPECIAL_RATE = {
 export default function UsersAndDoctorsPage() {
   const session = useSession();
   const governed = session?.canonical === true;
+  const pathname = usePathname();
+  const has = (grant: string) => session?.isOwner === true || session?.capabilities?.includes(grant) === true;
   const destinationAllowed = (path: string) => !governed || canonicalDestinationAllowed(path, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
   const canManageCanonicalAccount = session?.isOwner === true || (session?.capabilities ?? []).some(cap => cap === "staff.profile.edit" || cap === "staff.accounts.disable");
-  const canOpenCanonicalEditor = canManageCanonicalAccount || (session?.capabilities ?? []).includes("staff.permissions.edit");
+  const canEditGrants = has("staff.permissions.edit");
+  const canAudit = has("audit.view");
+  const canOpenCanonicalEditor = canManageCanonicalAccount || canEditGrants || canAudit;
+  const directoryOnly = governed && !canOpenCanonicalEditor;
   const canOnboardCanonical = session?.isOwner === true || ((session?.capabilities ?? []).includes("hr.staff.manage") && (session?.capabilities ?? []).includes("staff.accounts.create"));
   const [canonicalOnboardingOpen, setCanonicalOnboardingOpen] = useState(false);
   const canSuspendCanonical = session?.isOwner === true || ((session?.capabilities ?? []).includes("staff.permissions.edit") && (session?.capabilities ?? []).includes("staff.accounts.disable"));
@@ -98,6 +104,14 @@ export default function UsersAndDoctorsPage() {
   const [editingUser, setEditingUser] = useState<StaffAccount | null>(null);
   const [activeEditorTab, setActiveEditorTab] = useState<"basic" | "permissions" | "commission">("basic");
   const [permissionsPanelUserId, setPermissionsPanelUserId] = useState<number | null>(null);
+  const [directoryOpen, setDirectoryOpen] = useState(governed && pathname === "/staff-access");
+  const showingPanel = permissionsPanelUserId !== null || (governed && directoryOpen);
+  const inGovernedPanel = governed && showingPanel;
+  const closePanel = () => {
+    // A governed panel can change a grant or account; never flash the old list on return.
+    if (governed) { setUsers([]); setLoading(true); }
+    setPermissionsPanelUserId(null); setDirectoryOpen(false);
+  };
 
   const editorOwner = useRef<object | null>(null);
 
@@ -276,8 +290,8 @@ export default function UsersAndDoctorsPage() {
   };
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!inGovernedPanel) void load();
+  }, [load, inGovernedPanel]);
 
   const send = useCallback(
     async (run: () => Promise<Response>) => {
@@ -464,11 +478,11 @@ export default function UsersAndDoctorsPage() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-black text-navy-900">الطاقم والصلاحيات</h1>
             <span className="text-xs font-bold tabular-nums text-slate-500">
-              · {users.length} حساب
+              {!inGovernedPanel ? `· ${users.length} حساب` : null}
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            الإعدادات ← الطاقم والصلاحيات: اختر أي موظف لتعديل صلاحياته حسب الوحدات الفعلية، أو إدارة الحسابات والنِسب
+            {governed ? (directoryOnly ? "عرض دليل الطاقم فقط." : "اختر موظفًا لعرض الحساب والصلاحيات المتاحة لك.") : "الإعدادات ← الطاقم والصلاحيات: اختر أي موظف لتعديل صلاحياته حسب الوحدات الفعلية، أو إدارة الحسابات والنِسب"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -486,12 +500,16 @@ export default function UsersAndDoctorsPage() {
               إعداد حساب المالك
             </a>
           ) : null}
-          {users.length > 0 && (!governed || canOpenCanonicalEditor) ? (
+          {(showingPanel || (users.length > 0 && (!governed || canOpenCanonicalEditor))) ? (
             <button
               type="button"
               onClick={() => {
-                if (permissionsPanelUserId !== null) {
-                  setPermissionsPanelUserId(null);
+                if (showingPanel) {
+                  closePanel();
+                } else if (governed) {
+                  setDirectoryOpen(true);
+                  setAdding(false);
+                  closeEditor();
                 } else {
                   const firstEditable = users.find((u) => !u.isOwner && !(governed && session?.isOwner === true && u.username === session.username)) ?? users[0];
                   setPermissionsPanelUserId(firstEditable.id);
@@ -500,18 +518,18 @@ export default function UsersAndDoctorsPage() {
                 }
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors ${
-                permissionsPanelUserId !== null
+                showingPanel
                   ? "border-navy-900 bg-navy-900 text-white"
                   : "border-brand-blue/30 bg-brand-blue/5 text-brand-blue hover:bg-brand-blue/10"
               }`}
             >
               <Shield className="h-3.5 w-3.5" />
               <span>
-                {permissionsPanelUserId !== null ? "العودة لقائمة الحسابات" : "لوحة صلاحيات الوحدات"}
+                {showingPanel ? "العودة لقائمة الحسابات" : "لوحة صلاحيات الوحدات"}
               </span>
             </button>
           ) : null}
-          {destinationAllowed("/hr") ? <a
+          {!inGovernedPanel && destinationAllowed("/hr") && (!governed || canOnboardCanonical) ? <a
             href="/hr?tab=staff&onboarding=1"
             data-testid="settings-hr-onboarding-link"
             className="rounded-xl bg-navy-900 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition-opacity hover:opacity-90"
@@ -519,11 +537,11 @@ export default function UsersAndDoctorsPage() {
             إضافة موظف / طبيب (الموارد البشرية)
           </a> : null}
           {governed ? (
-            canOnboardCanonical ? <button type="button" data-testid="open-canonical-user-onboarding"
+            !inGovernedPanel && canOnboardCanonical ? <button type="button" data-testid="open-canonical-user-onboarding"
               onClick={() => { setAdding(false); setPermissionsPanelUserId(null); closeEditor(); setCanonicalOnboardingOpen(true); }}
               className="rounded-xl border border-brand-orange/40 bg-brand-orange/10 px-3.5 py-2 text-xs font-extrabold text-brand-orange transition-colors hover:bg-brand-orange/20">
               + إضافة أو ربط موظف / طبيب
-            </button> : <p className="max-w-xs text-xs text-slate-600">إضافة حساب جديد تتطلب صلاحية إدارة الموظفين وإنشاء الحسابات.</p>
+            </button> : null
           ) : (<button
             type="button"
             onClick={() => {
@@ -555,11 +573,11 @@ export default function UsersAndDoctorsPage() {
       )}
 
       {/* 10-Module Live Staff Permissions Workspace */}
-      {permissionsPanelUserId !== null && (
+      {showingPanel && (
         <div className="mb-6">
           {governed ? (
-            <StaffGovernanceWorkspace key={permissionsPanelUserId} initialUserId={permissionsPanelUserId} />
-          ) : (
+            <StaffGovernanceWorkspace key={permissionsPanelUserId ?? "directory"} initialUserId={permissionsPanelUserId} onClose={closePanel} />
+          ) : permissionsPanelUserId !== null ? (
           <StaffAccessPanel
             staffList={users.map((u) => ({
               id: u.id,
@@ -575,10 +593,11 @@ export default function UsersAndDoctorsPage() {
             onClose={() => setPermissionsPanelUserId(null)}
             onSaved={load}
           />
-          )}
+          ) : null}
         </div>
       )}
 
+      {!inGovernedPanel && <div data-testid="staff-accounts-list">
       {/* Filter Tabs & Search */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex rounded-xl bg-slate-100 p-1">
@@ -1024,7 +1043,7 @@ export default function UsersAndDoctorsPage() {
                       className="inline-flex items-center gap-1 rounded-xl border border-brand-blue/30 bg-brand-blue/5 px-3 py-1.5 text-xs font-bold text-brand-blue transition-colors hover:bg-brand-blue/10"
                     >
                       <Shield className="h-3.5 w-3.5" />
-                      <span>الأذونات التفصيلية</span>
+                      <span>{!governed || canEditGrants ? "الأذونات التفصيلية" : canManageCanonicalAccount ? "عرض الحساب" : "سجل الصلاحيات"}</span>
                     </button> : null}
                     {isDoctor && !governed ? (
                       <button
@@ -1044,7 +1063,7 @@ export default function UsersAndDoctorsPage() {
                     {!ownerTarget && (!governed || (canSuspendCanonical && user.username !== session?.username)) && (
                       <UserSecuritySuspensionControl user={user} onUpdated={load} />
                     )}
-                    {!ownerTarget ? <OwnerRecordActionMenu
+                    {!governed && !ownerTarget ? <OwnerRecordActionMenu
                       entityKind="user"
                       entityId={user.id}
                       entityLabel={`${user.displayName} (@${user.username})`}
@@ -1057,6 +1076,7 @@ export default function UsersAndDoctorsPage() {
         </div>
       )}
 
+      </div>}
       {/* Doctor / User Dedicated Modal Drawer */}
       {editingUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">

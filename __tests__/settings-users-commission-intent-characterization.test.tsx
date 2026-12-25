@@ -12,6 +12,8 @@ type Hooks = { values: unknown[]; cursor: number; changed: boolean; mounted: boo
 const runtime = vi.hoisted(() => ({ current: null as Hooks | null }));
 // These controls run in the unsealed Studio interface; canonical entry is covered in the browser suite.
 vi.mock("@/components/SessionProvider", () => ({ useSession: () => null }));
+// This handler fixture renders outside Next; bind its actual legacy route.
+vi.mock("next/navigation", () => ({ usePathname: () => "/settings/users" }));
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
   const same = (a?: readonly unknown[], b?: readonly unknown[]) => !!a && !!b && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));

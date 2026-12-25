@@ -357,7 +357,7 @@ export default function SettingsPage() {
   const staffTab = canonical && destinationAllowed("/settings/users");
 
   const headerLinks = canonical ? [
-    { href: "/settings", label: "العيادة والتشغيل والمالية", current: true },
+    { href: "/settings", label: "الإعدادات المركزية", current: true },
     ...(staffTab ? [{ href: "/settings/users", label: "المستخدمون والصلاحيات" }] : []),
     ...(canViewHistory ? [{ href: "/settings/history", label: "سجل تغييرات الإعدادات" }] : []),
     ...(destinationAllowed("/settings/audit") ? [{ href: "/settings/audit", label: "سجل التدقيق العام" }] : []),
