@@ -7,7 +7,12 @@ it("directory-only or admin label cannot enter the personnel or task screens", (
  const view=governedHr(adminLabel)!;
  expect(view.allows("staff")).toBe(false);
  expect(view.allows("tasks")).toBe(false);
- expect(canonicalDestinationAllowed("/hr",adminLabel.capabilities,false)).toBe(false);
+ expect(view.allows("attendance")).toBe(true);
+ expect(view.has("hr.attendance.record")).toBe(false);
+ expect(view.has("hr.attendance.correct")).toBe(false);
+ expect(view.has("hr.schedules.manage")).toBe(false);
+ expect(view.allows("payroll")).toBe(false);
+ expect(canonicalDestinationAllowed("/hr",adminLabel.capabilities,false)).toBe(true);
 });
 it("self tasks and leave requests are independent from all other staff and payroll views", () => {
  const caps=["tasks.use","hr.leaves.request"];

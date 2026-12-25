@@ -68,7 +68,7 @@ function CharCounter({ value, limit }: { value: string; limit: number }) {
 const inputClass =
   "w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-blue";
 
-export function AnnouncementsManager() {
+export function AnnouncementsManager({ canWrite = true }: { canWrite?: boolean }) {
   const [records, setRecords] = useState<AnnouncementRecord[]>([]);
   const [edits, setEdits] = useState<Record<number, { title: string; body: string }>>({});
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -126,6 +126,7 @@ export function AnnouncementsManager() {
 
   // ── الإضافة: مسودة محلية تُحفظ بالزر ────────────────────────────────────
   const addDraft = () => {
+    if (!canWrite) return;
     draftCounter.current += 1;
     setDrafts((current) => [...current, { key: `draft-${draftCounter.current}`, title: "", body: "" }]);
   };
@@ -140,7 +141,7 @@ export function AnnouncementsManager() {
   };
 
   const saveDraft = async (draft: Draft) => {
-    if (busy) return;
+    if (!canWrite || busy) return;
     setBusy(`draft:${draft.key}`);
     setError(null);
     try {
@@ -182,7 +183,7 @@ export function AnnouncementsManager() {
 
   const saveRecord = async (record: AnnouncementRecord) => {
     const edit = edits[record.id];
-    if (!edit || busy) return;
+    if (!canWrite || !edit || busy) return;
     setBusy(`save:${record.id}`);
     setError(null);
     try {
@@ -211,7 +212,7 @@ export function AnnouncementsManager() {
   };
 
   const toggleActive = async (record: AnnouncementRecord) => {
-    if (busy) return;
+    if (!canWrite || busy) return;
     setBusy(`toggle:${record.id}`);
     setError(null);
     try {
@@ -234,7 +235,7 @@ export function AnnouncementsManager() {
   };
 
   const removeRecord = async (record: AnnouncementRecord) => {
-    if (busy) return;
+    if (!canWrite || busy) return;
     setBusy(`delete:${record.id}`);
     setError(null);
     try {
@@ -257,7 +258,7 @@ export function AnnouncementsManager() {
 
   // ── الترتيب: سحبٌ وإفلات، وأزرارٌ لمن لا سحب عنده ──────────────────────
   const commitOrder = async (next: AnnouncementRecord[]) => {
-    if (busy) return;
+    if (!canWrite || busy) return;
     const previous = records;
     setRecords(next);
     setBusy("reorder");
@@ -328,7 +329,7 @@ export function AnnouncementsManager() {
               : ""}
           </p>
         </div>
-        <button
+        {canWrite ? <button
           type="button"
           onClick={addDraft}
           disabled={atCap}
@@ -336,7 +337,7 @@ export function AnnouncementsManager() {
         >
           <Plus className="h-4 w-4" aria-hidden />
           إضافة إعلان
-        </button>
+        </button> : <span className="text-xs text-slate-500">للقراءة فقط</span>}
       </div>
 
       {error ? (
@@ -356,6 +357,11 @@ export function AnnouncementsManager() {
       ) : (
         <div role="list" className="mt-4 space-y-3">
           {records.map((record, index) => {
+            if (!canWrite) return <article key={record.id} role="listitem" className="rounded-2xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center justify-between gap-2"><h4 className="text-sm font-bold">{record.title}</h4><span className="text-xs">{record.isActive ? "مفعّل" : "معطّل"}</span></div>
+              <p className="mt-2 whitespace-pre-wrap text-sm">{record.body}</p>
+              <p className="mt-2 text-xs text-slate-500">{formatStamp(record.updatedAt)}{record.updatedBy ? ` — بواسطة ${record.updatedBy}` : ""}</p>
+            </article>;
             const edit = editValue(record);
             const dirty = isDirty(record);
             const saveBusy = busy === `save:${record.id}`;
@@ -535,7 +541,7 @@ export function AnnouncementsManager() {
             );
           })}
 
-          {drafts.map((draft) => {
+          {canWrite && drafts.map((draft) => {
             const saving = busy === `draft:${draft.key}`;
             const confirming = confirmKey === draft.key;
             const valid =

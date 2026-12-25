@@ -7,6 +7,8 @@ import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journe
 import { httpTestCredential } from "./_credentials";
 
 const ACCOUNTS = {
+  validCorrector:{username:"canon-hrt100-correct",role:"assistant",display:"تصحيح دون دليل",grants:{"hr.attendance.record":true,"hr.attendance.correct":true}},
+  recordOnly:{username:"canon-hrt100-record",role:"reception",display:"حضور مستقل",grants:{"hr.attendance.record":true}},
   owner: {
     username: "canon-hrt100-owner",
     role: "admin",
@@ -176,10 +178,13 @@ it("governed HR: directory access and the admin label grant neither personnel re
   const page = await journey.browser.newPage();
   try {
     await journey.browserLogin(page, "directoryOnly");
-    expect(await page.locator('a[href="/hr"]').count()).toBe(0);
+    expect(await page.locator('a[href="/hr"]').count()).toBeGreaterThan(0);
     await page.goto(journey.baseUrl + "/hr?tab=staff");
     await page.getByTestId("canonical-shell").waitFor();
-    expect(await page.getByRole("tablist", { name: "أقسام الموارد البشرية" }).count()).toBe(0);
+    await page.getByRole("tab", {name:"الدوام والحضور"}).waitFor();
+    expect(await page.getByRole("tab", {name:"الطاقم",exact:true}).count()).toBe(0);
+    expect(await page.getByRole("button",{name:"جداول الدوام والورديات"}).count()).toBe(1);
+    expect(await page.getByRole("button",{name:"إنشاء جدول وردية"}).count()).toBe(0);
   } finally { await page.close(); }
 }, 60_000);
 
@@ -226,7 +231,8 @@ it("governed HR: Classic personnel, payroll and private task forms honor indepen
         path = "/api/hr/staff";
         submit = "حفظ";
       } else if (account === "payrollOnly") {
-        expect(await tabs.getByRole("tab").count()).toBe(1);
+        expect(await tabs.getByRole("tab").count()).toBe(2);
+        await tabs.getByRole("tab",{name:"المسير والصرف"}).click();
         await page.getByRole("button", { name: /شهر جديد/ }).click();
         await page.locator('input[type="month"]').fill("2026-06");
         path = "/api/hr/payroll/periods";
@@ -422,3 +428,25 @@ it("governed HR: identity reconcile is explicit, owner-protected and rotates the
   expect(await journey.ddlLog()).toEqual([]);
  }finally{await owner.close();}
 }, 90_000);
+
+it("governed attendance sub-tabs use independent grants and never fetch forbidden reads", async()=>{
+ for(const [key,visible,hidden] of [
+  ["validCorrector","طلبات التصحيح",""],
+  ["recordOnly","سجل الحضور اليومي","طلبات التصحيح"],
+ ] as const) {
+  const page=await journey.browser.newPage({viewport:{width:390,height:844}});
+  try{
+   await journey.browserLogin(page,key);
+   const requested:string[]=[];page.on("request",r=>{if(r.method()==="GET")requested.push(new URL(r.url()).pathname)});
+   const awaited=key==="recordOnly"?"/api/hr/attendance":"/api/hr/attendance/corrections";
+   const [read]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname===awaited && r.request().method()==="GET"),page.goto(journey.baseUrl+"/hr?tab=attendance")]);
+   expect(read.status()).toBe(200);
+   await page.getByRole("button",{name:visible}).waitFor();
+   if(hidden) expect(await page.getByRole("button",{name:hidden}).count()).toBe(0);
+   else expect(await page.getByRole("button",{name:"سجل الحضور اليومي"}).count()).toBe(1);
+   expect(await page.getByRole("button",{name:"جداول الدوام والورديات"}).count()).toBe(0);
+   if(key==="recordOnly") expect(requested).not.toContain("/api/hr/attendance/corrections");
+   expect(requested).not.toContain("/api/hr/schedules");
+  }finally{await page.close()}
+ }
+},60000);

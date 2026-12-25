@@ -22,7 +22,7 @@ export function hrHref(query: string, patch: Record<string, string | null>): str
 // Directory access lets a user select staff, not view personnel files.
 export const HR_TAB_GRANTS = {
   tasks: ['tasks.use'], staff: ['hr.staff.manage'], identity: ['hr.staff.manage'],
-  contracts: ['hr.staff.manage'], attendance: ['hr.attendance.record', 'hr.schedules.manage'],
+  contracts: ['hr.staff.manage'], attendance: ['hr.attendance.record', 'hr.directory.view'],
   leaves: ['hr.leaves.request'], payroll: ['hr.payroll.manage'],
   reports: ['hr.reports.view'], settings: ['hr.settings.edit'],
 } as const satisfies Record<HrTab, readonly StaffCapability[]>;

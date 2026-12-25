@@ -24,7 +24,15 @@ const tasks = await import("../../lib/canonical-tasks");
 const hrWorkforce = await import("../../lib/canonical-hr-workforce");
 const hrPayroll = await import("../../lib/canonical-hr-payroll");
 
+const announcements = await import("../../lib/canonical-settings-users");
 const ACCOUNTS = {
+  recordOnly: {username:"SYN-HRT-RECORD",role:"reception",grants:{"hr.attendance.record":true}},
+  correctionOnly: {username:"SYN-HRT-CORRECT-MALFORMED",role:"assistant",grants:{"hr.attendance.correct":true}},
+  validCorrector: {username:"SYN-HRT-CORRECT",role:"assistant",grants:{"hr.attendance.record":true,"hr.attendance.correct":true}},
+  scheduleReader: {username:"SYN-HRT-SCHEDREAD",role:"doctor",doctor:true,patientScope:"own",grants:{"hr.directory.view":true}},
+  scheduleEditor: {username:"SYN-HRT-SCHEDWRITE",role:"reception",grants:{"hr.directory.view":true,"hr.schedules.manage":true}},
+  announcementReader: {username:"SYN-HRT-ANNREAD",role:"assistant",grants:{"settings.view":true}},
+  announcementEditor: {username:"SYN-HRT-ANNWRITE",role:"reception",grants:{"settings.view":true,"settings.operational.edit":true}},
   owner: { username: "SYN-HRT-OWNER", role: "admin" },
   hrNoPayroll: {
     username: "SYN-HRT-MGR",
@@ -533,4 +541,26 @@ describe("Slice 99: Tasks privacy, team oversight, scoped links & atomic audit",
     expect(JSON.stringify(detailAsAssignee.events)).not.toContain("مريض خارجي");
     expect(JSON.stringify(detailAsAssignee.events)).not.toContain("مستهلك تجريبي");
   });
+});
+
+it("actual PG18: independently admits attendance/schedule and announcement capabilities",async()=>{
+ const get=(path:string)=>jsonReq("http://localhost"+path,"GET");
+ for (const [actor,record,correct,schedule] of [
+  ["recordOnly",200,403,403],["correctionOnly",401,401,401],["validCorrector",200,200,403],
+  ["scheduleReader",403,403,200],["scheduleEditor",403,403,200],
+ ] as const) {
+   expect((await asActor(actor,()=>hrWorkforce.canonicalHrAttendanceGet(get("/api/hr/attendance"))))!.status,actor+" record").toBe(record);
+   expect((await asActor(actor,()=>hrWorkforce.canonicalHrAttendanceCorrectionsGet(get("/api/hr/attendance/corrections"))))!.status,actor+" correction").toBe(correct);
+   expect((await asActor(actor,()=>hrWorkforce.canonicalHrSchedulesGet(get("/api/hr/schedules"))))!.status,actor+" schedule").toBe(schedule);
+ }
+ const scheduleRequest=()=>jsonReq("http://localhost/api/hr/schedules","POST",{name:"SYN isolated schedule",scheduleType:"morning",effectiveFrom:"2026-01-01",workingDays:[0,1],shiftStartTime:"09:00",shiftEndTime:"17:00"});
+ expect((await asActor("scheduleReader",()=>hrWorkforce.canonicalHrSchedulesPost(scheduleRequest())))!.status).toBe(403);
+ expect((await asActor("scheduleEditor",()=>hrWorkforce.canonicalHrSchedulesPost(scheduleRequest())))!.status).toBe(201);
+ const reader=await fx.session("announcementReader"),editor=await fx.session("announcementEditor"),unrelated=await fx.session("recordOnly");
+ expect((await announcements.canonicalDisplayAnnouncementsGet(unrelated)).status).toBe(403);
+ expect((await announcements.canonicalDisplayAnnouncementsGet(reader)).status).toBe(200);
+ const create=()=>jsonReq("http://localhost/api/settings/display/announcements","POST",{title:"SYN read/write",body:"synthetic test"});
+ expect((await announcements.canonicalDisplayAnnouncementsPost(create(),reader)).status).toBe(403);
+ expect((await announcements.canonicalDisplayAnnouncementsPost(create(),editor)).status).toBe(201);
+ expect(JSON.stringify(await (await announcements.canonicalDisplayAnnouncementsGet(reader)).json())).toContain("SYN read/write");
 });
