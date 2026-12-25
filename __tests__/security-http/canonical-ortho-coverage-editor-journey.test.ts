@@ -98,7 +98,21 @@ it("browser: source cancellation keeps the terminal refusal pending until explic
 it("browser: a delayed old source response cannot restore choices after grant withdrawal",async()=>{
  const context=await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"}),original=(await journey.db.query("SELECT permissions FROM users WHERE id=$1",[journey.ids.own])).rows[0].permissions;let release!:()=>void,entered!:()=>void,finished!:()=>void;const held=new Promise<void>(r=>{release=r;}),ready=new Promise<void>(r=>{entered=r;}),done=new Promise<void>(r=>{finished=r;});
  try{const page=await context.newPage();await open(page);let once=true;await page.route("**/followup-coverage?*edit=1",async route=>{if(!once){await route.continue();return;}once=false;try{const response=await route.fetch();entered();await held;await route.fulfill({response}).catch(()=>undefined);}finally{finished();}});await region(page).getByRole("button",{name:"إعادة تحميل المصدر والسجل",exact:true}).click();await ready;expect(await page.getByLabel("مصدر تغطية المتابعات",{exact:true}).count()).toBe(0);await journey.db.query("UPDATE users SET permissions=jsonb_set(jsonb_set(permissions::jsonb,'{revision}','2'),'{grants,finance.invoices.view}','false')::text WHERE id=$1",[journey.ids.own]);// The parent case refresh can receive the refusal first and unmount the editor, aborting its request. Either fresh server refusal must leave the old source inaccessible.
- const refused=page.waitForResponse(r=>r.url().includes("/api/ortho")&&[401,403].includes(r.status()));await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await (await refused).finished();await page.waitForFunction(()=>!document.querySelector('select[aria-label="مصدر تغطية المتابعات"]'));release();await done;expect(await page.getByLabel("مصدر تغطية المتابعات",{exact:true}).count()).toBe(0);expect(await counts()).toEqual({revisions:0,rejections:0,audits:0});}
+ // Live session revalidation can now retire the old tree before its clinical
+ // request arrives. Either exact server refusal is valid proof of revocation,
+ // but unrelated failures never fulfill this witness.
+ const refused=page.waitForResponse(r=>{
+  const url=new URL(r.url());
+  const patientMatches=url.searchParams.get("patientId")===String(patientId);
+  const revokedPath=url.pathname==="/api/auth/me" ||
+   (url.pathname==="/api/ortho"&&patientMatches) || url.pathname===`/api/ortho/${caseId}` ||
+   (url.pathname===`/api/ortho/${caseId}/followup-coverage`&&patientMatches);
+  return url.origin===journey.baseUrl&&r.request().method()==="GET"&&revokedPath&&[401,403].includes(r.status());
+ });
+ await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+ const refusal=await refused;await refusal.finished();expect([401,403]).toContain(refusal.status());
+ if(new URL(refusal.url()).pathname==="/api/auth/me") await page.getByTestId("canonical-session-relogin").waitFor();
+ await page.waitForFunction(()=>!document.querySelector('select[aria-label="مصدر تغطية المتابعات"]'));release();await done;expect(await page.getByLabel("مصدر تغطية المتابعات",{exact:true}).count()).toBe(0);expect(await counts()).toEqual({revisions:0,rejections:0,audits:0});}
  finally{release();await journey.db.query("UPDATE users SET permissions=$1 WHERE id=$2",[original,journey.ids.own]);await context.close();}
 });
 it("browser: a periodic list refresh preserves the unsent draft only after a fresh source check", async () => {

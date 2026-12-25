@@ -175,7 +175,13 @@ it("FX translation, expense budgets and price catalogue use independent live cap
   ] as const){
     const c=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
       const page=await c.newPage();await j.browserLogin(page,actor);
-      await page.locator(`a[href="${path}"]:visible`).first().click();
+      // Exercise the real mobile navigation, not an arbitrary matching landing
+      // card that can sit beneath the fixed navigation bar.
+      const nav=page.getByTestId("canonical-native-mobile-nav");
+      const destination=nav.locator(`a[href="${path}"]`);
+      if(!(await destination.isVisible()))await nav.getByRole("button",{name:"المزيد",exact:true}).click();
+      await destination.click();
+      await page.waitForURL(url=>url.pathname===path);
       const main=page.locator(selector).first();await main.waitFor();
       if(actor==="reconcileRead"){
         expect(await page.getByText(/غير مرحَّلة/).count()).toBeGreaterThan(0);
