@@ -87,6 +87,7 @@ it("browser: 390px saved comparison and derived geometry show no hidden data or 
     const page = await context.newPage(), calls: string[] = [];
     page.on("request", request => { const p = new URL(request.url()).pathname; if (p.startsWith("/api/ceph/") || /\/api\/(media|documents)/.test(p)) calls.push(`${request.method()} ${p}`); });
     const panel = await openPair(page); expect(await panel.textContent()).toContain("SYN_OLD_MEASURE"); expect(await panel.textContent()).toContain("-1.875");
+    expect(await panel.textContent()).toContain("لا يثبت قابلية المقارنة السريرية إذا كانت الوحدة أو المعايرة التاريخية مجهولة");
     expect(await panel.getByTestId("canonical-ceph-pair-result").textContent()).not.toMatch(/SYN saved clinical note|SYN machine|SYN recorder|private.png/);
     expect(await panel.locator("img,canvas,textarea,input[type=file]").count()).toBe(0);
     const printLink = panel.getByRole("link", {name: "طباعة مقارنة السجلات المحفوظة", exact:true});

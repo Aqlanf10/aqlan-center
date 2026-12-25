@@ -1616,6 +1616,8 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     expect(html).toContain("SYN-AFTER-UNKNOWN");
     expect(html).not.toContain(">الحكم<");
     expect(html).toContain("المعايير المرجعية التاريخية غير محفوظة");
+    expect(html).toContain("الفرق الحسابي فقط");
+    expect(html).toContain("لا يثبت قابلية المقارنة السريرية إذا كانت الوحدة أو المعايرة التاريخية مجهولة");
     expect(html.indexOf("#801")).toBeLessThan(html.indexOf("#802"));
     const reverse = renderToStaticMarkup(await CephComparePrintPage({ searchParams: Promise.resolve({ first: "802", second: "801" }) }));
     expect(reverse).toEqual(html);
