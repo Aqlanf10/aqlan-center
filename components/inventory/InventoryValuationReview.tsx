@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft, RefreshCw, Printer, Languages, Package, ShieldCheck, X } from "lucide-react";
 import styles from "./inventory.module.css";
 import { useEffect, useState } from "react";
+import { inventorySessionKey } from "@/lib/inventory-ui-access";
 import { useSession } from "@/components/SessionProvider";
 import { ReportPrintHeader, ReportPrintFooter } from "@/components/ReportPrintHeader";
 import { PrintMetadata } from "@/components/PrintDocument";
@@ -16,7 +17,10 @@ const copy = {
 } as const;
 
 export function InventoryValuationReview() {
-  const session = useSession();
+  const session=useSession();return <ValuationReview key={inventorySessionKey(session)}/>;
+}
+function ValuationReview(){
+  const session=useSession();
   const [locale, setLocale] = useState<"ar" | "en">("ar");
   const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
@@ -27,7 +31,7 @@ export function InventoryValuationReview() {
       ? session.isOwner === true || Boolean(session.capabilities?.includes("inventory.costs.view"))
       : session?.role === "admin";
   const owner = canViewCosts && session ? session.username : null;
-  const requestKey = `${owner ?? "none"}:${revision}`;
+  const requestKey = session?.canonical ? `${inventorySessionKey(session)}:${revision}` : `${owner??"none"}:${revision}`;
   const loading = state?.key !== requestKey;
   const failed = !loading && state?.report === null;
   const text = copy[locale];

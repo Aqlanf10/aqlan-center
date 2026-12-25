@@ -50,6 +50,7 @@ const ACCOUNTS = {
   manager: { username: "inv-manager", password: "Inv#Manager1", role: "reception", grants: MANAGER, doctor: false },
   requester: { username: "inv-requester", password: "Inv#Requester1", role: "doctor", doctor: true,
     grants: { "inventory.references.view": true, "inventory.requests.view": true, "inventory.requests.create": true, "inventory.custody.view": true, "inventory.custody.acknowledge": true, "inventory.custody.use": true } },
+  viewer:{username:"inv-read-only",password:"Inv#Reader1",role:"accountant",grants:{"inventory.requests.view":true,"inventory.orders.view":true},doctor:false},
   keeper: { username: "inv-keeper", password: "Inv#Keeper1", role: "reception", doctor: false,
     grants: { "inventory.references.view": true, "inventory.custody.view": true, "inventory.custody.dispatch": true } },
 } as const;
@@ -320,6 +321,34 @@ describe("canonical inventory & procurement journey", () => {
       const response = await post("requester", operation(command, { document: { id: randomUUID(), version: 1, lines: [] }, transfer: { lines: [] }, reconciliation: {} }));
       expect(response.status, command).toBe(403);
     }
+    expect(await ddlLog()).toEqual([]);
+  });
+
+  it("read-only procurement needs no catalogue or supplier finance, and references without cost grant never show stock prices",async()=>{
+    await fixture();
+    const reader=await browserFor("viewer",390);
+    const requests:string[]=[];reader.page.on("request",r=>{if(r.url().startsWith(baseUrl+"/api/inventory/"))requests.push(r.url());});
+    try{
+      await reader.page.goto(baseUrl+"/inventory/procurement");
+      await reader.page.getByText("لا توجد طلبات في هذا النطاق.",{exact:true}).waitFor();
+      expect(await reader.page.getByText("طلب جديد",{exact:true}).count()).toBe(0);
+      expect(requests.some(url=>url.includes("view=catalog"))).toBe(false);
+      await reader.page.goto(baseUrl+"/inventory/procurement/operations");
+      await reader.page.getByRole("button",{name:"فحص واستلام ومطابقة هذا الأمر",exact:true}).first().click();
+      expect(await reader.page.getByTestId("supplier-finance-panel").count()).toBe(0);
+      expect(await reader.page.getByTestId("supplier-invoice-form").count()).toBe(0);
+      expect(await reader.page.getByRole("button",{name:"حفظ أمر الشراء",exact:true}).count()).toBe(0);
+      expect(await reader.page.getByRole("button",{name:"ترحيل الفحص والاستلام",exact:true}).count()).toBe(0);
+      expect(requests.some(url=>url.includes("view=supplier-finance"))).toBe(false);
+    }finally{await reader.context.close();}
+    const requester=await browserFor("requester",1280);
+    try{
+      const loaded=requester.page.waitForResponse(r=>new URL(r.url()).pathname==="/api/inventory"&&r.request().method()==="GET");
+      await requester.page.goto(baseUrl+"/inventory");expect((await loaded).status()).toBe(200);
+      expect(await requester.page.getByRole("button",{name:"احسب قيمة المخزون",exact:true}).count()).toBe(0);
+      expect(await requester.page.locator('a[href="/inventory/review"]').count()).toBe(0);
+    }finally{await requester.context.close();}
+    expect((await api("/api/inventory/value",await cookieOf("requester"))).status).toBe(403);
     expect(await ddlLog()).toEqual([]);
   });
 

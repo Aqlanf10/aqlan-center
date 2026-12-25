@@ -12,6 +12,7 @@ import {
   X,
   Package,
 } from "lucide-react";
+import { inventorySessionKey, inventoryAction } from "@/lib/inventory-ui-access";
 import { useSession } from "@/components/SessionProvider";
 import { formatMoney, parseAmount } from "@/lib/money";
 import type {
@@ -64,7 +65,8 @@ const blank: Draft = {
 };
 export function InventoryReferenceSetup() {
   const session = useSession();
-  return <ReferenceSetupScreen key={JSON.stringify(session)} />;
+  if(session?.canonical&&!inventoryAction(session,"inventory.references.view"))return <p role="alert">لا تملك صلاحية عرض تهيئة المخزون.</p>;
+  return <ReferenceSetupScreen key={inventorySessionKey(session)} />;
 }
 function ReferenceSetupScreen() {
   const session = useSession();
@@ -95,9 +97,9 @@ function ReferenceSetupScreen() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [retireReason, setRetireReason] = useState("");
-  const owner = JSON.stringify([session, search, page, refresh]),
+  const owner = JSON.stringify([inventorySessionKey(session), search, page, refresh]),
     data = loaded?.owner === owner ? loaded.data : null;
-  const binding = loaded?.data.authority ?? null;
+  const binding = data?.authority ?? null;
   const command = useReferenceCommand(binding, () => {
     setNotice(
       t(

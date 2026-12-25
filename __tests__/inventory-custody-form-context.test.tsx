@@ -1,9 +1,10 @@
+import type { SessionInfo } from "../components/SessionProvider";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DoctorCustody } from "../components/inventory/DoctorCustody";
 
 type Slot = { value?: unknown; deps?: unknown[]; cleanup?: () => void };
-const runtime = vi.hoisted(() => ({ slots: [] as Slot[], cursor: 0, effects: [] as (() => void)[], send: vi.fn() }));
+const runtime = vi.hoisted(() => ({ slots: [] as Slot[], cursor: 0, effects: [] as (() => void)[], send: vi.fn(),session:{username:"synthetic-doctor",role:"doctor"} as SessionInfo }));
 vi.mock("react", async original => {
  const react=await original<typeof import("react")>();
  const slot=()=>{const i=runtime.cursor++;return runtime.slots[i]??(runtime.slots[i]={});};
@@ -12,7 +13,7 @@ vi.mock("react", async original => {
   useEffect:(fn:()=>void|(()=>void),deps?:unknown[])=>{const s=slot();if(!s.deps||!deps||deps.some((value,i)=>!Object.is(value,s.deps![i]))){s.deps=deps;runtime.effects.push(()=>{s.cleanup?.();s.cleanup=fn()||undefined;});}},
  };
 });
-vi.mock("../components/SessionProvider",()=>{const session={userId:4,username:"synthetic-doctor",role:"doctor",displayName:"Synthetic doctor"};return {useSession:()=>session};});
+vi.mock("../components/SessionProvider",()=>({useSession:()=>runtime.session}));
 vi.mock("../components/inventory/useInventoryCommand",()=>({useInventoryCommand:()=>({locked:false,busy:false,status:"idle",message:"",describe:()=>"",send:runtime.send,retry:vi.fn(),refresh:vi.fn()})}));
 
 type Element=ReactElement<Record<string,unknown>>;
@@ -44,7 +45,7 @@ async function submit(){
  await (form.props.onSubmit as (event:unknown)=>Promise<void>)({preventDefault:vi.fn()});
 }
 beforeEach(async()=>{
- runtime.slots=[];runtime.cursor=0;runtime.effects=[];runtime.send.mockReset().mockResolvedValue(false);
+ runtime.slots=[];runtime.cursor=0;runtime.effects=[];runtime.session={username:"synthetic-doctor",role:"doctor"};runtime.send.mockReset().mockResolvedValue(false);
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue({ok:true,json:async()=>({scope:"clinic",pricesAllowed:false,
   locations:[{id:"custody",label:"Synthetic custody",kind:"custody",doctorPartyId:7,lots:[{lotId:"lot",itemId:1,name:"Synthetic material",unit:"piece",quantity:"20",availableQuantity:"20",wasteQuantity:"20",heldQuantity:"0",availability:"available",trackingState:"allocated",expiryDate:"2099-01-01",lotCode:"SYN"}],closableLots:[]}],
   storeLocations:[{id:"store",label:"Synthetic store"}],pendingTransfers:[],reconciliationRequired:[],closableLots:[],stocktakes:[],packageClosures:[],settlements:[],usageEvents:[],financialAdjustments:"not_automatic",hasMoreTransfers:false,
@@ -68,4 +69,14 @@ describe("custody operation form clinical context",()=>{
   change("نوع حركة العهدة","consumed");await submit();
   expect(runtime.send).toHaveBeenLastCalledWith("custody.consume",{usage:expect.objectContaining({patientId:"101",visitId:"202",procedureId:"303"})});
  });
+});
+
+it("read-only canonical custody never exposes usage, dispatch, stocktake, settlement controls and revocation hides the snapshot",async()=>{
+ runtime.session={username:"synthetic-doctor",role:"doctor",canonical:true,capabilities:["inventory.custody.view"]};
+ render();for(let i=0;i<8;i++)await Promise.resolve();
+ const tree=render(),visible=elements(tree).map(x=>x.props["data-testid"]);
+ expect(words(tree)).toContain("Synthetic custody");
+ for(const id of ["custody-usage-form","custody-dispatch-form","custody-stocktake-form","custody-package-closure-form","custody-settlement-proposal-form"])expect(visible).not.toContain(id);
+ runtime.session={...runtime.session,capabilities:[]};
+ const revoked=render();expect(words(revoked)).not.toContain("Synthetic custody");expect(words(revoked)).toContain("لا تملك صلاحية عرض العهد");
 });
