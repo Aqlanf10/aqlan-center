@@ -2,7 +2,7 @@ import { resolveLiveStaffAccess } from "@/lib/staff-access-server";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { findUserByUsername } from "@/lib/db";
-import { admitCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { probeCanonicalStaffSession, selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +11,14 @@ export async function GET() {
      القديم أبدًا. الإسقاط للعرض والقائمة فقط؛ كل عملية تُقبل بقدرتها في مسارها. */
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "canonical" || selected.kind === "denied") {
-    const view = selected.kind === "canonical" ? await admitCanonicalStaffSession(selected.handle).catch(() => null) : null;
-    if (!view) {
+    const probe = selected.kind === "canonical" ? await probeCanonicalStaffSession(selected.handle) : {kind:"invalid" as const};
+    if (probe.kind === "unavailable") {
+      return NextResponse.json({message:"تعذّر التحقق من الجلسة مؤقتًا."}, {status:503,headers:{"Cache-Control":"private, no-store"}});
+    }
+    if (probe.kind === "invalid") {
       return NextResponse.json({ message: "غير مسجل الدخول." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
     }
+    const view = probe.view;
     return NextResponse.json({
       canonical: true,
       id: view.userId,
