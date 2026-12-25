@@ -485,3 +485,64 @@ it("canonical users settings restores B2 onboarding with explicit preview and on
   expect(await ddlLog()).toEqual([]);
  } finally { await context.close(); }
 });
+
+it("live canonical session preserves draft on transient failure and removes it on real revocation without reload", async()=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},locale:"ar"});
+  const page=await context.newPage();
+  try{
+    await page.goto(baseUrl+"/login");
+    await page.getByLabel("اسم المستخدم",{exact:true}).fill(ACCOUNTS.manager.username);
+    await page.getByLabel("كلمة المرور",{exact:true}).fill(ACCOUNTS.manager.password);
+    await page.locator("#login-submit-btn").click();
+    await page.getByTestId("canonical-shell").waitFor();
+    await page.goto(baseUrl+"/account");
+    const form=page.getByRole("form",{name:"تغيير كلمة المرور"});
+    await form.waitFor();
+    const input=form.getByLabel(/كلمة المرور الجديدة \(8/);
+    const draft=httpTestCredential("unsaved-canonical-draft");
+    await input.fill(draft);
+    // A native dialog may already own the top layer in a clinical editor.
+    // Synthetic-only witness: the verification hold must take priority without
+    // closing the previous dialog or discarding its own input.
+    await page.evaluate(()=>{
+      const root=document.querySelector('[data-testid="canonical-session-content"]')!;
+      const modal=document.createElement("dialog");modal.id="synthetic-draft-dialog";
+      const field=document.createElement("input");field.value="synthetic-modal-draft";modal.append(field);
+      root.append(modal);modal.showModal();
+    });
+    await page.route("**/api/auth/me",route=>route.fulfill({status:503,contentType:"application/json",body:"{}"}));
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    const hold=page.getByTestId("canonical-session-hold");
+    await hold.waitFor();
+    expect(await page.getByTestId("canonical-session-content").evaluate(el=>getComputedStyle(el).display)).toBe("none");
+    expect(await page.locator('input[autocomplete="new-password"]').first().inputValue()).toBe(draft);
+    expect(await page.locator("#synthetic-draft-dialog").isVisible()).toBe(false);
+    await page.unroute("**/api/auth/me");
+    await hold.getByRole("button",{name:"إعادة التحقق"}).click();
+    await hold.waitFor({state:"detached"});
+    expect(await page.locator("#synthetic-draft-dialog").isVisible()).toBe(true);
+    expect(await page.locator("#synthetic-draft-dialog input").inputValue()).toBe("synthetic-modal-draft");
+    await page.evaluate(()=>{const modal=document.querySelector<HTMLDialogElement>("#synthetic-draft-dialog");modal?.close();modal?.remove();});
+    expect(await input.inputValue()).toBe(draft);
+    const owner=await login("owner");
+    const previous=await login("manager");
+    const path="/api/staff-access/"+ids.manager;
+    const target=await (await api(path,owner.cookie)).json();
+    expect(await page.getByTestId("canonical-shell").count()).toBe(1);
+    expect((await api(path,owner.cookie,{method:"PATCH",body:JSON.stringify({expectedRevision:target.revision,patientScope:"none",appointmentScope:"none",grants:{}})})).status).toBe(200);
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await page.getByTestId("canonical-session-relogin").waitFor();
+    expect(await page.getByTestId("canonical-session-content").count()).toBe(0);
+    expect(await page.locator('input[autocomplete="new-password"]').count()).toBe(0);
+    expect((await me(previous.cookie)).status).toBe(401);
+    const changed=await (await api(path,owner.cookie)).json();
+    expect((await api(path,owner.cookie,{method:"PATCH",body:JSON.stringify({expectedRevision:changed.revision,patientScope:"all",appointmentScope:"none",grants:{"staff.view":true,"staff.permissions.edit":true}})})).status).toBe(200);
+    expect((await me(previous.cookie)).status).toBe(401);
+    await page.getByRole("link",{name:"تسجيل الدخول من جديد"}).click();
+    await page.getByLabel("اسم المستخدم",{exact:true}).fill(ACCOUNTS.manager.username);
+    await page.getByLabel("كلمة المرور",{exact:true}).fill(ACCOUNTS.manager.password);
+    await page.locator("#login-submit-btn").click();
+    await page.getByTestId("canonical-shell").waitFor();
+    expect(await ddlLog()).toEqual([]);
+  }finally{await context.close();}
+},90_000);

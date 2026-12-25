@@ -79,10 +79,13 @@ async function transactionId(client: DbClient): Promise<string> {
 const scopeOf = (constraint: { kind: string }) => constraint.kind === "all" ? "all" : constraint.kind === "own" ? "own" : "none";
 
 /** Test seam with explicit pool/schema (same contract as the operation runtime). */
-export async function admitCanonicalStaffSessionIn(pool: DbPool, schema: string, handle: VerifiedDurableSession): Promise<CanonicalStaffView | null> {
+async function proveCanonicalStaffSessionIn(pool: DbPool, schema: string, handle: VerifiedDurableSession, bounded = false): Promise<CanonicalStaffView> {
  const s = staffIdentitySchemaName(schema);
- try {
-  return await withIsolation(pool, "READ COMMITTED", async client => {
+ return withIsolation(pool, "READ COMMITTED", async client => {
+   if (bounded) {
+    await client.query("SET LOCAL lock_timeout = '3s'");
+    await client.query("SET LOCAL statement_timeout = '3s'");
+   }
    const xid = await transactionId(client);
    await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", [staffLifecycleLockKey(s)]);
    const proof = await loadLockedSessionAuthority(client, handle, s);
@@ -96,6 +99,12 @@ export async function admitCanonicalStaffSessionIn(pool: DbPool, schema: string,
     clinicianPartyId: proof.provider?.partyId ?? null, expiresAt: claims.expiresAt,
    });
   });
+}
+
+/** Existing admission contract: typed authority refusals remain null. */
+export async function admitCanonicalStaffSessionIn(pool: DbPool, schema: string, handle: VerifiedDurableSession): Promise<CanonicalStaffView | null> {
+ try {
+  return await proveCanonicalStaffSessionIn(pool, schema, handle);
  } catch (error) {
   // Any refusal (stale anchor, revoked grant, schema drift, expiry) is "not admitted".
   if (error instanceof Error && /^STAFF_(OPERATION|RUNTIME)_[A-Z_]+$/.test(error.message)) return null;
@@ -106,4 +115,24 @@ export async function admitCanonicalStaffSessionIn(pool: DbPool, schema: string,
 export async function admitCanonicalStaffSession(handle: VerifiedDurableSession): Promise<CanonicalStaffView | null> {
  if (process.env.USE_LOCAL_DB === "true" || usesSharedLocalDatabaseConnection()) return null;
  return admitCanonicalStaffSessionIn(getPool(), "public", handle);
+}
+
+/** Live projection probe distinguishes proven invalidity from temporarily unavailable
+ * authority. Neither result grants anything; only an admitted projection does. */
+export type CanonicalSessionProbe =
+ | { readonly kind: "current"; readonly view: CanonicalStaffView }
+ | { readonly kind: "invalid" }
+ | { readonly kind: "unavailable" };
+export async function probeCanonicalStaffSession(handle: VerifiedDurableSession): Promise<CanonicalSessionProbe> {
+ try {
+  if (process.env.USE_LOCAL_DB === "true" || usesSharedLocalDatabaseConnection()) return {kind:"unavailable"};
+  const view = await proveCanonicalStaffSessionIn(getPool(), "public", handle, true);
+  return {kind:"current",view};
+ } catch (error) {
+  const code = error instanceof Error ? error.message : "";
+  // Explicit stale/expired tuple or account denial is conclusive. Identity not
+  // ready, lock timeout, DB outage and other failures are a temporary hold.
+  if (/^STAFF_(OPERATION|RUNTIME)_(?:[A-Z_]*STALE|SESSION_EXPIRED|SESSION_OR_ACTION_INVALID|ACCOUNT_INVALID)$/.test(code)) return {kind:"invalid"};
+  return {kind:"unavailable"};
+ }
 }
