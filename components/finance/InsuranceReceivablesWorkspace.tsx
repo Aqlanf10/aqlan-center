@@ -21,6 +21,8 @@ import type {
   InsurancePayment,
   InsurerCurrencySummary,
   InsurerReceivableStatement,
+  InsuranceReceivablePagination,
+  InsuranceReceivablePage,
 } from "@/lib/insurance";
 
 interface Props {
@@ -30,14 +32,15 @@ interface Props {
 }
 
 interface Access {collectApprovalIds:number[];voidApprovalIds:number[];refundPaymentIds:number[]}
-interface Report {statements:InsurerReceivableStatement[];totalsByCurrency:InsurerCurrencySummary[];actionAccess?:Access}
+interface Report {statements:InsurerReceivableStatement[];totalsByCurrency:InsurerCurrencySummary[];pagination:InsuranceReceivablePagination;actionAccess?:Access}
 export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=false,canCollect=false,canRefund=false,canVoid=false }: Props) {
   const [loaded,setLoaded]=useState<{key:string;data:Report}|null>(null);
   const sequence=useRef(0);
   const [companyOptions,setCompanyOptions]=useState<InsuranceCompany[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
   const [selectedCurrency, setSelectedCurrency] = useState<string>("");
-  const key=JSON.stringify([selectedCompanyId,selectedCurrency]);
+  const [approvalOffset,setApprovalOffset]=useState(0), [paymentOffset,setPaymentOffset]=useState(0);
+  const key=JSON.stringify([selectedCompanyId,selectedCurrency,approvalOffset,paymentOffset]);
   const report=loaded?.key===key?loaded.data:null;
   const statements=report?.statements??[],totalsByCurrency=report?.totalsByCurrency??[];
   const authorized=(kind:keyof Access,id:number)=>!!report&&(!canonical?isAdmin:report.actionAccess?.[kind].includes(id)===true);
@@ -88,6 +91,8 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
       const params = new URLSearchParams();
       if (selectedCompanyId) params.set("companyId", selectedCompanyId);
       if (selectedCurrency) params.set("currency", selectedCurrency);
+      if(approvalOffset)params.set("approvalOffset",String(approvalOffset));
+      if(paymentOffset)params.set("paymentOffset",String(paymentOffset));
       const query = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/insurance/receivables${query}`, { cache: "no-store" });
       if (!res.ok) {
@@ -99,7 +104,9 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
       const data: Report = await res.json();
       if(current!==sequence.current)return;
       const validIds=(value:unknown)=>Array.isArray(value)&&value.every(id=>Number.isSafeInteger(id)&&id>0);
+      const validPage=(p:InsuranceReceivablePage|undefined,offset:number)=>!!p&&p.offset===offset&&Number.isSafeInteger(p.limit)&&p.limit>0&&Number.isSafeInteger(p.total)&&p.total>=0;
       if(!Array.isArray(data?.statements)||!Array.isArray(data?.totalsByCurrency)
+        ||!validPage(data?.pagination?.approvals,approvalOffset)||!validPage(data?.pagination?.payments,paymentOffset)
         ||canonical&&(!data.actionAccess||!validIds(data.actionAccess.collectApprovalIds)||!validIds(data.actionAccess.voidApprovalIds)||!validIds(data.actionAccess.refundPaymentIds)))throw new Error("تعذّر التحقق من كشف التأمين.");
       setLoaded({key,data});
       setCompanyOptions(prev=>selectedCompanyId?Array.from(new Map([...prev,...data.statements.map(s=>s.company)].map(c=>[c.id,c])).values()):data.statements.map(s=>s.company));
@@ -108,7 +115,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
     } finally {
       if(current===sequence.current)setLoading(false);
     }
-  }, [selectedCompanyId, selectedCurrency,key,canonical]);
+  }, [selectedCompanyId, selectedCurrency,approvalOffset,paymentOffset,key,canonical]);
 
   useEffect(() => {
     void load();
@@ -310,7 +317,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
           <select
             className="input text-xs"
             value={selectedCompanyId}
-            onChange={(e) => setSelectedCompanyId(e.target.value)}
+            onChange={(e) => {setSelectedCompanyId(e.target.value);setApprovalOffset(0);setPaymentOffset(0);}}
             aria-label="تصفية حسب شركة التأمين"
           >
             <option value="">كل شركات التأمين</option>
@@ -323,7 +330,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
           <select
             className="input text-xs"
             value={selectedCurrency}
-            onChange={(e) => setSelectedCurrency(e.target.value)}
+            onChange={(e) => {setSelectedCurrency(e.target.value);setApprovalOffset(0);setPaymentOffset(0);}}
             aria-label="تصفية حسب العملة"
           >
             <option value="">كل العملات (منفصلة)</option>
@@ -495,6 +502,14 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
         )}
       </section>
 
+      {/* Totals cover all matching rows. The two historical detail streams are
+          deliberately independent, bounded pages, never mislabeled complete. */}
+      {report&&<div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2" data-testid="insurance-receivables-pagination">
+        <p className="text-xs font-bold text-slate-700">الإجماليات أعلاه تشمل جميع السجلات المطابقة للمرشحات، وليس الصفحة المعروضة فقط.</p>
+        <ReceivablePager label="الموافقات" page={report.pagination.approvals} onPage={setApprovalOffset}/>
+        <ReceivablePager label="التحصيلات والمرتجعات" page={report.pagination.payments} onPage={setPaymentOffset}/>
+      </div>}
+
       {/* Per-Company Statements */}
       <section className="space-y-5" aria-label="كشف ذمم كل شركة ومطابقة تحصيلاتها">
         {statements.map((stmt) => (
@@ -548,11 +563,11 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
               <div>
                 <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold text-navy-900">
                   <ShieldCheck className="h-4 w-4 text-emerald-700" />
-                  الموافقات الموثّقة ({stmt.approvals.length})
+                  الموافقات الموثّقة في الصفحة ({stmt.approvals.length})
                 </h3>
                 {stmt.approvals.length === 0 ? (
                   <p className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-xs text-slate-500">
-                    لا توجد موافقات مسجّلة لهذه الشركة ضمن الفلتر الحالي.
+                    لا توجد موافقات لهذه الشركة في الصفحة الحالية.
                   </p>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -649,7 +664,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
                 <div>
                   <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold text-navy-900">
                     <Wallet className="h-4 w-4 text-navy-700" />
-                    حركات تحصيل ومرتجعات الشركة ({stmt.payments.length})
+                    حركات تحصيل ومرتجعات الشركة في الصفحة ({stmt.payments.length})
                   </h3>
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full text-right text-xs">
@@ -927,4 +942,15 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=fal
       ) : null}
     </div>
   );
+}
+
+
+function ReceivablePager({label,page,onPage}:{label:string;page:InsuranceReceivablePage;onPage:(offset:number)=>void}){
+  const shown=page.total>page.offset;
+  const start=shown?page.offset+1:0,end=shown?Math.min(page.total,page.offset+page.limit):0;
+  return <div className="flex flex-wrap items-center justify-between gap-2 text-xs" aria-label={`صفحات ${label}`}>
+    <span>{label}: {start}–{end} من {page.total}</span>
+    <div className="flex gap-2"><button type="button" className="rounded border px-3 py-1 disabled:opacity-40" disabled={page.offset===0} onClick={()=>onPage(Math.max(0,page.offset-page.limit))}>السابق</button>
+    <button type="button" className="rounded border px-3 py-1 disabled:opacity-40" disabled={page.offset+page.limit>=page.total} onClick={()=>onPage(page.offset+page.limit)}>التالي</button></div>
+  </div>;
 }

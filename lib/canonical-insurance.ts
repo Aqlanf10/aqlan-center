@@ -16,6 +16,7 @@ import {
   updateInsuranceCompany,
   voidInsuranceApproval,
 } from "./insurance-db";
+import { parseInsuranceReceivableFilters } from "./insurance";
 import { isCurrency, type Currency } from "./money";
 import { JSON_BODY_LIMIT_BYTES } from "./security-limits";
 import type { StaffRecordConstraint } from "./staff-capabilities";
@@ -627,27 +628,25 @@ export async function canonicalInsuranceReceivablesGet(request: Request): Promis
   if (selected.kind !== "canonical") return null;
 
   const url = new URL(request.url);
-  const companyId = url.searchParams.get("companyId") ? Number(url.searchParams.get("companyId")) : undefined;
-  const currencyRaw = url.searchParams.get("currency");
-
+  const filters=parseInsuranceReceivableFilters(url.searchParams);
+  if(!filters)return NextResponse.json({message:"مرشحات كشف التأمين غير صالحة."},{status:400,headers:NO_STORE});
   try {
     const report = await runCanonicalReadSnapshot(
       selected.handle,
       "read:insurance.receivables",
       async (q, scope) => {
-        const report=await readInsuranceReceivablesStatement({
-          companyId: companyId && Number.isSafeInteger(companyId) && companyId > 0 ? companyId : undefined,
-          currency: isCurrency(currencyRaw) ? (currencyRaw as Currency) : undefined,
-        },q);
+        const report=await readInsuranceReceivablesStatement(filters,q);
         // Report authority is clinic-wide by the M2 contract, but the separate
         // write grants do not expand the patient's independently admitted scope.
         const own=scope.patientScope.kind==="own" ? new Set(await patientIdsInDoctorScopeWith(q,scope.patientScope.clinicianPartyId)):null;
         const inside=(id:number)=>scope.patientScope.kind==="all"||own?.has(id)===true;
         const approvals=report.statements.flatMap(s=>s.approvals).filter(a=>inside(a.patientId)&&a.status==="active");
-        const allPayments=report.statements.flatMap(s=>s.payments);
-        const refundedByPayment=new Map<number,number>();
-        for(const p of allPayments)if(p.kind==="refund"&&p.reversalOfId!==null)refundedByPayment.set(p.reversalOfId,(refundedByPayment.get(p.reversalOfId)??0)+p.amountMinor);
-        const payments=allPayments.filter(p=>inside(p.patientId)&&p.kind==="payment"&&(refundedByPayment.get(p.id)??0)<p.amountMinor);
+        const originals=report.statements.flatMap(s=>s.payments).filter(p=>inside(p.patientId)&&p.kind==="payment");
+        const refundable=scope.granted("finance.payments.refund")&&originals.length?await q.query<{id:number;refunded:string}>(`
+          SELECT reversal_of_id AS id,SUM(amount_minor)::text AS refunded FROM insurance_payments
+          WHERE kind='refund' AND reversal_of_id=ANY($1::int[]) GROUP BY reversal_of_id`,[originals.map(p=>p.id)]):null;
+        const refundedByPayment=new Map(refundable?.rows.map(row=>[row.id,BigInt(row.refunded)])??[]);
+        const payments=originals.filter(p=>(refundedByPayment.get(p.id)??0n)<BigInt(p.amountMinor));
         return {...report,actionAccess:{
           collectApprovalIds:scope.granted("finance.payments.collect")?approvals.filter(a=>a.insurerRemainingMinor>0).map(a=>a.id):[],
           voidApprovalIds:scope.granted("finance.invoices.cancel")?approvals.filter(a=>a.insurerCollectedMinor===0).map(a=>a.id):[],
