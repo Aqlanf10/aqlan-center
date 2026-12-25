@@ -2,7 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { NO_STORE } from "./canonical-patient-http";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
-import { getPatientWith, getPool, patientInDoctorScopeWith, type DbClient } from "./db";
+import { getPatientWith, getPool, patientIdsInDoctorScopeWith, patientInDoctorScopeWith, type DbClient } from "./db";
 import { bodyErrorResponse, readJsonBody } from "./http-body";
 import {
   createInsuranceCompany,
@@ -620,14 +620,26 @@ export async function canonicalInsuranceReceivablesGet(request: Request): Promis
     const report = await runCanonicalReadSnapshot(
       selected.handle,
       "read:insurance.receivables",
-      async (q) =>
-        readInsuranceReceivablesStatement(
-          {
-            companyId: companyId && Number.isSafeInteger(companyId) && companyId > 0 ? companyId : undefined,
-            currency: isCurrency(currencyRaw) ? (currencyRaw as Currency) : undefined,
-          },
-          q,
-        ),
+      async (q, scope) => {
+        const report=await readInsuranceReceivablesStatement({
+          companyId: companyId && Number.isSafeInteger(companyId) && companyId > 0 ? companyId : undefined,
+          currency: isCurrency(currencyRaw) ? (currencyRaw as Currency) : undefined,
+        },q);
+        // Report authority is clinic-wide by the M2 contract, but the separate
+        // write grants do not expand the patient's independently admitted scope.
+        const own=scope.patientScope.kind==="own" ? new Set(await patientIdsInDoctorScopeWith(q,scope.patientScope.clinicianPartyId)):null;
+        const inside=(id:number)=>scope.patientScope.kind==="all"||own?.has(id)===true;
+        const approvals=report.statements.flatMap(s=>s.approvals).filter(a=>inside(a.patientId)&&a.status==="active");
+        const allPayments=report.statements.flatMap(s=>s.payments);
+        const refundedByPayment=new Map<number,number>();
+        for(const p of allPayments)if(p.kind==="refund"&&p.reversalOfId!==null)refundedByPayment.set(p.reversalOfId,(refundedByPayment.get(p.reversalOfId)??0)+p.amountMinor);
+        const payments=allPayments.filter(p=>inside(p.patientId)&&p.kind==="payment"&&(refundedByPayment.get(p.id)??0)<p.amountMinor);
+        return {...report,actionAccess:{
+          collectApprovalIds:scope.granted("finance.payments.collect")?approvals.filter(a=>a.insurerRemainingMinor>0).map(a=>a.id):[],
+          voidApprovalIds:scope.granted("finance.invoices.cancel")?approvals.filter(a=>a.insurerCollectedMinor===0).map(a=>a.id):[],
+          refundPaymentIds:scope.granted("finance.payments.refund")?payments.map(p=>p.id):[],
+        }};
+      },
       { errorPrefix: "CANONICAL_INSURANCE_RECEIVABLES", maxBytes: MAX_BYTES },
     );
     return NextResponse.json(report, { headers: NO_STORE });

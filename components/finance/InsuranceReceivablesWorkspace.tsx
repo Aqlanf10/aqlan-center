@@ -26,13 +26,25 @@ import type {
 interface Props {
   isAdmin: boolean;
   todayIso: string;
+  canonical?:boolean; canCollect?:boolean; canRefund?:boolean;canVoid?:boolean;
 }
 
-export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
-  const [statements, setStatements] = useState<InsurerReceivableStatement[]>([]);
-  const [totalsByCurrency, setTotalsByCurrency] = useState<InsurerCurrencySummary[]>([]);
+interface Access {collectApprovalIds:number[];voidApprovalIds:number[];refundPaymentIds:number[]}
+interface Report {statements:InsurerReceivableStatement[];totalsByCurrency:InsurerCurrencySummary[];actionAccess?:Access}
+export function InsuranceReceivablesWorkspace({ isAdmin, todayIso, canonical=false,canCollect=false,canRefund=false,canVoid=false }: Props) {
+  const [loaded,setLoaded]=useState<{key:string;data:Report}|null>(null);
+  const sequence=useRef(0);
+  const [companyOptions,setCompanyOptions]=useState<InsuranceCompany[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
   const [selectedCurrency, setSelectedCurrency] = useState<string>("");
+  const key=JSON.stringify([selectedCompanyId,selectedCurrency]);
+  const report=loaded?.key===key?loaded.data:null;
+  const statements=report?.statements??[],totalsByCurrency=report?.totalsByCurrency??[];
+  const authorized=(kind:keyof Access,id:number)=>!!report&&(!canonical?isAdmin:report.actionAccess?.[kind].includes(id)===true);
+  const collect=(a:InsuranceApproval)=>authorized("collectApprovalIds",a.id)&&(!canonical||canCollect);
+  const refund=(p:InsurancePayment)=>authorized("refundPaymentIds",p.id)&&(!canonical||canRefund);
+  const voidApproval=(a:InsuranceApproval)=>authorized("voidApprovalIds",a.id)&&(!canonical||canVoid);
+  const refundColumn=canonical?canRefund:isAdmin;
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
@@ -69,7 +81,9 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
   const [savingVoid, setSavingVoid] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const current=++sequence.current;
+    setLoaded(null);setLoading(true);
+    setPayingApproval(null);setRefundingPayment(null);setVoidingApproval(null);
     try {
       const params = new URLSearchParams();
       if (selectedCompanyId) params.set("companyId", selectedCompanyId);
@@ -78,24 +92,27 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       const res = await fetch(`/api/insurance/receivables${query}`, { cache: "no-store" });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setNotice({ tone: "error", text: data.message ?? "تعذّر تحميل كشف ذمم شركات التأمين." });
+        if(current!==sequence.current)return;
+        setCompanyOptions([]);setNotice({ tone: "error", text: data.message ?? "تعذّر تحميل كشف ذمم شركات التأمين." });
         return;
       }
-      const data: {
-        statements: InsurerReceivableStatement[];
-        totalsByCurrency: InsurerCurrencySummary[];
-      } = await res.json();
-      setStatements(data.statements);
-      setTotalsByCurrency(data.totalsByCurrency);
+      const data: Report = await res.json();
+      if(current!==sequence.current)return;
+      const validIds=(value:unknown)=>Array.isArray(value)&&value.every(id=>Number.isSafeInteger(id)&&id>0);
+      if(!Array.isArray(data?.statements)||!Array.isArray(data?.totalsByCurrency)
+        ||canonical&&(!data.actionAccess||!validIds(data.actionAccess.collectApprovalIds)||!validIds(data.actionAccess.voidApprovalIds)||!validIds(data.actionAccess.refundPaymentIds)))throw new Error("تعذّر التحقق من كشف التأمين.");
+      setLoaded({key,data});
+      setCompanyOptions(prev=>selectedCompanyId?Array.from(new Map([...prev,...data.statements.map(s=>s.company)].map(c=>[c.id,c])).values()):data.statements.map(s=>s.company));
     } catch {
-      setNotice({ tone: "error", text: "تعذّر الاتصال بالخادم أثناء تحميل بيانات التأمين." });
+      if(current===sequence.current){setCompanyOptions([]);setNotice({ tone: "error", text: "تعذّر تحميل بيانات التأمين؛ أعد المحاولة." });}
     } finally {
-      setLoading(false);
+      if(current===sequence.current)setLoading(false);
     }
-  }, [selectedCompanyId, selectedCurrency]);
+  }, [selectedCompanyId, selectedCurrency,key,canonical]);
 
   useEffect(() => {
     void load();
+    return ()=>{sequence.current++;};
   }, [load]);
 
   async function handleCreateCompany(event: React.FormEvent) {
@@ -117,6 +134,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       });
       const data = await res.json();
       if (!res.ok) {
+        if(res.status===401||res.status===403)await load();
         setNotice({ tone: "error", text: data.message ?? "تعذّر إضافة شركة التأمين." });
         return;
       }
@@ -136,7 +154,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
 
   async function handleRecordInsurerPayment(event: React.FormEvent) {
     event.preventDefault();
-    if (!isAdmin || !payingApproval || savingPay) return;
+    if (!payingApproval || !collect(payingApproval) || savingPay) return;
     setNotice(null);
     const amountMinor = parseAmount(payAmount, payingApproval.currency);
     if (amountMinor === null || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
@@ -169,6 +187,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       const data = await res.json();
       if (!res.ok) {
         if (res.status < 500) payAttemptRef.current = null;
+        if(res.status===401||res.status===403)await load();
         setNotice({ tone: "error", text: data.message ?? "تعذّر تسجيل تحصيل شركة التأمين." });
         return;
       }
@@ -191,7 +210,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
 
   async function handleRecordInsurerRefund(event: React.FormEvent) {
     event.preventDefault();
-    if (!isAdmin || !refundingPayment || savingRefund) return;
+    if (!refundingPayment || !refund(refundingPayment) || savingRefund) return;
     setNotice(null);
     const amountMinor = parseAmount(refundAmount, refundingPayment.currency);
     if (amountMinor === null || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
@@ -224,6 +243,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       const data = await res.json();
       if (!res.ok) {
         if (res.status < 500) refundAttemptRef.current = null;
+        if(res.status===401||res.status===403)await load();
         setNotice({ tone: "error", text: data.message ?? "تعذّر تسجيل مرتجع شركة التأمين." });
         return;
       }
@@ -245,7 +265,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
 
   async function handleVoidApproval(event: React.FormEvent) {
     event.preventDefault();
-    if (!isAdmin || !voidingApproval || savingVoid) return;
+    if (!voidingApproval || !voidApproval(voidingApproval) || savingVoid) return;
     setSavingVoid(true);
     setNotice(null);
     try {
@@ -256,6 +276,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       });
       const data = await res.json();
       if (!res.ok) {
+        if(res.status===401||res.status===403)await load();
         setNotice({ tone: "error", text: data.message ?? "تعذّر إلغاء موافقة التأمين." });
         return;
       }
@@ -273,7 +294,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
     }
   }
 
-  const allCompanies: InsuranceCompany[] = statements.map((s) => s.company);
+  const allCompanies=companyOptions;
 
   return (
     <div className="space-y-6" data-testid="insurance-receivables-workspace">
@@ -320,13 +341,13 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             تحديث
           </button>
-          <Link
+          {isAdmin && <Link
             href="/finance/insurance/settings"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-900 hover:bg-slate-50"
           >
             <Settings2 className="h-3.5 w-3.5" />
             إعدادات الشركات والتغطية
-          </Link>
+          </Link>}
           {isAdmin ? (
             <button
               type="button"
@@ -430,7 +451,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
 
       {/* Per-Currency Summary KPI Strip (Strictly Separate Currencies) */}
       <section aria-label="ملخص ذمم شركات التأمين حسب العملة">
-        {totalsByCurrency.length === 0 ? (
+        {!report ? <p role="status" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs">{loading?"جارٍ تحميل كشف التأمين…":"الكشف غير متاح؛ أعد التحميل."}</p> : totalsByCurrency.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
             لا توجد موافقات تأمين موثّقة بعد. تُسجَّل الموافقات من فاتورة المريض أو عند اعتماد خطة العلاج.
           </div>
@@ -580,9 +601,9 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
                                   <CheckCircle2 className="h-3.5 w-3.5" />
                                   مسدّدة بالكامل
                                 </span>
-                              ) : isAdmin ? (
+                              ) : collect(apr)||voidApproval(apr) ? (
                                 <div className="flex flex-wrap gap-1.5">
-                                  <button
+                                  {collect(apr)&&<button
                                     type="button"
                                     onClick={() => {
                                       setPayingApproval(apr);
@@ -596,8 +617,8 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
                                   >
                                     <Wallet className="h-3 w-3" />
                                     تحصيل
-                                  </button>
-                                  {apr.insurerCollectedMinor === 0 ? (
+                                  </button>}
+                                  {apr.insurerCollectedMinor === 0 && voidApproval(apr) ? (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -641,7 +662,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
                           <th className="px-3 py-2">الطريقة / المرجع</th>
                           <th className="px-3 py-2">المبلغ</th>
                           <th className="px-3 py-2">سجّلها</th>
-                          {isAdmin ? <th className="px-3 py-2">إجراء</th> : null}
+                          {refundColumn ? <th className="px-3 py-2">إجراء</th> : null}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -670,9 +691,9 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
                               {formatMoney(pay.amountMinor, pay.currency)}
                             </td>
                             <td className="px-3 py-2 text-slate-500">{pay.recordedBy}</td>
-                            {isAdmin ? (
+                            {refundColumn ? (
                               <td className="px-3 py-2">
-                                {pay.kind === "payment" ? (
+                                {pay.kind === "payment" && refund(pay) ? (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -687,7 +708,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
                                     مرتجع
                                   </button>
                                 ) : (
-                                  <span className="text-[11px] text-slate-400">مرتبط بسند #{pay.reversalOfId}</span>
+                                  <span className="text-[11px] text-slate-400">{pay.reversalOfId?`مرتبط بسند #${pay.reversalOfId}`:"—"}</span>
                                 )}
                               </td>
                             ) : null}
@@ -704,7 +725,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       </section>
 
       {/* Record Insurer Payment Modal */}
-      {payingApproval ? (
+      {payingApproval && collect(payingApproval) ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true">
           <form
             onSubmit={(e) => void handleRecordInsurerPayment(e)}
@@ -796,7 +817,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       ) : null}
 
       {/* Record Insurer Refund Modal */}
-      {refundingPayment ? (
+      {refundingPayment && refund(refundingPayment) ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true">
           <form
             onSubmit={(e) => void handleRecordInsurerRefund(e)}
@@ -862,7 +883,7 @@ export function InsuranceReceivablesWorkspace({ isAdmin, todayIso }: Props) {
       ) : null}
 
       {/* Void Approval Modal */}
-      {voidingApproval ? (
+      {voidingApproval && voidApproval(voidingApproval) ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true">
           <form
             onSubmit={(e) => void handleVoidApproval(e)}
