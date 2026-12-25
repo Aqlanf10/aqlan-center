@@ -347,6 +347,7 @@ export default function MaterialRatesPage() {
           <label className="flex-1 min-w-[180px]">
             <span className="mb-1 block text-[11px] font-bold text-slate-600">التخصص</span>
             <select
+              aria-label="التخصص"
               value={draft.category}
               onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value }))}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"

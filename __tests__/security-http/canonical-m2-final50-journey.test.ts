@@ -14,6 +14,8 @@ const ACCOUNTS = {
     display: "المالك التجريبي",
   },
   adminZero: { username: "canon-f50-admin-zero", role: "admin", display: "مدير دون منح", grants: {} },
+  // Independent login: adminZero deliberately rotates its password in the owner-setup witness.
+  backupAdminZero: { username: "canon-f50-backup-admin-zero", role: "admin", display: "مدير احتياطي دون منح", grants: {} },
   templateReader: { username:"canon-f50-template-reader",role:"doctor",display:"قارئ قوالب",grants:{"clinical.plans.view":true} },
   templateEditor: { username:"canon-f50-template-editor",role:"reception",display:"محرر القوالب",grants:{"clinical.plans.view":true,"settings.view":true,"settings.operational.edit":true} },
   costOnly: { username:"canon-f50-cost-only",role:"accountant",display:"قارئ ربط المواد",grants:{"finance.cost-prices.view":true} },
@@ -315,14 +317,15 @@ it("native announcement settings display read-only records without edit actions"
 },60000);
 
 it("native backup status is read-only for the protected canonical owner, never admin by role",async()=>{
- const owner=await journey.login("owner"),delegate=await journey.login("opsCoord"),zero=await journey.login("adminZero");
+ const owner=await journey.login("owner"),delegate=await journey.login("opsCoord"),zero=await journey.login("backupAdminZero");
+ for(const user of [owner,delegate,zero]) expect(user.status).toBe(200);
  const route="/api/settings/backup";
  const result=await journey.api(route,owner.cookie);
  expect(result.status).toBe(200);
  expect(result.headers.get("cache-control")).toContain("no-store");
  expect(await result.json()).toMatchObject({mode:"canonical-status-only",restoreVerified:false});
  for(const user of [delegate,zero]){
-   const deny=await journey.api(route,user.cookie);expect(deny.status).toBe(403);expect(await deny.json()).not.toHaveProperty("policy");
+   const deny=await journey.api(route,user.cookie);expect(deny.status).toBe(403);expect(deny.headers.get("cache-control")).toContain("no-store");expect(await deny.json()).not.toHaveProperty("policy");
  }
  for(const held of ["/api/settings/backup/run","/api/settings/backup/config","/api/settings/backup/restore","/api/settings/backup/device-restore","/api/settings/reset"]){
    expect((await journey.api(held,owner.cookie,{method:"POST",body:JSON.stringify({})})).ok,held).toBe(false);
