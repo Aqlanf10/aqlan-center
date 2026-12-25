@@ -29,10 +29,11 @@ export default function FinanceReportsPage() {
   const session = useSession();
   if (!session) return null;
   const canonical = session.canonical === true;
+  if(canonical&&!session.isOwner&&(session.role==="reception"||!session.capabilities?.includes("reports.financial.view")))return <p role="alert" className="p-4">لا تملك صلاحية عرض التقرير المالي.</p>;
   const canPrint = !canonical || session.isOwner === true ||
     session.capabilities?.some(c => c === "reports.export" || c === "finance.export") === true;
   const identity = JSON.stringify([session.username, session.role, canonical, session.isOwner,
-    session.capabilities, session.permissions]);
+    [...(session.capabilities??[])].sort(), session.permissions]);
   return <FinanceReport key={identity} canonical={canonical} canPrint={canPrint} />;
 }
 
