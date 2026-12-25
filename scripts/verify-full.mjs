@@ -76,8 +76,8 @@ const SCHEMA_CONTRACT_COMMITTED = join(repoRoot, "schema", "current-schema-contr
 /** الطريق المحلي الموثَّق — يُطبع عند نقص المتطلبات ويُختبر في __tests__. */
 export const DOCUMENTED_FULL_GATE_SETUP = {
   composeUp: "docker compose up -d pg18",
-  databaseUrl: "postgresql://ci:ci@127.0.0.1:54329/postgres?sslmode=disable",
-  testDatabaseUrl: "postgresql://ci:ci@127.0.0.1:54329/aqlan_p1_test?sslmode=disable",
+  databaseUrl: "postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/postgres?sslmode=disable",
+  testDatabaseUrl: "postgresql://ci:${LOCAL_POSTGRES_PASSWORD}@127.0.0.1:54329/aqlan_p1_test?sslmode=disable",
   command: "npm run verify:full",
 };
 

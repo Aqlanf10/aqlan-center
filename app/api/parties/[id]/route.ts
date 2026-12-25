@@ -5,10 +5,18 @@ import { getParty, recordAudit, updateParty } from "@/lib/db";
 import { PARTY_AUDIT_FIELDS, auditChanges } from "@/lib/audit-diff";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
+import { canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { commandCanonicalPartyUpdate } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    async (handle, body) => commandCanonicalPartyUpdate(handle, (await context.params).id, body),
+    "تعذّر حفظ التعديل.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 /**
  * تمهيد الرحلات التي تعمل على PGlite داخل العملية — قاعدةٌ جديدةٌ فارغةٌ كل تشغيل.
  *
@@ -10,6 +11,7 @@
  * القاعدة في الذاكرة، تولد مع العملية وتموت معها. ولذلك يطغى هنا على البيئة
  * الصريحة عمدًا — عكس `load-env.mjs` — فالرحلة لا تُوجَّه إلى قاعدةٍ حقيقية أصلًا.
  */
-process.env.SESSION_SECRET = process.env.SESSION_SECRET ?? "f".repeat(48);
+process.env.SESSION_SECRET ??= randomBytes(48).toString("hex");
+process.env.NODE_ENV = "test";
 process.env.USE_LOCAL_DB = "true";
 process.env.DATABASE_URL = "";

@@ -33,13 +33,14 @@ export default function AccountPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentPassword: form.currentPassword, newPassword: form.newPassword }),
       });
-      const payload = await response.json().catch(() => null) as { message?: string } | null;
+      const payload = await response.json().catch(() => null) as { message?: string; reloginRequired?: boolean } | null;
       if (!response.ok) {
         setError(payload?.message ?? "تعذّر تغيير كلمة المرور.");
         return;
       }
       setForm({ currentPassword: "", newPassword: "", confirm: "" });
       setDone(payload?.message ?? "تغيّرت كلمة المرور.");
+      if (payload?.reloginRequired) window.location.assign("/login");
     } catch {
       setError("تعذّر الاتصال بالخادم.");
     } finally {
@@ -53,6 +54,7 @@ export default function AccountPage() {
 
       <form onSubmit={submit} className="rounded-2xl border border-slate-200 bg-white p-4" aria-label="تغيير كلمة المرور">
         <h2 className="mb-3 text-sm font-extrabold">تغيير كلمة المرور</h2>
+        {session?.canonical ? <p className="mb-3 text-xs text-slate-600">بعد الحفظ تُبطل جميع جلسات الحساب؛ سجّل الدخول بالكلمة الجديدة.</p> : null}
         <label className="mb-2 block text-xs font-bold text-slate-600">
           كلمة المرور الحالية
           <input type="password" autoComplete="current-password" value={form.currentPassword}

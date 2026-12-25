@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ const syntheticLineage = `lineage_test_${randomUUID().replaceAll("-", "").slice(
 vi.stubEnv("USE_LOCAL_DB", "true");
 vi.stubEnv("NODE_ENV", "test");
 vi.stubEnv("RAILWAY_PROJECT_ID", "");
-vi.stubEnv("SESSION_SECRET", "numbering-restore-floor-secret-0123456789abcdef");
+vi.stubEnv("SESSION_SECRET", randomBytes(48).toString("hex"));
 vi.stubEnv("PATIENT_NUMBERING_AUTHORITY_DIR", tempAuthorityDir);
 vi.stubEnv("PATIENT_NUMBERING_LINEAGE", syntheticLineage);
 
@@ -29,11 +29,11 @@ const db = await import("../lib/db");
 const { parseCsv } = await import("../lib/patient-import");
 const {
   inspectPatientNumbering,
-  reconcileRestoredPatientNumbering,
+  allocateNextPatientNumber, configurePatientNumberingByOwner, reconcileRestoredPatientNumbering,
 } = await import("../lib/patient-numbering-authority");
 const { planPatientNumbering } = await import("../lib/patient-numbering-policy");
 const { planRestoredNumberingFloor } = await import("../lib/restore/numbering-floor-policy");
-const { GET: getNumberingRoute, POST: postNumberingRoute } = await import(
+const { GET: getNumberingRoute, PATCH: patchNumberingRoute } = await import(
   "../app/api/settings/patient-numbering/route"
 );
 
@@ -41,8 +41,10 @@ let sovereignOwnerId = 0;
 let regularAdminId = 0;
 
 beforeAll(async () => {
-  await db.ensureSchema();
   const pool = db.getPool();
+  const {loadMigrationFiles,migrate}=await import("../lib/migrations");
+  const {historicalFiles}=await import("./fixtures/experimental-registry/lineage-files");
+  await migrate(pool,{apply:true,files:await historicalFiles("53c4be78",await loadMigrationFiles())});
 
   // Seed legacy patient numbers that must never be overwritten or renumbered
   await pool.query(`DELETE FROM patients`);
@@ -62,6 +64,7 @@ beforeAll(async () => {
      RETURNING id`,
   );
   sovereignOwnerId = Number(ownerInsert.rows[0]!.id);
+  vi.stubEnv("CLINIC_OWNER_USER_ID", String(sovereignOwnerId));
 
   const managerInsert = await pool.query<{ id: number }>(
     `INSERT INTO users (username, display_name, password_hash, role, is_active, is_owner)
@@ -69,12 +72,22 @@ beforeAll(async () => {
      RETURNING id`,
   );
   regularAdminId = Number(managerInsert.rows[0]!.id);
-});
+},120_000);
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await db.resetPoolForTesting();
   await rm(tempAuthorityDir, { recursive: true, force: true });
 });
+
+// Exercise the Studio allocator as the historical source. It records an
+// independent reservation before the patient transaction can commit.
+async function createStudioPatient(input:{fullName:string;phone:string;[key:string]:unknown}) {
+  const pool=db.getPool();
+  const patientNumber=await allocateNextPatientNumber(pool);
+  await pool.query("INSERT INTO patients(patient_number,full_name,phone) VALUES($1,$2,$3)",[patientNumber,input.fullName,input.phone]);
+  return {patientNumber};
+}
 
 describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Restore Floor", () => {
   it("starts default numbering at P-07000 while keeping legacy numbers untouched", async () => {
@@ -93,14 +106,12 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
       role: "admin",
     };
 
-    const getRes = await getNumberingRoute(new Request("http://localhost/api/settings/patient-numbering"));
-    expect(getRes.status).toBe(200);
-    const getPayload = await getRes.json();
-    expect(getPayload.canConfigure).toBe(false);
+    const getRes = await getNumberingRoute();
+    expect(getRes.status).toBe(403);
 
-    const adminPostRes = await postNumberingRoute(
+    const adminPostRes = await patchNumberingRoute(
       new Request("http://localhost/api/settings/patient-numbering", {
-        method: "POST",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prefix: "AQ",
@@ -117,9 +128,9 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
       displayName: "الاستقبال",
       role: "reception",
     };
-    const recPostRes = await postNumberingRoute(
+    const recPostRes = await patchNumberingRoute(
       new Request("http://localhost/api/settings/patient-numbering", {
-        method: "POST",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prefix: "AQ",
@@ -139,33 +150,18 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
       role: "admin",
     };
 
-    const previewRes = await getNumberingRoute(
-      new Request("http://localhost/api/settings/patient-numbering?prefix=AQ"),
-    );
-    expect(previewRes.status).toBe(200);
-    const preview = await previewRes.json();
-    expect(preview.canConfigure).toBe(true);
-
-    const saveRes = await postNumberingRoute(
-      new Request("http://localhost/api/settings/patient-numbering", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prefix: "AQ",
-          next: "7000",
-          expectedRevision: preview.revision,
-          reason: "اعتماد بادئة المركز مع بدء الترقيم من 7000",
-        }),
-      }),
-    );
-    expect(saveRes.status).toBe(200);
-    const saved = await saveRes.json();
-    expect(saved.activePrefix).toBe("AQ");
-    expect(saved.nextPreview).toBe("AQ-07000");
+    const preview=await inspectPatientNumbering(db.getPool(),"AQ");
+    const saved=await configurePatientNumberingByOwner(db.getPool(), mockSession, {
+      prefix:"AQ",next:"7000",expectedRevision:preview.revision,reason:"Synthetic protected Studio series",
+    });
+    expect(saved.ok).toBe(true);
+    if(!saved.ok) throw Error(saved.code);
+    expect(saved.state.activePrefix).toBe("AQ");
+    expect(saved.state.nextPreview).toBe("AQ-07000");
 
     // Issue 2 concurrent patients at the exact same time
     const [first, second] = await Promise.all([
-      db.createPatient({
+      createStudioPatient({
         fullName: "مريض متزامن أول",
         phone: "771007000",
         altPhone: null,
@@ -175,7 +171,7 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
         medicalAlert: null,
         note: null,
       }),
-      db.createPatient({
+      createStudioPatient({
         fullName: "مريض متزامن ثانٍ",
         phone: "771007001",
         altPhone: null,
@@ -196,22 +192,11 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
     expect(legacyRows.rows.map((r) => r.patient_number)).toEqual(["OLD-1998", "P-00042"]);
 
     // Reject rewinding below highest issued number even for Sovereign Owner
-    const rewindPreview = await (
-      await getNumberingRoute(new Request("http://localhost/api/settings/patient-numbering?prefix=AQ"))
-    ).json();
-    const rewindRes = await postNumberingRoute(
-      new Request("http://localhost/api/settings/patient-numbering", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prefix: "AQ",
-          next: "7000",
-          expectedRevision: rewindPreview.revision,
-          reason: "محاولة إعادة استخدام 7000 بعد صرفه",
-        }),
-      }),
-    );
-    expect(rewindRes.status).toBe(409);
+    const rewindPreview = await inspectPatientNumbering(db.getPool(),"AQ");
+    const refused=await configurePatientNumberingByOwner(db.getPool(), mockSession, {
+      prefix:"AQ",next:"7000",expectedRevision:rewindPreview.revision,reason:"Synthetic rewind refusal",
+    });
+    expect(refused).toMatchObject({ok:false,status:409});
   });
 
   it("protects highest issued number outside restored older backup and enforces floor across ALL 4 issuance paths", async () => {
@@ -219,7 +204,7 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
 
     // Backup snapshot point is currently at AQ-07001.
     // Now issue AQ-07002 and AQ-07003 AFTER the backup was taken:
-    const postBackupA = await db.createPatient({
+    const postBackupA = await createStudioPatient({
       fullName: "مريض بعد النسخة ١",
       phone: "771007002",
       altPhone: null,
@@ -229,7 +214,7 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
       medicalAlert: null,
       note: null,
     });
-    const postBackupB = await db.createPatient({
+    const postBackupB = await createStudioPatient({
       fullName: "مريض بعد النسخة ٢",
       phone: "771007003",
       altPhone: null,
@@ -258,6 +243,15 @@ describe("Batch 2: Patient Numbering, Sovereign Owner Binding, Concurrency & Res
     expect(reconciled.activePrefix).toBe("AQ");
     expect(reconciled.protectedThrough).toBe("7003");
     expect(reconciled.nextIssuable).toBe("AQ-07004");
+
+    const {loadMigrationFiles,migrate}=await import("../lib/migrations");
+    await migrate(pool,{apply:true,files:await loadMigrationFiles()});
+    await expect(pool.query("SELECT aqlan_allocate_patient_number()")).rejects.toThrow("patient_number_issuance_held");
+    const independent=JSON.parse(await readFile(path.join(tempAuthorityDir,"patient-numbering-state.json"),"utf8")).lineages[syntheticLineage];
+    const {handoffStudioNumbering}=await import("../lib/studio-numbering-handoff");
+    await handoffStudioNumbering(pool,{lineage:syntheticLineage,generation:independent.generation,
+      sha256:createHash("sha256").update(JSON.stringify(independent)).digest("hex")});
+    await db.ensureSchema();
 
     // Verify all 4 issuance paths obey the external floor (AQ-07004 .. AQ-07007):
     // Path 1: Ordinary registration (createPatient / createPatientWithDuplicateReview)

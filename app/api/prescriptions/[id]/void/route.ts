@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalPrescriptionVoidPost } from "@/lib/canonical-clinical-remaining";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { findUserByUsername, getPrescription, voidPrescription } from "@/lib/db";
@@ -31,6 +32,8 @@ export const dynamic = "force-dynamic";
  * السبب، والزمن.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const canonical = await canonicalPrescriptionVoidPost(request, (await context.params).id);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

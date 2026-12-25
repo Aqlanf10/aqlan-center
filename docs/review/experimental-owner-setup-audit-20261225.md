@@ -1,0 +1,5 @@
+# Review correction on 9f11b5d
+Owner setup GET previously honoured admin role labels and then read from a second pool connection outside session authority. Now the exact sealed owner receives an admitted bounded snapshot projection, without environment identifiers or legacy challenge. Legacy marker-free read/write unchanged; canonical POST remains held. HR unchanged metadata avoids sending historical employment values, so unknown historical facts are not overwritten or treated as termination. Real lifecycle remains a separate authorized command.
+Known limitation: /api/auth/logout expires the cookie but does not invalidate a copied token. Do not claim per-session revocation; independent token identifier and server-enforced revocation design/tests are required. No blanket all-device owner logout was implemented.
+
+Executed real PostgreSQL 18.6 targeted canonical-owner-setup-read: 5/5 passed (protected owner, zero-grant admin, settings-granted admin, doctor, stale account). HTTP/browser witnesses added, pending integrated build.

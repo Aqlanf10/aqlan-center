@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { financeSummaryFixture as full } from "./fixtures/finance-summary";
 import { financeReportAccess, projectFinanceSummary, type VisibleFinanceSummary } from "../lib/finance-report-visibility";
+import type { SessionInfo } from "../components/SessionProvider";
 import { parseDoctorPermissions } from "../lib/doctor-permissions";
 
 // Execute the real component's effects and render output without browser/DB.
 const harness = vi.hoisted(() => ({
-  states: [] as unknown[], cursor: 0, effects: [] as (() => void | (() => void))[],
+  states: [] as unknown[], cursor: 0, effects: [] as (() => void | (() => void))[],session:null as SessionInfo|null,
 }));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -24,6 +25,10 @@ vi.mock("../components/SettingsProvider", () => ({ useSetting: () => "Synthetic 
 vi.mock("../components/Icon", () => ({ Logo: () => null }));
 vi.mock("../components/PrintButton", () => ({ PrintButton: () => createElement("button", { "data-testid": "print-report" }, "Print") }));
 vi.mock("../components/financeLinks", () => ({ financeLinks: () => [] }));
+// The page now deliberately refuses to mount before an authenticated session.
+// Existing report fixtures represent an admitted legacy reader, not a guest.
+vi.mock("../components/SessionProvider",()=>({useSession:()=>harness.session}));
+vi.mock("../components/FinanceNavigation",()=>({FinanceNavigation:()=>null}));
 import FinanceReportsPage from "../app/finance/reports/page";
 
 const revenueOnly = projectFinanceSummary(full, financeReportAccess("doctor", parseDoctorPermissions({ canViewClinicRevenue: true })))!;
@@ -51,6 +56,7 @@ function noRestricted(html: string) {
 }
 beforeEach(() => {
   harness.states = [full.from, full.to, null, true, null];
+  harness.session={username:"synthetic-reader",role:"doctor",permissions:parseDoctorPermissions({canViewClinicRevenue:true})};
   vi.stubGlobal("fetch", vi.fn());
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -206,5 +212,22 @@ describe("financial report selected-period identity", () => {
     harness.states[1] = full.to;
     // The normalized payload is equal but this selected request has not loaded.
     noReport(render());
+  });
+});
+
+describe("authenticated canonical report page boundary",()=>{
+  it("never mounts a report without a session, with a label alone, or for reception",()=>{
+    harness.states[2]=loaded(full);harness.states[3]=false;
+    for(const session of [null,{username:"syn",role:"admin",canonical:true,capabilities:[]},{username:"syn",role:"reception",canonical:true,capabilities:["reports.financial.view"]}] as const){
+      harness.session=session as SessionInfo|null;const html=render();
+      noRestricted(html);expect(html).not.toContain('data-testid="print-report"');expect(harness.effects).toHaveLength(0);expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+  it("shows authorized data without print until an independent export grant is present",()=>{
+    harness.states[2]=loaded(revenueOnly);harness.states[3]=false;
+    harness.session={username:"syn",role:"accountant",canonical:true,capabilities:["reports.financial.view"]};
+    expect(render()).toContain("خدمة تجريبية");expect(render()).not.toContain('data-testid="print-report"');
+    harness.session.capabilities=["reports.financial.view","reports.export"];
+    expect(render()).toContain('data-testid="print-report"');
   });
 });

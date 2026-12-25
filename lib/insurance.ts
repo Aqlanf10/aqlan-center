@@ -134,6 +134,26 @@ export interface PatientInsuranceSummary {
   }>;
 }
 
+export const INSURANCE_RECEIVABLE_PAGE_SIZE=100;
+export interface InsuranceReceivableFilters {
+  companyId?:number;currency?:Currency;approvalOffset?:number;paymentOffset?:number;
+}
+export interface InsuranceReceivablePage {offset:number;limit:number;total:number}
+export interface InsuranceReceivablePagination {approvals:InsuranceReceivablePage;payments:InsuranceReceivablePage}
+/** Explicit malformed filters must not silently expand the requested financial report. */
+export function parseInsuranceReceivableFilters(params:URLSearchParams):InsuranceReceivableFilters|null{
+  for(const key of params.keys())if(!["companyId","currency","approvalOffset","paymentOffset"].includes(key)||params.getAll(key).length!==1)return null;
+  const result:InsuranceReceivableFilters={};
+  for(const name of ["companyId","approvalOffset","paymentOffset"] as const){
+    const raw=params.get(name);if(raw===null)continue;
+    if(!/^(0|[1-9][0-9]{0,9})$/.test(raw)||Number(raw)>2147483647||name==="companyId"&&raw==="0")return null;
+    result[name]=Number(raw);
+  }
+  const currency=params.get("currency");
+  if(currency!==null){if(!(CURRENCIES as readonly string[]).includes(currency))return null;result.currency=currency as Currency;}
+  return result;
+}
+
 export interface InsurerCurrencySummary {
   currency: Currency;
   approvalCount: number;

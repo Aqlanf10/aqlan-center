@@ -10,10 +10,10 @@
   },
   "overrides": {
     "tailwindcss@3.4.19": {
-      "postcss-selector-parser": "7.1.6"
+      "postcss-selector-parser": "7.1.8"
     },
     "postcss-nested@6.2.0": {
-      "postcss-selector-parser": "7.1.6"
+      "postcss-selector-parser": "7.1.8"
     }
   }
 }

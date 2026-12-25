@@ -63,7 +63,10 @@ export async function POST(request: Request) {
       },
       200,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "TRIAL_BALANCE_LEGACY_SCHEDULER_UNAVAILABLE") {
+      return noStore({ ok: false, reason: "scheduler_unavailable", message: "الفحص المجدول غير مهيّأ لمستلمي التنبيهات في وضع الهوية الموحّدة." }, 503);
+    }
     return noStore({ ok: false, message: "تعذّرت جولة فحص توازن الميزانية اليومي." }, 500);
   }
 }

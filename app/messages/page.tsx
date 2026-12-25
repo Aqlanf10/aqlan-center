@@ -1,5 +1,6 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
 import { ExternalMessages } from "@/components/ExternalMessages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -93,6 +94,12 @@ interface ReplyContext {
 const POLL_MS = 5_000;
 
 export default function MessagesPage() {
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  if (canonical && !session.isOwner && !session.capabilities?.includes("messages.use")) return <p role="status">الرسائل غير متاحة لصلاحياتك.</p>;
+  return <MessagesContent key={canonical ? JSON.stringify([session.username,session.isOwner,session.capabilities,session.patientScope]) : "legacy"} patientMessages={!canonical || session.isOwner === true || session.patientScope === "all" || session.patientScope === "own"} />;
+}
+function MessagesContent({ patientMessages }: { patientMessages: boolean }) {
   const searchParams = useSearchParams();
   const [tab, setTab] = useState<ConversationTab>("staff");
   /* (MSG-1) الداخلية كما كانت، والقنوات الخارجية (واتساب/نصية/بريد) في وضعٍ مستقل. */
@@ -104,6 +111,10 @@ export default function MessagesPage() {
   const [filter, setFilter] = useState("");
   const [active, setActive] = useState<Active | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadedChat, setLoadedChat] = useState<string | null>(null);
+  const chatGeneration = useRef(0);
+  const conversationGeneration = useRef(0);
+  const chatKey = (target: Active | null) => target ? `${target.kind}:${target.id}` : null;
   const [error, setError] = useState<string | null>(null);
   const [loadingChat, setLoadingChat] = useState(false);
   const [ready, setReady] = useState(false);
@@ -115,21 +126,25 @@ export default function MessagesPage() {
   const lastSeenIdRef = useRef<number | null>(null);
 
   const loadConversations = useCallback(async () => {
+    const generation = ++conversationGeneration.current;
     try {
       const response = await fetch("/api/messages?conversations=1", { cache: "no-store" });
       const payload = await response.json();
+      if (generation !== conversationGeneration.current) return;
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر تحميل المحادثات.");
       setStaff(payload.staff ?? []);
-      setPatients(payload.patients ?? []);
+      setPatients(patientMessages ? payload.patients ?? [] : []);
       setBroadcast(payload.broadcast ?? null);
       if (typeof payload.meUserId === "number") setMyUserId(payload.meUserId);
       setError(null);
     } catch (loadError) {
+      if (generation !== conversationGeneration.current) return;
+      setStaff([]); setPatients([]); setBroadcast(null); setMyUserId(null);
       setError(loadError instanceof Error ? loadError.message : "تعذّر تحميل المحادثات.");
     } finally {
-      setReady(true);
+      if (generation === conversationGeneration.current) setReady(true);
     }
-  }, []);
+  }, [patientMessages]);
 
   const chatQuery = useCallback((target: Active): string => {
     if (target.kind === "user") return `withUser=${target.id}`;
@@ -138,18 +153,23 @@ export default function MessagesPage() {
   }, []);
 
   const loadChat = useCallback(async (target: Active) => {
-    setLoadingChat(true);
+    const generation = ++chatGeneration.current;
+    const targetKey = `${target.kind}:${target.id}`;
+    setMessages([]); setLoadedChat(null); setLoadingChat(true);
     try {
       const response = await fetch(`/api/messages?${chatQuery(target)}`, { cache: "no-store" });
       const payload = await response.json();
+      if (generation !== chatGeneration.current || `${activeRef.current?.kind}:${activeRef.current?.id}` !== targetKey) return;
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر تحميل المحادثة.");
-      setMessages(payload.messages ?? []);
+      setMessages(payload.messages ?? []); setLoadedChat(targetKey);
       lastSeenIdRef.current = payload.messages?.at(-1)?.id ?? null;
       setError(null);
     } catch (loadError) {
+      if (generation !== chatGeneration.current) return;
+      setMessages([]); setLoadedChat(null);
       setError(loadError instanceof Error ? loadError.message : "تعذّر تحميل المحادثة.");
     } finally {
-      setLoadingChat(false);
+      if (generation === chatGeneration.current) setLoadingChat(false);
     }
   }, [chatQuery]);
 
@@ -157,7 +177,7 @@ export default function MessagesPage() {
   useEffect(() => {
     void loadConversations();
     const patientParam = Number(searchParams.get("patient"));
-    if (Number.isInteger(patientParam) && patientParam > 0) {
+    if (patientMessages && Number.isInteger(patientParam) && patientParam > 0) {
       setTab("patients");
       setActive({
         kind: "patient",
@@ -166,10 +186,11 @@ export default function MessagesPage() {
         subtitle: `ملف رقم ${patientParam}`,
       });
     }
-  }, [loadConversations, searchParams]);
+  }, [loadConversations, searchParams, patientMessages]);
 
   useEffect(() => {
     if (active) void loadChat(active);
+    return () => { chatGeneration.current += 1; };
   }, [active, loadChat]);
 
   // استطلاع التحديث ما دامت الشاشة ظاهرة — ونغمة عند كل وارد جديد من غيري،
@@ -179,11 +200,14 @@ export default function MessagesPage() {
       if (document.visibilityState !== "visible") return;
       const target = activeRef.current;
       if (target) {
+        const targetKey = `${target.kind}:${target.id}`, generation = chatGeneration.current;
         void fetch(`/api/messages?${chatQuery(target)}`, { cache: "no-store" })
           .then(async (response) => {
-            if (!response.ok) return;
             const payload = await response.json();
+            if (generation !== chatGeneration.current || `${activeRef.current?.kind}:${activeRef.current?.id}` !== targetKey) return;
+            if (!response.ok) { setMessages([]); setLoadedChat(null); setError(payload?.message ?? "تعذّر التحقق من المحادثة."); return; }
             const next: ChatMessage[] = payload.messages ?? [];
+            setLoadedChat(targetKey);
             const lastId = next.at(-1)?.id ?? null;
             const prevSeen = lastSeenIdRef.current;
             if (lastId !== null && prevSeen !== null && lastId > prevSeen) {
@@ -220,7 +244,8 @@ export default function MessagesPage() {
     fileName?: string; fileMime?: string; fileSize?: number; fileData?: string;
     replyToId?: number | null; urgent?: boolean;
   }) => {
-    if (!active) return;
+    if (!active || loadedChat !== `${active.kind}:${active.id}`) throw new Error("تحقق من المحادثة قبل الإرسال.");
+    const targetKey = loadedChat;
     const to = active.kind === "user"
       ? { type: "user", id: active.id }
       : active.kind === "patient"
@@ -233,11 +258,12 @@ export default function MessagesPage() {
     });
     const created = await response.json();
     if (!response.ok) throw new Error(created?.message ?? "تعذّر إرسال الرسالة.");
-    setMessages((current) => [...current, created as ChatMessage]);
-    lastSeenIdRef.current = created.id;
-    setReplyTo(null);
+    if (`${activeRef.current?.kind}:${activeRef.current?.id}` === targetKey) {
+      setMessages(current => current.some(message => message.id === created.id) ? current : [...current, created as ChatMessage]);
+      lastSeenIdRef.current = created.id; setReplyTo(null);
+    }
     void loadConversations();
-  }, [active, loadConversations]);
+  }, [active, loadedChat, loadConversations]);
 
   const saveEdit = useCallback(async (body: string) => {
     if (!editing) return;
@@ -331,14 +357,14 @@ export default function MessagesPage() {
 
   const grouped = useMemo(() => {
     const groups: { label: string; items: ChatMessage[] }[] = [];
-    for (const message of messages) {
+    for (const message of loadedChat === chatKey(active) ? messages : []) {
       const label = daySeparatorLabel(message.createdAt);
       const last = groups[groups.length - 1];
       if (last && last.label === label) last.items.push(message);
       else groups.push({ label, items: [message] });
     }
     return groups;
-  }, [messages]);
+  }, [messages, loadedChat, active]);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -352,13 +378,13 @@ export default function MessagesPage() {
           className={`rounded-lg py-1.5 text-xs font-black ${mode === "internal" ? "bg-white text-navy-900 shadow-xs" : "text-slate-500"}`}>
           الداخلية والبوابة
         </button>
-        <button type="button" role="tab" aria-selected={mode === "external"} onClick={() => setMode("external")}
+        {patientMessages ? <button type="button" role="tab" aria-selected={mode === "external"} onClick={() => setMode("external")}
           className={`rounded-lg py-1.5 text-xs font-black ${mode === "external" ? "bg-white text-navy-900 shadow-xs" : "text-slate-500"}`}>
           واتساب · رسائل نصية · بريد
-        </button>
+        </button> : null}
       </div>
 
-      {mode === "external" ? <ExternalMessages /> : null}
+      {mode === "external" && patientMessages ? <ExternalMessages /> : null}
 
       {mode === "internal" && error && (
         <p className="mb-4 rounded-xl border border-danger-200 bg-danger-50 p-3 text-sm font-bold text-danger-800" role="alert">
@@ -385,7 +411,7 @@ export default function MessagesPage() {
               >
                 الطاقم
               </button>
-              <button
+              {patientMessages ? <button
                 type="button"
                 onClick={() => setTab("patients")}
                 className={`relative rounded-lg py-1.5 text-xs font-black transition-colors ${
@@ -406,7 +432,7 @@ export default function MessagesPage() {
                     {totalUnread}
                   </span>
                 )}
-              </button>
+              </button> : null}
             </div>
             <div className="relative">
               <Icon name="search" className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -550,7 +576,7 @@ export default function MessagesPage() {
               </div>
 
               <footer className="border-t border-slate-200 bg-white p-3">
-                <ChatComposer
+                <ChatComposer key={chatKey(active)} disabled={loadingChat || loadedChat !== chatKey(active)}
                   onSendText={(body, options) => sendMessage({
                     body, kind: "text",
                     replyToId: options?.replyToId ?? null,

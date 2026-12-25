@@ -12,6 +12,7 @@ import { FOLLOWUP_SERVICE_REVIEW_MESSAGE, isPeriodicFollowupService } from "@/li
 import type { DoctorSlot } from "@/lib/appointment-availability";
 import { parseDoctorAvailabilityResponse } from "@/lib/appointment-availability-contract";
 import { useReturnBookingContext } from "./useReturnBookingContext";
+import { useNearbyBooking } from "./useNearbyBooking";
 import type { ReturnBookingSource } from "@/lib/return-booking-source";
 
 function tomorrow() {
@@ -35,6 +36,7 @@ function periodicFollowupService(services: AppointmentService[]) {
 }
 
 export function QuickAppointmentModal({
+  governedCalendar,
   patientId,
   patientName,
   bookingIntent,
@@ -44,6 +46,12 @@ export function QuickAppointmentModal({
   onClose,
   onSuccess,
 }: {
+  /** Calendar only: no finance directory, no inferred legacy role. Writes are re-admitted on the server. */
+  governedCalendar?: {
+    date: string; doctors: { id: number; name: string }[]; chairs: number;
+    createPatient: boolean; catalogue: boolean; waiting: boolean; override: boolean;
+    onBooked: (date: string) => void;
+  };
   patientId?: number;
   patientName?: string;
   /** Explicit entry-point intent; ordinary quick booking retains its defaults. */
@@ -56,6 +64,10 @@ export function QuickAppointmentModal({
   onSuccess: () => void;
 }) {
   const formId = useId();
+  const governed = !!governedCalendar;
+  const mayCreate = !governedCalendar || governedCalendar.createPatient;
+  const mayReadCatalogue = !governedCalendar || governedCalendar.catalogue;
+  const fileRequest = useRef<{ key: string; requestId: string } | null>(null);
   const initialType = bookingIntent === "ortho_follow_up" ? "follow_up" : "consultation";
   const initialDuration = APPOINTMENT_TYPES.find((type) => type.id === initialType)!.defaultDuration;
   const bookingChoiceEdited = useRef(false);
@@ -70,7 +82,7 @@ export function QuickAppointmentModal({
   const [matches, setMatches] = useState<PatientMatch[]>([]);
   const [phone, setPhone] = useState("");
 
-  const [date, setDate] = useState(tomorrow);
+  const [date, setDate] = useState(() => governedCalendar?.date ?? tomorrow());
   const [time, setTime] = useState("16:00");
   const [appointmentType, setAppointmentType] = useState<string>(initialType);
   const [duration, setDuration] = useState(String(initialDuration));
@@ -78,7 +90,7 @@ export function QuickAppointmentModal({
   const [busy, setBusy] = useState(false);
   const bookingInFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [doctors, setDoctors] = useState<{ id: number; name: string }[]>([]);
+  const [directory, setDoctors] = useState<{ id: number; name: string }[]>([]);
   const [selectedDoctorId, setSelectedDoctorId] = useState<number | undefined>();
   const [doctorSlots, setDoctorSlots] = useState<DoctorSlot[] | null>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
@@ -89,16 +101,18 @@ export function QuickAppointmentModal({
      النموذج إلى الأنواع المدمجة بدل أن يعجز عن الحجز: الاستقبال لا تنتظر شبكة. */
   const [services, setServices] = useState<AppointmentService[]>([]);
   const [selectedServiceId, setSelectedServiceId] = useState<number | undefined>();
-  const [chairs, setChairs] = useState(0);
+  const [catalogueChairs, setChairs] = useState(0);
+  const doctors = governedCalendar?.doctors ?? directory;
+  const chairs = governed ? governedCalendar.chairs : catalogueChairs;
   const [chairNo, setChairNo] = useState<string>("");
-  const hasReturnSource = Boolean(returnBookingSource);
+  const isReturnBooking = Boolean(returnBookingSource) || appointmentType === "follow_up" || services.some(service => service.id === selectedServiceId && isPeriodicFollowupService(service));
   const returnCtx = useReturnBookingContext({
     patientId: selectedPatientId,
     source: returnBookingSource ?? null,
-    enabled: Boolean(hasReturnSource && isOpen),
+    enabled: Boolean(isReturnBooking && isOpen),
     locked: busy,
   });
-  const effectiveDoctorId = hasReturnSource ? returnCtx.verified?.doctorId : selectedDoctorId;
+  const effectiveDoctorId = isReturnBooking ? returnCtx.verified?.doctorId : selectedDoctorId;
   const chairForAvailability = services.find((service) => service.id === selectedServiceId)?.requiresChair === false
     ? "" : chairNo;
   const isNewPatientForBooking = !selectedPatientId || newPatientCreated;
@@ -108,14 +122,18 @@ export function QuickAppointmentModal({
     isOpen, effectiveDoctorId ?? null, date, duration, selectedServiceId ?? null,
     appointmentType, chairForAvailability, isNewPatientForBooking,
   ]);
+
   const ownsSlots = slotsContext === availabilityContext;
   const visibleDoctorSlots = ownsSlots ? doctorSlots : null;
   /* التجاوز لا يُطلب قبل الرفض: يظهر الحقل حين يقول الخادم إن الوقت ممتلئ وإن
      لصاحب الجلسة صلاحيةً — فلا يتعوّد أحدٌ كتابة سببٍ لا يحتاجه. */
-  const [conflict, setConflict] = useState<
-    { message: string; reasons: string[]; overrideHint: string; canOverride: boolean } | null
+  const [refusal, setConflict] = useState<
+    { message: string; reasons: string[]; overrideHint: string; canOverride: boolean; key: string } | null
   >(null);
+  const bookingKey = (id?: number) => JSON.stringify([id, date, time, duration, appointmentType, selectedDoctorId, selectedServiceId, chairNo, returnCtx.fingerprint]);
+  const conflict = !governed || refusal?.key === bookingKey(selectedPatientId) ? refusal : null;
   const [overrideReason, setOverrideReason] = useState("");
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([patientId, isOpen, newPatientCreated || !selectedPatientId ? patientQuery : selectedPatientId, date, time, duration, appointmentType, note, selectedDoctorId, selectedServiceId, chairNo, overrideReason, returnCtx.fingerprint]));
   /* الرفض بلا وجهةٍ يعني مريضًا ضاع. فمن رُدّ يُكتب في قائمة الانتظار من
      اللوحة نفسها التي ردّته — لا من شاشةٍ أخرى يُنسى الانتقال إليها. */
   const [waitingBusy, setWaitingBusy] = useState(false);
@@ -132,7 +150,7 @@ export function QuickAppointmentModal({
   const [waitingSameDay, setWaitingSameDay] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || governed) return;
     void (async () => {
       try {
         const res = await fetch("/api/parties?kind=doctor");
@@ -150,7 +168,7 @@ export function QuickAppointmentModal({
         /* ignore */
       }
     })();
-  }, [isOpen]);
+  }, [isOpen, governed]);
 
   useEffect(() => {
     setSlotsContext(availabilityContext);
@@ -197,7 +215,7 @@ export function QuickAppointmentModal({
   }, [availabilityContext, isOpen, effectiveDoctorId, date, duration, selectedServiceId, appointmentType, chairForAvailability, isNewPatientForBooking]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !mayReadCatalogue) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -224,7 +242,7 @@ export function QuickAppointmentModal({
       }
     })();
     return () => controller.abort();
-  }, [isOpen, bookingIntent, catalogueAttempt]);
+  }, [isOpen, bookingIntent, catalogueAttempt, mayReadCatalogue]);
 
   useEffect(() => {
     if (patientId) {
@@ -292,7 +310,7 @@ export function QuickAppointmentModal({
    */
   const addToWaitingList = async (patientOverride?: number) => {
     const targetPatient = patientOverride ?? selectedPatientId;
-    if (waitingBusy || !targetPatient) return;
+    if (waitingBusy || !targetPatient || (governedCalendar && (!governedCalendar.waiting || !conflict))) return;
     /* ولا يُسجَّل قبل أن يُجاب سؤالُ اليوم نفسه — الزرّ معطَّل، وهذا حارسٌ ثانٍ. */
     if (waitingSameDay === null) return;
     setWaitingBusy(true);
@@ -315,6 +333,10 @@ export function QuickAppointmentModal({
         }),
       });
       const data = await res.json().catch(() => null);
+      if (governed && (res.status !== 201 || data?.patientId !== targetPatient || !Number.isSafeInteger(data?.id))) {
+        setError(data?.message ?? "تعذّر تأكيد التسجيل. راجع قائمة الانتظار قبل إعادة المحاولة.");
+        return;
+      }
       setWaitingNote(res.ok
         ? "سُجِّل في قائمة الانتظار بتفضيلاته — سيُنادى إن شغر مكانٌ يناسبه."
         : (data?.message ?? "تعذّر التسجيل في قائمة الانتظار."));
@@ -334,11 +356,12 @@ export function QuickAppointmentModal({
       setError(FOLLOWUP_SERVICE_REVIEW_MESSAGE);
       return;
     }
-    if (hasReturnSource && (!returnCtx.ready || !returnCtx.isCurrent())) {
+    if (isReturnBooking && (!returnCtx.ready || !returnCtx.isCurrent())) {
       setError("يرجى التحقق من الطبيب المسؤول الحالي للحالة قبل تأكيد الموعد.");
       return;
     }
     const name = (patientQuery || selectedPatientName).trim();
+    if (!selectedPatientId && !mayCreate) { setError("اختر ملف مريض من نتائج البحث."); return; }
     if (!selectedPatientId && !name) {
       setError("يرجى اختيار مريض أو كتابة اسم المريض الجديد.");
       return;
@@ -359,16 +382,26 @@ export function QuickAppointmentModal({
       if (!targetId) {
         // Create new patient on the fly
         try {
+          const key = JSON.stringify([name, phone.trim()]);
+          if (governed && fileRequest.current?.key !== key) fileRequest.current = { key, requestId: crypto.randomUUID() };
           const pRes = await fetch("/api/patients", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fullName: name, phone: phone.trim() }),
+            body: JSON.stringify({ fullName: name, phone: phone.trim(), ...(governed ? { requestId: fileRequest.current?.requestId } : {}) }),
           });
           if (!pRes.ok) {
-            setError("تعذّر إنشاء ملف للمريض الجديد.");
+            const pPayload = await pRes.json().catch(() => null);
+            setError(
+              (governed || pPayload?.code === "patient_number_issuance_held") && typeof pPayload?.message === "string"
+                ? pPayload.message
+                : "تعذّر إنشاء ملف للمريض الجديد."
+            );
             return;
           }
           const newP = await pRes.json();
+          if (governed && (!Number.isSafeInteger(newP?.id) || newP.id <= 0)) {
+            setError("تعذّر تأكيد رقم الملف. راجع ملفات المرضى قبل إعادة المحاولة."); return;
+          }
           targetId = newP.id;
           isNewPatient = true;
           setNewPatientCreated(true);
@@ -393,15 +426,15 @@ export function QuickAppointmentModal({
         serviceId: selectedServiceId || undefined,
         appointmentType: appointmentType || undefined,
         bookingIntent: guardedFollowup ? "ortho_follow_up" : undefined,
-        ...(hasReturnSource ? {} : { doctorId: selectedDoctorId || undefined }),
+        ...(isReturnBooking ? {} : { doctorId: selectedDoctorId || undefined }),
         note: note.trim() || undefined,
         chairNo: chairApplies && chairNo ? Number(chairNo) : undefined,
         isNewPatient,
-        overrideReason: overrideReason.trim() || undefined,
-        ...(hasReturnSource ? returnCtx.payload : {}),
+        overrideReason: !governed || conflict?.canOverride ? overrideReason.trim() || undefined : undefined,
+        ...(isReturnBooking ? returnCtx.payload : {}),
       };
 
-      const res = await fetch("/api/appointments", {
+      const res = await bookingFetch("/api/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(appointmentBody),
@@ -411,7 +444,7 @@ export function QuickAppointmentModal({
       if (res.status === 409 && data) {
         const code = typeof data.code === "string" ? data.code : "";
         const isResponsibilityConflict =
-          hasReturnSource &&
+          isReturnBooking &&
           (code.startsWith("return_source_") ||
             code.startsWith("responsibility_") ||
             code === "ortho_booking_source_changed" ||
@@ -425,11 +458,16 @@ export function QuickAppointmentModal({
         /* ليس خطأ إدخال: اليوم ممتلئ. تُعرض الأسباب والبديل، ويُفتح حقل السبب
            لمن يملك الصلاحية — ولا يُغلق النموذج فيفقد ما كُتب فيه. */
         setWaitingNote(null);
+        if (governed && (!Array.isArray(data.reasons) || data.kind === "nearby_patient_appointments")) {
+          setConflict(null); setError(data.message ?? "تعذّر تأكيد الحجز."); return;
+        }
+        if (governed) { setWaitingDays([]); setWaitingSameDay(null); setWaitingShift("any"); setWaitingStep(false); setOverrideReason(""); }
         setConflict({
+          key: bookingKey(targetId),
           message: String(data.message ?? "لا يمكن الحجز في هذا الوقت."),
           reasons: Array.isArray(data.reasons) ? data.reasons.map(String) : [],
           overrideHint: String(data.overrideHint ?? ""),
-          canOverride: data.canOverride === true,
+          canOverride: data.canOverride === true && (!governedCalendar || governedCalendar.override),
         });
         setError(data.suggestionMessage ? String(data.suggestionMessage) : null);
         return;
@@ -440,6 +478,14 @@ export function QuickAppointmentModal({
           bookingStarted.current = false;
         }
         setError(data?.message ?? "تعذّر حجز الموعد.");
+        return;
+      }
+      if (governedCalendar) {
+        if (res.status !== 201 || !Number.isSafeInteger(data?.id) || data?.patientId !== targetId || data?.scheduledDate !== date) {
+          setError("تعذّر تأكيد الحجز. راجع جدول المواعيد قبل إعادة المحاولة."); return;
+        }
+        governedCalendar.onBooked(date);
+        onClose();
         return;
       }
       setConflict(null);
@@ -475,10 +521,12 @@ export function QuickAppointmentModal({
 
   return (
     <Modal onClose={onClose} labelledBy={`${formId}-title`} busy={busy} initialFocus="input">
+      {nearbyBookingDialog}
       {/* Include conflict/override and search-result controls as well as the form.
           Native disabling prevents pointer and keyboard edits during both writes. */}
       <fieldset
-        disabled={busy}
+        disabled={busy || waitingBusy}
+        data-testid={governed ? "booking-form" : undefined}
         aria-labelledby={`${formId}-title`}
         className="min-w-0 w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
@@ -512,7 +560,7 @@ export function QuickAppointmentModal({
         )}
 
         {conflict && (
-          <div role="alert" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          <div role="alert" data-testid={governed ? "booking-conflict" : undefined} className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
             <p className="font-black">{conflict.message}</p>
             {conflict.reasons.length > 0 && (
               <ul className="mt-1.5 list-disc space-y-0.5 pr-4 font-semibold">
@@ -521,7 +569,7 @@ export function QuickAppointmentModal({
             )}
             <p className="mt-2 font-bold text-amber-800">{conflict.overrideHint}</p>
 
-            <div className="mt-2.5 border-t border-amber-200 pt-2.5">
+            {(!governedCalendar || governedCalendar.waiting) && <div className="mt-2.5 border-t border-amber-200 pt-2.5">
               {waitingNote ? (
                 <p className="font-bold text-emerald-800">{waitingNote}</p>
               ) : (
@@ -654,7 +702,7 @@ export function QuickAppointmentModal({
                   )}
                 </>
               )}
-            </div>
+            </div>}
             {conflict.canOverride && (
               <div className="mt-2">
                 <label htmlFor={`${formId}-override`} className="mb-1 block font-bold">
@@ -674,6 +722,8 @@ export function QuickAppointmentModal({
         )}
 
         <form onSubmit={handleSubmit} aria-describedby={error ? `${formId}-error` : undefined} className="space-y-3.5">
+          {governed && patientId && <input aria-label="المريض" readOnly value={selectedPatientName}
+            className="w-full rounded-xl border border-navy-200 bg-navy-50 px-3 py-2 text-sm" />}
           {!patientId && (
             <div className="relative">
               <label htmlFor={`${formId}-patient`} className="mb-1 block text-xs font-bold text-slate-700">المريض</label>
@@ -702,7 +752,7 @@ export function QuickAppointmentModal({
                     type="text"
                     value={patientQuery}
                     onChange={(e) => setPatientQuery(e.target.value)}
-                    placeholder="ابحث بالاسم أو اكتب اسم مريض جديد…"
+                    placeholder={mayCreate ? "ابحث بالاسم أو اكتب اسم مريض جديد…" : "ابحث عن مريض مسجّل…"}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-navy-800"
                   />
                   {matches.length > 0 && (
@@ -728,7 +778,7 @@ export function QuickAppointmentModal({
                       ))}
                     </ul>
                   )}
-                  <input
+                  {mayCreate && <input
                 id={`${formId}-phone`}
                     aria-label="رقم الهاتف لمريض جديد"
                     type="tel"
@@ -737,7 +787,7 @@ export function QuickAppointmentModal({
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="رقم الهاتف (لمريض جديد)"
                     className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-navy-800"
-                  />
+                  />}
                 </>
               )}
             </div>
@@ -855,7 +905,7 @@ export function QuickAppointmentModal({
             </select>
           </div>
 
-          {hasReturnSource ? (
+          {isReturnBooking ? (
             <div>
               {returnCtx.view}
               {onOpenCaseResponsibility && !returnCtx.verified && returnCtx.verified === null && returnBookingSource?.kind === "ortho_case" ? (
@@ -982,7 +1032,7 @@ export function QuickAppointmentModal({
             </button>
             <button
               type="submit"
-              disabled={busy || needsFollowupService || (hasReturnSource && !returnCtx.ready)}
+              disabled={busy || (!mayCreate && !selectedPatientId) || needsFollowupService || (isReturnBooking && !returnCtx.ready)}
               className="flex-1 rounded-xl bg-navy-800 py-2 text-xs font-bold text-white shadow-xs hover:opacity-90 disabled:opacity-50"
             >
               {busy ? "جارٍ الحجز…" : "تأكيد الحجز"}

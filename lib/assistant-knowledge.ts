@@ -1,3 +1,4 @@
+import { isCiPlaceholderDatabase } from "./database-scope";
 /**
  * بنك المعرفة السريري والإداري الذكي لمركز د. عقلان لطب وتقويم الأسنان
  * (Aqlan Center Assistant Knowledge & Live Database Engine)
@@ -43,7 +44,7 @@ function isDbAvailable(): boolean {
   // تجنب محاولة الاتصال بخادم وهمي في بيئة الفحص الآلي CI أو عناوين الـ placeholder
   if (
     url.includes("127.0.0.1:5432/aqlan_center_ci") ||
-    url.includes("ci:ci@") ||
+    isCiPlaceholderDatabase(url) ||
     url.includes("ci-placeholder") ||
     url.includes("ep-ci-placeholder") ||
     (process.env.CI === "true" && url.includes("127.0.0.1"))

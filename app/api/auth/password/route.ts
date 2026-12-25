@@ -4,11 +4,13 @@ import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import { consumeStaffLoginAttempt, findUserByUsername, recordAudit, updateUser } from "@/lib/db";
 import {
-  SESSION_COOKIE, SESSION_DURATION_MS, createSessionToken, hashPassword,
+  SESSION_COOKIE, SESSION_DURATION_MS, createSessionToken, hashPassword, legacySessionEvidence,
   sessionCredentialVersion, sessionPermissionVersion, verifyPassword,
 } from "@/lib/auth";
 import { staffSessionCookieSecure } from "@/lib/sessionCookie";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { positiveOverridesForUser } from "@/lib/staff-access-server";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +27,9 @@ const MAX_PASSWORD_LENGTH = 200;
  * جلسةً جديدة فلا يُطرد من يغيّر كلمته.
  */
 export async function POST(request: Request) {
-  const session = await requireSession();
-  if (!session) {
+  const selected = await selectRequestStaffEnvelope();
+  const session = selected.kind === "canonical" || selected.kind === "denied" ? null : await requireSession();
+  if (selected.kind === "denied" || (!session && selected.kind !== "canonical")) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
   }
 
@@ -52,6 +55,31 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "اختر كلمة مرور جديدة تختلف عن الحالية." }, { status: 400 });
   }
 
+  if (selected.kind === "canonical") {
+    const headers = { "Cache-Control": "private, no-store" };
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(source).some(key => key !== "currentPassword" && key !== "newPassword")) {
+      return NextResponse.json({ message: "الطلب غير صالح." }, { status: 400, headers });
+    }
+    const { changeCanonicalSelfPassword, CanonicalSelfPasswordInputError } = await import("@/lib/canonical-self-password");
+    try {
+      const outcome = await changeCanonicalSelfPassword(selected.handle, { currentPassword, newPassword });
+      if (outcome.kind === "invalid_current") return NextResponse.json({ message: "كلمة المرور الحالية غير صحيحة." }, { status: 403, headers });
+      if (outcome.kind === "rate_limited") return NextResponse.json({ message: "محاولات كثيرة. أعد المحاولة بعد ربع ساعة." }, {
+        status: 429, headers: { ...headers, "Retry-After": String(outcome.retryAfterSeconds) },
+      });
+      const response = NextResponse.json({ ok: true, reloginRequired: true, message: "تغيّرت كلمة المرور. سجّل الدخول بالكلمة الجديدة؛ أُبطلت جميع الجلسات السابقة." }, { headers });
+      response.cookies.set(SESSION_COOKIE, "", { httpOnly: true, secure: staffSessionCookieSecure(request.headers.get("host")),
+        sameSite: "lax", path: "/", maxAge: 0 });
+      return response;
+    } catch (error) {
+      if (error instanceof CanonicalSelfPasswordInputError) return NextResponse.json({ message: error.message }, { status: 400, headers });
+      const { staffAdmissionRefusal } = await import("@/lib/staff-capability-editor");
+      const refusal = staffAdmissionRefusal(error);
+      return NextResponse.json({ message: refusal?.message ?? "تعذّر تغيير كلمة المرور. أعد المحاولة." }, { status: refusal?.status ?? 500, headers });
+    }
+  }
+  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
+
   try {
     const limit = await consumeStaffLoginAttempt(
       createHash("sha256").update(`password-change:${session.username.toLowerCase()}`).digest("hex"),
@@ -71,7 +99,9 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await hashPassword(newPassword);
-    const updated = await updateUser(user.id, { passwordHash });
+    const evidence=legacySessionEvidence(session);
+    if(!evidence)return NextResponse.json({message:"انتهت الجلسة. سجّل الدخول من جديد."},{status:401});
+    const updated = await updateUser(user.id, { passwordHash }, {actor:session.username,actorRole:session.role,reason:"تغيير كلمة المرور ذاتياً"}, {evidence,selfPassword:true});
     if (!updated) {
       return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
     }
@@ -81,12 +111,14 @@ export async function POST(request: Request) {
       actor: session.username, actorRole: session.role,
     }).catch(() => {});
 
+    const grantedCapabilities = await positiveOverridesForUser(updated.id).catch(() => []);
     const token = createSessionToken({
       userId: updated.id,
       username: updated.username,
       role: updated.role,
       expiresAt: Date.now() + SESSION_DURATION_MS,
       partyId: updated.partyId,
+      ...(grantedCapabilities.length ? { grantedCapabilities } : {}),
       credentialVersion: sessionCredentialVersion(passwordHash),
       // Match login issuance, using the current permissions returned by the update.
       ...(updated.role === "cashier" || updated.role === "accountant" ? {

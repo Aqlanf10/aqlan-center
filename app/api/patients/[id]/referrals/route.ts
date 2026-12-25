@@ -6,6 +6,10 @@ import { canAccessPatient } from "@/lib/patient-access";
 import { clinicalCapabilityOf } from "@/lib/clinical-identity";
 import { checkInternalReferralDraft, checkReferralDraft } from "@/lib/referrals";
 import { requireSession } from "@/lib/session";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
+import { readCanonicalReferrals } from "@/lib/canonical-patient-reads";
+import { canonicalReferralRoute, commandCanonicalReferralCreate } from "@/lib/canonical-referrals";
+
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +23,10 @@ function patientIdOf(raw: string): number | null {
 
 /** (P3-8) إحالات المريض — يراها كل من يملك الوصول إلى ملفه. */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  // Canonical identity (M2 slice 4): owning snapshot, patient inside the scope, projection by grant.
+  const canonical = await canonicalPatientGet((await params).id, readCanonicalReferrals, "تعذّر تحميل الإحالات.");
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return denied();
   const patientId = patientIdOf((await params).id);
@@ -38,6 +46,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
  * (الفحص المركزي نفسه الذي يحرس الوصفات). الاستقبال يسجّل النتيجة ولا يصدر الخطاب.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  /* M2 slice 73: clinical.referrals.manage, the clinician link as issuer, patient scope, requestKey. */
+  const { id } = await params;
+  const canonical = await canonicalReferralRoute(request, (handle, body) => commandCanonicalReferralCreate(handle, id, body), "تعذّر حفظ الإحالة. أعد المحاولة.", 201);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return denied();
   const patientId = patientIdOf((await params).id);

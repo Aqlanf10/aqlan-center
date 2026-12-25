@@ -11,6 +11,10 @@ import {
 } from "@/lib/db";
 import { LAPSE_OPTIONS } from "@/lib/recall";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalPatientReadFailure, canonicalPatientWriteFailure } from "@/lib/canonical-patient-http";
+import { readCanonicalRecall, recallWeeks, commandCanonicalRecallContact, CanonicalRecallRefusal } from "@/lib/canonical-recall";
+
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +22,18 @@ const denied = () =>
   NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
 
 export async function GET(request: Request) {
+  // M2 slice 24: a canonical envelope reads the lists inside its patient scope in one
+  // owning snapshot; it never falls back to the legacy session.
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      return NextResponse.json(await readCanonicalRecall(selected.handle, recallWeeks(new URL(request.url).searchParams.get("weeks"))), { headers: NO_STORE });
+    } catch (error) {
+      return canonicalPatientReadFailure(error, "تعذّر تحميل قائمة المتابعة.");
+    }
+  }
+
   if (!(await requireSession())) return denied();
   const requested = Number(new URL(request.url).searchParams.get("weeks") ?? 6);
   // المدة من قائمة مغلقة لا من الطلب مباشرة: رقمٌ ضخم يجعل الاستعلام يمسح الجدول كله.
@@ -40,6 +56,22 @@ export async function GET(request: Request) {
 
 /** يسجّل أن المتابعة تمّت — يُستدعى بعد فتح واتساب أو بعد المكالمة، لا قبلهما. */
 export async function POST(request: Request) {
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    let canonicalBody: unknown;
+    try { canonicalBody = await readJsonBody(request, JSON_BODY_LIMIT_BYTES); } catch (error) { const bounded = bodyErrorResponse(error); if (bounded) return bounded;
+      return NextResponse.json({ code: "invalid_recall", message: "طلب غير صالح." }, { status: 400, headers: NO_STORE });
+    }
+    const source = (canonicalBody ?? {}) as Record<string, unknown>;
+    try {
+      return NextResponse.json(await commandCanonicalRecallContact(selected.handle, source.kind, source.id), { headers: NO_STORE });
+    } catch (error) {
+      if (error instanceof CanonicalRecallRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
+      return canonicalPatientWriteFailure(error, "تعذّر تسجيل المتابعة. أعد المحاولة.");
+    }
+  }
+
   const session = await requireSession();
   if (!session) return denied();
   if (session.role !== "admin" && session.role !== "reception") {

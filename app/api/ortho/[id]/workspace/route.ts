@@ -1,34 +1,66 @@
 import { NextResponse } from "next/server";
-import { MESSAGES_BODY_LIMIT_BYTES } from "@/lib/security-limits";
-import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
-import { requireSession } from "@/lib/session";
-import { canAccessPatient } from "@/lib/patient-access";
-import { getHydratedOrthoWorkspace, saveOrthoWorkspace } from "@/lib/ortho-workspace-db";
-import { readCaseFinancialReference } from "@/lib/ortho-financial-reference-db";
-import { resolveSessionOrthoPermissions, logOrthoPrivacyAudit } from "@/lib/ortho-privacy-db";
-import { filterPatientCaseForPermissions } from "@/lib/orthocore/orthoPermissions";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalOrthoWorkspaceGet,
+  canonicalOrthoWorkspacePut,
+} from "@/lib/canonical-orthocore";
 import { getPool, recordAudit } from "@/lib/db";
+import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
+import { readCaseFinancialReference } from "@/lib/ortho-financial-reference-db";
+import { logOrthoPrivacyAudit, resolveSessionOrthoPermissions } from "@/lib/ortho-privacy-db";
+import { getHydratedOrthoWorkspace, saveOrthoWorkspace } from "@/lib/ortho-workspace-db";
+import { filterPatientCaseForPermissions } from "@/lib/orthocore/orthoPermissions";
 import type { PatientCase, WorkspaceWriteCommand } from "@/lib/orthocore/types";
+import { canAccessPatient } from "@/lib/patient-access";
+import { canViewMoney } from "@/lib/roles";
+import { MESSAGES_BODY_LIMIT_BYTES } from "@/lib/security-limits";
+import { requireSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-async function parseId(context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  const num = Number(id);
-  return Number.isInteger(num) && num > 0 ? num : null;
-}
+const READ_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+const WRITE_ROLES = new Set(["admin", "reception", "doctor", "assistant"]);
+
+const ALLOWED_COMMANDS = new Set<WorkspaceWriteCommand>([
+  "update_overview",
+  "update_questionnaire",
+  "update_exam",
+  "update_diagnosis",
+  "approve_diagnosis",
+  "update_plan",
+  "approve_plan",
+  "save_analysis",
+  "approve_ceph",
+  "save_session",
+  "update_retention",
+  "save_custom_report",
+  "blind_entry_session",
+  "sync_workspace",
+]);
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const canonical = await canonicalOrthoWorkspaceGet(id);
+  if (canonical) return canonical;
+
   const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  const caseId = await parseId(context);
-  if (!caseId) return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400 });
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!READ_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "لا تملك صلاحية عرض مساحة عمل تقويم الأسنان." }, { status: 403, headers: NO_STORE });
+  }
+
+  const caseId = Number(id);
+  if (!Number.isInteger(caseId) || caseId <= 0) {
+    return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400, headers: NO_STORE });
+  }
 
   const data = await getHydratedOrthoWorkspace(caseId);
-  if (!data) return NextResponse.json({ message: "حالة التقويم غير موجودة." }, { status: 404 });
+  if (!data) return NextResponse.json({ message: "حالة التقويم غير موجودة." }, { status: 404, headers: NO_STORE });
 
   if (!(await canAccessPatient(session, data.patient.id))) {
-    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على ملف هذا المريض." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك بالاطلاع على ملف هذا المريض." }, { status: 403, headers: NO_STORE });
   }
 
   const perms = await resolveSessionOrthoPermissions(session, {
@@ -49,16 +81,15 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       scopeValue: String(caseId),
       details: "Blocked workspace read (module access denied)",
     });
-    return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403 });
+    return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403, headers: NO_STORE });
   }
 
-  // Server-side field/section/tab permission filtering BEFORE JSON serialization
   const filteredWorkspace = filterPatientCaseForPermissions(data.workspace, perms);
   filteredWorkspace.workspaceVersion = data.version;
 
-  // Attach authoritative read-only financial reference ONLY if authorized
   if (
     !perms.blindEntryMode &&
+    canViewMoney(session.role) &&
     (perms.isOwner || perms.permissions["ortho.finance.view"]) &&
     perms.fieldMatrix.finance.canRead
   ) {
@@ -71,47 +102,45 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     delete filteredWorkspace.financialReference;
   }
 
-  return NextResponse.json({
-    caseId,
-    patientId: data.patient.id,
-    version: data.version,
-    workspace: filteredWorkspace,
-    permissions: perms.permissions,
-    fieldMatrix: perms.fieldMatrix,
-    isOwner: perms.isOwner,
-    canManagePrivacy: perms.canManagePrivacy,
-    blindEntryMode: perms.blindEntryMode,
-  });
+  return NextResponse.json(
+    {
+      caseId,
+      patientId: data.patient.id,
+      version: data.version,
+      workspace: filteredWorkspace,
+      permissions: perms.permissions,
+      fieldMatrix: perms.fieldMatrix,
+      isOwner: perms.isOwner,
+      canManagePrivacy: perms.canManagePrivacy,
+      blindEntryMode: perms.blindEntryMode,
+    },
+    { headers: NO_STORE },
+  );
 }
 
-const ALLOWED_COMMANDS = new Set<WorkspaceWriteCommand>([
-  "update_overview",
-  "update_questionnaire",
-  "update_exam",
-  "update_diagnosis",
-  "approve_diagnosis",
-  "update_plan",
-  "approve_plan",
-  "save_analysis",
-  "approve_ceph",
-  "save_session",
-  "update_retention",
-  "save_custom_report",
-  "blind_entry_session",
-  "sync_workspace",
-]);
-
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const canonical = await canonicalOrthoWorkspacePut(request, id);
+  if (canonical) return canonical;
+
   const session = await requireSession();
-  if (!session) return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });
-  const caseId = await parseId(context);
-  if (!caseId) return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400 });
+  if (!session) {
+    return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  }
+  if (!WRITE_ROLES.has(session.role)) {
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل أو إدخال بيانات التقويم." }, { status: 403, headers: NO_STORE });
+  }
+
+  const caseId = Number(id);
+  if (!Number.isInteger(caseId) || caseId <= 0) {
+    return NextResponse.json({ message: "رقم الحالة غير صالح." }, { status: 400, headers: NO_STORE });
+  }
 
   const existing = await getHydratedOrthoWorkspace(caseId);
-  if (!existing) return NextResponse.json({ message: "حالة التقويم غير موجودة." }, { status: 404 });
+  if (!existing) return NextResponse.json({ message: "حالة التقويم غير موجودة." }, { status: 404, headers: NO_STORE });
 
   if (!(await canAccessPatient(session, existing.patient.id))) {
-    return NextResponse.json({ message: "غير مصرّح لك بتعديل ملف هذا المريض." }, { status: 403 });
+    return NextResponse.json({ message: "غير مصرّح لك بتعديل ملف هذا المريض." }, { status: 403, headers: NO_STORE });
   }
 
   const perms = await resolveSessionOrthoPermissions(session, {
@@ -122,7 +151,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   });
 
   if (!perms.permissions["ortho.module.access"]) {
-    return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403 });
+    return NextResponse.json({ message: "وحدة تقويم الأسنان محجوبة لهذا الحساب." }, { status: 403, headers: NO_STORE });
   }
 
   const canWrite =
@@ -146,7 +175,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       scopeValue: String(caseId),
       details: "Blocked workspace update",
     });
-    return NextResponse.json({ message: "لا تملك صلاحية تعديل أو إدخال بيانات التقويم." }, { status: 403 });
+    return NextResponse.json({ message: "لا تملك صلاحية تعديل أو إدخال بيانات التقويم." }, { status: 403, headers: NO_STORE });
   }
 
   let body: {
@@ -159,11 +188,11 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   try {
     body = await readJsonBody(request, MESSAGES_BODY_LIMIT_BYTES);
   } catch (error) {
-    return bodyErrorResponse(error) ?? NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400 });
+    return bodyErrorResponse(error) ?? NextResponse.json({ message: "بيانات غير صالحة." }, { status: 400, headers: NO_STORE });
   }
 
   if (body.command && !ALLOWED_COMMANDS.has(body.command)) {
-    return NextResponse.json({ message: "أمر الحفظ غير صالح." }, { status: 400 });
+    return NextResponse.json({ message: "أمر الحفظ غير صالح." }, { status: 400, headers: NO_STORE });
   }
 
   const expectedVersion =
@@ -176,8 +205,6 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   let targetWorkspace: PatientCase;
 
   if (perms.blindEntryMode) {
-    // Strict Blind Entry Mode: accept ONLY newly added draft/session entries (and newly uploaded session photo IDs).
-    // Never allow mutating diagnosis, plan, analyses, questionnaire, exam, or historical sessions!
     if (
       body.command &&
       body.command !== "blind_entry_session" &&
@@ -186,7 +213,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     ) {
       return NextResponse.json(
         { message: "حساب الإدخال المقيّد (Blind Entry) مصرّح له بإدخال الشدّة الجديدة وصورها فقط." },
-        { status: 403 },
+        { status: 403, headers: NO_STORE },
       );
     }
 
@@ -196,9 +223,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         ? body.workspace!.sessions
         : [];
     const existingSessionIds = new Set(existing.workspace.sessions.map((s) => s.id));
-    const draftSessionIds = new Set(
-      existing.workspace.sessions.filter((s) => s.isDraft).map((s) => s.id),
-    );
+    const draftSessionIds = new Set(existing.workspace.sessions.filter((s) => s.isDraft).map((s) => s.id));
     const allowedIncomingSessions = incomingSessions
       .filter((s) => !existingSessionIds.has(s.id) || draftSessionIds.has(s.id))
       .map((s) => ({
@@ -223,7 +248,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     };
   } else {
     if (!body.workspace || typeof body.workspace !== "object") {
-      return NextResponse.json({ message: "ملف مساحة العمل مطلوب." }, { status: 400 });
+      return NextResponse.json({ message: "ملف مساحة العمل مطلوب." }, { status: 400, headers: NO_STORE });
     }
 
     const canReadAnyAnalyses =
@@ -232,7 +257,6 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       perms.fieldMatrix.measurements_3d.canRead ||
       perms.fieldMatrix.measurements_cast.canRead;
 
-    // Preserve any hidden sections that were redacted from the caller's read view so saving an authorized tab NEVER wipes a hidden section!
     targetWorkspace = {
       ...existing.workspace,
       ...body.workspace,
@@ -295,7 +319,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         currentVersion: saved.currentVersion,
         message: saved.message,
       },
-      { status: saved.status },
+      { status: saved.status, headers: NO_STORE },
     );
   }
 
@@ -315,29 +339,40 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     actorRole: session.role,
   });
 
-  // P0 Guarantee: Blind Entry NEVER returns workspace data or prior clinical records in PUT/POST responses!
   if (perms.blindEntryMode || !perms.permissions["ortho.data.read"]) {
-    return NextResponse.json({
-      ok: true,
-      blindEntrySaved: true,
-      version: saved.version,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        blindEntrySaved: true,
+        version: saved.version,
+      },
+      { headers: NO_STORE },
+    );
   }
 
   const filteredSaved = filterPatientCaseForPermissions(saved.workspace, perms);
   filteredSaved.workspaceVersion = saved.version;
-  if ((perms.isOwner || perms.permissions["ortho.finance.view"]) && perms.fieldMatrix.finance.canRead) {
+  if (
+    canViewMoney(session.role) &&
+    (perms.isOwner || perms.permissions["ortho.finance.view"]) &&
+    perms.fieldMatrix.finance.canRead
+  ) {
     filteredSaved.financialReference = await readCaseFinancialReference(
       getPool(),
       existing.patient.id,
       caseId,
     );
+  } else {
+    delete filteredSaved.financialReference;
   }
 
-  return NextResponse.json({
-    ok: true,
-    version: saved.version,
-    idempotentReplay: Boolean(saved.idempotentReplay),
-    workspace: filteredSaved,
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      version: saved.version,
+      idempotentReplay: Boolean(saved.idempotentReplay),
+      workspace: filteredSaved,
+    },
+    { headers: NO_STORE },
+  );
 }

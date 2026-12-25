@@ -169,13 +169,21 @@ describe("unavailable official services fail closed", () => {
   const registryUrl = "https://registry.npmjs.org/braces";
   const token = "synthetic-workflow-token";
   afterEach(() => vi.unstubAllEnvs());
-  it("sends the workflow credential only to the official GitHub advisory API", async () => {
-    vi.stubEnv("AQLAN_ADVISORY_READ_TOKEN", token);
+  it.each([
+    ["dedicated credential first", "true", "quality", token, token],
+    ["quality job fallback", "true", "quality", undefined, "synthetic-job-token"],
+    ["no ambient local fallback", undefined, "quality", undefined, undefined],
+    ["no other job fallback", "true", "other", undefined, undefined],
+  ])("sends only to the two GitHub advisory URLs: %s", async (_case, actions, job, dedicated, expected) => {
+    vi.stubEnv("GITHUB_ACTIONS", actions);
+    vi.stubEnv("GITHUB_JOB", job);
+    vi.stubEnv("GITHUB_TOKEN", "synthetic-job-token");
+    vi.stubEnv("AQLAN_ADVISORY_READ_TOKEN", dedicated);
     for (const [target, authorized] of [[url, true], [search, true], [registryUrl, false]]) {
       const transport = vi.fn(async () => Object.defineProperty(Response.json({}), "url", { value: target }));
       await expect(fetchOfficialJson(target, transport)).resolves.toEqual({});
       expect(transport).toHaveBeenCalledExactlyOnceWith(target, expect.objectContaining({ cache: "no-store", redirect: "error" }));
-      expect(transport.mock.calls[0][1].headers.Authorization).toBe(authorized ? `Bearer ${token}` : undefined);
+      expect(transport.mock.calls[0][1].headers.Authorization).toBe(authorized && expected ? `Bearer ${expected}` : undefined);
     }
     for (const target of ["https://api.github.com/advisories?ecosystem=npm", "https://api.github.com/repos/example",
       "https://api.github.com.example.test/advisories", "http://api.github.com/advisories", url + "?unexpected=true"]) {
@@ -184,7 +192,21 @@ describe("unavailable official services fail closed", () => {
       expect(transport).not.toHaveBeenCalled();
     }
   });
+  it("rejects a 403 on the quality token without leaking it or retrying anonymously", async () => {
+    vi.stubEnv("GITHUB_ACTIONS", "true");
+    vi.stubEnv("GITHUB_JOB", "quality");
+    vi.stubEnv("GITHUB_TOKEN", token);
+    vi.stubEnv("AQLAN_ADVISORY_READ_TOKEN", undefined);
+    const transport = vi.fn(async () => new Response(token, { status: 403 }));
+    const error = await fetchOfficialJson(url, transport).catch((cause) => cause);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(transport.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${token}`);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain("official lookup failed (HTTP 403): GitHub advisory record");
+    expect(error.stack).not.toContain(token);
+  });
   it("does not replace live proof with success if the credential is absent", async () => {
+    vi.stubEnv("GITHUB_TOKEN", undefined);
     vi.stubEnv("AQLAN_ADVISORY_READ_TOKEN", undefined);
     const transport = vi.fn(async () => new Response(null, { status: 429 }));
     await expect(fetchOfficialJson(url, transport)).rejects.toThrow("official lookup failed (HTTP 429): GitHub advisory record");

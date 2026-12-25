@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalInventoryGet, canonicalInventoryPost } from "@/lib/canonical-inventory-remaining";
 import { JSON_BODY_LIMIT_BYTES } from "@/lib/security-limits";
 import { bodyErrorResponse, readJsonBody } from "@/lib/http-body";
 import {
@@ -17,6 +18,8 @@ const denied = () =>
 
 /** قائمة المخزون مع التنبيهات — القراءة لكل من دخول البرنامج: المخزون ليس سرًّا. */
 export async function GET() {
+  const canonical = await canonicalInventoryGet();
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "inventory.view"))) {
@@ -35,6 +38,8 @@ export async function GET() {
 
 /** بند جديد — للمدير والاستقبال. البداية بلا رصيد: أول حركة إدخال موثَّق. */
 export async function POST(request: Request) {
+  const canonical = await canonicalInventoryPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "inventory.manage"))) {

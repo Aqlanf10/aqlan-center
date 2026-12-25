@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
+import { canonicalSpecializedSettingsAccess } from "@/lib/canonical-specialized-settings-access";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import {
   MAX_BUFFER,
   MAX_DURATION,
@@ -272,7 +276,7 @@ export async function fetchServices(): Promise<LoadResult> {
  * أنه قابلٌ للتغيير.
  */
 export async function submitService(
-  form: ServiceForm, editingId: number | null,
+  form: ServiceForm, editingId: number | null, original?: ServiceForm,
 ): Promise<SaveResult> {
   const input = formToInput(form);
   const problem = validateService(input);
@@ -280,7 +284,10 @@ export async function submitService(
 
   const isEdit = editingId !== null;
   const { code: _code, ...withoutCode } = input;
-  const body = isEdit ? withoutCode : input;
+  // On the governed editor send only explicitly changed fields. The server
+  // merges them against the locked current row; unrelated edits are preserved.
+  const before = original ? formToInput(original) : null;
+  const body = isEdit && before ? Object.fromEntries(Object.entries(withoutCode).filter(([key,value])=>value!==before[key as keyof AppointmentServiceInput])) : isEdit ? withoutCode : input;
 
   try {
     const response = await fetch(
@@ -333,11 +340,12 @@ const fieldClass =
 const labelClass = "mb-1 block text-[11px] font-bold text-slate-600";
 
 /** بطاقةُ خدمةٍ واحدة — قائمةٌ لا جدول، كي تُقرأ على هاتفٍ بعرض ٣٦٠ بكسل. */
-export function ServicesTable({ services, onEdit, onToggle, busy = false }: {
+export function ServicesTable({ services, onEdit, onToggle, busy = false, canEdit = true }: {
   services: AppointmentService[];
   onEdit?: (service: AppointmentService) => void;
   onToggle?: (service: AppointmentService) => void;
   busy?: boolean;
+  canEdit?: boolean;
 }) {
   if (services.length === 0) {
     return (
@@ -413,7 +421,7 @@ export function ServicesTable({ services, onEdit, onToggle, busy = false }: {
               </ul>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {canEdit && <div className="flex shrink-0 flex-wrap items-center gap-2">
               <button
                 type="button"
                 data-testid="service-edit"
@@ -442,7 +450,13 @@ export function ServicesTable({ services, onEdit, onToggle, busy = false }: {
               >
                 {service.isActive ? "مفعّلة — انقر للتعطيل" : "معطَّلة — انقر للتفعيل"}
               </button>
-            </div>
+              <OwnerRecordActionMenu
+                entityKind="appointment_service"
+                entityId={service.id}
+                entityLabel={service.nameAr}
+                onTriggerAlternative={service.isActive && onToggle ? () => onToggle(service) : undefined}
+              />
+            </div>}
           </div>
         </li>
       ))}
@@ -687,6 +701,11 @@ export function ServiceFormFields({ form, mode, onChange }: {
 /* ── الشاشة ───────────────────────────────────────────────────────────────── */
 
 export default function AppointmentServicesPage() {
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  const access = canonicalSpecializedSettingsAccess(session?.capabilities, session?.isOwner);
+  const canRead = !canonical || access.appointmentRead;
+  const canEdit = !canonical || access.appointmentEdit;
   const [services, setServices] = useState<AppointmentService[] | null>(null);
   const [chairs, setChairs] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -695,21 +714,23 @@ export default function AppointmentServicesPage() {
   const [term, setTerm] = useState("");
   const [specialtyFilter, setSpecialtyFilter] = useState<ServiceSpecialty | "all">("all");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [editor, setEditor] = useState<{ id: number | null; form: ServiceForm } | null>(null);
+  const [editor, setEditor] = useState<{ id: number | null; form: ServiceForm; original?: ServiceForm } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!canRead) { setServices([]); setChairs(null); setLoadError("لا تملك صلاحية عرض خدمات المواعيد."); return; }
     const result = await fetchServices();
     if (!result.ok) {
       /* ٤٠٣ ليست شاشةً بيضاء: تُقال الرسالة العربية التي جاءت من الخادم. */
       setLoadError(result.message);
       setServices([]);
+      setChairs(null);
       return;
     }
     setLoadError(null);
     setServices(result.services);
     setChairs(result.chairs);
-  }, []);
+  }, [canRead]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -724,10 +745,10 @@ export default function AppointmentServicesPage() {
     setEditor((current) => (current ? { ...current, form: { ...current.form, ...patch } } : current));
 
   const submit = async () => {
-    if (!editor || busy) return;
+    if (!canEdit || !editor || busy) return;
     setFormError(null);
     setBusy(true);
-    const result = await submitService(editor.form, editor.id);
+    const result = await submitService(editor.form, editor.id, canonical ? editor.original : undefined);
     setBusy(false);
     if (!result.ok) {
       setFormError(result.message);
@@ -741,7 +762,7 @@ export default function AppointmentServicesPage() {
   };
 
   const toggle = async (service: AppointmentService) => {
-    if (busy) return;
+    if (!canEdit || busy) return;
     setFormError(null);
     setBusy(true);
     const result = await setServiceActive(service, !service.isActive);
@@ -766,9 +787,9 @@ export default function AppointmentServicesPage() {
           { href: "/settings", label: "الإعدادات المركزية" },
           { href: "/settings/appointment-services", label: "خدمات المواعيد", current: true },
           { href: "/settings/material-rates", label: "نسب إهلاك المواد" },
-        ]}
+        ].filter(link => !canonical || link.current || canonicalDestinationAllowed(link.href, session?.capabilities, session?.isOwner, {role:session?.role, patientScope:session?.patientScope, appointmentScope:session?.appointmentScope, linkedClinician:session?.linkedClinician}))}
       >
-        <button
+        {canEdit && services !== null && !loadError && <button
           type="button"
           data-testid="add-service"
           onClick={() => { setFormError(null); setEditor({ id: null, form: emptyForm() }); }}
@@ -778,7 +799,7 @@ export default function AppointmentServicesPage() {
             <Icon name="plus" className="h-3.5 w-3.5" />
             خدمة جديدة
           </span>
-        </button>
+        </button>}
       </PageHeader>
 
       {loadError ? (
@@ -857,7 +878,7 @@ export default function AppointmentServicesPage() {
         </div>
       </section>
 
-      {editor ? (
+      {canEdit && editor ? (
         <section data-testid="service-editor" className="mb-4 rounded-2xl border border-navy-200 bg-white p-4">
           <h2 className="mb-3 text-sm font-extrabold text-navy-900">
             {editor.id === null ? "خدمة جديدة" : `تحرير: ${editor.form.nameAr || editor.form.code}`}
@@ -910,11 +931,13 @@ export default function AppointmentServicesPage() {
           <p className="text-xs text-slate-400">جارٍ التحميل…</p>
         ) : (
           <ServicesTable
+            canEdit={canEdit && !loadError}
             services={shown}
             busy={busy}
             onEdit={(service) => {
               setFormError(null);
-              setEditor({ id: service.id, form: formFromService(service) });
+              const original = formFromService(service);
+              setEditor({ id: service.id, form: { ...original }, original });
             }}
             onToggle={(service) => void toggle(service)}
           />

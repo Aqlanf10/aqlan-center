@@ -99,12 +99,14 @@ export const OrthoPrivacyPanel: React.FC<OrthoPrivacyPanelProps> = ({
   const [delegateCases, setDelegateCases] = useState('');
   const [delegateExpiresAt, setDelegateExpiresAt] = useState('');
   const [delegateReason, setDelegateReason] = useState('');
+  const [nowMs, setNowMs] = useState(0);
 
   const loadConfig = async () => {
     setLoading(true);
     setError('');
     try {
       const res = await api.getOrthoPrivacyConfig();
+      setNowMs(Date.now());
       setIsOwner(Boolean(res.actorIsOwner));
       setRules(res.rules);
       setDelegations(res.delegations);
@@ -227,8 +229,8 @@ export const OrthoPrivacyPanel: React.FC<OrthoPrivacyPanelProps> = ({
 
   // Sovereign Owner is never selectable as a restriction target; non-owner `admin` (Managers) CAN be restricted by Owner!
   const targetableStaff = staff.filter((s) => !s.is_owner);
-  const activeRules = rules.filter((r) => !r.revokedAt && (!r.expiresAt || Date.parse(r.expiresAt) > Date.now()));
-  const inactiveRules = rules.filter((r) => Boolean(r.revokedAt) || (r.expiresAt && Date.parse(r.expiresAt) <= Date.now()));
+  const activeRules = rules.filter((r) => !r.revokedAt && (!r.expiresAt || Date.parse(r.expiresAt) > nowMs));
+  const inactiveRules = rules.filter((r) => Boolean(r.revokedAt) || (r.expiresAt && Date.parse(r.expiresAt) <= nowMs));
 
   const getPermLabel = (key: string) => {
     const found = ORTHO_PERMISSION_CATALOG.find((c) => c.key === key);

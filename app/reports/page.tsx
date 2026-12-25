@@ -11,6 +11,8 @@ import { EMPTY_REPORT_VIEW, parseReportView, writeReportView, type ReportViewSpe
 import { financeLinks } from "@/components/financeLinks";
 import type { ReportOptions, ReportResult } from "@/lib/reports-types";
 import { isDisbursementReport, reportVisibleToRole } from "@/lib/report-access";
+import { canonicalReportVisible, OPERATIONAL_SUBREPORTS } from "@/lib/canonical-report-policy";
+import { canonicalPageAllowed, canonicalPageFor } from "@/lib/canonical-navigation";
 import { useSession } from "@/components/SessionProvider";
 
 /**
@@ -209,7 +211,30 @@ export default function ReportsPage() {
   const sessionUsername = session?.username;
   /* صلاحيات المحاسب الدقيقة — تقارير العمولات تتبع «viewCommissions» كما في الخادم. */
   const viewCommissions = session?.permissions?.financeAccess?.viewCommissions !== false;
-  const admin = sessionRole === "admin";
+  const canonical = session?.canonical === true;
+  const admin = canonical ? session?.isOwner === true : sessionRole === "admin";
+  // Canonical layout remounts on real grant changes. A new SessionInfo object
+  // with identical grants must not cause another report query on every render.
+  const capabilityKey = JSON.stringify([...(session?.capabilities ?? [])].sort());
+  const reportGrants = useMemo(() => new Set<string>(JSON.parse(capabilityKey)), [capabilityKey]);
+  const reportOwner = session?.isOwner === true;
+  const patientScope = session?.patientScope ?? "none";
+  const appointmentScope = session?.appointmentScope ?? "none";
+  const allowedReport = useCallback((report: string) => canonical && sessionRole
+    ? canonicalReportVisible(report, {
+      role: sessionRole, isOwner: reportOwner, patientScope, appointmentScope,
+      hasCapability: cap => reportGrants.has(cap),
+    })
+    : reportVisibleToRole(sessionRole, report, { viewCommissions }), [canonical, sessionRole, reportOwner, patientScope, appointmentScope, reportGrants, viewCommissions]);
+  const canExport = !canonical || session?.isOwner === true || session?.capabilities?.includes("reports.export") === true || session?.capabilities?.includes("finance.export") === true;
+  const canFollow = (href: string) => {
+    if (!canonical) return true;
+    if (!href.startsWith("/") || href.startsWith("//")) return false;
+    const url = new URL(href, "https://synthetic.invalid");
+    if (url.pathname === "/reports") return allowedReport(url.searchParams.get("report") ?? "");
+    const page = canonicalPageFor(url.pathname);
+    return page !== null && canonicalPageAllowed(page, session?.capabilities, session?.isOwner, session);
+  };
   const [section, setSection] = useState<SectionId>("operational");
   const [reportId, setReportId] = useState<string>("visits");
   const [options, setOptions] = useState<ReportOptions | null>(null);
@@ -246,10 +271,10 @@ export default function ReportsPage() {
     () => SECTIONS
       .map((item) => ({
         ...item,
-        reports: item.reports.filter((report) => reportVisibleToRole(sessionRole, report.id, { viewCommissions })),
+        reports: item.reports.filter((report) => allowedReport(report.id)),
       }))
       .filter((item) => item.reports.length > 0),
-    [sessionRole, viewCommissions],
+    [allowedReport],
   );
 
   const currentReport = useMemo(
@@ -346,7 +371,7 @@ export default function ReportsPage() {
     const allowedSections = SECTIONS
       .map((item) => ({
         ...item,
-        reports: item.reports.filter((report) => reportVisibleToRole(sessionRole, report.id, { viewCommissions })),
+        reports: item.reports.filter((report) => allowedReport(report.id)),
       }))
       .filter((item) => item.reports.length > 0);
     if (allowedSections.length === 0) return;
@@ -373,7 +398,7 @@ export default function ReportsPage() {
     // Statements are an existing drill report, not a section tab. A copied or
     // saved statement URL still needs to hydrate through the same access guard.
     const initialDrill = requestedReport === "patient-statement"
-      && reportVisibleToRole(sessionRole, requestedReport, { viewCommissions })
+      && allowedReport(requestedReport)
       ? initialState.patientId : null;
     const initialTarget = initialDrill ? "patient-statement" : initialReport;
 
@@ -386,7 +411,7 @@ export default function ReportsPage() {
     const url = new URL(window.location.href);
     window.history.replaceState(null, "", `${url.pathname}?${canonical.toString()}`);
     void load(initialTarget, initialState, initialSection.id, () => setPatientDrill(initialDrill));
-  }, [admin, load, sessionRole, sessionUsername, viewCommissions]);
+  }, [admin, load, sessionRole, sessionUsername, allowedReport]);
 
   function patchFilters(patch: Partial<FilterState>) {
     setFilters((current) => ({ ...current, ...patch }));
@@ -419,7 +444,7 @@ export default function ReportsPage() {
   }
 
   function openPatientStatement(patientId: number) {
-    if (!data) return;
+    if (!data || !allowedReport("patient-statement")) return;
     const statementFilters = { ...data.filters, patientId };
     void load("patient-statement", statementFilters, data.sectionId, () => {
       if (!patientDrill) drillSourceRef.current = data;
@@ -461,20 +486,20 @@ export default function ReportsPage() {
       <PageHeader
         title="مركز التقارير"
         subtitle="فلاتر موحدة، أرقام قابلة للنقر، وطباعة واحدة لكل التقارير"
-        links={financeLinks("/reports")}
+        links={financeLinks("/reports").filter(link => canFollow(link.href))}
       >
         <div className="flex flex-wrap gap-1.5">
           {([
             { id: "collections", label: "حركة التحصيل اليومية" },
             { id: "daily-outflow", label: "حركة الخرج اليومية" },
             { id: "expense-payees", label: "المصروفات حسب المستفيد والبند" },
-          ] as const).filter(item => reportVisibleToRole(sessionRole, item.id, { viewCommissions })).map(item => (
+          ] as const).filter(item => allowedReport(item.id)).map(item => (
             <a key={item.id} href={`/reports?section=financial&report=${item.id}&preset=today`}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50">
               {item.label}
             </a>
           ))}
-          {sessionRole === "admin" ? (
+          {admin && canFollow("/reports/daily-clinic") ? (
             <a
               href="/reports/daily-clinic"
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50"
@@ -482,28 +507,29 @@ export default function ReportsPage() {
               كشف إقفال اليوم السريري والمالي
             </a>
           ) : null}
-          <a
+          {canFollow("/report") ? <a
             href="/report"
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50"
           >
             التقرير التشغيلي اليومي ←
-          </a>
-          <a
+          </a> : null}
+          {canFollow("/finance/parties") ? <a
             href="/finance/parties"
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50"
           >
             كشوف الموردين والمعامل
-          </a>
-          <a
+          </a> : null}
+          {canFollow("/finance/reconciliation") ? <a
             href="/finance/reconciliation"
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-navy-800 hover:bg-slate-50"
           >
             ورديات وتقارير Z
-          </a>
+          </a> : null}
         </div>
       </PageHeader>
 
       <SavedReportsBar
+        reportAllowed={canonical ? allowedReport : undefined}
         currentName={data?.result.title ?? currentReport.label}
         reportId={data?.result.report ?? reportId}
         sectionId={data?.sectionId ?? section}
@@ -561,6 +587,7 @@ export default function ReportsPage() {
             state={filters}
             onChange={patchFilters}
             options={options}
+            showFinancialFilters={!canonical || admin || !OPERATIONAL_SUBREPORTS.has(reportId) || (sessionRole !== "reception" && session?.capabilities?.includes("reports.financial.view") === true)}
             showDebtMode={showDebtMode}
             showCompare={showCompare}
             disbursementMode={isDisbursementReport(reportId) ? reportId : undefined}
@@ -602,7 +629,12 @@ export default function ReportsPage() {
         </div>
       ) : data ? (
         <ReportView
-          result={data.result}
+          result={canonical ? {
+            ...data.result,
+            actions: data.result.actions?.filter(action => canFollow(action.href)),
+            kpis: data.result.kpis.map(kpi => kpi.href && !canFollow(kpi.href) ? { ...kpi, href: undefined } : kpi),
+          } : data.result}
+          allowExport={canExport && (!canonical || sessionRole !== "reception" || data.result.report !== "patient-statement")}
           clinicName={clinicName}
           generated={{ at: data.generatedAt, by: data.generatedBy, clinicTimeZone: data.clinicTimeZone }}
           printHref={`/print/report?${reportSearchParams(
@@ -615,7 +647,7 @@ export default function ReportsPage() {
             setView(nextView);
             syncReportUrl(data.sectionId, data.result.report, data.filters, nextView);
           }}
-          onPatientClick={openPatientStatement}
+          onPatientClick={allowedReport("patient-statement") ? openPatientStatement : undefined}
           onBack={patientDrill ? backFromDrill : undefined}
         />
       ) : null}

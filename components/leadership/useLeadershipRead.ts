@@ -4,16 +4,18 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 export const LeadershipReadAccessContext = createContext<(() => void) | null>(null);
 
 /** Read-only, principal-owned transport. No retries, cache or polling; new scope clears old data synchronously. */
-export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T | null) {
+export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T | null, enabled = true) {
   const onForbidden = useContext(LeadershipReadAccessContext);
   const [revision, setRevision] = useState(0);
   const [read, setRead] = useState<{ key: string; value: T | null; error: string | null; receivedAt: string | null }>({ key: "", value: null, error: null, receivedAt: null });
   const [stale, setStale] = useState(false);
-  const sequence = useRef(0), decodeRef = useRef(decode);
-  decodeRef.current = decode;
-  const key = JSON.stringify([url, revision]);
+  const sequence = useRef(0);
+  const decodeRef = useRef(decode);
+  useEffect(() => { decodeRef.current = decode; }, [decode]);
+  const key = JSON.stringify([url, revision, enabled]);
   const current = read.key === key;
   useEffect(() => {
+    if (!enabled) return;
     const request = ++sequence.current, controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 20000);
@@ -36,13 +38,13 @@ export function useLeadershipRead<T>(url: string, decode: (value: unknown) => T 
       } finally { clearTimeout(timer); }
     })();
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [url, key, onForbidden]);
+  }, [url, key, onForbidden, enabled]);
   useEffect(() => {
     const mark = () => setStale(true), visible = () => { if (document.visibilityState === "visible") mark(); };
     window.addEventListener("focus", mark); window.addEventListener("online", mark); document.addEventListener("visibilitychange", visible);
     return () => { window.removeEventListener("focus", mark); window.removeEventListener("online", mark); document.removeEventListener("visibilitychange", visible); };
   }, []);
   return { data: current ? read.value : null, error: current ? read.error : null,
-    loading: !current || !read.value && !read.error, stale: current && stale, receivedAt: current ? read.receivedAt : null,
+    loading: enabled && (!current || !read.value && !read.error), stale: current && stale, receivedAt: current ? read.receivedAt : null,
     refresh: () => { setStale(false); setRevision(n => n + 1); } };
 }

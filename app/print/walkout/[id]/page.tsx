@@ -8,6 +8,7 @@ import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { authorizeVisit } from "@/lib/operational-access";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { WALKOUT_CLASS_LABEL, adjustmentLabel, lineNeedsReview, walkoutNeedsReview, PREVIOUS_BALANCE_LABEL, PREVIOUS_BALANCE_NOTE } from "@/lib/walkout-presentation";
 import { CURRENCIES } from "@/lib/money";
 import { canSeeWalkout } from "@/lib/walkout-access";
@@ -19,17 +20,36 @@ export const dynamic = "force-dynamic";
  * والفاتورة، وسندات اليوم، والرصيد بكل عملة، والموعد القادم. من بياناتٍ قائمة، لا حساب جديد.
  */
 export default async function WalkoutPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await requireSession();
-  if (!session) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
   const id = Number((await params).id);
   if (!Number.isInteger(id) || id <= 0) notFound();
-  const allowed = await authorizeVisit(session, id);
-  if (!allowed.ok) notFound();
-  const owner = await getVisitOwner(id);
-  if (!(await canSeeWalkout(session, owner.patientId))) notFound();
 
-  const [walkout, settings] = await Promise.all([visitWalkout(id), getSettingsSafe()]);
-  if (!walkout) notFound();
+  let walkout: NonNullable<Awaited<ReturnType<typeof visitWalkout>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let canSeePayments = true;
+  let canSeeLedger = true;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalWalkoutPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalWalkoutPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    walkout = canonical.walkout;
+    settings = canonical.settings;
+    canSeePayments = canonical.canSeePayments;
+    canSeeLedger = canonical.canSeeLedger;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    const allowed = await authorizeVisit(session, id);
+    if (!allowed.ok) notFound();
+    const owner = await getVisitOwner(id);
+    if (!(await canSeeWalkout(session, owner.patientId))) notFound();
+    const [foundWalkout, foundSettings] = await Promise.all([visitWalkout(id), getSettingsSafe()]);
+    if (!foundWalkout) notFound();
+    walkout = foundWalkout;
+    settings = foundSettings;
+  }
   const day = clinicDateString(new Date(walkout.arrivedAt), CLINIC_TIME_ZONE);
   const financialReviewRequired = walkoutNeedsReview(walkout);
 
@@ -80,28 +100,32 @@ export default async function WalkoutPage({ params }: { params: Promise<{ id: st
             <span className="num">{formatMoney(walkout.invoice.netMinor, walkout.invoice.currency)}</span>
           </div>
         ) : <div className="line"><span>فاتورة اليوم</span><span>{financialReviewRequired ? "لا فاتورة جديدة مثبتة لهذه الزيارة؛ توجد بنود تحتاج مراجعة مالية" : "لا فاتورة جديدة مثبتة لهذه الزيارة"}</span></div>}
-        {walkout.payments.map((payment) => (
+        {canSeePayments && walkout.payments.map((payment) => (
           <div className="line" key={payment.receiptNumber}>
             <span>{payment.kind === "refund" ? "مردود" : "مدفوع"} — سند {payment.receiptNumber}</span>
             <span className="num">{formatMoney(payment.amountMinor, payment.currency)}</span>
           </div>
         ))}
         {walkout.deferred ? <div className="line"><span>الدفع</span><span>مؤجَّل</span></div> : null}
-        <p className="footer-note">{PREVIOUS_BALANCE_NOTE}</p>
-        {CURRENCIES.filter((currency) => (walkout.checkout.previous[currency] ?? 0) !== 0).map((currency) => (
-          <div className="line" key={`previous-${currency}`}>
-            <span>{PREVIOUS_BALANCE_LABEL} ({CURRENCY_LABEL[currency]})</span>
-            <span className="num">{formatMoney(walkout.checkout.previous[currency]!, currency)}</span>
-          </div>
-        ))}
-        {walkout.balances.length === 0 ? (
-          <div className="line"><span>الرصيد</span><span>لا رصيد مستحق</span></div>
-        ) : walkout.balances.map((row) => (
-          <div className="line" key={row.currency}>
-            <span>{row.balanceMinor > 0 ? "الرصيد المستحق" : "رصيد دائن للمريض"} ({CURRENCY_LABEL[row.currency]})</span>
-            <span className="num">{formatMoney(Math.abs(row.balanceMinor), row.currency)}</span>
-          </div>
-        ))}
+        {canSeeLedger ? (
+          <>
+            <p className="footer-note">{PREVIOUS_BALANCE_NOTE}</p>
+            {CURRENCIES.filter((currency) => (walkout.checkout.previous[currency] ?? 0) !== 0).map((currency) => (
+              <div className="line" key={`previous-${currency}`}>
+                <span>{PREVIOUS_BALANCE_LABEL} ({CURRENCY_LABEL[currency]})</span>
+                <span className="num">{formatMoney(walkout.checkout.previous[currency]!, currency)}</span>
+              </div>
+            ))}
+            {walkout.balances.length === 0 ? (
+              <div className="line"><span>الرصيد</span><span>لا رصيد مستحق</span></div>
+            ) : walkout.balances.map((row) => (
+              <div className="line" key={row.currency}>
+                <span>{row.balanceMinor > 0 ? "الرصيد المستحق" : "رصيد دائن للمريض"} ({CURRENCY_LABEL[row.currency]})</span>
+                <span className="num">{formatMoney(Math.abs(row.balanceMinor), row.currency)}</span>
+              </div>
+            ))}
+          </>
+        ) : null}
 
         <div className="rule-light" />
         <div className="line">

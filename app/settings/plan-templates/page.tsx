@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
+import { canonicalTemplateSettingsAccess, projectCanonicalTemplateEditor } from "@/lib/canonical-template-settings-ui";
 import { CATEGORY_LABEL as SERVICE_CATEGORY_LABEL } from "@/lib/services-catalog";
 import { BILLING_RULE_LABEL, BILLING_RULES, MAX_SESSION_COUNT, type BillingRule } from "@/lib/workflow";
 import {
@@ -26,10 +29,16 @@ const blankStep = (index: number): TemplateStep => ({
 });
 
 export default function PlanTemplatesSettingsPage() {
+  const session=useSession();
+  const canonical=session?.canonical===true;
+  const access=canonicalTemplateSettingsAccess(session?.capabilities,session?.isOwner);
+  const loadEpoch=useRef(0);
   const [templates, setTemplates] = useState<SpecialtyTemplate[]>([]);
   const [customized, setCustomized] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
+  const [invalidSetting, setInvalidSetting] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,22 +46,40 @@ export default function PlanTemplatesSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [templateResponse, settingsResponse] = await Promise.all([
-      fetch("/api/plan-templates", { cache: "no-store" }),
-      fetch("/api/settings", { cache: "no-store" }),
-    ]);
-    const payload = await templateResponse.json().catch(() => null);
-    if (!templateResponse.ok) { setError(payload?.message ?? "تعذّر تحميل القوالب."); return; }
-    setTemplates(payload.templates as SpecialtyTemplate[]);
-    setCustomized(Boolean(payload.customized));
-    setCanEdit(Boolean(payload.canEdit));
-    if (settingsResponse.ok) {
-      const settings = await settingsResponse.json().catch(() => null);
-      setVersion((settings?.__versions?.[KEY] as string | null | undefined) ?? null);
+    const seq=++loadEpoch.current;
+    const current=()=>loadEpoch.current===seq;
+    setCanEdit(false);setVersion(null);setLoaded(false);setError(null);setInvalidSetting(false);
+    if(canonical&&!access.canRead){setTemplates([]);setError("لا تملك صلاحية عرض قوالب الخطط.");return;}
+    try {
+      const [templateResponse, settingsResponse] = await Promise.all([
+        fetch("/api/plan-templates", { cache: "no-store" }),
+        (!canonical||access.canRequestSettingsEdit)
+          ? fetch("/api/settings", { cache: "no-store" }).catch(()=>null)
+          : Promise.resolve(null),
+      ]);
+      const payload=await templateResponse.json().catch(()=>null);
+      const setting=settingsResponse?.ok ? await settingsResponse.json().catch(()=>null) : null;
+      if(!current())return;
+      if(!templateResponse.ok){setTemplates([]);setError(payload?.message??"تعذّر تحميل القوالب.");return;}
+      if(canonical){
+        const view=projectCanonicalTemplateEditor(payload,setting,access.canRequestSettingsEdit);
+        if(!view){setTemplates([]);setError("تعذّر التحقق من إسقاط قوالب الخطط.");return;}
+        setTemplates(view.templates);setCustomized(view.customized);setCanEdit(view.canEdit);
+        setVersion(view.version);setInvalidSetting(view.invalidSetting);setLoaded(true);
+        if(access.canRequestSettingsEdit&&!view.canEdit&&!view.invalidSetting)
+          setError("تعذّر التحقق من صلاحية أو نسخة التعديل. العرض للقراءة فقط.");
+      }else{
+        setTemplates(payload.templates as SpecialtyTemplate[]);
+        setCustomized(Boolean(payload.customized));setCanEdit(Boolean(payload.canEdit));
+        if(setting)setVersion((setting.__versions?.[KEY] as string|null|undefined)??null);
+        setLoaded(true);
+      }
+    }catch{
+      if(current()){setTemplates([]);setCanEdit(false);setVersion(null);setError("تعذّر الاتصال بالخادم.");}
     }
-  }, []);
+  }, [canonical,access.canRead,access.canRequestSettingsEdit]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return ()=>{loadEpoch.current++;}; }, [load]);
 
   const problem = useMemo(() => {
     const parsed = parseSpecialtyTemplates(JSON.stringify(templates));
@@ -82,7 +109,7 @@ export default function PlanTemplatesSettingsPage() {
     });
 
   const save = async (value: string, message: string) => {
-    if (busy) return;
+    if (!canEdit || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -94,8 +121,8 @@ export default function PlanTemplatesSettingsPage() {
       });
       const payload = await response.json().catch(() => null);
       if (response.status === 409) {
-        setError("عدّل أحدٌ القوالب بعد فتح هذه الشاشة — أُعيد تحميلها، راجعها ثم احفظ.");
         await load();
+        setError("عدّل أحدٌ القوالب بعد فتح هذه الشاشة. لم يُحفظ تعديلك؛ راجع النسخة الحالية قبل الحفظ.");
         return;
       }
       if (!response.ok) { setError(payload?.message ?? "تعذّر حفظ القوالب."); return; }
@@ -115,12 +142,13 @@ export default function PlanTemplatesSettingsPage() {
     <div className="mx-auto max-w-5xl px-4 py-6">
       <PageHeader title="قوالب الخطط حسب التخصص"
         subtitle="ما يبنيه زر «خطة من قالب التخصص» في ملف المريض: الخطوات وجلساتها ومددها والفاصل بينها."
-        back={{ href: "/settings", label: "الإعدادات" }} />
+        back={!canonical || canonicalDestinationAllowed("/settings",session?.capabilities,session?.isOwner) ? { href: "/settings", label: "الإعدادات" } : undefined} />
 
       {error ? <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p> : null}
       {notice ? <p role="status" className="mb-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800">{notice}</p> : null}
-      <p className="mb-3 text-xs text-slate-600">
-        {customized ? "تعمل القوالب المعدَّلة من المركز." : "تعمل القوالب الجاهزة — أي تعديلٍ تحفظه يصير قوالب المركز."}
+      {invalidSetting && <p role="alert" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-900">القالب المحفوظ غير صالح. عُرضت القوالب الجاهزة دون كتابة بديل؛ راجع الإعداد المحفوظ قبل التعديل.</p>}
+      <p data-testid="plan-templates-summary" data-loaded={loaded ? "1" : "0"} className="mb-3 text-xs text-slate-600">
+        {loaded ? (customized ? "تعمل القوالب المعدَّلة من المركز." : "تعمل القوالب الجاهزة.") : "لم يُتحقق من القوالب بعد."}
         {" "}الأسعار لا تُكتب هنا: تُقرأ من دليل الخدمات عند إنشاء الخطة. والتعديل لا يمسّ الخطط المنشأة سابقًا.
       </p>
 
@@ -160,6 +188,7 @@ export default function PlanTemplatesSettingsPage() {
                           onChange={(event) => updateStep(template.id, stepIndex, { title: event.target.value })} />
                         <select className={input} aria-label="فئة الخدمة" value={step.category}
                           onChange={(event) => updateStep(template.id, stepIndex, { category: event.target.value })}>
+                          {!Object.hasOwn(SERVICE_CATEGORY_LABEL,step.category) && <option value={step.category}>{step.category}</option>}
                           {Object.entries(SERVICE_CATEGORY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                         </select>
                         <select className={input} aria-label="قاعدة الفوترة" value={step.billingRule}
@@ -213,7 +242,7 @@ export default function PlanTemplatesSettingsPage() {
       </ul>
 
       {canEdit ? (
-        <div className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
+        <div data-testid="template-settings-editor" className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-white p-3">
           <button type="button"
             onClick={() => {
               const id = `t${Date.now().toString(36)}`;
@@ -234,7 +263,7 @@ export default function PlanTemplatesSettingsPage() {
           </div>
         </div>
       ) : (
-        <p className="mt-4 text-xs text-slate-500">التعديل للمدير.</p>
+        <p className="mt-4 text-xs text-slate-500">{canonical ? "العرض للقراءة فقط. التعديل يتطلب الصلاحية ونسخة إعداد مؤكدة." : "التعديل للمدير."}</p>
       )}
     </div>
   );

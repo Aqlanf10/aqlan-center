@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { governedHr, HR_TABS, type HrTab } from '@/lib/hr-navigation';
 import { createHrHistoryDraftStore } from '@/lib/hr-history-drafts';
 import { useSession } from '@/components/SessionProvider';
 type Store = ReturnType<typeof createHrHistoryDraftStore>;
@@ -8,7 +9,11 @@ export function HrHistoryDraftProvider({ view, children }: { view: string; child
   const session = useSession(), owner = session ? `${session.username}\u0000${session.role}` : '';
   const [store] = useState(createHrHistoryDraftStore);
   const version = useSyncExternalStore(store.subscribe, store.snapshot, () => 0);
-  useLayoutEffect(() => store.enter(owner, view, session?.role === 'admin'), [store, owner, view, session?.role]);
+  const access = governedHr(session);
+  const permitted = access
+    ? HR_TABS.includes(view as HrTab) && access.allows(view as HrTab)
+    : session?.role === 'admin';
+  useLayoutEffect(() => store.enter(owner, view, permitted), [store, owner, view, permitted]);
   useEffect(() => {
     if (!store.hasPending()) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };

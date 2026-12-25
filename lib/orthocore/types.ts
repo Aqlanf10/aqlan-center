@@ -150,13 +150,17 @@ export type MediaKind = 'photo' | 'radiograph' | 'dicom' | 'model3d' | 'document
 
 export interface AnnotationItem {
   id: string;
-  type: 'arrow' | 'line' | 'point' | 'angle' | 'text';
+  type: 'arrow' | 'line' | 'point' | 'angle' | 'text' | 'freehand' | 'highlighter' | 'rect' | 'ellipse';
   x1: number;
   y1: number;
   x2?: number;
   y2?: number;
   x3?: number;
   y3?: number;
+  points?: Array<{ x: number; y: number }>;
+  strokeWidth?: number;
+  opacity?: number;
+  fontSize?: number;
   text?: string;
   color: string;
 }
@@ -169,6 +173,7 @@ export interface MediaEditorState {
   crop?: { x: number; y: number; w: number; h: number };
   anonymizeBar: { enabled: boolean; yPct: number; hPct: number };
   annotations: AnnotationItem[];
+  advanced?: Record<string, unknown>;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -184,7 +189,25 @@ export interface CalibrationData {
   p2?: { x: number; y: number };
 }
 
+export interface CephRaster {
+  version: "original-pixels-v1";
+  caseId: number;
+  mediaId: string;
+  stage: RecordStage;
+  width: number;
+  height: number;
+}
+
+export interface CephRuler {
+  raster: CephRaster;
+  knownMm: number;
+  p1: { x: number; y: number };
+  p2: { x: number; y: number };
+}
+
 export interface MediaRecord {
+  cephRaster?: CephRaster;
+  cephRuler?: CephRuler;
   id: string;
   title: string;
   mediaKind: MediaKind;
@@ -234,6 +257,8 @@ export interface AnalysisMetric {
 }
 
 export interface MeasurementAnalysis {
+  cephRaster?: CephRaster;
+  cephRuler?: CephRuler;
   id: string;
   title?: string;
   version: number;

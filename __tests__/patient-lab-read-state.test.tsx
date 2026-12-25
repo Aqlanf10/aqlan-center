@@ -165,6 +165,7 @@ async function finish(item: PendingRequest, status: number, payload: unknown) {
 function order(id: number, label: string, status: LabOrder["status"] = "received"): LabOrder {
   return {
     id: 81000 + (id - 82000), patientId: id, patientName: `Synthetic patient ${id}`, status,
+    canBookFinal: status === "received", canBookTryIn: status === "received",
     patientNumber: `SYN-${id}`, patientPhone: null, labName: `Lab ${label}`, labPhone: null,
     partyId: null, labServiceId: null, workType: label, details: null, toothNumbers: null,
     shade: null, stumpShade: null, priority: "normal", impressionType: "physical",
@@ -413,11 +414,7 @@ it.each(["received", "delivered"] as const)("reports a failed post-%s refresh wi
   await finish(writes[0], 200, null); assertPending();
   headers(reads[1], 500); await flush(); assertReadError();
   expect(writes).toHaveLength(1);
-  expect(Boolean(modal())).toBe(status === "received");
-  if (status === "received") {
-    expect(modal()?.props.order).toEqual({ ...order(A, "Initial A", "sent"), status: "received" });
-    (modal()!.props.onClose as () => void)();
-  }
+  expect(modal()).toBeUndefined(); // No current-custody confirmation when the readback fails.
   click("إعادة تحميل طلبات المعمل");
   await finish(reads[2], 200, payload(A, "Confirmed A", status));
   assertSuccess("Confirmed A"); expect(writes).toHaveLength(1);

@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
+import { canonicalSpecializedSettingsAccess } from "@/lib/canonical-specialized-settings-access";
 import { Icon } from "@/components/Icon";
 
 /**
@@ -58,53 +61,71 @@ const formatRate = (rateBp: number) =>
   `${(rateBp / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
 
 export default function MaterialRatesPage() {
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  const access = canonicalSpecializedSettingsAccess(session?.capabilities, session?.isOwner);
+  const canRead = !canonical || access.materialRead;
   const [rates, setRates] = useState<MaterialRate[] | null>(null);
   const [categories, setCategories] = useState<CategoryOption[] | null>(null);
   const [enabled, setEnabled] = useState<boolean | null>(null);
   /* طابع المفتاح كما رآه المتصفّح — يُرسَل مع الكتابة فلا تُمحى نيّة غيرك. */
   const [appliedVersion, setAppliedVersion] = useState<string | null>(null);
+  const [serverPolicyWrite, setServerPolicyWrite] = useState(false);
+  const [rateLoaded, setRateLoaded] = useState(false);
   /* هذا المفتاح `requiresReason` في سجلّ التعريفات: لا يُقلب بنقرةٍ بلا سبب. */
   const [pendingToggle, setPendingToggle] = useState<{ next: boolean; reason: string } | null>(null);
   const [draft, setDraft] = useState({ category: "", rate: "" });
+  const [customCategory, setCustomCategory] = useState("");
+  const effectiveCategory = draft.category === "__custom" ? customCategory : draft.category;
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const canWriteRate = canRead && rateLoaded && (!canonical || access.materialRateEdit);
+  const canTogglePolicy = canRead && rateLoaded && (!canonical || (access.materialPolicyEdit && serverPolicyWrite));
 
   const load = useCallback(async () => {
+    if (!canRead) {
+      setRates(null); setCategories([]); setEnabled(null); setRateLoaded(false); setServerPolicyWrite(false);
+      setMessage("لا تملك صلاحية الاطلاع على نسب إهلاك المواد."); return;
+    }
     try {
-      const [ratesRes, servicesRes, settingsRes] = await Promise.all([
+      const [ratesRes, settingsRes, servicesRes] = await Promise.all([
         fetch("/api/settings/material-rates", { cache: "no-store" }),
-        fetch("/api/services", { cache: "no-store" }),
         fetch("/api/settings", { cache: "no-store" }),
+        // Canonical projection carries category labels in the rate snapshot.
+        // Never call the priced service endpoint for a cost-only reader.
+        canonical ? Promise.resolve(null) : fetch("/api/services", { cache: "no-store" }),
       ]);
       if (settingsRes.ok) {
-        const snapshot = await settingsRes.json() as {
-          __versions?: Record<string, string | null>;
-        };
+        const snapshot = await settingsRes.json() as { __versions?: Record<string, string | null>; __canWrite?: unknown };
         setAppliedVersion(snapshot.__versions?.["finance.commission_material_rate"] ?? null);
+        setServerPolicyWrite(Array.isArray(snapshot.__canWrite) && snapshot.__canWrite.includes("finance.commission_material_rate"));
+      } else {
+        setAppliedVersion(null); setServerPolicyWrite(false);
       }
       const ratesPayload = await ratesRes.json();
-      if (ratesRes.ok) {
-        setRates(ratesPayload.rates ?? []);
-        setEnabled(Boolean(ratesPayload.applied));
-      } else {
-        setMessage(ratesPayload?.message ?? "تعذّر تحميل النسب.");
+      if (!ratesRes.ok || !Array.isArray(ratesPayload.rates)) {
+        setRates(null); setCategories([]); setEnabled(null); setRateLoaded(false);
+        setMessage(ratesPayload?.message ?? "تعذّر تحميل النسب."); return;
       }
-      if (servicesRes.ok) {
-        const services = (await servicesRes.json()) as { category: string | null }[];
-        const unique = [...new Set(services.map((service) => service.category).filter((category): category is string => Boolean(category)))];
-        setCategories(unique.sort().map((category) => ({ category, label: labelOf(category) })));
-      } else {
-        setCategories([]);
-      }
+      const rows = ratesPayload.rates as MaterialRate[];
+      setRates(rows);
+      setEnabled(Boolean(ratesPayload.applied));
+      setRateLoaded(true);
+      const categoryNames = canonical
+        ? (Array.isArray(ratesPayload.categories) ? ratesPayload.categories.filter((value: unknown): value is string=>typeof value==="string") : [])
+        : servicesRes?.ok ? ((await servicesRes.json()) as {category:string|null}[]).map(service=>service.category).filter((category):category is string=>Boolean(category)) : [];
+      const unique = [...new Set([...categoryNames, ...rows.map(rate=>rate.category)])].filter(Boolean).sort();
+      setCategories(unique.map(category=>({category,label:labelOf(category)})));
     } catch {
+      setRates(null); setCategories([]); setEnabled(null); setRateLoaded(false); setServerPolicyWrite(false);
       setMessage("تعذّر الاتصال بالخادم.");
     }
-  }, []);
+  }, [canRead, canonical]);
 
   useEffect(() => { void load(); }, [load]);
 
   const save = async (category: string, ratePercent: string | null) => {
-    if (busy) return;
+    if (!canWriteRate || busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -129,6 +150,7 @@ export default function MaterialRatesPage() {
         ? "مُحيت النسبة — هذا التخصص لا يُخصم منه شيء."
         : "حُفظت النسبة.");
       setDraft({ category: "", rate: "" });
+      setCustomCategory("");
       await load();
     } catch {
       setMessage("تعذّر الاتصال بالخادم.");
@@ -146,7 +168,7 @@ export default function MaterialRatesPage() {
    * يُمحى قراره.
    */
   const confirmToggle = async () => {
-    if (busy || !pendingToggle) return;
+    if (!canTogglePolicy || busy || !pendingToggle) return;
     const reason = pendingToggle.reason.trim();
     if (reason.length < 3) {
       setMessage("اكتب سبب تغيير السياسة — سطرٌ واحد يكفي.");
@@ -201,7 +223,7 @@ export default function MaterialRatesPage() {
           { href: "/settings/finance-expenses", label: "بنود وميزانيات المصروفات" },
           { href: "/settings/material-rates", label: "نسب إهلاك المواد", current: true },
           { href: "/finance/commissions", label: "تقرير العمولات" },
-        ]}
+        ].filter(link=>!canonical||link.current||canonicalDestinationAllowed(link.href, session?.capabilities, session?.isOwner, {role:session?.role, patientScope:session?.patientScope, appointmentScope:session?.appointmentScope, linkedClinician:session?.linkedClinician}))}
       />
 
       {message ? (
@@ -222,8 +244,9 @@ export default function MaterialRatesPage() {
               العمولات «محصَّلٌ بلا نسبة».
             </p>
           </div>
-          <button
+          {canTogglePolicy ? <button
             type="button"
+            data-testid="material-policy-toggle"
             onClick={() => setPendingToggle({ next: !enabled, reason: "" })}
             disabled={busy || enabled === null}
             className={`shrink-0 rounded-xl px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50 ${
@@ -232,10 +255,10 @@ export default function MaterialRatesPage() {
             title={enabled ? "الخصم مفعّل — انقر للإغلاق" : "الخصم مغلق — انقر للتفعيل بعد تحديد النسب"}
           >
             {enabled ? "الخصم مفعّل ✓" : "تفعيل الخصم من العمولة"}
-          </button>
+          </button> : <span className="shrink-0 rounded-lg bg-white px-3 py-2 text-xs font-bold text-slate-600">{enabled === null ? "حالة غير متحققة" : enabled ? "الخصم مفعّل" : "الخصم مغلق"}</span>}
         </div>
 
-        {pendingToggle ? (
+        {canTogglePolicy && pendingToggle ? (
           <div className="mt-3 rounded-xl border border-amber-300 bg-white p-3">
             <p className="text-xs font-extrabold text-amber-900">
               {pendingToggle.next
@@ -280,10 +303,10 @@ export default function MaterialRatesPage() {
         ) : null}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+      <section data-testid="material-rates-list" data-loaded={rateLoaded ? "1" : "0"} className="rounded-2xl border border-slate-200 bg-white p-4">
         <h2 className="text-xs font-extrabold text-navy-900">النسب المحدَّدة</h2>
         {rates == null ? (
-          <p className="mt-3 text-xs text-slate-400">جارٍ التحميل…</p>
+          <p className="mt-3 text-xs text-slate-400">{message ? "تعذّر التحقق من النسب." : "جارٍ التحميل…"}</p>
         ) : rates.length === 0 ? (
           <p className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs font-bold text-slate-500">
             لا نسبةً محدَّدة بعد — تخصّصٌ بلا نسبةٍ لا يُخصم منه شيء.
@@ -302,14 +325,15 @@ export default function MaterialRatesPage() {
                   <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-extrabold tabular-nums text-slate-700">
                     {formatRate(rate.rateBp)}
                   </span>
-                  <button
+                  {canWriteRate && <button
                     type="button"
+                    data-testid="material-rate-clear"
                     onClick={() => void save(rate.category, null)}
                     disabled={busy}
                     className="rounded-lg border border-rose-200 px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                   >
                     محو
-                  </button>
+                  </button>}
                 </div>
               </li>
             ))}
@@ -317,12 +341,13 @@ export default function MaterialRatesPage() {
         )}
       </section>
 
-      <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
+      {canWriteRate && <section data-testid="material-rate-editor" className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
         <h2 className="text-xs font-extrabold text-navy-900">تحديد نسبة</h2>
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="flex-1 min-w-[180px]">
             <span className="mb-1 block text-[11px] font-bold text-slate-600">التخصص</span>
             <select
+              aria-label="التخصص"
               value={draft.category}
               onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value }))}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
@@ -339,8 +364,8 @@ export default function MaterialRatesPage() {
             <label className="flex-1 min-w-[140px]">
               <span className="mb-1 block text-[11px] font-bold text-slate-600">اسم الفئة (لاتيني)</span>
               <input
-                value={draft.category === "__custom" ? "" : draft.category}
-                onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value.toLowerCase().replace(/[^a-z_-]/g, "") }))}
+                value={customCategory}
+                onChange={(event) => setCustomCategory(event.target.value.toLowerCase().replace(/[^a-z_-]/g, ""))}
                 placeholder="sedation"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 dir="ltr"
@@ -359,8 +384,8 @@ export default function MaterialRatesPage() {
           </label>
           <button
             type="button"
-            onClick={() => void save(draft.category, draft.rate)}
-            disabled={busy || !draft.category || draft.category === "__custom" || !draft.rate}
+            onClick={() => void save(effectiveCategory, draft.rate)}
+            disabled={busy || !effectiveCategory || !draft.rate}
             className="rounded-xl bg-navy-800 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-40"
           >
             <span className="inline-flex items-center gap-1">
@@ -373,7 +398,7 @@ export default function MaterialRatesPage() {
           السقف مئةٌ بالمئة: نسبةٌ فوقها تعني موادَّ كلّفت أكثر ممّا حُصّل. والنسبة
           تُخصم من **المحصَّل** لا المفوتَر — فلا يصير الطبيب مدينًا بمواد مريضٍ لم يدفع.
         </p>
-      </section>
+      </section>}
     </main>
   );
 }

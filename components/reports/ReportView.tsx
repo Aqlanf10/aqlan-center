@@ -17,7 +17,7 @@ import { formatReportGeneratedAt } from "@/lib/report-generated-time";
  * واحدة في الرابط، تمرّ بـ`applyReportView` نفسها في الشاشة والطباعة والتصدير.
  */
 export function ReportView({
-  result, clinicName, generated, printHref, view, onViewChange, onPatientClick, onBack,
+  result, clinicName, generated, printHref, view, onViewChange, onPatientClick, onBack, allowExport = true,
 }: {
   result: ReportResult;
   clinicName: string;
@@ -25,7 +25,8 @@ export function ReportView({
   printHref: string;
   view: ReportViewSpec;
   onViewChange: (view: ReportViewSpec) => void;
-  onPatientClick: (patientId: number) => void;
+  onPatientClick?: (patientId: number) => void;
+  allowExport?: boolean;
   onBack?: () => void;
 }) {
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -155,7 +156,7 @@ export function ReportView({
               {action.label}
             </a>
           )) : null}
-          {result.rows && result.columns ? (
+          {allowExport && result.rows && result.columns ? (
             <>
               <button
                 type="button"
@@ -175,7 +176,7 @@ export function ReportView({
               </button>
             </>
           ) : null}
-          <a
+          {allowExport ? <a
             href={printHref}
             target="_blank"
             rel="noopener"
@@ -183,7 +184,7 @@ export function ReportView({
           >
             <Icon name="print" className="h-3.5 w-3.5" aria-hidden="true" />
             مستند رسمي / PDF
-          </a>
+          </a> : null}
         </div>
       </header>
 

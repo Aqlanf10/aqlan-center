@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus } from "lucide-react";
 import { useHrStaffSelection } from "./HrNavigation";
+import { governedHr } from "@/lib/hr-navigation";
 import { useSession } from "@/components/SessionProvider";
 import { Modal } from "@/components/Modal";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
@@ -64,6 +65,7 @@ export function HrLeavesPanel(props: { isAdmin?: boolean }) {
 }
 
 function HrLeavesView({ isAdmin = false }: { isAdmin?: boolean }) {
+  const access = governedHr(useSession());
   const [requests, setRequests] = useState<LeaveRequestItem[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeItem[]>([]);
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
@@ -451,7 +453,7 @@ function HrLeavesView({ isAdmin = false }: { isAdmin?: boolean }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {filteredRequests.length > 0 && (
+          {(access?.canExport ?? true) && filteredRequests.length > 0 && (
             <button
               type="button"
               onClick={exportLeavesCsv}

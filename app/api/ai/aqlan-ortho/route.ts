@@ -1,3 +1,8 @@
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import {
+  canonicalAqlanOrthoAiGet,
+  canonicalAqlanOrthoAiPost,
+} from "@/lib/canonical-orthocore";
 import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { AI_CHAT_BODY_LIMIT_BYTES } from "@/lib/security-limits";
@@ -172,9 +177,13 @@ async function computeLiveAdminTasksSummary(today: string) {
 }
 
 export async function GET() {
+  const canonical = await canonicalAqlanOrthoAiGet();
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
 
+  if (session.role !== "admin") return NextResponse.json({ message: "إدارة المساعد مخصصة للمخوّل." }, { status: 403, headers: NO_STORE });
   const perms = await resolveSessionOrthoPermissions(session);
   if (!perms.isOwner && !perms.permissions["ortho.settings.manage"]) {
     return NextResponse.json(
@@ -199,9 +208,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalAqlanOrthoAiPost(request);
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401 });
 
+  if (!["admin", "reception", "doctor"].includes(session.role)) return NextResponse.json({ message: "استخدام المساعد غير مصرح لحسابك." }, { status: 403, headers: NO_STORE });
   const perms = await resolveSessionOrthoPermissions(session);
   if (!perms.isOwner && !perms.permissions["ortho.ai.use"]) {
     return NextResponse.json({ message: "استخدام عقلان المساعد الذكي غير مفعّل لحسابك." }, { status: 403 });

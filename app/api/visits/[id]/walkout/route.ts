@@ -11,6 +11,10 @@ import { canReadReceptionHandoff } from "@/lib/reception-handoff";
 import { readReceptionHandoff } from "@/lib/reception-handoff-db";
 import { InvoiceSettlementError } from "@/lib/invoice-settlement-position";
 import { readPatientInsuranceSummary } from "@/lib/insurance-db";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { NO_STORE, canonicalPatientReadFailure } from "@/lib/canonical-patient-http";
+import { readCanonicalVisitWalkout } from "@/lib/canonical-visit-money";
+
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +23,21 @@ export const dynamic = "force-dynamic";
  * بالخطة)، وفاتورتها، وسندات يومها، والرصيد بكل عملة، والموعد القادم.
  */
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  // M2 slice 89 (owner decisions G4-1, G4-4, G4-6): the groups by grant, one snapshot.
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
+  if (selected.kind === "canonical") {
+    try {
+      const walkout = await readCanonicalVisitWalkout(selected.handle, (await context.params).id);
+      const expected = new URL(_request.url).searchParams.getAll("patientId");
+      if (expected.length && (expected.length !== 1 || walkout.patientId === null || patientAppointmentId(expected[0]) !== walkout.patientId)) {
+        return NextResponse.json({ message: "الزيارة غير متاحة لهذا المريض." }, { status: 404, headers: NO_STORE });
+      }
+      return NextResponse.json(walkout, { headers: NO_STORE });
+    }
+    catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل ملخّص المغادرة."); }
+  }
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

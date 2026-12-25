@@ -12,16 +12,16 @@ function blockerLabel(code: string) {
   if (code.startsWith('employment_pay_effect:')) return 'أثر حالة العمل على الأجر غير موثق أو غير معتمد';
   return `الجدول يحتاج مراجعة: ${code}`;
 }
-export function HrPayrollHistoryPanel() {
+export function HrPayrollHistoryPanel({ directoryOnly = false }: { directoryOnly?: boolean } = {}) {
   const { owner, store } = useHrHistoryDrafts(), [staff, setStaff] = useState<{ id: number; fullName: string }[]>([]);
   const [staffId, setStaffId] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('');
   const [result, setResult] = useState<HrPayrollHistoryPreview | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const lease = useRef<ReturnType<typeof store.capture> | null>(null), sequence = useRef(0);
   useEffect(() => {
     const admitted = store.capture(owner), controller = new AbortController(); lease.current = admitted; admitted.track(controller);
-    void fetch('/api/hr/staff', { cache: 'no-store', signal: controller.signal }).then(response => response.ok ? response.json() : []).then(value => { if (admitted.current()) setStaff(value.map((person: { id: number; fullName: string }) => ({ id: person.id, fullName: person.fullName }))); }).catch(() => {});
+    void fetch(directoryOnly ? '/api/hr/directory' : '/api/hr/staff', { cache: 'no-store', signal: controller.signal }).then(response => response.ok ? response.json() : []).then(value => { if (admitted.current()) setStaff(value.map((person: { id: number; fullName: string }) => ({ id: person.id, fullName: person.fullName }))); }).catch(() => {});
     return () => { admitted.detach(); if (lease.current === admitted) lease.current = null; };
-  }, [owner, store]);
+  }, [owner, store, directoryOnly]);
   const clear = () => { sequence.current++; setResult(null); setError(''); setBusy(false); };
   const preview = async (event: React.FormEvent) => {
     event.preventDefault(); const admitted = lease.current; if (!admitted?.current()) return;

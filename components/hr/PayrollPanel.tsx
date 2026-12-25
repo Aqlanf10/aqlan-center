@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
+import { governedHr } from "@/lib/hr-navigation";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, CheckCircle2, Download, Printer } from "lucide-react";
 import { Modal } from "@/components/Modal";
@@ -32,6 +35,7 @@ const pendingKey = (itemId: number) => `hr:payroll:pending:${itemId}`;
 const reversalKey = (itemId: number) => `hr:payroll:pending-reversal:${itemId}`;
 
 export function HrPayrollPanel() {
+  const access = governedHr(useSession());
   const [periods, setPeriods] = useState<PayrollPeriodItem[]>([]);
   const [selectedPeriod, setSelectedPeriod] = useState<string>("");
   const [selectedCurrency, setSelectedCurrency] = useState<HrCurrency>("YER");
@@ -620,7 +624,7 @@ export function HrPayrollPanel() {
             </button>
           )}
 
-          {activeRun && visibleItems.length > 0 && (
+          {activeRun && (access?.has("finance.export") ?? true) && visibleItems.length > 0 && (
             <button
               type="button"
               onClick={exportPayrollCsv}
@@ -806,7 +810,7 @@ export function HrPayrollPanel() {
                             <p>
                               المبلغ الصفري هنا لا يثبت عدم الاستحقاق. راجع العقود وتاريخ العمل؛ ثم أعد الاحتساب بعد توثيق القرار المطلوب.
                             </p>
-                            {payrollReviewContractIds(item.payTermsSnapshot).map((id) => (
+                            {(access?.allows("staff") ?? true) && payrollReviewContractIds(item.payTermsSnapshot).map((id) => (
                               <a
                                 key={id}
                                 className="block py-1 text-navy-800 underline"
@@ -881,7 +885,9 @@ export function HrPayrollPanel() {
                             reversingDisbursement.disbursement.id === d.id;
                           return (
                             <div key={d.id} className="mt-2 space-y-1">
-                              {d.parts.map((part) => (
+                              {d.parts.map((part) => access && !access.has("finance.expenses.view") ? (
+                                <span key={part.expenseId} className="block">سند {part.component === "salary" ? "الراتب" : "العمولة"} #{part.expenseId}</span>
+                              ) : (
                                 <a
                                   key={part.expenseId}
                                   href={`/print/voucher/${part.expenseId}`}

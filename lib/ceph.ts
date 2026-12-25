@@ -197,7 +197,7 @@ export function computeMmPerPixel(p1: Pt, p2: Pt, realMm: number): number {
  * فهو رقمٌ يُقرأ ويُعتمد ولم يُقس أصلًا.
  */
 export function pixelsToMm(pixels: number, mmPerPixel: number): number {
-  if (!Number.isFinite(mmPerPixel) || !Number.isFinite(pixels)) return NaN;
+  if (!Number.isFinite(mmPerPixel) || mmPerPixel <= 0 || !Number.isFinite(pixels)) return NaN;
   return pixels * mmPerPixel;
 }
 
@@ -325,7 +325,7 @@ export const MEASUREMENTS: MeasurementDef[] = [
   { code: "INTER", ar: "الزاوية القاطعية U1-L1", en: "Interincisal angle", group: "dental", schools: ["steiner", "downs", "webceph"], unit: "°", needs: ["U1A", "U1", "L1A", "L1"], mean: 128, tol: 5.3, source: "Steiner / WebCeph", note: "الأدنى: بروزٌ قاطعيّ متبادل؛ الأعلى: ارتداد" },
   { code: "L1OP", ar: "القاطع السفلي مع الإطباقية", en: "L1 to occlusal plane", group: "dental", schools: ["downs"], unit: "°", needs: ["OcclA", "OcclP", "L1A", "L1"], mean: 14.5, tol: 5.5, source: "Downs", note: "انحراف محور القاطع السفلي عن عمود مستوى الإطباق — يُقرأ كما نشره Downs مقدارًا موجبًا (٠ = عمودي على المستوى) والمدى المنشور 3.5 إلى 20" },
   { code: "U1_APOG", ar: "بُعد U1 عن خط A-Pog (مم)", en: "U1 to A-Pog (linear)", group: "dental", schools: ["ricketts"], unit: "mm", needs: ["A", "Pog", "U1"], mean: 1, tol: 2, source: "Ricketts", note: "الأمام موجب — مرجع موضع القاطع العلوي إلى الخط الشفوي العظمي" },
-  { code: "EXT_INDEX", ar: "مؤشر استطباب القلع (Extraction Index)", en: "Extraction Index", group: "dental", schools: ["kim", "webceph"], unit: "", needs: ["Or", "Po", "A", "B", "Me", "Go"], mean: 153.8, tol: 7.8, source: "Kim / WebCeph", note: "مؤشر القرار العلاجي: >155 تفضيل عدم القلع (Non-Extraction)، <150 استطباب القلع" },
+  { code: "EXT_INDEX", ar: "مؤشر القلع (موقوف للمراجعة)", en: "Extraction Index", group: "dental", schools: ["kim", "webceph"], unit: "", needs: ["Or", "Po", "A", "B", "Me", "Go"], mean: 153.8, tol: 7.8, source: "Kim / WebCeph", note: "أُوقف الحساب لحين توحيد التعريف واعتماده سريريًا." },
   { code: "E_LINE_UL", ar: "بعد الشفة العليا عن خط ريكتس E-Line (مم)", en: "Upper lip to E-plane", group: "softTissue", schools: ["ricketts", "softTissue", "webceph"], unit: "mm", needs: ["Prn", "PogS", "Ls"], mean: -4, tol: 2, source: "Ricketts / WebCeph", note: "الخط الجمالي Prn-PogS: الشفة العليا تقع خلف الخط بمقدار −4 مم تقريبًا لدى البالغين، والأمام موجب" },
   { code: "E_LINE_LL", ar: "بعد الشفة السفلى عن خط ريكتس E-Line (مم)", en: "Lower lip to E-plane", group: "softTissue", schools: ["ricketts", "softTissue", "webceph"], unit: "mm", needs: ["Prn", "PogS", "Li"], mean: -2, tol: 2, source: "Ricketts / WebCeph", note: "الشفة السفلى تقع خلف خط ريكتس بمقدار −2 مم تقريبًا، والأمام موجب" },
   { code: "NASOLABIAL", ar: "الزاوية الأنفية الشفوية Prn-Sn-Ls", en: "Nasolabial angle", group: "softTissue", schools: ["softTissue", "webceph"], unit: "°", needs: ["Prn", "Sn", "Ls"], mean: 102, tol: 8, source: "Holdaway / McNamara / WebCeph", note: "الزاوية عند Sn بين Prn وLs: الحادة (<90°) تشير لبروز الشفة أو انحدار الأنف، والمنفرجة (>110°) لتراجع الشفة" },
@@ -588,14 +588,14 @@ export function measure(code: string, L: LandmarkMap, mmPerPixel: number): numbe
       const fhab = measure("FH_AB", L, mmPerPixel);
       if (!Number.isFinite(fhab)) return NaN;
       const pp = measure("PP_FH", L, mmPerPixel);
-      const ppTilt = Number.isFinite(pp) ? pp : 3.0;
+      const ppTilt = pp;
       return fhab + ppTilt;
     }
     case "ODI": {
       const abMand = measure("AB_MAND", L, mmPerPixel);
       if (!Number.isFinite(abMand)) return NaN;
       const pp = measure("PP_FH", L, mmPerPixel);
-      const ppTilt = Number.isFinite(pp) ? pp : 3.0;
+      const ppTilt = pp;
       return abMand + ppTilt;
     }
     case "CF": {
@@ -620,18 +620,17 @@ export function measure(code: string, L: LandmarkMap, mmPerPixel: number): numbe
       const len = Math.hypot(occ.x, occ.y);
       if (len === 0) return NaN;
       const dir = { x: occ.x / len, y: occ.y / len };
-      const normalDown = { x: -dir.y, y: dir.x };
+      if (dir.x === 0) return NaN;
+      const orientation = Math.sign(dir.x);
+      const normalDown = { x: -dir.y * orientation, y: dir.x * orientation };
       const v = vec(p("L1"), p("U1"));
       const proj = v.x * normalDown.x + v.y * normalDown.y;
       return pixelsToMm(proj, mmPerPixel);
     }
-    case "EXT_INDEX": {
-      const cf = measure("CF", L, mmPerPixel);
-      if (!Number.isFinite(cf)) return NaN;
-      const naso = measure("NASOLABIAL", L, mmPerPixel);
-      const nasoAdj = Number.isFinite(naso) ? (naso - 95) * 0.5 : 0;
-      return cf + nasoAdj;
-    }
+    case "EXT_INDEX":
+      // The tracing studio and this report used different definitions.
+      // Preserve the measurement code for historical records pending clinical review.
+      return NaN;
     default:
       return NaN;
   }
@@ -753,9 +752,7 @@ export function getClinicalInterpretation(code: string, value: number | null | u
       if (value < 94) return { en: "Protruded lip / Acute angle", ar: "بروز الشفة العليا / زاوية حادة" };
       return { en: "Normal nasolabial angle", ar: "الزاوية الأنفية الشفوية طبيعية ومتوازنة" };
     case "EXT_INDEX":
-      if (value > 155) return { en: "Non-Extraction preferred", ar: "يفضل عدم القلع (Non-Extraction)" };
-      if (value < 150) return { en: "Extraction indicated", ar: "مؤشر لقلع الأسنان (Extraction)" };
-      return { en: "Borderline extraction case", ar: "حالة حدية بين القلع وعدم القلع" };
+      return { en: "Pending clinical review", ar: "بانتظار مراجعة الطبيب" };
     case "A_NPERP":
       if (value > 2) return { en: "Protruded maxilla", ar: "بروز الفك العلوي أمام عمود N" };
       if (value < -1) return { en: "Retruded maxilla", ar: "تراجع الفك العلوي خلف عمود N" };
@@ -1310,8 +1307,10 @@ export function generateCephExpertDiagnosis(
 
   // 5. توصيات خطة العلاج الموجهة
   const age = patientInfo?.age;
-  const isGrowing = age != null ? age < 15 : true;
-  const isAdult = age != null ? age >= 18 : false;
+  const completeInputs = typeof age === "number" && Number.isFinite(age) && age > 0 && MEASUREMENTS.every(def =>
+    def.code === "EXT_INDEX" || Number.isFinite(get(def.code)));
+  const isGrowing = completeInputs && age < 15;
+  const isAdult = completeInputs && age >= 18;
 
   let growthModification = false;
   let growthModificationAr: string | undefined;
@@ -1327,14 +1326,14 @@ export function generateCephExpertDiagnosis(
 
   let expansion = false;
   let expansionAr: string | undefined;
-  if (verticalPattern === "Hypodivergent" || classification === "Class III" || classification === "Class II div 2") {
+  if (completeInputs && (verticalPattern === "Hypodivergent" || classification === "Class III" || classification === "Class II div 2")) {
     expansion = true;
     expansionAr = "توسيع هيكلي أو سنخي للفك العلوي (RPE / Quad-Helix) لتحسين التناسق العرضي وتأمين مسافات لتسوية الأسنان.";
   }
 
   let anchorageOrTADs = false;
   let anchorageOrTADsAr: string | undefined;
-  if (verticalPattern === "Hyperdivergent" || (upperIncisor === "proclined" && lowerIncisor === "proclined")) {
+  if (completeInputs && (verticalPattern === "Hyperdivergent" || (upperIncisor === "proclined" && lowerIncisor === "proclined"))) {
     anchorageOrTADs = true;
     anchorageOrTADsAr = "استخدام زرعات تقويمية مؤقتة (TADs) كإرساء هيكلي مطلق لإرجاع القواطع دون فقدان المسافة الخلفية، أو لإغراس الطواحين لضبط البعد العمودي.";
   }
@@ -1346,22 +1345,8 @@ export function generateCephExpertDiagnosis(
     orthognathicSurgeryAr = "استطباب جراحة تقويمية للفكين (Orthognathic Surgery): تقويم تمهيدي جراحي لفك التعويضات (Decompensation) متبوع بجراحة فكين (Le Fort I / BSSO).";
   }
 
-  let extractionDecision: "non-extraction" | "borderline" | "extraction-indicated" | "not-specified" = "not-specified";
-  let extractionRationaleAr = "تحديد خطة القلع يتطلب استكمال دراسة القواطع والبروفايل وتزاحم الأقواس السنية.";
-
-  if (upperIncisor === "proclined" && lowerIncisor === "proclined" && (eUl == null || eUl > -2)) {
-    extractionDecision = "extraction-indicated";
-    extractionRationaleAr = "استطباب قلع الضواحك الأربعة (Four Premolars Extraction) لإرجاع القواطع المندفعة وضبط البروفايل الجمالي وتأمين إغلاق الشفاه.";
-  } else if (classification === "Class II div 2" || (conv != null && conv < -1) || (eUl != null && eUl < -5)) {
-    extractionDecision = "non-extraction";
-    extractionRationaleAr = "خطة غير قالعة (Non-Extraction) للحفاظ على امتلاء الشفاه والبروفايل، مع فتح العضة وتصحيح ميلان القواطع العلوية والسفلية.";
-  } else if (upperIncisor === "proclined" || lowerIncisor === "proclined") {
-    extractionDecision = "borderline";
-    extractionRationaleAr = "حالة حدية (Borderline): يُوصى بدراسة أمثلة الجبس وحساب التزاحم (Bolton / Model analysis) واللجوء للبرد السني (IPR) أو القلع وفق تقدير الطبيب.";
-  } else {
-    extractionDecision = "non-extraction";
-    extractionRationaleAr = "خطة غير قالعة مع رصف وتسوية وتنسيق الإطباق.";
-  }
+  const extractionDecision = "not-specified";
+  const extractionRationaleAr = "قرار القلع يتطلب تقييم الطبيب للحالة والفحص السريري.";
 
   const recommendationsParts: string[] = [];
   recommendationsParts.push(`• قرار القلع: ${extractionRationaleAr}`);
@@ -1370,7 +1355,8 @@ export function generateCephExpertDiagnosis(
   if (anchorageOrTADsAr) recommendationsParts.push(`• التثبيت والإرساء: ${anchorageOrTADsAr}`);
   if (orthognathicSurgeryAr) recommendationsParts.push(`• الجراحة التقويمية: ${orthognathicSurgeryAr}`);
 
-  const narrativePlanAr = recommendationsParts.join("\n");
+  const narrativePlanAr = completeInputs ? recommendationsParts.join("\n")
+    : "البيانات السيفالومترية أو العمر غير مكتملين. تبقى خطة العلاج وقرار القلع لمراجعة الطبيب.";
 
   const formattedFinalDx = `${sagittalDesc} · ${verticalDesc} · ${profileTypeAr}`;
 

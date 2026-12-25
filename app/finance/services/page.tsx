@@ -1,9 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, formatAmount, formatMoney, type Currency } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
 import { useSession } from "@/components/SessionProvider";
 import {
   DENTAL_SERVICE_CATEGORIES,
@@ -29,6 +32,14 @@ interface Service {
 }
 
 /* أسعار الدفعة: تُكتب هنا وتُرسل كلُّها مرةً واحدة — من مستودع الوكيل الآخر. */
+function validService(value:unknown):value is Service {
+  if(!value||typeof value!=="object")return false;
+  const s=value as Partial<Service>;
+  return typeof s.id==="number"&&Number.isSafeInteger(s.id)&&s.id>0&&typeof s.name==="string"
+    &&(s.category===null||typeof s.category==="string")&&typeof s.priceMinor==="number"&&Number.isSafeInteger(s.priceMinor)&&s.priceMinor>=0
+    &&typeof s.isActive==="boolean"&&Number.isSafeInteger(s.sortOrder)&&typeof s.priceConfigured==="boolean"&&typeof s.priceProvisional==="boolean";
+}
+
 interface BatchPrice {
   id: number;
   name: string;
@@ -39,11 +50,20 @@ interface BatchPrice {
 }
 
 export default function ServicesPage() {
-  const readOnly = useSession()?.role === "accountant";
+  const session=useSession();
+  const access=session?.canonical?canonicalFinanceScreenAccess(session):null;
+  if(access&&!access.services) return <p role="alert" className="p-4">لا تملك صلاحية عرض أسعار الخدمات.</p>;
+  return <ServicePrices key={JSON.stringify([session?.username,session?.role,session?.canonical,session?.isOwner,[...(session?.capabilities??[])].sort()])}
+    readOnly={access?!access.editServices:session?.role==="accountant"} canonical={session?.canonical===true}/>;
+}
+
+function ServicePrices({readOnly,canonical}:{readOnly:boolean;canonical:boolean}) {
   // (TD-05) الأساس دستوري من الكود.
   const base: Currency = CLINIC_BASE_CURRENCY;
 
   const [services, setServices] = useState<Service[]>([]);
+  const [loaded,setLoaded]=useState(false);
+  const loadSequence=useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,22 +83,29 @@ export default function ServicesPage() {
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const sequence=++loadSequence.current;
+    setLoaded(false); setServices([]); setLoading(true); setError(null);
+    setBatchMode(false); setBatch([]); setEditingId(null);
     try {
       const response = await fetch("/api/services?all=1", { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
-      setServices(payload as Service[]);
+      if(sequence!==loadSequence.current)return;
+      if(!Array.isArray(payload)||!payload.every(validService)) throw new Error("تعذّر التحقق من قائمة الأسعار.");
+      setServices(payload); setLoaded(true);
       setError(null);
     } catch (loadError) {
+      if(sequence!==loadSequence.current)return;
+      setServices([]); setLoaded(false);
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
-      setLoading(false);
+      if(sequence===loadSequence.current)setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void load();
+    return ()=>{loadSequence.current++;};
   }, [load]);
 
   /* دخول نمط الدفعة: تُبنى المسوّدة من الأسعار القائمة حتى يُعدّل لا من فراغ. */
@@ -89,7 +116,7 @@ export default function ServicesPage() {
       priceMinor: service.priceMinor,
       priceConfigured: service.priceConfigured,
       priceProvisional: service.priceProvisional,
-      draft: formatAmount(service.priceMinor, base).replace(/,/g, ""),
+      draft: service.priceConfigured ? formatAmount(service.priceMinor, base).replace(/,/g, "") : "",
     })));
     setBatchMessage(null);
     setBatchMode(true);
@@ -97,7 +124,7 @@ export default function ServicesPage() {
 
   /* والدفعة كلُّها أو لا شيء: وواحدٌ فارغٌ أو صفر يردّها كلَّها قبل أن تلمس القاعدة. */
   const saveBatch = async () => {
-    if (busy) return;
+    if (busy || readOnly || !loaded) return;
     setBusy(true);
     setBatchMessage(null);
     try {
@@ -109,14 +136,16 @@ export default function ServicesPage() {
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
+        if(response.status===401||response.status===403)await load();
         setBatchMessage(payload?.message ?? "تعذّر حفظ الدفعة.");
         return;
       }
-      setBatchMessage(`حُفظت ${payload?.updated ?? entries.length} سعرًا دفعةً واحدة.`);
+      if(!Number.isSafeInteger(payload?.updated)||payload.updated!==entries.length) {setBatchMessage("تعذّر التحقق من عدد الأسعار المحفوظة؛ راجع القائمة قبل إعادة المحاولة."); await load(); return;}
+      setBatchMessage(`حُفظت ${payload.updated} سعرًا دفعةً واحدة.`);
       setBatchMode(false);
       await load();
     } catch {
-      setBatchMessage("تعذّر الاتصال بالخادم.");
+      setBatchMessage("تعذّر تأكيد نتيجة الحفظ؛ راجع القائمة قبل إعادة المحاولة."); await load();
     } finally {
       setBusy(false);
     }
@@ -124,20 +153,22 @@ export default function ServicesPage() {
 
   /* ملء تخميني موسوم: للتجربة قبل أن يقرّ المالك قائمته — ولا يمسّ مسعّرًا. */
   const fillProvisional = async () => {
-    if (busy) return;
+    if (busy || readOnly || !loaded) return;
     setBusy(true);
     setBatchMessage(null);
     try {
       const response = await fetch("/api/services/provisional", { method: "POST" });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
+        if(response.status===401||response.status===403)await load();
         setBatchMessage(payload?.message ?? "تعذّر الملء التخميني.");
         return;
       }
-      setBatchMessage(`مُلئت ${payload?.filled ?? 0} خدمة بأسعار تخمينية موسومة — والجاهزية تنبّه عليها حتى تستبدلها.`);
+      if(!Number.isSafeInteger(payload?.filled)||payload.filled<0) {setBatchMessage("تعذّر التحقق من نتيجة الملء؛ راجع القائمة قبل إعادة المحاولة."); await load(); return;}
+      setBatchMessage(`مُلئت ${payload.filled} خدمة بأسعار تخمينية موسومة — والجاهزية تنبّه عليها حتى تستبدلها.`);
       await load();
     } catch {
-      setBatchMessage("تعذّر الاتصال بالخادم.");
+      setBatchMessage("تعذّر تأكيد نتيجة الحفظ؛ راجع القائمة قبل إعادة المحاولة."); await load();
     } finally {
       setBusy(false);
     }
@@ -145,26 +176,28 @@ export default function ServicesPage() {
 
   const send = useCallback(
     async (run: () => Promise<Response>) => {
-      if (busy) return false;
+      if (busy || readOnly || !loaded) return false;
       setBusy(true);
       try {
         const response = await run();
         const payload = await response.json().catch(() => null);
         if (!response.ok) {
+          if(response.status===401||response.status===403)await load();
           setError(payload?.message ?? "تعذّر التنفيذ.");
           return false;
         }
+        if(!validService(payload)){await load();setError("تعذّر تأكيد نتيجة الحفظ؛ راجع القائمة قبل إعادة المحاولة.");return false;}
         setError(null);
         await load();
         return true;
       } catch {
-        setError("تعذّر الاتصال بالخادم.");
+        await load();setError("تعذّر تأكيد نتيجة الحفظ؛ راجع القائمة قبل إعادة المحاولة.");
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [busy, load],
+    [busy, load, readOnly, loaded],
   );
 
   const add = async (event: React.FormEvent) => {
@@ -208,17 +241,18 @@ export default function ServicesPage() {
       <PageHeader
         title="دليل الخدمات وقائمة الأسعار"
         subtitle="دليل موحد ومصنف حسب التخصصات السنية لسهولة التعبئة والفوترة الفورية"
-        links={financeLinks("/finance/services")}
+        links={canonical?undefined:financeLinks("/finance/services")}
       />
 
+      {canonical && <FinanceNavigation currentHref="/finance/services"/>}
       {error ? (
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
+          {error} <button type="button" className="underline" onClick={()=>void load()}>إعادة التحميل</button>
         </p>
       ) : null}
 
       {/* نموذج إضافة خدمة جديدة */}
-      {!readOnly ? <form onSubmit={add} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      {!readOnly && loaded ? <form onSubmit={add} className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
         <h2 className="mb-1 text-sm font-extrabold text-navy-900">+ إضافة خدمة أو إجراء سنّي جديد</h2>
         <p className="mb-3 text-[11px] text-slate-400">
           الفئات المعيارية (حشوات، علاج جذور، تيجان…) تُحدّث المخطط السني تلقائيًا عند توقيع الزيارة — و«خدمات أخرى» تعمل ماليًّا بلا تحديث للمخطط.
@@ -287,7 +321,7 @@ export default function ServicesPage() {
                   }`}
                 >
                   <span className="ml-1">{cat.icon}</span>
-                  {cat.label} ({count})
+                  {cat.label} {loaded ? `(${count})` : ""}
                 </button>
               );
             })}
@@ -312,7 +346,7 @@ export default function ServicesPage() {
           {batchMessage}
         </p>
       ) : null}
-      {!readOnly ? <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3">
+      {!readOnly && loaded ? <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex-1 text-[11px] font-bold text-slate-500">
           {batchMode
             ? "كلُّ الأسعار في نمطٍ واحد: اكتب ثم احفظ الدفعة — واحدٌ خاطئ يردّها كلَّها قبل أن تُحفظ."
@@ -344,7 +378,7 @@ export default function ServicesPage() {
         )}
       </div> : null}
 
-      {!readOnly && batchMode ? (
+      {!readOnly && loaded && batchMode ? (
         <section className="mb-6 rounded-2xl border-2 border-navy-800/30 bg-white p-4">
           <h2 className="mb-2 text-sm font-extrabold text-navy-900">تسعير الدفعة — {batch.length} خدمة نشطة</h2>
           <ul className="divide-y divide-slate-100">
@@ -379,7 +413,7 @@ export default function ServicesPage() {
         <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-400">
           جارٍ التحميل…
         </p>
-      ) : services.length === 0 ? (
+      ) : !loaded ? null : services.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-400">
           لا خدمات مسجلة بعد.
         </p>
@@ -424,7 +458,7 @@ export default function ServicesPage() {
                       )}
                     </div>
 
-                    {editingId === service.id ? (
+                    {!readOnly && editingId === service.id ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="text-[10px] font-bold text-slate-500">
                           يمني
@@ -486,7 +520,7 @@ export default function ServicesPage() {
                     ) : (
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-extrabold text-navy-900">
-                          {formatMoney(service.priceMinor, base)}
+                          {service.priceConfigured ? formatMoney(service.priceMinor, base) : "غير مسعّرة"}
                         </span>
                         {(["SAR", "USD"] as const).map((currency) => {
                           const priced = service.priceIn?.[currency];
@@ -499,10 +533,10 @@ export default function ServicesPage() {
                             </span>
                           );
                         })}
-                        {!readOnly ? <button
+                        {!readOnly && loaded ? <button
                           onClick={() => {
                             setEditingId(service.id);
-                            setEditPrice(formatAmount(service.priceMinor, base).replace(/,/g, ""));
+                            setEditPrice(service.priceConfigured ? formatAmount(service.priceMinor, base).replace(/,/g, "") : "");
                             setEditSar(service.priceSarMinor != null ? formatAmount(service.priceSarMinor, "SAR").replace(/,/g, "") : "");
                             setEditUsd(service.priceUsdMinor != null ? formatAmount(service.priceUsdMinor, "USD").replace(/,/g, "") : "");
                           }}
@@ -510,7 +544,7 @@ export default function ServicesPage() {
                         >
                           تعديل السعر
                         </button> : null}
-                        {!readOnly ? <button
+                        {!readOnly && loaded ? <button
                           onClick={() =>
                             send(() =>
                               fetch(`/api/services/${service.id}`, {
@@ -525,6 +559,23 @@ export default function ServicesPage() {
                         >
                           {service.isActive ? "إيقاف" : "تفعيل"}
                         </button> : null}
+                        <OwnerRecordActionMenu
+                          entityKind="service"
+                          entityId={service.id}
+                          entityLabel={service.name}
+                          onTriggerAlternative={
+                            !readOnly && service.isActive
+                              ? () =>
+                                  void send(() =>
+                                    fetch(`/api/services/${service.id}`, {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ isActive: false }),
+                                    }),
+                                  )
+                              : undefined
+                          }
+                        />
                       </div>
                     )}
                   </div>

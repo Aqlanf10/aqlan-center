@@ -1,4 +1,5 @@
-import { CLINIC_TIME_ZONE, ensureSchema, getPool, insertAuditRow, visitWalkout, type VisitActor, type VisitWalkout } from "./db";
+import { sqlExcludeTrashedPatient, sqlExcludeTrashedVisit } from "./owner-hr-trash-sql";
+import { CLINIC_TIME_ZONE, ensureSchema, getPool, insertAuditRow, visitWalkout, type DbClient, type VisitActor, type VisitWalkout } from "./db";
 import { onClinicDaysSql } from "./clinic-day-sql";
 import { clinicDateString } from "./schedule";
 import { canReadReceptionHandoff, isHandoffDate, type ReceptionHandoff } from "./reception-handoff";
@@ -66,13 +67,42 @@ async function toHandoff(row: HandoffRow, walkout?: VisitWalkout | null): Promis
 /** Also serves the exact-visit checkout, including signatures outside today's window. */
 export async function readReceptionHandoff(visitId: number, walkout: VisitWalkout): Promise<ReceptionHandoff | null> {
   await ensureSchema();
-  const { rows: [row] } = await getPool().query<HandoffRow>(
+  return readReceptionHandoffWith(getPool(), visitId, walkout);
+}
+/** The same read on a caller's snapshot (M2 slice 89). */
+export async function readReceptionHandoffWith(q: Pick<DbClient, "query">, visitId: number, walkout: VisitWalkout): Promise<ReceptionHandoff | null> {
+  const { rows: [row] } = await q.query<HandoffRow>(
     `${HANDOFF_SELECT} WHERE v.id = $1 AND v.signed_at IS NOT NULL`, [visitId]);
   // A concurrent change cannot attach a different patient's/signature's decision
   // to a walkout payload already read by the caller.
   if (!row || walkout.visitId !== row.id || walkout.patientId !== row.patient_id
     || walkout.signedAt !== row.signed_at.toISOString()) return null;
   return toHandoff(row, walkout);
+}
+
+/** Caller has admitted the front desk and all read groups on a canonical
+ * snapshot. Do not fall back to the pool-based legacy reader, even for statuses.
+ * null means all; [] is an own-scope actor without patients, never all. */
+export async function listHandoffsInSnapshot(q: Pick<DbClient, "query">, patientIds: number[] | null, throughDate?: string) {
+  const toDate = throughDate ?? clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  if (!isHandoffDate(toDate)) throw new Error("Invalid signing date");
+  const fromDate = new Date(Date.parse(toDate + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
+  const { rows } = await q.query<HandoffRow>(
+    `${HANDOFF_SELECT}
+      WHERE v.signed_at IS NOT NULL AND ($4::int[] IS NULL OR v.patient_id = ANY($4::int[]))
+        AND ${sqlExcludeTrashedVisit("v.id")} AND ${sqlExcludeTrashedPatient("p.id")}
+        AND ${onClinicDaysSql("v.signed_at", "$1", "$2::date", "$3::date")}
+      ORDER BY v.signed_at DESC, v.id DESC`,
+    [CLINIC_TIME_ZONE, fromDate, toDate, patientIds],
+  );
+  const items: ReceptionHandoff[] = [];
+  for (const row of rows) {
+    const needsFinancialRead = row.handled_reason === null && !row.deferred && row.eligible_invoice_id !== null;
+    const walkout = needsFinancialRead ? await visitWalkout(row.id, q as DbClient) : null;
+    if (needsFinancialRead && !walkout) throw new Error("Handoff unavailable");
+    items.push(await toHandoff(row, walkout));
+  }
+  return { fromDate, toDate, clinicTimeZone: CLINIC_TIME_ZONE, items };
 }
 
 /** Signed visits remain visible in history; status never clears the patient's debt. */
@@ -117,6 +147,61 @@ export function isHandoffSignature(value: unknown): value is string {
  * The visit lock serializes retries and signature/owner changes. A retry returns
  * the first decision without replacing its reason or inserting another row.
  */
+export async function completeReceptionHandoffOn(
+  client: DbClient,
+  input: CompleteReceptionHandoffInput,
+  actor: { actor: string; actorRole: string | null },
+  authorizeVisitInScope?: (visit: { patientId: number | null; doctorId: number | null }) => Promise<boolean>,
+): Promise<CompleteReceptionHandoffResult> {
+  if (!actor.actor.trim()) return { ok: false, reason: "forbidden" };
+  if (!Number.isSafeInteger(input.visitId) || input.visitId <= 0
+    || !Number.isSafeInteger(input.patientId) || input.patientId <= 0
+    || !isHandoffSignature(input.signedAt) || typeof input.reason !== "string"
+    || input.reason.trim().length < 3 || input.reason.trim().length > 300) return { ok: false, reason: "invalid" };
+
+  const { rows: [visit] } = await client.query<{
+    patient_id: number | null; doctor_id: number | null; signed_at: Date | null; signature_version: string | null;
+  }>(`SELECT v.patient_id, v.doctor_id, v.signed_at, ${SIGNATURE_VERSION_SQL} AS signature_version
+        FROM visits v WHERE v.id = $1 FOR UPDATE OF v`, [input.visitId]);
+  if (!visit) return { ok: false, reason: "not_found" };
+  if (authorizeVisitInScope && !(await authorizeVisitInScope({ patientId: visit.patient_id, doctorId: visit.doctor_id }))) {
+    return { ok: false, reason: "not_found" };
+  }
+  if (visit.patient_id !== input.patientId) return { ok: false, reason: "stale" };
+  if (!visit.signed_at) return { ok: false, reason: "not_signed" };
+  if (visit.signed_at.toISOString() !== input.signedAt) return { ok: false, reason: "stale" };
+
+  const { rows: completed } = await client.query<{ id: string; handled_reason: string }>(
+    `SELECT id, details->>'reason' AS handled_reason FROM audit_log WHERE entity = 'visit' AND entity_id = $1
+       AND action = $2 AND details->>'patientId' = $3
+       AND details->>'signatureVersion' = $4 AND length(btrim(details->>'reason')) > 0 ORDER BY id LIMIT 1`,
+    [String(input.visitId), COMPLETED_ACTION, String(input.patientId), visit.signature_version],
+  );
+  if (!completed.length) {
+    await insertAuditRow(client, {
+      action: COMPLETED_ACTION,
+      entity: "visit",
+      entityId: input.visitId,
+      details: {
+        patientId: input.patientId,
+        signedAt: input.signedAt,
+        signatureVersion: visit.signature_version,
+        reason: input.reason.trim(),
+      },
+      actor: actor.actor,
+      actorRole: actor.actorRole,
+    });
+  }
+  return {
+    ok: true,
+    visitId: input.visitId,
+    patientId: input.patientId,
+    signedAt: input.signedAt,
+    status: "handled",
+    handledReason: completed[0]?.handled_reason ?? input.reason.trim(),
+  };
+}
+
 export async function completeReceptionHandoff(input: CompleteReceptionHandoffInput, actor: VisitActor): Promise<CompleteReceptionHandoffResult> {
   if (!canReadReceptionHandoff(actor.actorRole) || !actor.actor.trim()) return { ok: false, reason: "forbidden" };
   if (!Number.isSafeInteger(input.visitId) || input.visitId <= 0

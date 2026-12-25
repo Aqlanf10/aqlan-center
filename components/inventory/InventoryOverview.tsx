@@ -21,7 +21,9 @@ import {
   Truck,
   X,
 } from "lucide-react";
+import { canonicalInventoryDestinations } from "@/lib/canonical-inventory-ui";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { CLINIC_BASE_CURRENCY, CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -172,7 +174,7 @@ export default function InventoryOverview({ integrationEnabled = false }: { inte
   // Drop draft values and private recovery views on a principal/role switch.
   return (
     <InventoryOverviewContent
-      key={`${session?.username ?? "none"}:${session?.role ?? "none"}`}
+      key={session?.canonical ? JSON.stringify([session.username,session.isOwner,session.capabilities,session.patientScope]) : `${session?.username ?? "none"}:${session?.role ?? "none"}`}
       integrationEnabled={integrationEnabled}
     />
   );
@@ -181,8 +183,16 @@ export default function InventoryOverview({ integrationEnabled = false }: { inte
 function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: boolean }) {
   const session = useSession();
   const base: Currency = CLINIC_BASE_CURRENCY;
-  const isAdmin = session?.role === "admin";
-  const canBill = session?.role === "admin" || session?.role === "reception";
+  const isCanonical = session?.canonical === true;
+  const canonicalCaps = new Set(session?.capabilities ?? []);
+  const isAdmin = isCanonical
+    ? session?.isOwner === true || canonicalCaps.has("inventory.costs.view")
+    : session?.role === "admin";
+  // The old item/movement/supplier writers deliberately return 409 in canonical mode.
+  const canBill = isCanonical ? false : (session?.role === "admin" || session?.role === "reception");
+  const canonicalDestinations = isCanonical ? canonicalInventoryDestinations(session?.capabilities ?? [], session?.isOwner === true, integrationEnabled) : [];
+  const canExport = !isCanonical || session?.isOwner === true || canonicalCaps.has("reports.export") || canonicalCaps.has("finance.export");
+  const detailReadGeneration = useRef(0);
 
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>("stock");
 
@@ -392,6 +402,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
 
   const openDetail = useCallback(
     async (id: number, presetMovement?: { kind: MovementKind; qty?: string }) => {
+      const generation = ++detailReadGeneration.current;
       setDetail(null);
       setEditingMeta(false);
       setEditMetaError(null);
@@ -407,6 +418,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
         const payload = await response.json();
         if (!response.ok) throw new Error(payload?.message ?? "تعذّر فتح البند.");
         const loaded = payload as Detail;
+        if (generation !== detailReadGeneration.current || loaded.item.id !== id) return;
         setDetail(loaded);
         setEditName(loaded.item.name);
         setEditCategory(loaded.item.category);
@@ -580,7 +592,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
 
   const addMovement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy || movementInFlight.current || purchase.attempt || !detail || !qty) return;
+    if (isCanonical || busy || movementInFlight.current || purchase.attempt || !detail || !qty) return;
     const document = {
       kind,
       qty: Number(qty),
@@ -857,13 +869,8 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
         subtitle="تتبع الأرصدة المشتقة، دفعات الصلاحية (FEFO)، نواقص التوريد الذكي، الموردين، والجرد الفعلي الموثّق"
         links={[
           { href: "/inventory", label: "المخزون", current: true },
-          ...(integrationEnabled
-            ? [
-                { href: "/inventory/procurement", label: "طلبات شراء المواد" },
-                ...(["admin", "doctor"].includes(session?.role ?? "")
-                  ? [{ href: "/inventory/custody", label: "عهد المواد للأطباء" }]
-                  : []),
-              ]
+          ...(isCanonical ? canonicalDestinations : integrationEnabled
+            ? [{href:"/inventory/procurement",label:"طلبات شراء المواد"}, ...(["admin","doctor"].includes(session?.role ?? "") ? [{href:"/inventory/custody",label:"عهد المواد للأطباء"}] : [])]
             : []),
           ...(isAdmin ? [{ href: "/inventory/review", label: "التقييم والطباعة · English" }] : []),
         ]}
@@ -1393,7 +1400,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               <button
                 type="button"
                 onClick={exportStockCsv}
-                disabled={filteredItems.length === 0}
+                disabled={!canExport || filteredItems.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -1499,12 +1506,19 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                             {nearExp ?? "—"}
                           </td>
                           <td className="px-4 py-3 text-center">
-                            <button
-                              type="button"
-                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                            >
-                              سجل الحركات
-                            </button>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-navy-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                سجل الحركات
+                              </button>
+                              <OwnerRecordActionMenu
+                                entityKind="inventory_item"
+                                entityId={item.id}
+                                entityLabel={item.name}
+                              />
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1573,11 +1587,18 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                           </>
                         )}
                       </button>
+                      <OwnerRecordActionMenu
+                        entityKind="inventory_item"
+                        entityId={detail.item.id}
+                        entityLabel={detail.item.name}
+                        triggerLabel="إجراء المالك"
+                        onTriggerAlternative={detail.item.isActive ? () => void toggleItemActive() : undefined}
+                      />
                     </>
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => setDetail(null)}
+                    onClick={() => { detailReadGeneration.current += 1; setDetail(null); }}
                     className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     ✕ إغلاق
@@ -1671,8 +1692,12 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               ) : null}
 
               <div className="mt-4 grid gap-6 lg:grid-cols-2">
-                {/* نموذج تسجيل حركة جديدة */}
-                <form
+                {/* The canonical writer is available only via its real domain transport. */}
+                {isCanonical ? <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <h4 className="text-sm font-extrabold">إجراءات المخزون المعتمدة</h4>
+                  <p className="text-xs text-slate-600">الرصيد هنا للقراءة؛ الحركات تسجل من دورة المشتريات والعُهد لحماية الدفتر وعدم تكرار القيد.</p>
+                  {canonicalDestinations.length ? <ul className="space-y-2">{canonicalDestinations.map(link=><li key={link.href}><a href={link.href} className="inline-flex min-h-11 items-center rounded-xl border bg-white px-3 text-xs font-bold text-navy-900">{link.label}</a></li>)}</ul> : <p className="text-xs text-slate-600">لا توجد لوحة إجراءات متاحة في هذه الجلسة أو التكامل غير مفعّل.</p>}
+                </section> : <form
                   onSubmit={addMovement}
                   className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
                 >
@@ -1849,7 +1874,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                       تأكيد وقيد الحركة
                     </button>
                   </fieldset>
-                </form>
+                </form>}
 
                 {/* دفعات الصلاحية FEFO وسجل الحركات */}
                 <div className="space-y-4">
@@ -1986,7 +2011,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 print:hidden">
-              {integrationEnabled ? (
+              {integrationEnabled && (!isCanonical || canonicalCaps.has("inventory.requests.view") || session?.isOwner) ? (
                 <a
                   href="/inventory/procurement"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-navy-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-navy-900 whitespace-nowrap shrink-0"
@@ -1998,7 +2023,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               <button
                 type="button"
                 onClick={exportReorderCsv}
-                disabled={reorderQueue.length === 0}
+                disabled={!canExport || reorderQueue.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -2007,7 +2032,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
               <button
                 type="button"
                 onClick={() => window.print()}
-                disabled={reorderQueue.length === 0}
+                disabled={!canExport || reorderQueue.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Printer className="h-3.5 w-3.5" />
@@ -2089,7 +2114,7 @@ function InventoryOverviewContent({ integrationEnabled }: { integrationEnabled: 
                                 استلام وشراء للمخزن
                               </button>
                             ) : (
-                              <span className="text-slate-400">للمدير والاستقبال</span>
+                              isCanonical && canonicalDestinations.some(link=>link.href === "/inventory/procurement") ? <a href="/inventory/procurement" className="text-navy-800 underline">طلبات الشراء المعتمدة</a> : <span className="text-slate-400">للقراءة فقط</span>
                             )}
                           </td>
                         </tr>

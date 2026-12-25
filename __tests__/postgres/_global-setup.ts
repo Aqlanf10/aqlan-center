@@ -24,7 +24,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       "TEST_DATABASE_URL أو DATABASE_URL غير مضبوط — اختبارات PostgreSQL الحقيقية "
       + "تحتاج قاعدة فعلية. الطريق المحلي الموثَّق (PostgreSQL "
       + `${SUPPORTED_POSTGRES_MAJOR}): docker compose up -d pg18 ثم `
-      + "TEST_DATABASE_URL=postgresql://ci:ci@127.0.0.1:54329/aqlan_p1_test?sslmode=disable npm run test:postgres",
+      + "TEST_DATABASE_URL=postgresql://ci:<local-password>@127.0.0.1:54329/aqlan_p1_test?sslmode=disable npm run test:postgres",
     );
   }
   // This first connection precedes every test file's beforeAll. Validate the

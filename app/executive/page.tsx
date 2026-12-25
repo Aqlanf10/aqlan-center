@@ -10,6 +10,7 @@ import { LeadershipOverview, type LeadershipSection } from "@/components/leaders
 import { LeadershipOperationalOverview } from "@/components/leadership/LeadershipOperationalOverview";
 import { LabBacklogOverview } from "@/components/leadership/LabBacklogOverview";
 import { LeadershipReadAccessContext } from "@/components/leadership/useLeadershipRead";
+import { canonicalLeadershipAccess } from "@/lib/canonical-leadership-ui";
 import styles from "@/components/leadership/leadership.module.css";
 
 const FinancialOverview = dynamic(
@@ -43,6 +44,13 @@ export default function ExecutivePage() {
       </main>
     );
   }
+  if (session.canonical) {
+    const access = canonicalLeadershipAccess(session);
+    if (access.finance || access.day || access.lanes.length || access.lab || access.tasks || access.attendance || access.inventory)
+      return <ExecutiveWorkspace key={JSON.stringify([session.username, session.capabilities, session.patientScope, session.appointmentScope, session.isOwner])}
+        financial={access.finance} canonicalAccess={access} allowManual={false} />;
+    return <main className={styles.workspace}><p className={styles.error} role="alert">غرفة القيادة خارج صلاحيات هذا الحساب.</p></main>;
+  }
   if (!isAdmin(session.role)) {
     return session.role === "doctor" && canDoctorViewClinicProfits(session.permissions, session.role) ? (
       <main className={styles.workspace}>
@@ -62,13 +70,19 @@ export default function ExecutivePage() {
   return <ExecutiveWorkspace key={`${session.username}:${session.role}`} />;
 }
 
-export function ExecutiveWorkspace() {
+export function ExecutiveWorkspace({ financial = true, operational = true, allowManual = true, canonicalAccess }: {
+  financial?: boolean; operational?: boolean; allowManual?: boolean; canonicalAccess?: ReturnType<typeof canonicalLeadershipAccess>;
+} = {}) {
   const clinicName = useClinicName();
   const [accessDenied, setAccessDenied] = useState(false);
   const onForbidden = useCallback(() => setAccessDenied(true), []);
-  const [section, setSection] = useState<LeadershipSection>("overview");
+  const visible = sections.filter(({id}) => canonicalAccess ? ({
+    overview: canonicalAccess.day, reviews: canonicalAccess.lanes.length > 0, lab: canonicalAccess.lab,
+    team: canonicalAccess.tasks || canonicalAccess.attendance || canonicalAccess.inventory, finance: canonicalAccess.finance
+  })[id] : id === "finance" ? financial : operational);
+  const [section, setSection] = useState<LeadershipSection>(visible[0]?.id ?? "overview");
   const choose = (next: LeadershipSection) => {
-    setSection(next);
+    if (visible.some(item => item.id === next)) setSection(next);
   };
 
   if (accessDenied) {
@@ -108,19 +122,19 @@ export function ExecutiveWorkspace() {
             </div>
           </div>
           <div className={styles.heroActions}>
-            <a className={styles.heroGhostLink} href="/reports">
+            {(!canonicalAccess || canonicalAccess.finance || canonicalAccess.day) && <a className={styles.heroGhostLink} href="/reports">
               <Icon name="chart" className="h-4 w-4" />
               <span>مركز التقارير</span>
-            </a>
-            <a className={styles.heroActionButton} href="/reports/daily-clinic">
+            </a>}
+            {(!canonicalAccess || canonicalAccess.owner) && <a className={styles.heroActionButton} href="/reports/daily-clinic">
               <Icon name="clipboard" className="h-4 w-4" />
               <span>كشف إقفال اليوم</span>
-            </a>
+            </a>}
           </div>
         </header>
 
         <nav className={styles.sectionNav} aria-label="أقسام وحدة القيادة">
-          {sections.map((item) => (
+          {visible.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -133,14 +147,14 @@ export function ExecutiveWorkspace() {
           ))}
         </nav>
 
-        {section === "overview" && <LeadershipOverview onSection={choose} />}
+        {section === "overview" && <LeadershipOverview onSection={choose} showLab={canonicalAccess?.lab} showTasks={canonicalAccess?.tasks} showReviews={canonicalAccess ? canonicalAccess.lanes.length > 0 : undefined} showModuleLinks={!canonicalAccess} />}
         {section === "reviews" && <LeadershipOperationalOverview />}
         {section === "lab" && <LabBacklogOverview />}
-        {section === "team" && <Team />}
+        {section === "team" && <Team allowTasks={canonicalAccess?.tasks} allowAttendance={canonicalAccess?.attendance} allowInventory={canonicalAccess?.inventory} showModuleLinks={!canonicalAccess} />}
         {section === "finance" && (
           <div className={styles.stack}>
-            <FinancialOverview />
-            <TrialBalanceCard />
+            <FinancialOverview allowExport={canonicalAccess?.canExport} showAdminLinks={!canonicalAccess} />
+            <TrialBalanceCard allowManual={allowManual} />
           </div>
         )}
       </main>

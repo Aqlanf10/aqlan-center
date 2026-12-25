@@ -5,8 +5,20 @@ import {JSON_BODY_LIMIT_BYTES} from "@/lib/security-limits";
 import {correctHistoricalDocument} from "@/lib/legacy-treatment-document-db";
 import {DebtRepaymentError} from "@/lib/debt-installments-db";
 import {historicalDocumentError} from "@/lib/historical-document-http";
+import { canonicalHistoricalJsonRoute, commandCanonicalHistoricalDocumentCorrect } from "@/lib/canonical-historical-onboarding";
+
 export const dynamic="force-dynamic";
 export async function POST(request:Request,context:{params:Promise<{id:string;documentId:string}>}){
+  const canonical=await canonicalHistoricalJsonRoute(
+    request,
+    async (handle,body)=>{
+      const p=await context.params;
+      return {body:await commandCanonicalHistoricalDocumentCorrect(handle,p.id,p.documentId,body)};
+    },
+    "تعذّر تأكيد حفظ الاتفاق؛ احتفظ بالطلب وأعده بالمفتاح نفسه.",
+  );
+  if(canonical)return canonical;
+
   const session=await requireSession();if(!session)return NextResponse.json({message:"سجّل الدخول من جديد."},{status:401});
   if(session.role!=="admin")return NextResponse.json({message:"تصحيح الاتفاق للمدير وحده."},{status:403});
   try{const params=await context.params,patientId=Number(params.id),documentId=Number(params.documentId);

@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import {
+  canonicalMessagesDelete,
+  canonicalMessagesGet,
+  canonicalMessagesPatch,
+  canonicalMessagesPost,
+} from "@/lib/canonical-messages";
+import {
   broadcastMessages,
   deleteStaffMessage,
   directMessages,
@@ -37,6 +43,8 @@ const denied = () =>
  * يُجلب عند التشغيل من مساره الخاص بعد تحقق الوصول.
  */
 export async function GET(request: Request) {
+  const canonical = await canonicalMessagesGet(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   const url = new URL(request.url);
@@ -98,6 +106,8 @@ export async function GET(request: Request) {
  * والردّ يقتبس رسالةً من الخيط نفسه — الاقتباس من محادثة أخرى مرفوض هنا.
  */
 export async function POST(request: Request) {
+  const canonical = await canonicalMessagesPost(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 
@@ -178,6 +188,8 @@ export async function POST(request: Request) {
  * زميل أو رسالة صوتية تفشل بnot-allowed لا برسالة غامضة.
  */
 export async function PATCH(request: Request) {
+  const canonical = await canonicalMessagesPatch(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 
@@ -211,6 +223,8 @@ export async function PATCH(request: Request) {
  * الخيط أن كلامًا قيل فيه، ويبقى اقتباس الردود عليها شاهدًا على مكانها.
  */
 export async function DELETE(request: Request) {
+  const canonical = await canonicalMessagesDelete(request);
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
 

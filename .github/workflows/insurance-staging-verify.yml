@@ -2,7 +2,7 @@ name: Insurance Staging Verification (PG18 + E2E)
 
 on:
   push:
-    branches: ["staging/**", "feat/insurance**", "feat/orthocore**", "insurance/**"]
+    branches: ["staging/**", "feat/insurance**", "feat/orthocore**", "insurance/**", "integration/studio-baseline-full-governance-20261204"]
   pull_request:
     branches: ["main", "staging/**"]
   workflow_dispatch:
@@ -21,10 +21,10 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18.6-alpine
         env:
           POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci
+          POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
           POSTGRES_DB: aqlan_p1_test
         ports:
           - 5432:5432
@@ -34,10 +34,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/aqlan_p1_test?sslmode=disable
-      TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/aqlan_p1_test?sslmode=disable
       DATABASE_ENVIRONMENT: test
-      SESSION_SECRET: ci-placeholder-secret-0123456789abcdef
       CLINIC_TIME_ZONE: Asia/Aden
 
     steps:
@@ -46,11 +43,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Generate isolated job credentials
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: node scripts/ci-isolated-environment.mjs
+      - name: Use the isolated application database
+        run: printf 'DATABASE_URL=%s\n' "$TEST_DATABASE_URL" >> "$GITHUB_ENV"
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+
+      - name: Pin npm to the reviewed lockfile toolchain
+        run: npm install -g npm@11.21.1
 
       - name: Install locked dependencies
         run: npm ci
@@ -62,7 +69,7 @@ jobs:
           npm run typecheck
           npm run lint
 
-      - name: Apply full numbered migrations (0001..0100) and verify status
+      - name: Apply full numbered migrations (all numbered files) and verify status
         run: |
           npm run db:migrate -- --apply
           npm run db:status
@@ -79,10 +86,10 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18.6-alpine
         env:
           POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci
+          POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
           POSTGRES_DB: aqlan_p1_test
         ports:
           - 5432:5432
@@ -92,10 +99,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/aqlan_p1_test?sslmode=disable
-      TEST_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/aqlan_p1_test?sslmode=disable
       DATABASE_ENVIRONMENT: test
-      SESSION_SECRET: ci-placeholder-secret-0123456789abcdef
       CLINIC_TIME_ZONE: Asia/Aden
       DURABLE_STORAGE_ROOT: /var/lib/aqlan-staging-volume
       DOCUMENTS_DIR: /var/lib/aqlan-staging-volume/documents
@@ -106,11 +110,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Generate isolated job credentials
+        env:
+          CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: node scripts/ci-isolated-environment.mjs
+      - name: Use the isolated application database
+        run: printf 'DATABASE_URL=%s\n' "$TEST_DATABASE_URL" >> "$GITHUB_ENV"
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+
+      - name: Pin npm to the reviewed lockfile toolchain
+        run: npm install -g npm@11.21.1
 
       - name: Install locked dependencies
         run: npm ci

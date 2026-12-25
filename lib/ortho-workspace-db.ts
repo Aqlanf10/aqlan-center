@@ -1,4 +1,10 @@
 import crypto from "node:crypto";
+import { photoScope } from "./orthocore/photoImageScope";
+import { duplicateIds, isTrace } from "./orthocore/cephImageScope";
+import { cephAnalysisIdKind, hasManualCephMetrics, MANUAL_CEPH_ID_PREFIX, isManualCephEntry, isUnlinkedManualCephDraft } from "./orthocore/manualCeph";
+import { originalCephRaster, rasterForMedia, rulerScale, sameRaster, unitPoint } from "./orthocore/cephRaster";
+import { governedCephReadinessSummary } from "./orthocore/cephReadinessSummary";
+import { isDocumentEditorCopy } from "./document-editor-copy";
 import * as dbMod from "./db";
 import { deriveAlerts, HISTORY_QUESTIONS } from "./medical-history";
 import { wiresFor } from "./ortho";
@@ -7,6 +13,7 @@ import {
   normalizeCapturePhase,
   resolveActiveVisitIdForPatient,
   setAdjustmentLock,
+  type SqlQueryable,
 } from "./ortho-adjustment-photos-db";
 import { readCaseFinancialReference } from "./ortho-financial-reference-db";
 import { validateAndRecomputeCephAnalysis } from "./orthocore/orthoMath";
@@ -273,8 +280,9 @@ async function fetchConnectedClinicSnapshot(
   patient: NonNullable<Awaited<ReturnType<typeof dbMod.getPatient>>>,
   caseId: number,
   today: string,
+  client?: SqlQueryable,
 ): Promise<ConnectedClinicSnapshot> {
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
 
   const [apptRes, medVersions, teethRes, adjMetaRes, locksRes, adjPhotosRes, cephRes] = await Promise.all([
     pool.query<{ scheduled_date: string }>(
@@ -287,7 +295,7 @@ async function fetchConnectedClinicSnapshot(
        LIMIT 1`,
       [patient.id, today],
     ),
-    dbMod.listMedicalHistory(patient.id).catch(() => []),
+    (client ? dbMod.listMedicalHistoryWith(client as never, patient.id) : dbMod.listMedicalHistory(patient.id)).catch(() => []),
     pool.query<{ tooth_code: number; condition: string; note: string | null }>(
       `SELECT DISTINCT ON (tooth_code) tooth_code, condition, note
        FROM tooth_conditions
@@ -622,11 +630,13 @@ function buildBaselinePatientCase(
 
   const media: MediaRecord[] = documents.map((doc): MediaRecord => {
     const linkedAdjPhoto = adjPhotoByDocId.get(doc.id);
+    const stage = mapPhotoStageToRecordStage(linkedAdjPhoto?.photoStage ?? doc.photoStage);
     return {
       id: `doc-${doc.id}`,
+      cephRaster: !linkedAdjPhoto?.isDerived ? originalCephRaster(orthoCase.id, doc, stage) : undefined,
       title: linkedAdjPhoto?.caption || doc.title,
       mediaKind: mapDocToMediaKind(doc.kind),
-      stage: mapPhotoStageToRecordStage(linkedAdjPhoto?.photoStage ?? doc.photoStage),
+      stage,
       capturePhase: linkedAdjPhoto?.capturePhase ?? "general",
       viewType: mapDocToViewType(doc.kind, linkedAdjPhoto?.photoView ?? doc.photoView),
       captureDate: doc.takenOn ?? doc.uploadedAt.slice(0, 10),
@@ -803,21 +813,28 @@ function buildBaselinePatientCase(
   };
 }
 
-export async function getHydratedOrthoWorkspace(caseId: number) {
-  await ensureOrthoWorkspaceSchema();
+export async function getHydratedOrthoWorkspace(caseId: number, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const orthoCase = await dbMod.getOrthoCase(caseId, today);
+  const orthoCase = client
+    ? await dbMod.getOrthoCaseWith(client as never, caseId, today)
+    : await dbMod.getOrthoCase(caseId, today);
   if (!orthoCase) return null;
-  const patient = await dbMod.getPatient(orthoCase.patientId);
+  const patient = client
+    ? await dbMod.getPatientWith(client as never, orthoCase.patientId)
+    : await dbMod.getPatient(orthoCase.patientId);
   if (!patient) return null;
   const [allDocs, snapshot] = await Promise.all([
-    dbMod.listPatientDocuments(orthoCase.patientId),
-    fetchConnectedClinicSnapshot(patient, caseId, today),
+    client
+      ? dbMod.listPatientDocumentsWith(client as never, orthoCase.patientId, false)
+      : dbMod.listPatientDocuments(orthoCase.patientId),
+    fetchConnectedClinicSnapshot(patient, caseId, today, client),
   ]);
   // Strict per-case document isolation: never leak documents bound to another ortho_case_id!
-  const docs = allDocs.filter((d) => d.orthoCaseId == null || d.orthoCaseId === caseId);
+  const editedCopyIds = new Set(allDocs.filter((d) => isDocumentEditorCopy(d.photoView)).map((d) => d.id));
+  const docs = allDocs.filter((d) => !editedCopyIds.has(d.id) && (d.orthoCaseId == null || d.orthoCaseId === caseId));
 
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
     workspace_json: (Partial<PatientCase> & { __lastClientRequestId?: string }) | null;
     version: number | null;
@@ -836,8 +853,9 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
   // 1. Authoritative Media Merge: patient_documents + ortho_adjustment_photos own storage URLs, session links, and capture phases
   const mergedMediaByUrl = new Map<string, MediaRecord>();
   for (const m of saved.media ?? []) {
-    if (m?.originalUrl) {
-      mergedMediaByUrl.set(m.originalUrl, m);
+    const documentId = m?.originalUrl && /^\/api\/documents\/(\d+)(?:[?#]|$)/.exec(m.originalUrl)?.[1];
+    if (m?.originalUrl && !(documentId && editedCopyIds.has(Number(documentId)))) {
+      mergedMediaByUrl.set(m.originalUrl, { ...m, cephRaster: undefined });
     }
   }
   for (const dm of baseline.media) {
@@ -847,6 +865,7 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
     } else {
       mergedMediaByUrl.set(dm.originalUrl, {
         ...existingMedia,
+        cephRaster: dm.cephRaster && rasterForMedia(existingMedia, dm.cephRaster),
         sessionId: dm.sessionId ?? existingMedia.sessionId,
         capturePhase: dm.capturePhase && dm.capturePhase !== "general" ? dm.capturePhase : (existingMedia.capturePhase ?? dm.capturePhase),
         visitId: dm.visitId ?? existingMedia.visitId ?? null,
@@ -990,19 +1009,21 @@ export async function getHydratedOrthoWorkspace(caseId: number) {
  * Deterministic cross-table integrity & conflict audit between ortho_case_workspaces
  * and authoritative clinic tables (ortho_cases, ortho_adjustments, appointments, finance).
  */
-export async function detectWorkspaceDataConflicts(caseId: number): Promise<{
+export async function detectWorkspaceDataConflicts(caseId: number, client?: SqlQueryable): Promise<{
   caseId: number;
   version: number;
   hasConflicts: boolean;
   conflicts: Array<{ field: string; authoritativeSource: string; workspaceValue: string; authoritativeValue: string }>;
 }> {
-  await ensureOrthoWorkspaceSchema();
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const orthoCase = await dbMod.getOrthoCase(caseId, today);
+  const orthoCase = client
+    ? await dbMod.getOrthoCaseWith(client as never, caseId, today)
+    : await dbMod.getOrthoCase(caseId, today);
   if (!orthoCase) {
     return { caseId, version: 0, hasConflicts: false, conflicts: [] };
   }
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const [wsRes, apptRes, finRef] = await Promise.all([
     pool.query<{ workspace_json: Partial<PatientCase> | null; version: number | null }>(
       `SELECT workspace_json, COALESCE(version, 1) AS version FROM ortho_case_workspaces WHERE case_id = $1`,
@@ -1015,7 +1036,7 @@ export async function detectWorkspaceDataConflicts(caseId: number): Promise<{
        ORDER BY scheduled_date ASC, scheduled_time ASC LIMIT 1`,
       [orthoCase.patientId, today],
     ),
-    readCaseFinancialReference(pool, orthoCase.patientId, caseId),
+    readCaseFinancialReference(pool as never, orthoCase.patientId, caseId),
   ]);
 
   const saved = wsRes.rows[0]?.workspace_json;
@@ -1077,27 +1098,31 @@ export interface WorkspaceSaveValidationError {
   message: string;
 }
 
-export async function saveOrthoWorkspace(input: {
-  caseId: number;
-  workspace: PatientCase;
-  actor: string;
-  actorRole: string;
-  expectedVersion?: number;
-  clientRequestId?: string | null;
-  command?: WorkspaceWriteCommand;
-  isOwner?: boolean;
-  permissions?: Partial<Record<OrthoPermissionKey, boolean>>;
-  blindEntryMode?: boolean;
-}): Promise<{ ok: true; workspace: PatientCase; version: number; idempotentReplay?: boolean } | WorkspaceSaveValidationError> {
-  await ensureOrthoWorkspaceSchema();
+export async function saveOrthoWorkspace(
+  input: {
+    caseId: number;
+    workspace: PatientCase;
+    requireCephRaster?: boolean;
+    actor: string;
+    actorRole: string;
+    expectedVersion?: number;
+    clientRequestId?: string | null;
+    command?: WorkspaceWriteCommand;
+    isOwner?: boolean;
+    permissions?: Partial<Record<OrthoPermissionKey, boolean>>;
+    blindEntryMode?: boolean;
+  },
+  client?: dbMod.DbClient,
+): Promise<{ ok: true; workspace: PatientCase; version: number; idempotentReplay?: boolean } | WorkspaceSaveValidationError> {
+  if (!client) await ensureOrthoWorkspaceSchema();
   const today = clinicDateString(new Date(), dbMod.CLINIC_TIME_ZONE);
-  const existingHydrated = await getHydratedOrthoWorkspace(input.caseId);
+  const existingHydrated = await getHydratedOrthoWorkspace(input.caseId, client);
   if (!existingHydrated) {
     return { ok: false, status: 404, message: "حالة التقويم غير موجودة." };
   }
   const { orthoCase, workspace: prevWorkspace } = existingHydrated;
 
-  const pool = dbMod.getPool();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const existingRowRes = await pool.query<{
     version: number;
     diagnosis_approved: boolean;
@@ -1345,19 +1370,75 @@ export async function saveOrthoWorkspace(input: {
 
   // 5. Cephalometrics & Cast Analyses: Server-side recomputation + >= 24 landmarks + Dual Independent Clinician Approval
   const prevAnalysesById = new Map((prevWorkspace.analyses ?? []).map((a) => [a.id, a]));
-  const mediaById = new Map((incoming.media ?? prevWorkspace.media ?? []).map((m) => [m.id, m]));
+  incoming.media = (incoming.media ?? prevWorkspace.media ?? []).map(m => ({ ...m }));
+  const mediaById = new Map(incoming.media.map((m) => [m.id, m]));
   const verifiedAnalyses: MeasurementAnalysis[] = [];
 
+  const nativeById = new Map(prevWorkspace.media.map(m => [m.id, m]));
+  const ambiguousMedia = duplicateIds(incoming.media ?? []);
+  const previousAmbiguity = duplicateIds(prevWorkspace.media);
+  for (const m of incoming.media ?? []) {
+    const original = nativeById.get(m.id);
+    const raster = original && rasterForMedia(original);
+    if (!raster && !m.cephRaster && !m.cephRuler) continue;
+    const authoritative = raster && !ambiguousMedia.has(m.id) && !previousAmbiguity.has(m.id)
+      ? rasterForMedia(m, raster) : undefined;
+    m.cephRaster = authoritative;
+    if (!m.cephRuler && original?.cephRuler && sameRaster(authoritative, original.cephRuler.raster)) {
+      m.cephRuler = original.cephRuler;
+    }
+    if (m.cephRuler && stableJson(m.cephRuler) !== stableJson(original?.cephRuler)) {
+      if (!authoritative || !rulerScale(authoritative, m.cephRuler)) {
+        return { ok: false, status: 409, code: "CEPH_RULER_MISMATCH", message: "تغيّرت صورة المعايرة أو مقياسها. أعد فتح الصورة ومعايرتها." };
+      }
+      if (!hasPerm("ortho.measurement.perform") && !hasPerm("ortho.measurement.edit")) {
+        return { ok: false, status: 403, code: "FORBIDDEN_DOMAIN_CEPH", message: "لا تملك صلاحية معايرة الصورة." };
+      }
+    }
+  }
   const analysesChanged = stableJson(incoming.analyses) !== stableJson(prevWorkspace.analyses);
   if (analysesChanged) {
+    const oldDuplicates = duplicateIds(prevWorkspace.analyses ?? []);
+    const newDuplicates = duplicateIds(incoming.analyses ?? []);
     const canWriteMeasurement =
       hasPerm("ortho.measurement.perform") || hasPerm("ortho.measurement.edit");
+    // Do not feed ambiguous photo snapshots through a last-row-wins approval lookup.
+    // Only a complete unchanged archive, in persisted order, can be carried forward.
+    const photosBefore = photoScope(prevWorkspace);
+    const photosAfter = photoScope({ id: prevWorkspace.id, media: incoming.media, analyses: incoming.analyses ?? [] });
+    const archivedPhotos = prevWorkspace.analyses.filter(a => a.analysisType === "photo_analysis" && !photosBefore.isLinked(a));
+    const archiveIds = new Set(archivedPhotos.map(a => a.id));
+    const isArchived = (a: MeasurementAnalysis) => a.analysisType === "photo_analysis" && archiveIds.has(a.id);
+    if (stableJson(archivedPhotos) !== stableJson((incoming.analyses ?? []).filter(isArchived))) {
+      return { ok: false, status: 409, code: "PHOTO_HISTORY_CHANGED", message: "دراسات الصور غير المرتبطة للقراءة فقط. أعد تحميل الملف." };
+    }
+    let archiveIndex = 0;
     for (const a of incoming.analyses ?? []) {
-      if (a.id.startsWith("webceph-")) {
+      if (isArchived(a)) {
+        verifiedAnalyses.push(archivedPhotos[archiveIndex++]);
+        continue;
+      }
+      if (a.analysisType === "photo_analysis") {
+        const prior = prevAnalysesById.get(a.id);
+        if (prior && prior.analysisType === "photo_analysis" && stableJson(a) === stableJson(prior)
+          && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)) {
+          verifiedAnalyses.push(prior);
+          continue;
+        }
+        // Edits keep their original image and analysis view. A new snapshot must resolve
+        // against the already-authorized case as well as the submitted workspace.
+        if (!photosBefore.isLinked(a) || !photosAfter.isLinked(a) || a.id.startsWith("webceph-")
+          || (prior && (prior.analysisType !== "photo_analysis" || prior.linkedMediaId !== a.linkedMediaId
+            || prior.stage !== a.stage || prior.photoViewMode !== a.photoViewMode))) {
+          return { ok: false, status: 409, code: "PHOTO_IMAGE_MISMATCH", message: "اختر صورة محددة ضمن المرحلة الحالية وأعد المحاولة." };
+        }
+      }
+      const prevA = prevAnalysesById.get(a.id);
+      const idKind = cephAnalysisIdKind(a, prevA);
+      if (idKind === "legacy-webceph") {
         verifiedAnalyses.push(a);
         continue;
       }
-      const prevA = prevAnalysesById.get(a.id);
       const prevFullyApproved = Boolean(prevA?.approvedBy && prevA?.secondaryApprovedBy);
 
       const stripApprovalFields = (item: MeasurementAnalysis | undefined) =>
@@ -1396,12 +1477,55 @@ export async function saveOrthoWorkspace(input: {
         };
       }
 
+      // Never rewrite a historical draft or approval when saving a different trace or ruler.
+      // Compare every field, including metrics and approvals. Never trust the submitted copy.
+      if (a.analysisType === "cephalometric" && prevA && a.id && !oldDuplicates.has(a.id) && !newDuplicates.has(a.id)
+        && (isTrace(prevA) || isManualCephEntry(prevA) || idKind === "reserved-manual-conflict")
+        && stableJson(prevA) === stableJson(a)) {
+        verifiedAnalyses.push(prevA);
+        continue;
+      }
+      if (idKind === "reserved-manual-conflict") {
+        return { ok: false, status: 409, code: "MANUAL_CEPH_DRAFT_REQUIRED", message: "احفظ القياسات اليدوية كمسودة جديدة مستقلة عن الصور والتتبع." };
+      }
       if (a.analysisType === "cephalometric") {
+        // A new transcription is a draft from a report, not the output of the
+        // landmark calculator. It is never an edit or approval of any saved row.
+        if (isManualCephEntry(a)) {
+          if (prevA || !a.id.startsWith(MANUAL_CEPH_ID_PREFIX) || a.id.length === MANUAL_CEPH_ID_PREFIX.length
+            || newDuplicates.has(a.id) || !isUnlinkedManualCephDraft(a) || !hasManualCephMetrics(a.metrics)) {
+            return { ok: false, status: 409, code: "MANUAL_CEPH_DRAFT_REQUIRED", message: "احفظ القياسات اليدوية كمسودة جديدة مستقلة عن الصور والتتبع." };
+          }
+          verifiedAnalyses.push({
+            ...a,
+            approvalStatus: "draft",
+            approvedVersion: undefined,
+            approvedBy: undefined,
+            approvedByUserId: undefined,
+            approvedAt: undefined,
+            secondaryApprovedBy: undefined,
+            secondaryApprovedByUserId: undefined,
+            secondaryApprovedAt: undefined,
+          });
+          continue;
+        }
         const linkedMedia = a.linkedMediaId ? mediaById.get(a.linkedMediaId) : undefined;
-        const effectivePxPerMm = linkedMedia?.calibration?.pixelsPerMm ?? null;
+        const native = isTrace(a) && (input.requireCephRaster || a.cephRaster || (typeof a.linkedMediaId === "string" && a.linkedMediaId.startsWith("doc-")));
+        const raster = native ? rasterForMedia(linkedMedia) : undefined;
+        const effectivePxPerMm = native ? rulerScale(raster, a.cephRuler) : linkedMedia?.calibration?.pixelsPerMm ?? null;
+        if (native && (!raster || !linkedMedia || !sameRaster(raster, a.cephRaster)
+          || (prevA && !sameRaster(prevA.cephRaster, raster))
+          || a.stage !== raster.stage || oldDuplicates.has(a.id) || newDuplicates.has(a.id)
+          || !a.landmarks || !Object.values(a.landmarks).every(unitPoint)
+          || (!prevA && stableJson(linkedMedia.cephRuler) !== stableJson(a.cephRuler))
+          || (a.cephRuler && !effectivePxPerMm) || !!a.calibrationValid !== !!effectivePxPerMm)) {
+          return { ok: false, status: 409, code: "CEPH_RASTER_MISMATCH", message: "تعذّر مطابقة أبعاد الصورة والمعايرة. افتح الصورة الأصلية من جديد." };
+        }
         const recomputed = validateAndRecomputeCephAnalysis({
           landmarks: a.landmarks ?? {},
-          calibrationValid: Boolean(a.calibrationValid || (effectivePxPerMm && effectivePxPerMm > 0)),
+          imgW: raster?.width,
+          imgH: raster?.height,
+          calibrationValid: native ? !!effectivePxPerMm : Boolean(a.calibrationValid || (effectivePxPerMm && effectivePxPerMm > 0)),
           pixelsPerMm: effectivePxPerMm,
           analysisSystem: a.analysisSystem ?? a.title ?? "all",
         });
@@ -1466,8 +1590,9 @@ export async function saveOrthoWorkspace(input: {
 
         verifiedAnalyses.push({
           ...a,
+          ...(raster ? { cephRaster: raster, calibrationValid: !!effectivePxPerMm, pixelsPerMm: effectivePxPerMm ?? undefined } : {}),
           landmarkCount: recomputed.validLandmarkCount,
-          metrics: recomputed.recomputedMetrics.length > 0 ? recomputed.recomputedMetrics : a.metrics,
+          metrics: raster || recomputed.recomputedMetrics.length > 0 ? recomputed.recomputedMetrics : a.metrics,
           approvedBy,
           approvedAt,
           secondaryApprovedBy,
@@ -1500,17 +1625,35 @@ export async function saveOrthoWorkspace(input: {
     verifiedAnalyses.push(...(prevWorkspace.analyses ?? []));
   }
 
-  const orthoCephAnalyses = verifiedAnalyses.filter(
-    (a) => a.analysisType === "cephalometric" && !a.id.startsWith("webceph-"),
-  );
-  const latestCeph = orthoCephAnalyses[orthoCephAnalyses.length - 1];
-  const landmarkCount = latestCeph ? (latestCeph.landmarkCount ?? Object.keys(latestCeph.landmarks ?? {}).length) : 0;
-  const isCalibrated = Boolean(latestCeph?.calibrationValid);
-  const isCephDualApproved = Boolean(
-    latestCeph?.approvedBy &&
-      latestCeph?.secondaryApprovedBy &&
-      latestCeph.approvedBy.trim().toLowerCase() !== latestCeph.secondaryApprovedBy.trim().toLowerCase(),
-  );
+  const cephSummary = input.requireCephRaster
+    ? governedCephReadinessSummary(input.caseId, incoming.media, verifiedAnalyses)
+    : (() => {
+        // Keep the pre-governance cache behavior on the separate legacy workspace path.
+        const orthoCephAnalyses = verifiedAnalyses.filter(
+          (a) => a.analysisType === "cephalometric" && !a.id.startsWith("webceph-"),
+        );
+        const latestCeph = orthoCephAnalyses[orthoCephAnalyses.length - 1];
+        const landmarkCount = latestCeph ? (latestCeph.landmarkCount ?? Object.keys(latestCeph.landmarks ?? {}).length) : 0;
+        const isCalibrated = Boolean(latestCeph?.calibrationValid);
+        const isCephDualApproved = Boolean(
+          latestCeph?.approvedBy &&
+            latestCeph?.secondaryApprovedBy &&
+            latestCeph.approvedBy.trim().toLowerCase() !== latestCeph.secondaryApprovedBy.trim().toLowerCase(),
+        );
+        return {
+          landmarkCount,
+          isCalibrated,
+          isCephDualApproved,
+          firstCephApprover: latestCeph?.approvedBy ?? null,
+          firstCephApprovedAt: latestCeph?.approvedAt ?? null,
+          secondCephApprover: latestCeph?.secondaryApprovedBy ?? null,
+          secondCephApprovedAt: latestCeph?.secondaryApprovedAt ?? null,
+        };
+      })();
+  const {
+    isCalibrated, landmarkCount, isCephDualApproved,
+    firstCephApprover, firstCephApprovedAt, secondCephApprover, secondCephApprovedAt,
+  } = cephSummary;
 
   // 6. Sessions / Adjustments Sync + Locked Record Protection + Real Visit Resolution + Performing Doctor
   const existingLocksRes = await pool.query<{ adjustment_id: number; locked: boolean }>(
@@ -1572,9 +1715,9 @@ export async function saveOrthoWorkspace(input: {
       const resolvedVisitId =
         sess.visitId && Number.isInteger(sess.visitId) && sess.visitId > 0
           ? sess.visitId
-          : await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn);
+          : await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn, pool);
 
-      const created = await dbMod.recordAdjustment({
+      const adjustment = {
         caseId: input.caseId,
         visitId: resolvedVisitId,
         doneOn,
@@ -1588,7 +1731,10 @@ export async function saveOrthoWorkspace(input: {
         note: noteText,
         recordedBy: input.actor,
         actorRole: input.actorRole,
-      });
+      };
+      const created = client
+        ? await dbMod.recordAdjustmentOn(client, adjustment)
+        : await dbMod.recordAdjustment(adjustment);
       const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
       if (created.ok) {
         await pool.query(
@@ -1600,7 +1746,7 @@ export async function saveOrthoWorkspace(input: {
           [created.id, performingDoctor, isSessionDraft, sess.clientRequestKey ?? null],
         );
         if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
-          await setAdjustmentLock({ adjustmentId: created.id, locked: true, actor: input.actor });
+          await setAdjustmentLock({ adjustmentId: created.id, locked: true, actor: input.actor }, pool);
         }
         syncedSessions.push({
           ...sess,
@@ -1672,7 +1818,7 @@ export async function saveOrthoWorkspace(input: {
         const resolvedVisitId =
           sess.visitId && Number.isInteger(sess.visitId) && sess.visitId > 0
             ? sess.visitId
-            : (prevSess?.visitId ?? (await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn)));
+            : (prevSess?.visitId ?? (await resolveActiveVisitIdForPatient(orthoCase.patientId, doneOn, pool)));
 
         const isSessionDraft = Boolean(sess.isDraft || sess.status === "draft");
         await pool.query(
@@ -1709,7 +1855,7 @@ export async function saveOrthoWorkspace(input: {
         );
 
         if (!isSessionDraft && sess.status === "approved" && hasPerm("ortho.adjustments.approve")) {
-          await setAdjustmentLock({ adjustmentId: adjId, locked: true, actor: input.actor });
+          await setAdjustmentLock({ adjustmentId: adjId, locked: true, actor: input.actor }, pool);
         }
 
         syncedSessions.push({
@@ -1848,10 +1994,10 @@ export async function saveOrthoWorkspace(input: {
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
-        latestCeph?.approvedBy ?? null,
-        latestCeph?.approvedAt ?? null,
-        latestCeph?.secondaryApprovedBy ?? null,
-        latestCeph?.secondaryApprovedAt ?? null,
+        firstCephApprover,
+        firstCephApprovedAt,
+        secondCephApprover,
+        secondCephApprovedAt,
         Boolean(nextDiagnosis?.approvedBy),
         Boolean(nextPlan?.approvedBy),
         Boolean(nextWorkspace.consents?.photoEducationalConsent),
@@ -1886,10 +2032,10 @@ export async function saveOrthoWorkspace(input: {
         isCalibrated,
         landmarkCount,
         isCephDualApproved,
-        latestCeph?.approvedBy ?? null,
-        latestCeph?.approvedAt ?? null,
-        latestCeph?.secondaryApprovedBy ?? null,
-        latestCeph?.secondaryApprovedAt ?? null,
+        firstCephApprover,
+        firstCephApprovedAt,
+        secondCephApprover,
+        secondCephApprovedAt,
         Boolean(nextDiagnosis?.approvedBy),
         Boolean(nextPlan?.approvedBy),
         Boolean(nextWorkspace.consents?.photoEducationalConsent),
@@ -1912,12 +2058,16 @@ export async function saveOrthoWorkspace(input: {
   return { ok: true, workspace: nextWorkspace, version: persistedVersion, idempotentReplay: false };
 }
 
-export async function countActorAiUsageWindow(actorUsername: string, windowMinutes = 60): Promise<{
+export async function countActorAiUsageWindow(
+  actorUsername: string,
+  windowMinutes = 60,
+  client?: SqlQueryable,
+): Promise<{
   requestCount: number;
   totalTokens: number;
 }> {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{ req_count: string | number; token_sum: string | number }>(
     `SELECT COUNT(*)::int AS req_count,
             COALESCE(SUM(COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) + COALESCE(estimated_tokens, 0)), 0)::int AS token_sum
@@ -1949,9 +2099,9 @@ export async function logAqlanAiUsage(entry: {
   estimatedCostUsd?: number;
   status?: string;
   summary?: string;
-}) {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+}, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const id = `ai-${crypto.randomUUID()}`;
   const promptTokens = Math.max(0, Math.round(entry.promptTokens ?? 0));
   const completionTokens = Math.max(0, Math.round(entry.completionTokens ?? 0));
@@ -1985,9 +2135,9 @@ export async function logAqlanAiUsage(entry: {
   );
 }
 
-export async function listAqlanAiUsageLogs(limit = 50) {
-  await ensureOrthoWorkspaceSchema();
-  const pool = dbMod.getPool();
+export async function listAqlanAiUsageLogs(limit = 50, client?: SqlQueryable) {
+  if (!client) await ensureOrthoWorkspaceSchema();
+  const pool = (client ?? dbMod.getPool()) as SqlQueryable;
   const { rows } = await pool.query<{
     id: string;
     timestamp: string | Date;

@@ -8,6 +8,8 @@ import {PreviousBalanceFields} from "../components/PreviousBalanceFields";
 import {PATIENT_CREATE_RECHECK, PATIENT_CREATE_UNCERTAIN} from "../lib/patient-create-warning";
 
 const hooks = vi.hoisted(()=>({slots:[] as unknown[],cursor:0}));
+// These controls run in the unsealed Studio interface; canonical entry is covered in the browser suite.
+vi.mock("@/components/SessionProvider", () => ({ useSession: () => ({ username: "fixture-legacy", role: "admin", canonical: false }) }));
 vi.mock("react",async original=>{
   const react=await original<typeof import("react")>();
   const slot=(x:unknown)=>{const i=hooks.cursor++;if(!(i in hooks.slots))hooks.slots[i]=x;return i;};
@@ -68,10 +70,12 @@ function mount(kind:"inline"|"quick"){
   const notify=inline ? vi.fn() : props.onSuccess!;
   if(inline){
     hooks.cursor=0;
-    const root=nodes(PatientsPage());
+    const directory=required(nodes(PatientsPage()).find(node=>typeof node.type==="function"&&node.type.name==="PatientDirectory"));
+    const Directory=directory.type as unknown as (props:Record<string,unknown>)=>ReactElement;
+    const root=nodes(Directory(directory.props));
     tap(required(root.find(e=>e.type==="button"&&words(e.props.children as ReactNode)==="+ مريض جديد")));
     hooks.cursor=0;
-    const opened=required(nodes(PatientsPage()).find(e=>typeof e.type==="function"&&e.type.name==="NewPatientForm"));
+    const opened=required(nodes(Directory(directory.props)).find(e=>typeof e.type==="function"&&e.type.name==="NewPatientForm"));
     const Form=opened.type as unknown as (p:Record<string,unknown>)=>ReactElement;
     hooks.slots=[];
     renderTree=()=>Form({...opened.props,onCreated:notify});

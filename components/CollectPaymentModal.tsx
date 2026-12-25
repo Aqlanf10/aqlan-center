@@ -55,6 +55,7 @@ export function CollectPaymentModal({
   isOpen,
   onClose,
   onSuccess,
+  receiptAllowed,
   suggestedMinor = null,
   suggestedCurrency = null,
   contextLabel = null,
@@ -70,6 +71,7 @@ export function CollectPaymentModal({
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (paymentId: number) => void;
+  receiptAllowed?: boolean;
   /** مبلغٌ مقترح — قسطٌ مستحق أو استحقاق اليوم. */
   suggestedMinor?: number | null;
   /** (TD-05 owner review) عملة المبلغ المقترح — بعملة هدفه لا بعملة الدفاتر. */
@@ -372,7 +374,7 @@ export function CollectPaymentModal({
           disabled={!money.ready || !formReady || busy || money.attempt !== null || !amount.trim() || missingForeignTarget}
           className="w-full rounded-xl bg-brand-orange py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
         >
-          {busy ? "جارٍ التسجيل…" : "سجّل الدفعة واطبع السند"}
+          {busy ? "جارٍ التسجيل…" : receiptAllowed === false ? "سجّل الدفعة" : "سجّل الدفعة واطبع السند"}
         </button>
       </section>
     </div>

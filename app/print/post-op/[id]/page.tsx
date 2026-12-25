@@ -6,6 +6,7 @@ import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
 import {
   POST_OP_TEMPLATES,
@@ -34,24 +35,37 @@ export default async function PostOpPrintPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<PostOpSearchParams>;
 }) {
-  const session = await requireSession();
-  if (!session) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const patientId = Number(rawId);
   if (!Number.isInteger(patientId) || patientId <= 0) notFound();
 
   const sParams = await searchParams;
+  let patient: NonNullable<Awaited<ReturnType<typeof getPatient>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
 
-  const [patient, settings] = await Promise.all([
-    getPatient(patientId),
-    getSettingsSafe(),
-  ]);
-
-  if (!patient) notFound();
-  /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
-   * تعتمد على الوكيل العام الذي يمرر /print/*. */
-  if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
+  if (selected.kind === "canonical") {
+    const { readCanonicalPostOpPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalPostOpPrint(selected.handle, patientId).catch(() => null);
+    if (!canonical) notFound();
+    patient = canonical.patient;
+    settings = canonical.settings;
+  } else {
+    const session = await requireSession();
+    if (!session) notFound();
+    const [foundPatient, foundSettings] = await Promise.all([
+      getPatient(patientId),
+      getSettingsSafe(),
+    ]);
+    if (!foundPatient) notFound();
+    /* حرس الباب (P0.12): صفحة الطباعة تتحقق بنفسها من ملكية المريض — لا
+     * تعتمد على الوكيل العام الذي يمرر /print/*. */
+    if (!(await canAccessPatient(session, patientId).catch(() => false))) notFound();
+    patient = foundPatient;
+    settings = foundSettings;
+  }
 
 
   const templateId = sParams.templateId || "surgical_extraction";
@@ -220,8 +234,8 @@ export default async function PostOpPrintPage({
           </ul>
         </div>
 
-        {/* ملاحظات خاصة من الطبيب */}
-        {sParams.notes && (
+        {/* The legacy form passes a free note, not a recorded clinician order. */}
+        {selected.kind !== "canonical" && sParams.notes && (
           <div
             style={{
               marginTop: "2mm",
@@ -233,7 +247,7 @@ export default async function PostOpPrintPage({
               color: "#78350f",
             }}
           >
-            <strong>توجيه خاص من الطبيب المعالج: </strong>
+            <strong>ملاحظة مرفقة غير موثّقة: </strong>
             <span>{sParams.notes}</span>
           </div>
         )}
@@ -251,10 +265,8 @@ export default async function PostOpPrintPage({
             color: "#64748b",
           }}
         >
-          <div>
-            <span>الطبيب المعالج: </span>
-            <strong style={{ color: "#0f172a" }}>د. {session.username}</strong>
-          </div>
+          {/* The signed-in account is not proof of who treated the patient. */}
+          <div>أُعدّت البطاقة عبر نظام المركز</div>
           <div>
             <span>طوارئ واستفسارات المركز: </span>
             <strong style={{ color: "#0f172a" }}>

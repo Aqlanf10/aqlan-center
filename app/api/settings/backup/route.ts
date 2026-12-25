@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalErrorResponse } from "@/lib/canonical-route";
+import { readCanonicalBackupStatus } from "@/lib/canonical-backup-status";
 import { isAdmin } from "@/lib/roles";
 import { getBackupSettingsReadOnly, requireBackupAdminReadOnly } from "@/lib/backupReadOnly";
 import { storageStatus } from "@/lib/files";
@@ -31,6 +34,12 @@ const noStore = (body: unknown, status: number): NextResponse =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function GET() {
+  const selected=await selectRequestStaffEnvelope();
+  if(selected.kind==="canonical"){
+    try{return NextResponse.json(await readCanonicalBackupStatus(selected.handle),{headers:{"Cache-Control":"private, no-store"}});}
+    catch(error){return canonicalErrorResponse(error);}
+  }
+  if(selected.kind==="denied")return NextResponse.json({message:"سجّل الدخول من جديد."},{status:401,headers:{"Cache-Control":"private, no-store"}});
   const auth = await requireBackupAdminReadOnly();
   if (!auth.ok) {
     // الجلسة الغائبة أو الحساب المُبدَّل رفضٌ مصادقة عادي (401 كما كان) —

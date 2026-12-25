@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { canonicalHrReportsGet } from "@/lib/canonical-hr-payroll";
 import { requireSession } from "@/lib/session";
 import { canManageStaff } from "@/lib/hr";
 import { getHrReportSummary } from "@/lib/hr-payroll";
@@ -11,6 +12,8 @@ const forbidden = () =>
   NextResponse.json({ message: "تقارير الموارد البشرية للمدير وحده." }, { status: 403 });
 
 export async function GET() {
+  const canonical = await canonicalHrReportsGet();
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!canManageStaff(session.role)) return forbidden();

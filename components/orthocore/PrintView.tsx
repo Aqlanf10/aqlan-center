@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { EyeOff, FileCheck2, Printer, Settings2, X } from 'lucide-react';
 import { ClinicSettings, Language, PatientCase, ToothStatus } from "@/lib/orthocore/types";
 import { STAGE_LABELS, tr } from "@/lib/orthocore/translations";
-import { CEPH_NORM_BANDS, computeBoltonAndSpace } from "@/lib/orthocore/orthoMath";
+import { CEPH_NORM_BANDS, computeBoltonAndSpace, reportableCephMetrics } from "@/lib/orthocore/orthoMath";
 import { evaluateDocumentFinality, filterCaseToOfficiallyApprovedOnly } from "@/lib/orthocore/approvalGovernance";
 import { scrubCaseForAnonymizedExport } from "@/lib/orthocore/aqlanAiEngine";
 import { isExtraoralView } from "@/lib/orthocore/canvasTracingRenderer";
+import { api } from "@/lib/orthocore/clientApi";
 import { clinicTodayYmd } from "@/lib/clinicZone";
 
 export interface PrintSectionsConfig {
@@ -150,6 +151,45 @@ export const PrintView: React.FC<PrintViewProps> = ({
     [patient.clinicalExam.fdiChart],
   );
 
+  const authorization = useMemo(() => ({
+    patientId: rawPatient.id,
+    caseId: rawPatient.caseNumericId,
+    format: "pdf" as const,
+    approvedOnly,
+    anonymized: anonymize,
+    selectedMediaIds: sections.diagnosticMedia ? printableMedia.map(media => media.id) : [],
+  }), [rawPatient.id, rawPatient.caseNumericId, approvedOnly, anonymize, sections.diagnosticMedia, printableMedia]);
+  const active = useRef<typeof authorization | null>(null);
+  const [access, setAccess] = useState<{ request: typeof authorization; allowed: boolean; message: string }>();
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    active.current = authorization;
+    void api.auditPresentationExport({ ...authorization, preview: true }).then(() => {
+      if (active.current === authorization) setAccess({ request: authorization, allowed: true, message: "" });
+    }).catch((error: unknown) => {
+      if (active.current === authorization) setAccess({
+        request: authorization, allowed: false, message: error instanceof Error ? error.message : "تعذّر التحقق من صلاحية الطباعة.",
+      });
+    });
+    return () => { active.current = null; };
+  }, [open, authorization]);
+  const allowed = access?.request === authorization && access.allowed;
+  const print = async () => {
+    if (!allowed || printing) return;
+    setPrinting(true);
+    try {
+      await api.auditPresentationExport(authorization);
+      if (active.current === authorization) window.print();
+    } catch (error) {
+      if (active.current === authorization) setAccess({
+        request: authorization, allowed: false, message: error instanceof Error ? error.message : "تعذّر تأكيد الطباعة.",
+      });
+    } finally {
+      if (active.current) setPrinting(false);
+    }
+  };
+
   if (!open) return null;
 
   const clinicName = lang === 'ar' ? settings.clinicNameAr : settings.clinicNameEn;
@@ -223,7 +263,8 @@ export const PrintView: React.FC<PrintViewProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              disabled={!allowed || printing}
+              onClick={() => void print()}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white rounded-lg"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -271,7 +312,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
       </div>
 
       {/* A4 Printable Dossier Sheet */}
-      <div className="py-6 px-4 print-container">
+      {allowed ? <div className="py-6 px-4 print-container">
         <article className="max-w-[210mm] mx-auto bg-white text-slate-900 rounded-xl shadow-2xl p-8 md:p-10 space-y-7 print-sheet">
           {/* Document Masthead */}
           <header className="print-masthead border-b-2 border-navy-900 pb-4 flex items-start justify-between gap-4 print-avoid-break">
@@ -539,7 +580,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
                     </p>
                     <div dir="ltr">
                       <svg viewBox="0 0 640 215" className="w-full h-auto">
-                        {cephAnalysis.metrics
+                        {reportableCephMetrics(cephAnalysis.metrics)
                           .filter((m) => m.value !== null && CEPH_NORM_BANDS[m.key])
                           .slice(0, 8)
                           .map((m, idx) => {
@@ -589,7 +630,7 @@ export const PrintView: React.FC<PrintViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {cephAnalysis.metrics.map((m) => (
+                      {reportableCephMetrics(cephAnalysis.metrics).map((m) => (
                         <tr key={m.key}>
                           <td className="p-2 font-medium text-slate-900">{lang === 'ar' ? m.labelAr : m.labelEn}</td>
                           <td className="p-2 text-end font-mono tabular-nums font-semibold">
@@ -938,7 +979,9 @@ export const PrintView: React.FC<PrintViewProps> = ({
             </div>
           </footer>
         </article>
-      </div>
+      </div> : <p role="status" className="p-4 text-sm text-white no-print">
+        {access?.request === authorization && access.message ? access.message : tr(lang, "جارٍ التحقق من صلاحية التقرير…", "Checking report access…")}
+      </p>}
     </div>
   );
 };

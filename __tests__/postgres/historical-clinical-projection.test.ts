@@ -95,7 +95,8 @@ describe("DOT-PF14 historical agreement is not an implicit clinical schedule", (
     const visit = await db.addVisit({ patientId: id, patientName: "Synthetic", patientPhone: null, note: null });
     const clinical = await db.getClinicalVisit(visit.id);
     expect(clinical?.outstanding.map((row) => row.planItemId)).toContain(agreement.planItemId);
-    expect(clinical?.suggestions.nextPlan).toContain("Saved future work");
+    expect(clinical?.suggestions.nextPlan)
+      .toBe("الجلسة القادمة: Saved future work؛ حالة العمل المتبقي: Synthetic historical ortho — جلسة 2");
     expect(await footprint(id)).toEqual(before);
   });
 

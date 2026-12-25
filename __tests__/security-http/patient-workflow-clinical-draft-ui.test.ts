@@ -102,6 +102,7 @@ async function fixture() {
     else if (path === "/api/parties" && url.search === "?kind=doctor") await json(route, [{ id: doctorId, name: "طبيب اصطناعي" }]);
     else if (path === "/api/booking-requests") await json(route, []);
     else if (path === "/api/lab") await json(route, { late: 0 });
+    else if (path === "/api/lab/work-intents/capability" && method === "GET") await json(route, { supported: false });
     else if (path === "/api/messages") await json(route, { unread: 0, urgent: 0 });
     else if (path === "/api/auth/me") await json(route, { username: "secdoctora", role: "doctor" });
     else if (path.startsWith("/api/") || path.startsWith("/print/")) {

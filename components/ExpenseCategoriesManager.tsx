@@ -5,8 +5,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
 import { Icon } from "@/components/Icon";
 import { useSetting } from "@/components/SettingsProvider";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { canonicalPageFor, canonicalPageAllowed } from "@/lib/canonical-navigation";
 import { useSession } from "@/components/SessionProvider";
-import { formatMoney, MINOR_UNITS, type Currency } from "@/lib/money";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import { formatMoney, MINOR_UNITS, parseAmount, type Currency } from "@/lib/money";
 import { exportExpenseBudgetToExcel } from "@/lib/expenseBudgetExport";
 import { ExpenseBudgetReportModal } from "@/components/ExpenseBudgetReportModal";
 import type { ExpenseCategoryDTO } from "@/lib/db";
@@ -37,7 +40,15 @@ export function ExpenseCategoriesManager({
   headerMode?: "finance" | "settings";
 }) {
   const session = useSession();
-  const readOnly = session?.role === "accountant";
+  const access = session?.canonical ? canonicalFinanceScreenAccess(session):null;
+  const permitted = !access || access.expenseCategories;
+  const readOnly = access ? !access.editExpenseCategories : session?.role === "accountant";
+  const canExport = access ? access.exportExpenseCategories : true;
+  const links=(headerMode === "settings" ? SETTINGS_LINKS : financeLinks("/finance/expense-categories")).filter(link=>{
+    if(!session?.canonical)return true;
+    const page=canonicalPageFor(link.href);
+    return page!==null&&canonicalPageAllowed(page,session.capabilities,session.isOwner,session);
+  });
   const [loaded, setLoaded] = useState<{ requestKey: string; data: ExpenseCategoriesResponse } | null>(null);
   const loadController = useRef<AbortController | null>(null);
   const loadRevision = useRef(0);
@@ -85,10 +96,10 @@ export function ExpenseCategoriesManager({
 
   const hasPendingChanges = Object.keys(draftEdits).length > 0;
   const requestKey = JSON.stringify([selectedMonth, includeInactive, session?.username, session?.role,
-    session?.permissions?.canViewExpenses, session?.permissions?.financeAccess?.viewReports]);
+    session?.permissions?.canViewExpenses, session?.permissions?.financeAccess?.viewReports,session?.canonical,session?.isOwner,[...(session?.capabilities??[])].sort()]);
   // A changed period or session must never render the previous financial payload,
   // even before the effect for its new request starts.
-  const feed = loaded?.requestKey === requestKey ? loaded.data : null;
+  const feed = permitted && loaded?.requestKey === requestKey ? loaded.data : null;
   const categories = feed?.visibility === "full" ? feed.categories : EMPTY_CATEGORIES;
   const summary = feed?.visibility === "full" ? feed.summary : null;
   const standardAccounts = feed?.visibility === "full" ? feed.standardExpenseAccounts : [];
@@ -109,6 +120,7 @@ export function ExpenseCategoriesManager({
     setShowCreateModal(false);
     setEditingCategory(null);
     setDraftEdits({});
+    if(!permitted){setLoading(false);setError("لا تملك صلاحية عرض بنود المصروفات والميزانيات.");return;}
     try {
       const query = new URLSearchParams();
       if (selectedMonth) query.set("month", selectedMonth);
@@ -131,7 +143,7 @@ export function ExpenseCategoriesManager({
     } finally {
       if (current()) setLoading(false);
     }
-  }, [selectedMonth, includeInactive, requestKey]);
+  }, [selectedMonth, includeInactive, requestKey, permitted]);
 
   useEffect(() => {
     void loadData();
@@ -144,6 +156,7 @@ export function ExpenseCategoriesManager({
     field: "accountCode" | "monthlyBudgetMinor" | "isActive" | "autoPostJournal",
     value: any,
   ) => {
+    if(readOnly||!feed||feed.visibility!=="full")return;
     setDraftEdits((prev) => {
       const current = prev[id] || {};
       return {
@@ -158,6 +171,7 @@ export function ExpenseCategoriesManager({
 
   // Sync and ensure auto-posting accounting linkage for all categories
   const handleSyncAccounting = async () => {
+    if(readOnly||!feed||feed.visibility!=="full")return;
     setSyncingAccounting(true);
     setError(null);
     try {
@@ -167,7 +181,7 @@ export function ExpenseCategoriesManager({
         body: JSON.stringify({ action: "sync_accounting" }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "تعذّر ضبط الربط المحاسبي.");
+      if (!res.ok) {if(res.status===401||res.status===403)await loadData();throw new Error(data.message || "تعذّر ضبط الربط المحاسبي.");}
 
       setSuccessMsg(
         data.message || "تم ضبط وتأكيد الربط المحاسبي التلقائي لكافة البنود التشغيلية بنجاح."
@@ -183,7 +197,7 @@ export function ExpenseCategoriesManager({
 
   // Batch save pending changes
   const handleSaveBatch = async () => {
-    if (!hasPendingChanges) return;
+    if (readOnly||!feed||feed.visibility!=="full"||!hasPendingChanges) return;
     setSavingBatch(true);
     setError(null);
     try {
@@ -198,9 +212,10 @@ export function ExpenseCategoriesManager({
         body: JSON.stringify({ updates }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "فشل حفظ التعديلات.");
+      if (!res.ok) {if(res.status===401||res.status===403)await loadData();throw new Error(data.message || "فشل حفظ التعديلات.");}
 
-      setSuccessMsg(`تم حفظ تعديلات ${data.updatedCount || updates.length} بنداً بنجاح.`);
+      if(!Number.isSafeInteger(data.updatedCount)||data.updatedCount<0) {await loadData();throw new Error("تعذّر تأكيد عدد التعديلات المحفوظة؛ راجع القائمة.");}
+      setSuccessMsg(`تم حفظ تعديلات ${data.updatedCount} بنداً بنجاح.`);
       setTimeout(() => setSuccessMsg(null), 3000);
       await loadData();
     } catch (err: any) {
@@ -217,6 +232,7 @@ export function ExpenseCategoriesManager({
 
   // Delete / Deactivate category
   const handleDeleteCategory = async (cat: ExpenseCategoryDTO) => {
+    if(readOnly||!feed||feed.visibility!=="full")return;
     const isPermanent = !cat.isSystem && cat.expensesCount === 0;
     const confirmMsg = isPermanent
       ? `هل أنت متأكد من حذف بند المصروف (${cat.name}) نهائياً؟`
@@ -229,7 +245,7 @@ export function ExpenseCategoriesManager({
         method: "DELETE",
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "تعذّر الحذف.");
+      if (!res.ok) {if(res.status===401||res.status===403)await loadData();throw new Error(data.message || "تعذّر الحذف.");}
 
       setSuccessMsg(
         data.deactivated
@@ -322,7 +338,7 @@ export function ExpenseCategoriesManager({
     return (
       <main className="mx-auto max-w-7xl p-4 sm:p-6 pb-28 text-slate-900" dir="rtl">
         <PageHeader title="دليل بنود المصروفات" subtitle="البنود والربط المحاسبي للاستخدام اليومي"
-          links={headerMode === "settings" ? SETTINGS_LINKS : financeLinks("/finance/expense-categories")} />
+          links={links} />
         {loading && <p role="status" className="mt-4 text-sm text-slate-600">جاري تحميل بنود المصروفات...</p>}
         {error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
         {!loading && <button type="button" onClick={() => void loadData()}
@@ -348,7 +364,7 @@ export function ExpenseCategoriesManager({
       <PageHeader
         title="إعدادات الربط المحاسبي لبنود المصروفات"
         subtitle="ربط كل بند من بنود المصروفات (كالكهرباء، الصيانة، الإيجار) بحسابه المقابل في دليل الحسابات لضمان الترحيل التلقائي للقيود المالية"
-        links={headerMode === "settings" ? SETTINGS_LINKS : financeLinks("/finance/expense-categories")}
+        links={links}
       />
 
       {/* Action Toolbar & Month Selector */}
@@ -397,17 +413,17 @@ export function ExpenseCategoriesManager({
             {syncingAccounting ? "جاري الضبط والمزامنة..." : "ضبط وتأكيد الربط المحاسبي التلقائي"}
           </button>}
 
-          <button
+          {canExport && <button
             onClick={() => setShowReportModal(true)}
             className="inline-flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50/80 px-3.5 py-2 text-xs font-bold text-teal-800 shadow-2xs hover:bg-teal-100 transition"
           >
             <Icon name="file" className="h-4 w-4 text-teal-700" />
             تقرير وتدقيق الميزانية (PDF)
-          </button>
+          </button>}
 
-          <button
+          {canExport && <button
             onClick={() => {
-              if (summary) {
+              if (summary && canExport) {
                 exportExpenseBudgetToExcel({
                   clinicName,
                   clinicPhone,
@@ -422,7 +438,7 @@ export function ExpenseCategoriesManager({
           >
             <Icon name="download" className="h-4 w-4 text-emerald-700" />
             تصدير Excel
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -436,15 +452,15 @@ export function ExpenseCategoriesManager({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h4 className="text-sm font-black text-slate-900">
-                  إعدادات الربط المحاسبي والترحيل التلقائي لدليل الحسابات (مفعّلة ومربوطة)
+                  إعدادات الربط المحاسبي والترحيل التلقائي لدليل الحسابات
                 </h4>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                  ترحيل فوري لدفتر اليومية العامة
+                  حالة الترحيل بحسب كل بند
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-600 leading-relaxed max-w-4xl">
-                كافة بنود المصروفات التشغيلية (الكهرباء، الصيانة، الإيجار، مستلزمات العيادة، الاتصالات، إلخ) مربوطة تلقائياً بحساباتها في دليل الحسابات. بمجرد تحرير أي سند صرف، يتم توليد قيد اليومية آلياً (مدين: حـ/ بند المصروف التشغيلي، دائن: حـ/ الصندوق أو البنك) ويُرحّل مباشرة إلى دفتر اليومية العامة، الأستاذ، ميزان المراجعة، وقائمة الدخل دون أي تدخل يدوي.
+                عند تفعيل الترحيل التلقائي للبند، يُربط بحسابه في دليل الحسابات. بمجرد تحرير سند صرف للبند المفعّل، يتم توليد قيد اليومية آلياً (مدين: حـ/ بند المصروف التشغيلي، دائن: حـ/ الصندوق أو البنك) ويُرحّل مباشرة إلى دفتر اليومية العامة، الأستاذ، ميزان المراجعة، وقائمة الدخل دون أي تدخل يدوي.
               </p>
             </div>
           </div>
@@ -887,7 +903,8 @@ export function ExpenseCategoriesManager({
                                كانت تضخّم الميزانية مئة ضعف مقابل المصروف الفعلي. */
                             value={cat.monthlyBudgetMinor / MINOR_UNITS[baseCurrency]}
                             onChange={(e) => {
-                              const val = Math.max(0, Number(e.target.value) || 0) * MINOR_UNITS[baseCurrency];
+                              const val = parseAmount(e.target.value,baseCurrency);
+                              if(val===null)return;
                               handleDraftChange(rawCat.id, "monthlyBudgetMinor", val);
                             }}
                             className="w-32 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-left font-mono text-xs font-bold text-slate-900 shadow-2xs hover:border-teal-400 focus:border-teal-500 focus:outline-none"
@@ -1063,6 +1080,12 @@ export function ExpenseCategoriesManager({
                           >
                             <Icon name="trash" className="h-4 w-4" />
                           </button>
+                          <OwnerRecordActionMenu
+                            entityKind="expense_category"
+                            entityId={rawCat.id}
+                            entityLabel={rawCat.name}
+                            onTriggerAlternative={() => void handleDeleteCategory(rawCat)}
+                          />
                         </div>}
                       </td>
                     </tr>
@@ -1108,7 +1131,7 @@ export function ExpenseCategoriesManager({
       )}
 
       {/* A4 REPORT & AUDIT MODAL */}
-      {showReportModal && summary && (
+      {canExport && showReportModal && summary && (
         <ExpenseBudgetReportModal
           categories={filteredCategories}
           summary={summary}
@@ -1150,8 +1173,8 @@ function CreateCategoryModal({
 
   const handleMonthlyChange = (val: string) => {
     setMonthlyBudget(val);
-    const num = Number(val) || 0;
-    setAnnualBudget(String(num * 12));
+    const minor = parseAmount(val,baseCurrency);
+    setAnnualBudget(minor===null?"":String(minor*12/MINOR_UNITS[baseCurrency]));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1165,6 +1188,8 @@ function CreateCategoryModal({
       return;
     }
 
+    const monthlyMinor=parseAmount(monthlyBudget,baseCurrency), annualMinor=parseAmount(annualBudget,baseCurrency);
+    if(monthlyMinor===null||annualMinor===null){setError("اكتب قيمة ميزانية صحيحة؛ الصفر يُدخل صراحةً.");return;}
     setSaving(true);
     setError(null);
     try {
@@ -1177,8 +1202,8 @@ function CreateCategoryModal({
           name: name.trim(),
           categoryGroup: finalGroup,
           accountCode: accountCode.trim(),
-          monthlyBudgetMinor: Math.round((Number(monthlyBudget) || 0) * MINOR_UNITS[baseCurrency]),
-          annualBudgetMinor: Math.round((Number(annualBudget) || 0) * MINOR_UNITS[baseCurrency]),
+          monthlyBudgetMinor: monthlyMinor,
+          annualBudgetMinor: annualMinor,
           budgetCurrency: baseCurrency,
           description: description.trim() || undefined,
           autoPostJournal,
@@ -1395,6 +1420,8 @@ function EditCategoryModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const monthlyMinor=parseAmount(monthlyBudget,baseCurrency), annualMinor=parseAmount(annualBudget,baseCurrency);
+    if(monthlyMinor===null||annualMinor===null){setError("اكتب قيمة ميزانية صحيحة؛ الصفر يُدخل صراحةً.");return;}
     setSaving(true);
     setError(null);
     try {
@@ -1406,8 +1433,8 @@ function EditCategoryModal({
           name: name.trim(),
           categoryGroup: group.trim(),
           accountCode: accountCode.trim(),
-          monthlyBudgetMinor: Math.round((Number(monthlyBudget) || 0) * MINOR_UNITS[baseCurrency]),
-          annualBudgetMinor: Math.round((Number(annualBudget) || 0) * MINOR_UNITS[baseCurrency]),
+          monthlyBudgetMinor: monthlyMinor,
+          annualBudgetMinor: annualMinor,
           description: description.trim() || null,
           isActive,
           autoPostJournal,

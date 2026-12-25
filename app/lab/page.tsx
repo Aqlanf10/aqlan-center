@@ -1,6 +1,7 @@
 "use client";
 
 import { LabOrderClinicalEditor } from "@/components/LabOrderClinicalEditor";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 import { LabOrderShadeEditor } from "@/components/LabOrderShadeEditor";
 import { LabShadeSelector } from "@/components/LabShadeSelector";
 import { parseLabShadeSpecification, type LabShadeSpecification } from "@/lib/lab-shades";
@@ -36,9 +37,14 @@ import {
 } from "@/lib/lab";
 import { PageHeader, StatCard as Stat } from "@/components/PageHeader";
 import { LabDentalChart } from "@/components/LabDentalChart";
+import { LabPrescriptionEditor } from "@/components/LabPrescriptionEditor";
+import { hasPostedLabPayable } from "@/lib/lab-prescription-input";
 import { LabPrescriptionModal } from "@/components/LabPrescriptionModal";
 import { LabDeliveryAppointmentModal } from "@/components/LabDeliveryAppointmentModal";
 import { LabOrderAccountingModal, type ExpenseCategoryOption } from "@/components/LabOrderAccountingModal";
+import { LabOperationsQueuesPanel } from "@/components/lab/LabOperationsQueuesPanel";
+import { LabCustodyOperationsDrawer } from "@/components/lab/LabCustodyOperationsDrawer";
+import { LAB_PIECE_LOCATION_LABEL, type LabPieceLocation } from "@/lib/lab-operations-custody-types";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 
 /**
@@ -120,6 +126,7 @@ export default function LabPage() {
   const [doctors, setDoctors] = useState<Array<{ id: number; name: string }>>([]);
   const effectiveDoctorId = session?.role === "doctor" ? "self" : doctorId;
   const [priority, setPriority] = useState<"normal" | "urgent" | "rush">("normal");
+  const [requiresTryIn, setRequiresTryIn] = useState(true);
   const [impressionType, setImpressionType] = useState<"physical" | "digital_scan" | "other">("physical");
   const [sentDate, setSentDate] = useState(today);
   const [dueDate, setDueDate] = useState(() => addDays(today, labDays));
@@ -141,6 +148,11 @@ export default function LabPage() {
 
   // Dental Chart & Prescription Sheet Modals
   const [showDentalChart, setShowDentalChart] = useState(true);
+  const editorPrincipal = JSON.stringify([session?.username, session?.role, session?.permissions ?? null]);
+  const editorOwner = useMemo(() => ({ principal: editorPrincipal }), [editorPrincipal]);
+  const [editorSelection, setEditorSelection] = useState<{ owner: typeof editorOwner; order: LabOrder } | null>(null);
+  const editorOrder = editorSelection?.owner === editorOwner ? editorSelection.order : null;
+  const setEditorOrder = (order: LabOrder | null) => setEditorSelection(order ? { owner: editorOwner, order } : null);
   const [prescriptionOrder, setPrescriptionOrder] = useState<LabOrder | null>(null);
   const [deliveryAppointmentOrder, setDeliveryAppointmentOrder] = useState<LabOrder | null>(null);
   /* الربط المحاسبي (بنود المصروفات): نافذة الترحيل، قائمة البنود، واختيار النموذج. */
@@ -148,6 +160,10 @@ export default function LabPage() {
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryOption[]>([]);
   const [formExpenseCategoryId, setFormExpenseCategoryId] = useState<string>("");
   const [autoPostExpense, setAutoPostExpense] = useState<boolean>(true);
+  const [custodyOrderId, setCustodyOrderId] = useState<number | null>(null);
+  const [showOperationsPanel, setShowOperationsPanel] = useState(false);
+  const [opsStaff, setOpsStaff] = useState<Array<{ id: number; displayName: string; role: string; partyId: number | null }>>([]);
+  const [opsRefresh, setOpsRefresh] = useState(0);
 
   const load = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
@@ -361,6 +377,7 @@ export default function LabPage() {
             shade: shade || undefined,
             shadeSpecification,
             priority,
+            requiresTryIn,
             impressionType,
             sentDate,
             dueDate,
@@ -539,6 +556,32 @@ export default function LabPage() {
         <Stat label="تستحق اليوم" value={summary.dueToday} tone={summary.dueToday > 0 ? "warn" : "calm"} />
         <Stat label="وصلت بالعيادة جاهزة للتركيب" value={summary.waitingFitting} tone={summary.waitingFitting > 0 ? "warn" : "calm"} />
       </section>
+
+      <div className="mb-5 space-y-3">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowOperationsPanel((prev) => !prev)}
+            data-testid="lab-operations-toggle"
+            className="min-h-11 rounded-xl border border-navy-200 bg-navy-50 px-3 text-xs font-bold text-navy-900 hover:bg-navy-100"
+          >
+            {showOperationsPanel ? "إخفاء لوحة الحيازة والاستثناءات" : "لوحة المتابعة اليومية والحيازة والاستثناءات"}
+          </button>
+        </div>
+        {showOperationsPanel ? (
+          <LabOperationsQueuesPanel
+            onOpenCustodyDrawer={(orderId, staffDirectory) => {
+              setOpsStaff(staffDirectory);
+              setCustodyOrderId(orderId);
+            }}
+            onBookAppointmentOrderId={(orderId) => {
+              const found = feed.orders.find((o) => o.id === orderId) ?? null;
+              if (found) setDeliveryAppointmentOrder(found);
+            }}
+            refreshSignal={opsRefresh}
+          />
+        ) : null}
+      </div>
 
       {error ? (
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700">
@@ -828,6 +871,16 @@ export default function LabPage() {
             </div>
           </div>
 
+          <label className="mt-3 flex items-center gap-2 text-xs font-bold text-navy-900">
+            <input
+              type="checkbox"
+              checked={requiresTryIn}
+              onChange={(e) => setRequiresTryIn(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            <span>يتطلب تجربة في العيادة قبل التركيب النهائي</span>
+          </label>
+
           {/* التسعير والتكلفة مع إشعار السعر التلقائي */}
           <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
             {selectedService ? (
@@ -1051,6 +1104,9 @@ export default function LabPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-navy-950 px-2 py-0.5 font-mono text-[11px] font-black text-white">
+                        RX-{order.id}
+                      </span>
                       <a
                         href={`/patients/${order.patientId}`}
                         className="text-sm font-black text-navy-900 hover:underline underline-offset-4"
@@ -1125,6 +1181,13 @@ export default function LabPage() {
                       معمل: <span className="font-bold text-navy-800">{order.labName}</span>
                       {order.details ? ` · ${order.details}` : ""}
                     </p>
+                    {order.pieceLocation ? (
+                      <p className="mt-1 text-[11px] font-bold text-sky-900">
+                        الموقع: {LAB_PIECE_LOCATION_LABEL[order.pieceLocation as LabPieceLocation] ?? order.pieceLocation}
+                        {order.storageDrawer ? ` · درج ${order.storageDrawer}${order.storageSlot ? ` / خانة ${order.storageSlot}` : ""}` : ""}
+                        {order.nextActionOwnerName ? ` · المسؤول: ${order.nextActionOwnerName}` : ""}
+                      </p>
+                    ) : null}
 
                     {/* عرض تفاصيل الأسنان والأدوار التعويضية إن وجدت */}
                     {order.toothNumbers && (
@@ -1168,7 +1231,7 @@ export default function LabPage() {
                         </span>
                       ) : null}
 
-                      {order.isPosted ? (
+                      {hasPostedLabPayable(order) ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold">
                           <span>✓</span>
                           <span>مُرحّل محاسبياً (حـ/ {order.expenseAccountCode || "5101"})</span>
@@ -1195,7 +1258,7 @@ export default function LabPage() {
                       id={`lab-accounting-btn-${order.id}`}
                       onClick={() => setAccountingOrder(order)}
                       className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold shadow-2xs transition-colors ${
-                        order.isPosted
+                        hasPostedLabPayable(order)
                           ? "border-emerald-300 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100"
                           : order.expenseCategoryId
                           ? "border-amber-300 bg-amber-50/90 text-amber-900 hover:bg-amber-100"
@@ -1205,7 +1268,7 @@ export default function LabPage() {
                     >
                       <span>⚖️</span>
                       <span>
-                        {order.isPosted
+                        {hasPostedLabPayable(order)
                           ? "الربط المحاسبي (مُرحّل ✓)"
                           : order.expenseCategoryId
                           ? "معاينة وترحيل القيد"
@@ -1216,6 +1279,33 @@ export default function LabPage() {
                     {session && ["admin", "doctor", "reception"].includes(session.role) && <button type="button" onClick={() => setClinicalOrder(order)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">تصحيح الإرسالية</button>}
                     {session && ["admin", "doctor", "reception"].includes(session.role) && <button type="button"
                       onClick={() => setShadeOrder(order)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">تعديل ألوان الأسنان</button>}
+                    <button
+                      type="button"
+                      onClick={() => setCustodyOrderId(order.id)}
+                      className="flex items-center gap-1 rounded-xl border border-navy-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 hover:bg-navy-50 shadow-2xs"
+                      title="سلسلة الحيازة والأدراج والتواصل والمطابقة اليومية"
+                    >
+                      <span>🔒</span>
+                      <span>الحيازة والأدراج ({order.currentCycleNo ?? 1})</span>
+                    </button>
+                    <a
+                      href={`/print/lab/${order.id}?mode=label`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      title="ملصق الكيس برقم RX"
+                    >
+                      🏷 ملصق
+                    </a>
+                    <a
+                      href={`/print/lab/${order.id}?mode=handover`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      title="إيصال نقل القطعة وتوقيعات التسليم (غير مالي)"
+                    >
+                      📦 إيصال حيازة
+                    </a>
                     <button
                       type="button"
                       onClick={() => setPrescriptionOrder(order)}
@@ -1229,14 +1319,14 @@ export default function LabPage() {
                     {/* رحلة المريض V2 (§١٩): الطلب غير المُرسل يُرسل أو يُلغى من هنا. */}
                     {order.status === "needed" && (
                       <>
-                        <button
+                        {["admin", "doctor"].includes(session?.role ?? "") && <button
                           type="button"
-                          onClick={() => updateOrderStatus(order.id, "sent")}
+                          onClick={() => setEditorOrder(order)}
                           disabled={busy}
                           className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs hover:bg-sky-700 disabled:opacity-40"
                         >
-                          📦 أُرسل للمعمل
-                        </button>
+                          استكمال الإرسالية
+                        </button>}
                         <button
                           type="button"
                           onClick={() => updateOrderStatus(order.id, "cancelled")}
@@ -1373,6 +1463,13 @@ export default function LabPage() {
                         🗑 حذف السجل
                       </button>
                     ) : null}
+                    <OwnerRecordActionMenu
+                      entityKind="lab_order"
+                      entityId={order.id}
+                      entityLabel={`${order.workType} (${order.labName}) — ${order.patientName}`}
+                      onCompleted={() => void load(false)}
+                      onTriggerAlternative={() => void removeOrder(order)}
+                    />
                   </div>
                 </div>
               </li>
@@ -1381,6 +1478,7 @@ export default function LabPage() {
         </ul>
       )}
 
+      {editorOrder && <LabPrescriptionEditor key={`${editorPrincipal}:${editorOrder.id}`} order={editorOrder} onClose={() => { setEditorOrder(null); void load(false); }} onSaved={() => { setEditorOrder(null); void load(false); }} />}
       {/* نافذة استمارة طلب المختبر الرسمية مع مخطط الأسنان السريري */}
       {clinicalOrder && feed.orders.some(order => order.id === clinicalOrder.id) && (
         <LabOrderClinicalEditor key={`${session?.username}:${session?.role}:${clinicalOrder.id}`} order={clinicalOrder}
@@ -1409,9 +1507,22 @@ export default function LabPage() {
           onClose={() => setDeliveryAppointmentOrder(null)}
           onAppointmentBooked={() => {
             void load(false);
+            setOpsRefresh((v) => v + 1);
           }}
         />
       )}
+
+      {custodyOrderId !== null ? (
+        <LabCustodyOperationsDrawer
+          orderId={custodyOrderId}
+          staffDirectory={opsStaff}
+          onClose={() => setCustodyOrderId(null)}
+          onMutated={() => {
+            void load(false);
+            setOpsRefresh((v) => v + 1);
+          }}
+        />
+      ) : null}
 
       {/* نافذة الربط المحاسبي لتكلفة أمر المعمل ببنود المصروفات والترحيل النهائي */}
       {accountingOrder && (

@@ -7,6 +7,7 @@ import type { CheckoutCurrencyLine } from "@/lib/checkout-summary";
 import type { BillingClassification } from "@/lib/billing-classification";
 import { WALKOUT_CLASS_LABEL as CLASS_LABEL, adjustmentLabel, lineNeedsReview, walkoutNeedsReview } from "@/lib/walkout-presentation";
 import { useSession } from "../SessionProvider";
+import { CanonicalNextSession } from "./CanonicalNextSession";
 import { CheckoutDueSummary } from "./CheckoutDueSummary";
 import type { CheckoutDueRecommendation } from "@/lib/checkout-due-recommendation";
 import { friendlyDateLong, friendlyTime } from "@/lib/reminders";
@@ -133,9 +134,13 @@ export function CheckoutExtras(props: CheckoutExtrasProps) {
   const session = useSession();
   if (!session) return null;
   const owner = JSON.stringify([props.visitId, props.expectedPatientId, session.username, session.role, session.permissions ?? null]);
-  return <OwnedCheckoutExtras key={owner} {...props} hideWalkoutPrint={session.role === "reception"} />;
+  return <OwnedCheckoutExtras key={owner} {...props} hideWalkoutPrint={session.canonical === true || session.role === "reception"} />;
 }
 function OwnedCheckoutExtras({ visitId, expectedPatientId, financialVerified = true, financialRevision = 0, dueRecommendation = null, financialSummary = null, collected, suggestedDate, durationMinutes, onChanged, onFinancialReadChange, hideWalkoutPrint = false }: CheckoutExtrasProps & { hideWalkoutPrint?: boolean }) {
+  const session = useSession();
+  const governed = session?.canonical === true;
+  const mayBook = session?.isOwner === true || (session?.capabilities?.includes("appointments.create")
+    && (session.appointmentScope === "own" || session.appointmentScope === "all"));
   const mounted = useRef(true);
   const command = useRef(false);
   const [walkoutRead, setWalkout] = useState<CheckoutWalkout | null>(null);
@@ -389,6 +394,8 @@ function OwnedCheckoutExtras({ visitId, expectedPatientId, financialVerified = t
           الموعد القادم: {booked ?? (walkout?.nextAppointment
             ? `${friendlyDateLong(walkout.nextAppointment.date)} — ${friendlyTime(walkout.nextAppointment.time)}` : "")}
         </p>
+      ) : governed ? (
+        mayBook && expectedPatientId && walkout ? <CanonicalNextSession patientId={expectedPatientId} visitId={visitId} /> : null
       ) : (
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2">
           <span className="text-xs font-extrabold text-navy-900">احجز القادمة:</span>

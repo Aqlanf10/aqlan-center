@@ -9,6 +9,9 @@ import { clinicDateString } from "@/lib/schedule";
 import { isAdmin } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { hasLiveCapability } from "@/lib/staff-access-server";
+import { canonicalFinanceRawRoute, canonicalFinanceRoute } from "@/lib/canonical-finance-http";
+import { NO_STORE } from "@/lib/canonical-patient-http";
+import { commandCanonicalExpenseCreate, commandCanonicalExpenseVoid, readCanonicalExpenses } from "@/lib/canonical-finance-operations";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +21,12 @@ const denied = () =>
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    null,
+    (handle) => readCanonicalExpenses(handle, new URL(request.url).searchParams),
+    "تعذّر تحميل المصروفات.",
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "finance.expenses.view"))) {
@@ -38,6 +47,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const canonical = await canonicalFinanceRoute(
+    request,
+    (handle, body) => commandCanonicalExpenseCreate(handle, body),
+    "تعذّر تسجيل الصرف. أعد المحاولة.",
+    201,
+  );
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!(await hasLiveCapability(session, "finance.expenses.create"))) {
@@ -85,6 +101,32 @@ export async function POST(request: Request) {
 
 /* حذف سند صرف — المدير وحده، وضمن ورديةٍ مفتوحة، ولا لسند يسدّد التزامًا. */
 export async function DELETE(request: Request) {
+  const canonical = await canonicalFinanceRawRoute(async (handle) => {
+    const params = new URL(request.url).searchParams;
+    let id = Number(params.get("id"));
+    let reason: string | null = null;
+    if (!Number.isInteger(id) || id <= 0) {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(request, JSON_BODY_LIMIT_BYTES);
+        const bodyId = Number(body?.id);
+        if (Number.isInteger(bodyId) && bodyId > 0) id = bodyId;
+        if (typeof body?.reason === "string" && body.reason.trim()) reason = body.reason.trim().slice(0, 300);
+      } catch (error) {
+        const bounded = bodyErrorResponse(error);
+        if (bounded) return bounded;
+      }
+    } else {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(request, JSON_BODY_LIMIT_BYTES);
+        if (typeof body?.reason === "string" && body.reason.trim()) reason = body.reason.trim().slice(0, 300);
+      } catch (error) {
+        const bounded = bodyErrorResponse(error);
+        if (bounded) return bounded;
+      }
+    }
+    return NextResponse.json(await commandCanonicalExpenseVoid(handle, id, reason), { headers: NO_STORE });
+  }, "تعذّر حذف السند. أعد المحاولة.");
+  if (canonical) return canonical;
   const session = await requireSession();
   if (!session) return denied();
   if (!isAdmin(session.role)) {

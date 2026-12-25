@@ -9,6 +9,7 @@ import { PrintButton, ReprintMark } from "@/components/PrintButton";
 import { VoucherAttachments } from "@/components/VoucherAttachments";
 import { canReadExpenseVoucher } from "@/lib/expense-voucher-access";
 import { requireSession } from "@/lib/session";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 
 export const dynamic = "force-dynamic";
 
@@ -16,16 +17,33 @@ export const dynamic = "force-dynamic";
 export default async function VoucherPage({ params }: { params: Promise<{ id: string }> }) {
   // الطبيب لا يرى السندات والفواتير: صفحة الطباعة بابٌ خلفي إلى المال لو تُركت
   // مفتوحة لكل من يملك جلسة.
-  const session = await requireSession();
-  if (!session || !canReadExpenseVoucher(session)) notFound();
+  const selected = await selectRequestStaffEnvelope();
+  if (selected.kind === "denied") notFound();
 
   const { id: rawId } = await params;
   const id = Number(rawId);
   if (!Number.isInteger(id) || id <= 0) notFound();
 
-  const [expense, settings] = await Promise.all([getExpense(id), getSettingsSafe()]);
-  const printed = await printCount("voucher", id);
-  if (!expense) notFound();
+  let expense: NonNullable<Awaited<ReturnType<typeof getExpense>>>;
+  let settings: Awaited<ReturnType<typeof getSettingsSafe>>;
+  let printed: number;
+
+  if (selected.kind === "canonical") {
+    const { readCanonicalVoucherPrint } = await import("@/lib/canonical-print-reads");
+    const canonical = await readCanonicalVoucherPrint(selected.handle, id).catch(() => null);
+    if (!canonical) notFound();
+    expense = canonical.expense;
+    settings = canonical.settings;
+    printed = canonical.printed;
+  } else {
+    const session = await requireSession();
+    if (!session || !canReadExpenseVoucher(session)) notFound();
+    const [foundExpense, foundSettings] = await Promise.all([getExpense(id), getSettingsSafe()]);
+    printed = await printCount("voucher", id);
+    if (!foundExpense) notFound();
+    expense = foundExpense;
+    settings = foundSettings;
+  }
 
   // (TD-05) الأساس دستوري من الكود.
   const base = CLINIC_BASE_CURRENCY;

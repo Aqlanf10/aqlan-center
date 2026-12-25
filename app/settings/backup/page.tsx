@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import type { CanonicalBackupStatus } from "@/lib/canonical-backup-status";
+import { DeviceBackupRestorePanel } from "@/components/settings/DeviceBackupRestorePanel";
 
 interface BackupRecord {
   backupId: string;
@@ -81,6 +84,75 @@ async function json(response: Response): Promise<Record<string, unknown>> {
 }
 
 export default function BackupRecoveryPage() {
+  const session = useSession();
+  // Do not mount a legacy writer before the governed session is known.
+  if (!session) return <p role="status">جارٍ التحقق من الجلسة…</p>;
+  if(session.canonical) return session.isOwner === true
+    ? <CanonicalBackupStatusPage key={session.username} />
+    : <p role="alert">حالة النسخ الاحتياطي للمالك الموثق وحده.</p>;
+  return <LegacyBackupRecoveryPage />;
+}
+
+function CanonicalBackupStatusPage() {
+  const [data,setData]=useState<CanonicalBackupStatus|null>(null);
+  const [error,setError]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    const abort=new AbortController();
+    void (async()=>{
+      setLoading(true);setData(null);setError(false);
+      try{
+        const response=await fetch("/api/settings/backup",{cache:"no-store",signal:abort.signal});
+        const result=await response.json();
+        if(!response.ok||result?.mode!=="canonical-status-only"||result.restoreVerified!==false)throw new Error("unavailable");
+        if(!abort.signal.aborted)setData(result as CanonicalBackupStatus);
+      }catch{if(!abort.signal.aborted)setError(true);}
+      finally{if(!abort.signal.aborted)setLoading(false);}
+    })();
+    return ()=>abort.abort();
+  },[refresh]);
+  const stamp=(value:string|null|undefined)=>value?new Date(value).toLocaleString("ar-YE"):"—";
+  return <main className="mx-auto max-w-5xl p-4 pb-20" dir="rtl" data-testid="canonical-backup-status">
+    <PageHeader title="حالة النسخ الاحتياطي" subtitle="للمالك الموثّق — قراءة فقط" links={[{href:"/settings",label:"‹ الإعدادات"}]}/>
+    <section className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm">
+      تعرض هذه الشاشة الأدلة المسجلة سابقًا؛ لا تُنشئ نسخة أو تنزّلها أو تحذفها، ولا تُجري الاستعادة أو تتحقق منها. لا تعدّ هذه القراءة إثباتًا لنسخة قابلة للاستعادة.
+    </section>
+    <button type="button" disabled={loading} onClick={()=>setRefresh(n=>n+1)} className="mb-3 rounded-xl border px-4 py-2 text-sm font-bold">تحديث الحالة</button>
+    {loading&&<p role="status">جارٍ قراءة الحالة…</p>}
+    {error&&<p role="alert">تعذّر قراءة الحالة الحالية؛ لا توجد نتيجة تحقق معتمدة.</p>}
+    {data&&<>
+      <section className="mb-4 rounded-2xl border bg-white p-4">
+        <h2 className="font-bold">السياسة المسجلة</h2>
+        {data.policy?<dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <div>النسخ: {data.policy.backupEnabled?"مفعّل في التكوين":"متوقف في التكوين"}</div>
+          <div>الجدولة: {data.policy.scheduleEnabled?"مفعّلة في التكوين":"متوقفة في التكوين"}</div>
+          <div>الموعد حسب السياسة: {stamp(data.policy.nextScheduledRun)}</div>
+          <div>الاحتفاظ: {data.policy.retentionDailyCount} يومي / {data.policy.retentionWeeklyCount} أسبوعي</div>
+        </dl>:<p className="mt-2 text-sm text-amber-800">التكوين الفعلي غير مقروء أو غير مؤكد.</p>}
+        <p className="mt-2 text-xs text-slate-600">التكوين لا يثبت أن المجدول يعمل أو أن وجهة خارجية متصلة.</p>
+      </section>
+      <section className="rounded-2xl border bg-white p-4">
+        <h2 className="font-bold">الأدلة التاريخية المسجلة</h2>
+        <p className="mt-2 text-sm">{data.evidence==="recorded"?"سجل الحالة مقروء. لم يُعد فحص محتوى الأرشيف.":"لا يوجد سجل قابل للتحقق من الحالة الحالية."}</p>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <div>الوجهة الدائمة مضبوطة: {data.volumeConfigured?"نعم":"لا"}</div>
+          <div>وجود مجلد المستندات: {data.documentsDirectoryPresent===null?"غير معلوم":data.documentsDirectoryPresent?"موجود (دون اختبار كتابة)":"غير مثبت"}</div>
+          <div>عدد النسخ المتحققة سابقًا حسب السجل: {data.recordedVerifiedCount??"—"}</div>
+          <div>الحجم المسجل: {data.recordedTotalBytes===null?"—":sizeText(data.recordedTotalBytes)}</div>
+          <div>آخر محاولة مسجلة: {stamp(data.lastAttempt?.createdAt)} {data.lastAttempt ? ({verified:"تحقق سابقًا",failed:"فشل",deleted:"محذوف"}[data.lastAttempt.status]) : ""}</div>
+          <div>آخر فشل مسجل: {stamp(data.lastFailure?.createdAt)}</div>
+        </dl>
+        {data.lastRecordedVerified&&<div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm">
+          آخر تحقق مسجل: {stamp(data.lastRecordedVerified.createdAt)} · {sizeText(data.lastRecordedVerified.archiveBytes)} · {data.lastRecordedVerified.documentCount} مستند
+          <p className="mt-1 text-xs text-amber-800">{data.lastRecordedVerified.matchesRecordedSize?"الملف موجود بحجمه المسجل فقط؛ لم تُتحقق بصمته أو استعادته.":"وجود الملف وحجمه المسجل غير مثبتين."}</p>
+        </div>}
+      </section>
+    </>}
+  </main>;
+}
+
+function LegacyBackupRecoveryPage() {
   const [data, setData] = useState<BackupPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -205,6 +277,8 @@ export default function BackupRecoveryPage() {
           </div>
         </div>
       </section>
+
+      <DeviceBackupRestorePanel />
 
       {data ? (
         <section className="mb-4 grid gap-3 sm:grid-cols-2">

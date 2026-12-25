@@ -10,7 +10,7 @@ const STATUS: Record<string, string> = {
   booked: "محجوز", arrived: "وصل", done: "تمّ", no_show: "لم يحضر", cancelled: "أُلغي",
 };
 
-export function DoctorDailyScheduleCard() {
+export function DoctorDailyScheduleCard({ openArrivedToday = false }: { openArrivedToday?: boolean } = {}) {
   const session = useSession();
   const owner = useMemo(() => Symbol(session?.username ?? "signed-out"), [session]);
   const actor = session ? `${session.username}:${session.role}` : "";
@@ -75,7 +75,8 @@ export function DoctorDailyScheduleCard() {
         {data.appointments.length === 0 ? <p className="text-xs text-slate-500">لا مواعيد مسندة إليك في هذا التاريخ.</p> : <ul className="space-y-2">
           {data.appointments.map((row) => <li key={row.appointmentId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-3">
             <div><span dir="ltr" className="ml-2 text-xs text-slate-500">{row.time}</span>
-              {row.patientHref ? <a className="text-sm font-bold text-navy-900 hover:underline" href={row.patientHref}>{row.patientName}</a> : <span className="text-sm font-bold">{row.patientName}</span>}
+              {row.patientHref ? <a className="text-sm font-bold text-navy-900 hover:underline" href={openArrivedToday && data.date === data.today && row.status === "arrived" && row.patientHref === `/patients/${row.patientId}`
+                ? row.patientHref + "?tab=today" : row.patientHref}>{row.patientName}</a> : <span className="text-sm font-bold">{row.patientName}</span>}
             </div>
             <span className="text-xs text-slate-600">{row.durationMinutes} دقيقة · {STATUS[row.status] ?? row.status}{row.hasReferral ? " · إحالة مرتبطة" : ""}</span>
           </li>)}

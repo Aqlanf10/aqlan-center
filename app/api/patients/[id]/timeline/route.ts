@@ -4,6 +4,9 @@ import { canHandleMoney } from "@/lib/roles";
 import { requireSession } from "@/lib/session";
 import { canAccessPatient } from "@/lib/patient-access";
 import type { TimelineEvent } from "@/lib/workflow";
+import { canonicalPatientGet } from "@/lib/canonical-patient-http";
+import { readCanonicalTimeline } from "@/lib/canonical-patient-reads";
+
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +23,10 @@ const idFrom = async (context: { params: Promise<{ id: string }> }) => {
  * الفواتير والدفعات (§٣٦): الأثر في الخادم لا في الشاشة.
  */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  // Canonical identity (M2 slice 3): owning snapshot, patient inside the scope, projection by grant.
+  const canonical = await canonicalPatientGet((await context.params).id, (handle, id) => readCanonicalTimeline(handle, id, Number(new URL(request.url).searchParams.get("limit") ?? 60)), "تعذّر تحميل الخط الزمني.");
+  if (canonical) return canonical;
+
   const session = await requireSession();
   if (!session) {
     return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401 });

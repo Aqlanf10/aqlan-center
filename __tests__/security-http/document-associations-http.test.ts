@@ -61,17 +61,17 @@ beforeAll(async () => {
 });
 afterAll(async () => { await db?.end(); });
 
-function upload(links: Record<string, string | undefined> = {}) {
+function upload(links: Record<string, string | undefined> = {}, cookie = h.sessions.doctorA.cookie) {
   const form = new FormData();
   form.set("file", new Blob([new Uint8Array(png)], { type: "image/png" }), "synthetic.png");
-  form.set("kind", "photo");
+  form.set("kind", links.kind ?? "photo");
   form.set("title", title);
   for (const [key, value] of Object.entries(links)) {
-    if (value !== undefined) form.set(key, value);
+    if (key !== "kind" && value !== undefined) form.set(key, value);
   }
   return fetch(`${baseUrl}/api/patients/${ownPatient}/documents`, {
     method: "POST",
-    headers: { Cookie: h.sessions.doctorA.cookie, Origin: baseUrl, "Sec-Fetch-Site": "same-origin" },
+    headers: { Cookie: cookie, Origin: baseUrl, "Sec-Fetch-Site": "same-origin" },
     body: form,
     redirect: "manual",
   });
@@ -87,6 +87,19 @@ describe("document association boundary over real authenticated HTTP", () => {
     expect((await authedGet(`/api/patients/${ownPatient}`, h.sessions.doctorB)).status).toBe(403);
     expect((await authedGet(`/api/patients/${foreignPatient}`, h.sessions.doctorB)).status).toBe(200);
     expect((await authedGet(`/api/patients/${foreignPatient}`, h.sessions.doctorA)).status).toBe(403);
+  });
+
+  it("legacy reception uploads a document without viewing the patient gallery or its bytes", async () => {
+    expect((await upload({}, h.sessions.reception.cookie)).status).toBe(400);
+    const response = await upload({ kind: "xray" }, h.sessions.reception.cookie);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ uploaded: true });
+    const { rows: [saved] } = await db.query<{ id: number }>(
+      "SELECT id FROM patient_documents WHERE patient_id = $1 AND uploaded_by = 'secreception' ORDER BY id DESC LIMIT 1",
+      [ownPatient],
+    );
+    expect((await authedGet(`/api/patients/${ownPatient}/documents`, h.sessions.reception)).status).toBe(403);
+    expect((await authedGet(`/api/documents/${saved.id}`, h.sessions.reception)).status).toBe(403);
   });
 
   it("stores and serves a same-patient document with coherent optional links", async () => {
@@ -110,10 +123,13 @@ describe("document association boundary over real authenticated HTTP", () => {
     // Next's Node adapter can omit Content-Length; the exact body remains required.
     const advertisedLength = download.headers.get("content-length");
     if (advertisedLength !== null) expect(advertisedLength).toBe(String(png.length));
+    expect(download.headers.get("content-length") ?? download.headers.get("transfer-encoding")).toBeTruthy();
     expect(download.headers.get("cache-control")).toContain("private");
     expect(download.headers.get("cache-control")).toContain("no-store");
     expect(download.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(Buffer.from(await download.arrayBuffer())).toEqual(png);
+    const downloadedBytes = Buffer.from(await download.arrayBuffer());
+    expect(downloadedBytes.length).toBe(png.length);
+    expect(downloadedBytes).toEqual(png);
     expect((await authedGet(`/api/documents/${document.id}`, h.sessions.doctorB)).status).toBe(403);
   });
 

@@ -1,6 +1,12 @@
 "use client";
 
+import { useReturnBookingContext } from "@/components/useReturnBookingContext";
+import { useNearbyBooking } from "@/components/useNearbyBooking";
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AppointmentActions, BookingForm, FreedSlotNotice, type Freed } from "@/components/appointments/CanonicalAppointmentsDay";
+import { ProviderBlocksPanel } from "@/components/appointments/ProviderBlocksPanel";
+import { DoctorDailyScheduleCard } from "@/components/DoctorDailyScheduleCard";
 import { ArrivalPanel } from "@/components/ArrivalPanel";
 import { AppointmentReminder } from "@/components/AppointmentReminder";
 import {
@@ -23,6 +29,7 @@ import { isAdmin } from "@/lib/roles";
 import { PageHeader } from "@/components/PageHeader";
 import { hasPendingLabWork } from "@/lib/lab-readiness";
 import { QuickAppointmentModal } from "@/components/QuickAppointmentModal";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
 
 /**
  * المواعيد — إدارة الجدولة، تدفق الحجوزات، والتكامل الفوري مع كراسي العيادة.
@@ -100,25 +107,39 @@ function isAppointmentDeleteSuccess(payload: unknown): boolean {
 }
 
 export default function AppointmentsPage() {
+
   const session = useSession();
-  const admin = isAdmin(session?.role);
-  const CHAIRS = useChairCount();
+  const governed = session?.canonical === true;
+  const owner = session?.isOwner === true;
+  const admin = !governed && isAdmin(session?.role);
+  const granted = (key: string) => owner || session?.capabilities?.includes(key) === true;
+  const canEdit = granted("appointments.edit");
+  const canSearch = owner || session?.patientScope === "all" || session?.patientScope === "own";
+  const canBook = granted("appointments.create");
+  const canOverride = granted("appointments.override-capacity");
+  const moves = { arrive: canEdit && granted("visits.manage"), close: canEdit && granted("appointments.cancel"),
+    reschedule: canEdit, override: canEdit && canOverride };
+  const [available, setAvailable] = useState<Freed | null>(null);
+  const fallbackChairs = useChairCount();
   /* ساعات الدوام من الإعدادات لا من افتراضٍ في دالّة الحساب: مركزٌ مسائيّ كان يرى
      حمله نصف حقيقته لأنّ الحساب يفترض يومًا من ١٢ ساعة لم يُهيِّئه أحد. */
-  const dayStart = useSetting("clinic.day_start");
-  const dayEnd = useSetting("clinic.day_end");
-  const today = useMemo(todayLocal, []);
+  const defaultStart = useSetting("clinic.day_start");
+  const defaultEnd = useSetting("clinic.day_end");
+  const today = useMemo(() => todayLocal(), []);
   /* رابطٌ مباشر إلى يومٍ وفلتر: «غدًا · لم يُذكَّر» من بطاقة الشاشة الرئيسية يفتح
      القائمة جاهزةً للجولة — بلا تنقّلٍ ولا ضغطتين إضافيتين. */
   const [date, setDate] = useState(today);
   /* اليوم المعروض الآن — يقرؤه الإجراء بعد انتهاء طلبه ليعرف هل انتقل المستخدم
      إلى يومٍ آخر أثناء الانتظار. */
+  const dayOwner = useMemo(() => ({ date }), [date]);
+  const committedDayOwner = useRef(dayOwner);
   const dateRef = useRef(today);
   const dateRevisionRef = useRef(0);
   const [dayList, setDayList] = useState<{
-    date: string; revision: number; request: number;
+    owner: typeof dayOwner; date: string; revision: number; request: number;
     status: "loading" | "ready" | "error"; items: Appointment[]; error: string | null;
     clinicTimeZone?: string;
+    projection?: { labReadiness: boolean; capacity: { chairs: number; start: string; end: string } | null };
   } | null>(null);
   /* (P0-D) المريض الذي سُجّل وصوله للتو — تُفتح له لوحة الوصول. */
   const [arrivalPatient, setArrivalPatient] = useState<number | null>(null);
@@ -136,16 +157,23 @@ export default function AppointmentsPage() {
   const mountedRef = useRef(false);
   const readyRequestRef = useRef<number | null>(null);
   // Ownership is checked during render, before the new date's effects run.
-  const ownsDayList = dayList?.date === date && dayList.revision === dateRevisionRef.current
-    && dayList.request === latestLoadRequestRef.current;
+  const ownsDayList = dayList?.owner === dayOwner;
   const ready = ownsDayList && dayList.status === "ready";
   const loading = !ownsDayList || dayList.status === "loading";
   const error = ownsDayList ? dayList.error : null;
   const items = useMemo(() => ownsDayList && dayList.status === "ready" ? dayList.items : [], [ownsDayList, dayList]);
   const clinicTimeZone = ready ? dayList.clinicTimeZone ?? CLINIC_ZONE_FALLBACK : CLINIC_ZONE_FALLBACK;
 
+  const capacity = ready ? dayList.projection?.capacity : null;
+  const CHAIRS = capacity?.chairs ?? fallbackChairs;
+  const dayStart = capacity?.start ?? defaultStart;
+  const dayEnd = capacity?.end ?? defaultEnd;
+  const mayOpen = (item: Appointment) => !governed || ("canOpenPatient" in item && item.canOpenPatient === true);
+
   // Filters & Search
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [prefillId, setPrefillId] = useState<number | null>(null);
+  const [showAddModal, setShowAddModal] = useState(false);
   const [urlStateReady, setUrlStateReady] = useState(false);
 
   /* لا نقرأ window أثناء الـrender: الخادم والمتصفح يبدآن بالحالة نفسها، ثم
@@ -157,15 +185,15 @@ export default function AppointmentsPage() {
     const requestedFilter = params.get("filter");
     if (requestedDate && isCalendarDate(requestedDate)) setDate(requestedDate);
     if (requestedFilter && LINKABLE_FILTERS.includes(requestedFilter)) setStatusFilter(requestedFilter);
+    const bookIds=params.getAll("bookPatient");
+    const booking=bookIds.length===1 && /^\d+$/.test(bookIds[0]) ? Number(bookIds[0]) : 0;
+    if (governed && Number.isSafeInteger(booking) && booking > 0) { setPrefillId(booking); setShowAddModal(true); }
     setUrlStateReady(true);
-  }, []);
+  }, [governed]);
   const [doctorFilter, setDoctorFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "chairs">("list");
   const [doctors, setDoctors] = useState<{ id: number; name: string }[]>([]);
-
-  // Modal State
-  const [showAddModal, setShowAddModal] = useState(false);
 
   /* مكانٌ شغر للتوّ ومن يصلح له.
      إلغاءُ موعدٍ يترك كرسيًّا فارغًا؛ وقائمةُ الانتظار تعرف من رُدّ من أجل هذا
@@ -178,13 +206,25 @@ export default function AppointmentsPage() {
   >(null);
   const [candidateBusy, setCandidateBusy] = useState<number | null>(null);
   const [candidateNote, setCandidateNote] = useState<string | null>(null);
+  const [returnCandidateId, setReturnCandidateId] = useState<number | null>(null);
+  const returnCandidate = freed?.candidates.find(candidate => candidate.id === returnCandidateId);
+  const returnContext = useReturnBookingContext({ patientId: returnCandidate?.patientId, enabled: !!returnCandidate, locked: candidateBusy !== null });
   const candidateRequestRef = useRef(0);
   const candidateInFlight = useRef(false);
   // A slot belongs to one displayed-day lifetime, including leaving and returning.
   useLayoutEffect(() => {
     mountedRef.current = true;
+    committedDayOwner.current = dayOwner;
     // Commit the date fence before browser events can use the previous panel.
-    if (dateRef.current !== date) dateRevisionRef.current += 1;
+    if (dateRef.current !== date) {
+      dateRevisionRef.current += 1;
+      if (governed) {
+        setAvailable(null);
+        setArrivalPatient(null);
+        setDoctorFilter("all");
+        setDoctors([]);
+      }
+    }
     dateRef.current = date;
     candidateRequestRef.current += 1;
     setFreed(null);
@@ -195,13 +235,16 @@ export default function AppointmentsPage() {
       latestLoadRequestRef.current += 1;
       candidateRequestRef.current += 1;
     };
-  }, [date]);
+  }, [date, dayOwner, governed]);
   /* نقلُ موعد — يفتح لوحةً صغيرة على الصفّ نفسه. وقبل هذا لم يكن في النظام نقل:
      كان يُلغى الموعد ويُحجز غيره، فيُحتسب المريض «ملغيًا» وهو لم يُلغِ. */
   const [moving, setMoving] = useState<
-    { id: number; date: string; time: string; reason: string } | null
+    { id: number; date: string; time: string; reason: string; transferToCurrentResponsibleDoctor?: boolean } | null
   >(null);
 
+  const moveContext = useReturnBookingContext({ patientId: items.find(item => item.id === moving?.id)?.patientId,
+    enabled: moving?.transferToCurrentResponsibleDoctor === true, locked: busy });
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([date, moving, freed?.slot, session?.username, returnContext.fingerprint, moveContext.fingerprint]));
   const findCandidates = useCallback(async (item: Appointment) => {
     const request = ++candidateRequestRef.current;
     const revision = dateRevisionRef.current;
@@ -249,19 +292,23 @@ export default function AppointmentsPage() {
   ) => {
     if (context.request !== candidateRequestRef.current || context.dateRevision !== dateRevisionRef.current
       || context.slot.date !== dateRef.current || candidateInFlight.current) return false;
+    if (body.action === "book" && returnCandidateId === id && (!returnContext.ready || !returnContext.isCurrent())) return false;
     candidateInFlight.current = true;
     const request = candidateRequestRef.current;
     const revision = dateRevisionRef.current;
     const isCurrent = () => request === candidateRequestRef.current && revision === dateRevisionRef.current;
     setCandidateBusy(id);
     try {
-      const res = await fetch(`/api/waiting-list/${id}`, {
+      const res = await bookingFetch(`/api/waiting-list/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+        body: JSON.stringify(body.action === "book" && returnCandidateId === id ? { ...body, ...returnContext.payload, doctorId: undefined } : body),
+      }, () => isCurrent() && (returnCandidateId !== id || returnContext.isCurrent()));
       const data = await res.json().catch(() => null);
       if (!res.ok) {
+        if (isCurrent() && body.action === "book" && typeof data?.code === "string" && (data.code.startsWith("return_") || data.code.startsWith("responsibility_"))) {
+          setReturnCandidateId(id); returnContext.handleRejection(data);
+        }
         if (isCurrent()) setCandidateNote(data?.message ?? "تعذّر تنفيذ الإجراء.");
         return false;
       }
@@ -279,9 +326,11 @@ export default function AppointmentsPage() {
       candidateInFlight.current = false;
       setCandidateBusy(null);
     }
-  }, []);
+  }, [bookingFetch, returnCandidateId, returnContext]);
 
   useEffect(() => {
+    // Canonical doctors come from the scoped provider-blocks snapshot, never finance.
+    if (governed) return;
     void (async () => {
       try {
         const res = await fetch("/api/parties?kind=doctor");
@@ -299,14 +348,14 @@ export default function AppointmentsPage() {
         /* ignore */
       }
     })();
-  }, []);
+  }, [governed]);
 
   const load = useCallback(async (target: string) => {
     // A stale completion may request a refresh, but cannot revive a retired day.
     if (!mountedRef.current || target !== dateRef.current) return;
     const requestId = ++latestLoadRequestRef.current;
     const revision = dateRevisionRef.current;
-    const context = { date: target, revision, request: requestId };
+    const context = { owner: committedDayOwner.current, date: target, revision, request: requestId };
     const isCurrent = () => mountedRef.current && requestId === latestLoadRequestRef.current
       && target === dateRef.current && revision === dateRevisionRef.current;
     readyRequestRef.current = null;
@@ -316,12 +365,15 @@ export default function AppointmentsPage() {
     let failure = "تعذّر الاتصال بالخادم لتحديث القائمة.";
     try {
       const response = await fetch(`/api/appointments?date=${target}`, { cache: "no-store" });
-      const payload = await response.json().catch(() => undefined);
+      const body = await response.json().catch(() => undefined);
+      const payload = governed && response.ok ? body?.appointments : body;
       if (!response.ok) {
         failure = typeof payload?.message === "string" && payload.message ? payload.message : "تعذّر التحميل.";
         throw new Error(failure);
       }
-      if (!Array.isArray(payload) || payload.some((item) => !item || typeof item !== "object"
+      // Never accept a legacy array in a governed session (or vice versa).
+      if ((governed && typeof body?.projection?.labReadiness !== "boolean")
+        || !Array.isArray(payload) || payload.some((item) => !item || typeof item !== "object"
         || item.scheduledDate !== target || !Number.isInteger(item.id) || item.id <= 0
         || !Number.isInteger(item.patientId) || item.patientId <= 0
         || typeof item.patientName !== "string" || typeof item.scheduledTime !== "string"
@@ -337,12 +389,16 @@ export default function AppointmentsPage() {
       if (!isCurrent()) return;
       readyRequestRef.current = requestId;
       setDayList({ ...context, status: "ready", items: payload as Appointment[], error: null,
+        projection: governed ? body.projection : undefined,
         clinicTimeZone: resolveClinicZone(response.headers?.get("X-Clinic-Time-Zone")) });
     } catch {
       if (!isCurrent()) return;
+      if (governed) {
+        setShowAddModal(false); setArrivalPatient(null); setAvailable(null);
+      }
       setDayList({ ...context, status: "error", items: [], error: failure });
     }
-  }, []);
+  }, [governed]);
 
   useEffect(() => {
     if (!urlStateReady) return;
@@ -418,10 +474,11 @@ export default function AppointmentsPage() {
   const submitMove = async (item: Appointment) => {
     if (!moving || moving.id !== item.id) return;
     const target = { date: moving.date, time: moving.time, reason: moving.reason.trim() };
-    if (target.reason.length < 3 || !target.date || !target.time) return;
+    if (target.reason.length < 3 || !target.date || !target.time
+      || (moving.transferToCurrentResponsibleDoctor && (!moveContext.ready || !moveContext.isCurrent()))) return;
     await act(
-      () =>
-        fetch(`/api/appointments/${item.id}`, {
+      async () => {
+        const response = await bookingFetch(`/api/appointments/${item.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -429,8 +486,12 @@ export default function AppointmentsPage() {
             date: target.date,
             time: target.time,
             reason: target.reason,
+            ...(moving.transferToCurrentResponsibleDoctor ? { transferToCurrentResponsibleDoctor: true, ...moveContext.payload } : {}),
           }),
-        }),
+        }, () => !moving.transferToCurrentResponsibleDoctor || moveContext.isCurrent());
+        if (!response.ok && moving.transferToCurrentResponsibleDoctor) moveContext.handleRejection(await response.clone().json().catch(() => null));
+        return response;
+      },
       ({ current }) => {
         setMoving(null);
         /* نُقل الموعد، لكنّ المستخدم انتقل أثناء الطلب إلى يومٍ آخر: لا نسحبه منه. */
@@ -453,17 +514,27 @@ export default function AppointmentsPage() {
       });
     }, ({ current }) => {
       /* (P0-D) لوحة الوصول المالية بعد الوصول — معلومةٌ واقتراح، لا شرط للدخول. */
-      if (current && item.patientId) setArrivalPatient(item.patientId);
+      if (current && mayOpen(item) && item.patientId) setArrivalPatient(item.patientId);
     });
   };
 
+  const onMoved = (slot: Freed | null, arrived?: Appointment, targetDate?: string) => {
+    if (!mountedRef.current || committedDayOwner.current !== dayOwner) return;
+    if (arrived?.patientId && mayOpen(arrived)) setArrivalPatient(arrived.patientId);
+    if (targetDate && targetDate !== date) { setDate(targetDate); return; }
+    setAvailable(slot);
+    void load(date);
+  };
+
+  const canShowLab = !governed || (ready && dayList.projection?.labReadiness === true);
+  const activeFilter = !canShowLab && statusFilter === "lab" ? "all" : statusFilter;
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return items.filter((item) => {
-      const matchStatus = statusFilter === "all"
-        || (statusFilter === "unreminded" ? awaitsReminder(item)
-          : statusFilter === "lab" ? isActiveLabStatus(item.status) && hasPendingLabWork(item.labReadiness)
-            : item.status === statusFilter);
+      const matchStatus = activeFilter === "all"
+        || (activeFilter === "unreminded" ? awaitsReminder(item)
+          : activeFilter === "lab" ? isActiveLabStatus(item.status) && hasPendingLabWork(item.labReadiness)
+            : item.status === activeFilter);
       const matchDoctor = doctorFilter === "all" || String(item.doctorId) === doctorFilter;
       // Match the full label staff chose at booking as well as the compact
       // badge. Only exact stored types/labels are matched to the existing list.
@@ -481,7 +552,7 @@ export default function AppointmentsPage() {
         (type?.label ?? "").toLowerCase().includes(q);
       return matchStatus && matchDoctor && matchSearch;
     });
-  }, [items, statusFilter, doctorFilter, searchQuery]);
+  }, [items, activeFilter, doctorFilter, searchQuery]);
 
   /* مواعيد اليوم النشطة التي تنتظر عمل مختبر لم يصل — لشريط التنبيه أعلى القائمة. */
   const labPendingCount = useMemo(
@@ -489,13 +560,21 @@ export default function AppointmentsPage() {
     [items],
   );
 
-  const chairSchedules = useMemo(
-    () => distributeAppointmentsToChairs(filteredItems, date, CHAIRS),
-    [filteredItems, date, CHAIRS],
-  );
+  const chairSchedules = useMemo(() => {
+    if (!governed) return distributeAppointmentsToChairs(filteredItems, date, CHAIRS);
+    // A saved chair is authoritative. Filtering must not reassign patients between chairs.
+    const schedule = distributeAppointmentsToChairs(items.filter(item => !item.chairNo || item.chairNo > CHAIRS), date, CHAIRS);
+    for (const item of items) {
+      if (item.chairNo && item.chairNo <= CHAIRS && item.chairNo > 0) schedule[item.chairNo - 1].appointments.push(item);
+    }
+    const visible = new Set(filteredItems.map(item => item.id));
+    return schedule.map(row => ({ ...row, appointments: row.appointments.filter(item => visible.has(item.id))
+      .sort((a, b) => a.scheduledTime.localeCompare(b.scheduledTime)) }));
+  }, [governed, items, filteredItems, date, CHAIRS]);
 
   return (
-    <main className="mx-auto max-w-5xl p-4 pb-24">
+    <main className="mx-auto max-w-5xl p-4 pb-24" data-testid={governed ? "canonical-appointments-day" : undefined}>
+      {nearbyBookingDialog}
       <PageHeader
         title="جدول المواعيد والعيادات"
         subtitle="حجز وإدارة المواعيد مع التحويل الفوري لقائمة الانتظار وكراسي العلاج"
@@ -523,13 +602,13 @@ export default function AppointmentsPage() {
             </button>
           </div>
 
-          <button
+          {(!governed || (canBook && canSearch)) && <button
             type="button"
-            onClick={() => setShowAddModal(true)}
+            onClick={() => { setPrefillId(null); setShowAddModal(true); }} disabled={governed && !ready}
             className="rounded-xl bg-brand-orange px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-opacity hover:opacity-90"
           >
             + حجز موعد جديد
-          </button>
+          </button>}
         </div>
       </PageHeader>
 
@@ -590,17 +669,21 @@ export default function AppointmentsPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {governed && <button type="button" onClick={() => void load(date)} className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold">تحديث</button>}
           <input
             type="date"
+            aria-label="تاريخ المواعيد"
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => { if (isCalendarDate(e.target.value)) setDate(e.target.value); }}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-extrabold text-navy-900 outline-none focus:border-navy-800"
           />
         </div>
       </div>
 
       {/* شريط مؤشر حمولة اليوم وسعة الكراسي: المجهول ليس سعةً فارغة. */}
-      {ready ? <div
+      {governed && ready && !capacity ? (
+        <p data-day-load="scoped" className="mb-4 rounded-2xl border border-slate-200 bg-white p-3.5 text-xs font-bold">مواعيد ضمن نطاقك: {items.length} · لا تمثل سعة العيادة كاملة.</p>
+      ) : ready ? <div
         data-day-load="ready"
         className={`mb-4 rounded-2xl border p-3.5 shadow-xs transition-colors ${
           load_.percent >= 90
@@ -635,7 +718,13 @@ export default function AppointmentsPage() {
         </div>
       )}
 
-      {freed && (
+      {governed && urlStateReady && <div className="mb-3 space-y-3">
+        {(session?.appointmentScope === "own" || session?.patientScope === "own") && <DoctorDailyScheduleCard />}
+        <ProviderBlocksPanel key={date} date={date} onDoctors={setDoctors} />
+        {available && ready && <FreedSlotNotice key={JSON.stringify(available)} freed={available} canBook={canBook && canEdit} onBooked={() => onMoved(null)} />}
+      </div>}
+
+      {!governed && freed && (
         <div
           role="alert"
           data-freed-slot={freed.slot.time}
@@ -711,11 +800,12 @@ export default function AppointmentsPage() {
                   </p>
                 )}
 
+                {returnCandidateId === candidate.id ? returnContext.view : null}
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     data-action="book-candidate"
-                    disabled={candidateBusy !== null}
+                    disabled={candidateBusy !== null || (returnCandidateId === candidate.id && !returnContext.ready)}
                     onClick={() => void (async () => {
                       const booked = await candidateAction(candidate.id, {
                         action: "book",
@@ -806,7 +896,7 @@ export default function AppointmentsPage() {
         <div className="min-w-0 max-w-full flex flex-wrap items-center gap-1.5">
           {["all", "booked", "arrived", "done", "no_show"].map((st) => {
             const count = st === "all" ? items.length : items.filter((i) => i.status === st).length;
-            const isSelected = statusFilter === st;
+            const isSelected = activeFilter === st;
             return (
               <button
                 key={st}
@@ -826,14 +916,14 @@ export default function AppointmentsPage() {
           {([
             ["unreminded", "💬 لم يُذكَّر", items.filter(awaitsReminder).length],
             ["lab", "🧪 تنتظر التركيبة", labPendingCount],
-          ] as const).map(([key, label, count]) => (
+          ] as const).filter(([key]) => key !== "lab" || canShowLab).map(([key, label, count]) => (
             <button
               key={key}
               type="button"
               data-filter={key}
               onClick={() => setStatusFilter(key)}
               className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-                statusFilter === key
+                activeFilter === key
                   ? "bg-navy-800 text-white shadow-xs"
                   : count > 0
                     ? "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
@@ -846,6 +936,7 @@ export default function AppointmentsPage() {
 
           {doctors.length > 0 && (
             <select
+              aria-label="فلتر الطبيب"
               value={doctorFilter}
               onChange={(e) => setDoctorFilter(e.target.value)}
               className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 outline-none focus:border-navy-800"
@@ -862,6 +953,7 @@ export default function AppointmentsPage() {
 
         <input
           type="search"
+          aria-label="بحث في مواعيد اليوم"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="🔍 بحث في مواعيد اليوم…"
@@ -888,7 +980,7 @@ export default function AppointmentsPage() {
             لا توجد مواعيد مطابقة لفلتر البحث.
           </p>
         ) : viewMode === "list" ? (
-          <ul className="space-y-2.5">
+          <ul className="space-y-2.5" data-testid={governed ? "appointments-day-list" : undefined}>
             {filteredItems.map((item) => (
               <li
                 key={item.id}
@@ -900,18 +992,18 @@ export default function AppointmentsPage() {
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 max-w-full items-center gap-3">
                     <span className="rounded-xl bg-navy-800 px-3 py-1.5 text-xs font-black text-white">
                       {item.scheduledTime}
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <a
+                        {mayOpen(item) ? <a
                           href={`/patients/${item.patientId}`}
                           className="truncate text-sm font-black text-navy-900 hover:text-navy-700"
                         >
                           {item.patientName}
-                        </a>
+                        </a> : <span className="truncate text-sm font-black text-navy-900">{item.patientName}</span>}
                         {item.appointmentType ? (
                           <span
                             className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold ${getAppointmentTypeBadge(
@@ -932,7 +1024,7 @@ export default function AppointmentsPage() {
                             STATUS_COLOR[item.status] ?? "bg-slate-100 text-slate-700"
                           }`}
                         >
-                          {STATUS_LABEL[item.status] ?? item.status}
+                          {governed && "· "}{STATUS_LABEL[item.status] ?? item.status}
                         </span>
                         <LabReadinessChip item={item} />
                       </div>
@@ -946,7 +1038,7 @@ export default function AppointmentsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {item.status === "booked" || item.status === "no_show" ? (
+                    {(!governed || canEdit) && (item.status === "booked" || item.status === "no_show") ? (
                       <>
                         <AppointmentReminder
                           item={item}
@@ -967,7 +1059,10 @@ export default function AppointmentsPage() {
                       </>
                     ) : null}
 
-                    {item.status === "booked" ? (
+                    {governed && item.status === "booked" && canEdit ? (
+                      <AppointmentActions appointment={item} moves={moves} onMoved={onMoved} />
+                    ) : null}
+                    {!governed && item.status === "booked" ? (
                       <>
                         <button
                           onClick={() => handleDirectArrival(item)}
@@ -1053,13 +1148,29 @@ export default function AppointmentsPage() {
                         🗑 حذف
                       </button>
                     ) : null}
+                    <OwnerRecordActionMenu
+                      entityKind="appointment"
+                      entityId={item.id}
+                      entityLabel={`${item.patientName} (${item.scheduledDate} ${item.scheduledTime.slice(0, 5)})`}
+                      onCompleted={() => void load(date)}
+                      onTriggerAlternative={governed ? undefined : () =>
+                        act(() =>
+                          fetch(`/api/appointments/${item.id}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "cancel" }),
+                          }),
+                          ({ current }) => { if (current) void findCandidates(item); },
+                        )
+                      }
+                    />
                   </div>
                 </div>
 
                 {/* لوحةُ النقل — على الصفّ نفسه لا في نافذةٍ منفصلة: الموظّفة ترى
                     الموعد الذي تنقله وهي تكتب وقته الجديد. والسببُ إلزاميّ لأنّ
                     الخادم يرفض بدونه، فلا يُرسَل طلبٌ يُعرف رفضُه سلفًا. */}
-                {moving?.id === item.id ? (
+                {!governed && moving?.id === item.id ? (
                   <div className="mt-3 rounded-2xl border border-sky-200 bg-sky-50/70 p-3">
                     <p className="text-xs font-black text-sky-900">
                       نقل موعد {item.patientName}
@@ -1095,6 +1206,13 @@ export default function AppointmentsPage() {
                       </label>
                     </div>
 
+                    <label className="mt-3 flex items-center gap-2 text-xs font-bold text-slate-700">
+                      <input type="checkbox" aria-label="نقل إلى الطبيب المسؤول الحالي" checked={moving.transferToCurrentResponsibleDoctor === true} disabled={busy}
+                        onChange={event => setMoving(previous => previous ? { ...previous, transferToCurrentResponsibleDoctor: event.target.checked } : previous)} />
+                      نقل إلى الطبيب المسؤول الحالي (اختياري)
+                    </label>
+                    <p className="mt-1 text-[11px] text-slate-600">نقل التاريخ أو الوقت وحده يُبقي الطبيب المسجّل في الموعد دون تغيير.</p>
+                    {moving.transferToCurrentResponsibleDoctor ? moveContext.view : null}
                     <label className="mt-2 block">
                       <span className="text-[11px] font-bold text-slate-600">
                         سبب النقل (إلزامي — يُحفظ في سجلّ التدقيق)
@@ -1115,7 +1233,7 @@ export default function AppointmentsPage() {
                       <button
                         data-action="reschedule-submit"
                         onClick={() => void submitMove(item)}
-                        disabled={busy || moving.reason.trim().length < 3 || !moving.date || !moving.time}
+                        disabled={busy || moving.reason.trim().length < 3 || !moving.date || !moving.time || (moving.transferToCurrentResponsibleDoctor === true && !moveContext.ready)}
                         className="rounded-xl bg-sky-700 px-3 py-1.5 text-xs font-extrabold text-white hover:bg-sky-800 disabled:opacity-40"
                       >
                         تأكيد النقل
@@ -1180,16 +1298,16 @@ export default function AppointmentsPage() {
                               STATUS_COLOR[item.status] ?? "bg-slate-100 text-slate-700"
                             }`}
                           >
-                            {STATUS_LABEL[item.status] ?? item.status}
+                            {governed && "· "}{STATUS_LABEL[item.status] ?? item.status}
                           </span>
                         </div>
 
-                        <a
+                        {mayOpen(item) ? <a
                           href={`/patients/${item.patientId}`}
                           className="mt-2 block truncate text-xs font-black text-navy-900 hover:text-navy-700"
                         >
                           {item.patientName}
-                        </a>
+                        </a> : <span className="truncate text-sm font-black text-navy-900">{item.patientName}</span>}
                         <div className="mt-1 flex flex-wrap gap-1"><LabReadinessChip item={item} /></div>
                         <LabReadinessReasons item={item} />
 
@@ -1224,7 +1342,7 @@ export default function AppointmentsPage() {
                         </p>
 
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
-                          {item.status === "booked" && (
+                          {(!governed || moves.arrive) && item.status === "booked" && (
                             <button
                               type="button"
                               onClick={() => void handleDirectArrival(item)}
@@ -1235,7 +1353,7 @@ export default function AppointmentsPage() {
                               🪑 إدخال
                             </button>
                           )}
-                          <AppointmentReminder
+                          {(!governed || canEdit) && <AppointmentReminder
                             item={item}
                             clinicTimeZone={clinicTimeZone}
                             busy={busy}
@@ -1245,8 +1363,8 @@ export default function AppointmentsPage() {
                               headers: { "Content-Type": "application/json" },
                               body: JSON.stringify({ action: "reminded", snapshot }),
                             }))}
-                          />
-                          <ConfirmationButton item={item} />
+                          />}
+                          {(!governed || (canEdit && item.status === "booked")) && <ConfirmationButton item={item} />}
                         </div>
                       </div>
                     ))}
@@ -1259,16 +1377,21 @@ export default function AppointmentsPage() {
       </section>
 
       {/* نافذة حجز موعد منبثقة */}
-      <QuickAppointmentModal
+      {governed ? (showAddModal && canBook && canSearch && ready && urlStateReady && <BookingForm
+        date={date} doctors={doctors} chairs={capacity?.chairs ?? 0} prefillId={prefillId}
+        onBooked={target => onMoved(null, undefined, target)} onClose={() => setShowAddModal(false)}
+      />) : <QuickAppointmentModal
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
         onSuccess={() => {
           setShowAddModal(false);
           void load(date);
         }}
-      />
-      {arrivalPatient !== null ? (
-        <ArrivalPanel patientId={arrivalPatient} onClose={() => setArrivalPatient(null)} />
+      />}
+      {arrivalPatient !== null && (!governed || (ready && canSearch && items.some(item =>
+        item.patientId === arrivalPatient && item.status === "arrived" && mayOpen(item)))) ? (
+        <ArrivalPanel key={JSON.stringify([session?.username, session?.capabilities, session?.patientScope, session?.appointmentScope, arrivalPatient])}
+          governed={governed} patientId={arrivalPatient} onClose={() => setArrivalPatient(null)} />
       ) : null}
     </main>
   );

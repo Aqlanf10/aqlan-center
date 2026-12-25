@@ -7,6 +7,8 @@ import { convertQuantity, type UnitConversionSnapshot } from "@/lib/inventory-do
 import type { RequestRevision } from "@/lib/inventory-domain/procurement";
 import styles from "./inventory.module.css";
 import { useInventoryCommand } from "./useInventoryCommand";
+import { inventoryCan,inventorySessionKey,inventoryAction } from "@/lib/inventory-ui-access";
+import { inventoryRecoveryEnglish } from "@/lib/inventory-command-recovery";
 
 interface Catalog {
   items: { itemId: number; name: string; conversion: UnitConversionSnapshot }[];
@@ -27,6 +29,7 @@ const labels: Record<string, string> = {
 };
 
 const english: Record<string, string> = {
+  ...inventoryRecoveryEnglish,
   "بانتظار الاعتماد": "Awaiting approval",
   "معتمد": "Approved",
   "معتمد جزئيًا": "Partially approved",
@@ -77,7 +80,7 @@ const english: Record<string, string> = {
 
 export function ProcurementRequests() {
   const session = useSession();
-  return <ProcurementRequestForm key={`${session?.username ?? "none"}:${session?.role ?? "none"}`} session={session} />;
+  return <ProcurementRequestForm key={inventorySessionKey(session)} session={session} />;
 }
 
 function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
@@ -89,15 +92,16 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
   const [queryFilter, setQueryFilter] = useState<string>("");
   const [read, setRead] = useState<{
     owner: string;
-    catalog: Catalog;
     items: RequestRow[];
     itemNames: Record<string, string>;
     hasMore: boolean;
   } | null>(null);
+  const [catalogFeed,setCatalogFeed]=useState<{key:string;data:Catalog}|null>(null);
+  const [catalogError,setCatalogError]=useState<string|null>(null);
   const [failed, setFailed] = useState<{ owner: string; message: string } | null>(null);
   const [lines, setLines] = useState<{ id: string; catalogIndex: string; quantity: string }[]>([]);
   const [reason, setReason] = useState("");
-  const command = useInventoryCommand();
+  const command = useInventoryCommand("requests");
   const busy = command.locked;
   const [feedback, setFeedback] = useState("");
   const [fieldError, setFieldError] = useState("");
@@ -114,42 +118,35 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
   }, [dirty]);
 
   const firstField = useRef<HTMLTextAreaElement>(null);
-  const owner = `${session?.username ?? "none"}:${page}:${reload}`;
-
-  useEffect(() => {
-    if (!session) return;
-    let alive = true;
-    const controller = new AbortController();
-    Promise.all([
-      fetch("/api/inventory/procurement?view=catalog", { cache: "no-store", signal: controller.signal }),
-      fetch(`/api/inventory/procurement?offset=${page * 20}`, { cache: "no-store", signal: controller.signal }),
-    ])
-      .then(async (responses) => {
-        const values = await Promise.all(responses.map((r) => r.json()));
-        if (responses.some((r) => !r.ok)) {
-          throw new Error(values.find((_, i) => !responses[i].ok)?.message ?? "تعذّر التحميل");
-        }
-        if (alive) {
-          setRead({ owner, catalog: values[0], ...values[1] });
-          setFailed(null);
-        }
-      })
-      .catch((err) => {
-        if (alive) {
-          setFailed({
-            owner,
-            message: err instanceof Error ? err.message : "تعذّر تحميل الطلبات. أعد المحاولة.",
-          });
-        }
-      });
-    return () => {
-      alive = false;
-      controller.abort();
-    };
-  }, [session, owner, page]);
-
-  const data = read?.owner === owner ? read : null;
-  const error = failed?.owner === owner ? failed.message : null;
+  const owner = `${inventorySessionKey(session)}:${page}:${reload}`;
+  const catalogKey=`${inventorySessionKey(session)}:${reload}`;
+  const canRead=!!session&&inventoryAction(session,"inventory.requests.view");
+  const canCreate=canRead&&inventoryAction(session,"inventory.requests.create")&&inventoryAction(session,"inventory.references.view");
+  useEffect(()=>{
+    if(!canRead)return;
+    let alive=true;const controller=new AbortController();
+    fetch(`/api/inventory/procurement?offset=${page*20}`,{cache:"no-store",signal:controller.signal}).then(async r=>{
+      const value=await r.json();
+      if(!r.ok)throw new Error(value.message??"تعذّر تحميل الطلبات.");
+      if(!Array.isArray(value.items)||!value.itemNames||typeof value.hasMore!=="boolean")throw new Error("تعذّر التحقق من قائمة الطلبات.");
+      if(alive){setRead({owner,...value});setFailed(null);}
+    }).catch(error=>{if(alive){setRead(null);setFailed({owner,message:error instanceof Error?error.message:"تعذّر تحميل الطلبات."});}});
+    return()=>{alive=false;controller.abort();};
+  },[canRead,owner,page]);
+  useEffect(()=>{
+    if(!canCreate)return;
+    let alive=true;const controller=new AbortController();
+    fetch("/api/inventory/procurement?view=catalog",{cache:"no-store",signal:controller.signal}).then(async r=>{
+      const value=await r.json();
+      if(!r.ok)throw new Error(value.message??"تعذّر تحميل دليل المواد.");
+      if(!Array.isArray(value.items)||typeof value.scope!=="string")throw new Error("تعذّر التحقق من دليل المواد.");
+      if(alive){setCatalogFeed({key:catalogKey,data:value});setCatalogError(null);}
+    }).catch(error=>{if(alive){setCatalogFeed(null);setCatalogError(error instanceof Error?error.message:"تعذّر تحميل دليل المواد.");}});
+    return()=>{alive=false;controller.abort();};
+  },[canCreate,catalogKey]);
+  const catalog=canCreate&&catalogFeed?.key===catalogKey?catalogFeed.data:null;
+  const data=canRead&&read?.owner===owner?read:null;
+  const error=!canRead?"لا تملك صلاحية عرض طلبات المواد.":failed?.owner===owner?failed.message:null;
   const addLine = () =>
     setLines((current) => [...current, { id: crypto.randomUUID(), catalogIndex: "", quantity: "" }]);
   const edited = () => {
@@ -172,12 +169,12 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (command.locked || !data || !session) return;
+    if (command.locked || !data || !catalog || !canCreate || !session) return;
     setFieldError("");
     try {
       if (!reason.trim() || !lines.length) throw new Error("اكتب سبب الطلب وأضف مادة واحدة على الأقل.");
       const normalized = lines.map((line) => {
-        const selected = data.catalog.items[Number(line.catalogIndex)];
+        const selected = catalog.items[Number(line.catalogIndex)];
         if (!selected || line.catalogIndex === "") throw new Error("اختر المادة والوحدة لكل بند.");
         const quantity = convertQuantity(line.quantity, selected.conversion);
         return {
@@ -190,7 +187,7 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
       const document: RequestRevision = {
         id: crypto.randomUUID(),
         version: 1,
-        branchId: data.catalog.scope,
+        branchId: catalog.scope,
         requestedBy: 0,
         reason: reason.trim(),
         proposedSupplierPartyId: null,
@@ -227,9 +224,9 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
           <h1 className={styles.title}>{text("طلبات شراء المواد")}</h1>
           <p className={styles.caption}>{text("الطلب والاعتماد والتوريد حالات مستقلة")}</p>
         </div>
-        <Link className={styles.button} href="/inventory">
+        {inventoryAction(session,"inventory.references.view")&&<Link className={styles.button} href="/inventory">
           {text("المخزون")}
-        </Link>
+        </Link>}
       </div>
       <div className={styles.actions}>
         <button
@@ -241,18 +238,25 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
           <Languages size={16} aria-hidden="true" />
           {locale === "ar" ? "English" : "العربية"}
         </button>
-        <Link className={styles.button} href="/inventory/review">
-          {text("التقييم والطباعة")}
-        </Link>
-        {session?.role === "admin" ? (
-          <>
-            <Link className={styles.button} href="/inventory/procurement/review">
-              {text("مراجعة واعتماد الطلبات")}
-            </Link>
-            <Link className={styles.button} href="/inventory/procurement/operations">
-              {text("أوامر الشراء والاستلام والمطابقة")}
-            </Link>
-          </>
+        {inventoryCan(session, "inventory.references.view") ? (
+          <Link className={styles.button} href="/inventory/procurement/setup">
+            {locale === "ar" ? "تهيئة المواد والمواقع" : "Materials and locations setup"}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.costs.view") ? (
+          <Link className={styles.button} href="/inventory/review">
+            {text("التقييم والطباعة")}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.requests.approve") ? (
+          <Link className={styles.button} href="/inventory/procurement/review">
+            {text("مراجعة واعتماد الطلبات")}
+          </Link>
+        ) : null}
+        {inventoryCan(session, "inventory.orders.view") ? (
+          <Link className={styles.button} href="/inventory/procurement/operations">
+            {text("أوامر الشراء والاستلام والمطابقة")}
+          </Link>
         ) : null}
         <button className={styles.button} type="button" onClick={() => setReload((value) => value + 1)} disabled={busy}>
           <RefreshCw size={16} aria-hidden="true" />
@@ -269,7 +273,8 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
         </p>
       ) : (
         <>
-          <div className={styles.panel}>
+          {canCreate&&!catalog?<p role={catalogError?"alert":"status"} className={styles.feedback}>{catalogError??"جارٍ تحميل دليل المواد…"}</p>:null}
+          {canCreate&&catalog&&<div className={styles.panel}>
             <h2 className={styles.panelHeading}>
               <span>{text("طلب جديد")}</span>
               <PackagePlus size={18} aria-hidden="true" />
@@ -317,7 +322,7 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                       }}
                     >
                       <option value="">{text("اختر مادة ووحدة")}</option>
-                      {data.catalog.items.map((item, i) => (
+                      {catalog.items.map((item, i) => (
                         <option key={`${item.itemId}:${item.conversion.version}`} value={i}>
                           {item.name} — {item.conversion.enteredUnit} ({item.conversion.baseUnitsPerEnteredUnit}{" "}
                           {item.conversion.baseUnit})
@@ -354,14 +359,14 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                   </button>
                 </fieldset>
               ))}
-              {!data.catalog.items.length ? (
+              {!catalog.items.length ? (
                 <p>{text("تحتاج الإدارة لتسجيل وحدات العبوات المعتمدة قبل تقديم الطلب.")}</p>
               ) : null}
               <div className={styles.actions}>
                 <button
                   type="button"
                   className={styles.button}
-                  disabled={busy || !data.catalog.items.length || lines.length >= 100}
+                  disabled={busy || !catalog.items.length || lines.length >= 100}
                   onClick={() => {
                     edited();
                     addLine();
@@ -372,7 +377,7 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                 </button>
                 <button
                   className={`${styles.button} ${styles.primary}`}
-                  disabled={busy || !data.catalog.items.length}
+                  disabled={busy || !catalog.items.length}
                   type="submit"
                   aria-busy={command.busy}
                 >
@@ -380,6 +385,9 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                   {command.busy ? text("جارٍ تقديم الطلب…") : text("تقديم طلب الشراء")}
                 </button>
               </div>
+              {command.describe(locale) ? (
+                <p className="text-sm" data-testid="inventory-saved-command">{command.describe(locale)}</p>
+              ) : null}
               {command.message ? (
                 <p role="alert" className="text-sm text-red-800">
                   {text(command.message)}
@@ -407,12 +415,12 @@ function ProcurementRequestForm({ session }: { session: SessionInfo | null }) {
                 </p>
               ) : null}
             </form>
-          </div>
+          </div>}
           <div className={styles.panel}>
             <div className={styles.panelHeading}>
               <span className="flex items-center gap-2">
                 <ClipboardCheck size={18} aria-hidden="true" />
-                {session?.role === "admin" ? text("طلبات للمراجعة") : text("طلباتي")}
+                {inventoryCan(session, "inventory.requests.approve", "inventory.orders.manage") ? text("طلبات للمراجعة") : text("طلباتي")}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <select

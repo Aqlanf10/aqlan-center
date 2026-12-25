@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest';
 import { buildIdentityPreview } from '../lib/hr-identity-preview';
-import type { IdentitySources } from '../lib/hr-identity-preview-shared';
+import { reconcileDecisionKey, type IdentitySources } from '../lib/hr-identity-preview-shared';
 import { buildPersonIdentityPlan,parsePersonIdentityDecisions,parsePersonIdentityPlan,type PersonIdentityDecision } from '../lib/hr-person-identity-plan';
 
 const source = (): IdentitySources => ({schemaFingerprint:'a'.repeat(64),accounts:[
@@ -91,4 +91,17 @@ describe('strict decisions',()=>{
   for(const patch of [{permissions:{}},{role:'admin'},{salary:100},{commission_config:{}},{confirmedSamePerson:false},{userIds:[1,1]},{expectedRevision:-1},{sourceRef:''},{closeAccountLinkIds:['0']}]) {
     it(`rejects ${Object.keys(patch)[0]}`,()=>expect(()=>parsePersonIdentityDecisions([{...decision(),...patch}])).toThrow());
   }
+});
+
+it('uses valid opaque UI decision keys while preserving exact accounts/provider and duplicate rejection',()=>{
+ const createKey=reconcileDecisionKey(null,0), existingKey=reconcileDecisionKey(20,1);
+ const create=decision({key:createKey,staffId:null,expectedRevision:null,fullName:'Explicit unlinked account',userIds:[3],partyId:null});
+ const existing=decision({key:existingKey,userIds:[1,2],partyId:10});
+ const plan=buildPersonIdentityPlan(source(),[create,existing]);
+ expect(plan.steps.find(s=>s.key===createKey)).toMatchObject({action:'create',userIds:[3],partyId:null,conflicts:[]});
+ expect(plan.steps.find(s=>s.key===existingKey)).toMatchObject({action:'confirm',userIds:[1,2],partyId:10,conflicts:[]});
+ expect(parsePersonIdentityPlan(plan)).toEqual(plan);
+ expect(reconcileDecisionKey(null,1)).not.toBe(createKey);
+ expect(()=>parsePersonIdentityDecisions([create,{...existing,key:createKey}])).toThrow();
+ expect(()=>parsePersonIdentityDecisions([{...create,key:'new:3'}])).toThrow();
 });

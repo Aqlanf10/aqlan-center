@@ -1,11 +1,14 @@
 "use client";
 
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef,useState } from "react";
 import { CURRENCIES, CURRENCY_LABEL, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { EXPENSE_CATEGORY_LABEL, type ExpenseCategory } from "@/lib/expenses";
 import { partyStatementNetMinor, readPartyStatementTotals, type PartyCurrencyTotals } from "@/lib/party-statement";
 import { friendlyDateLong } from "@/lib/reminders";
 import { useSession } from "@/components/SessionProvider";
+import { OwnerRecordActionMenu } from "@/components/owner/OwnerRecordActionMenu";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { canHandleMoney } from "@/lib/roles";
 import PayBillForm from "@/components/finance/PayBillForm";
 
@@ -48,15 +51,26 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
   const [form, setForm] = useState({ description: "", amount: "", currency: "YER" as Currency, dueDate: "" });
   const [paying, setPaying] = useState<number | null>(null);
   const session = useSession();
-  const canMutate = canHandleMoney(session?.role);
-  const isAdmin = session?.role === "admin";
+  const access=session?.canonical?canonicalFinanceScreenAccess(session):null;
+  const canRead=access?.parties??true;
+  const canMutate=access?.recordPayable??canHandleMoney(session?.role);
+  const canPay=access?.settlePayable??canHandleMoney(session?.role);
+  const isAdmin=access?.overrideRate??session?.role==="admin";
+  const governed=!!access;
+  const sequence=useRef(0);
+  const [uncertain,setUncertain]=useState(false);
 
   const load = useCallback(async () => {
+    if(!canRead)return;
+    const current=++sequence.current;
     setLoading(true);
+    if(governed){setPayables([]);setExpenses([]);setTotals([]);setPartyName("");}
     try {
       const response = await fetch(`/api/payables?partyId=${id}`, { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
+      if(current!==sequence.current)return;
+      if(governed&&(payload.party?.id!==Number(id)||!Array.isArray(payload.payables)||!Array.isArray(payload.expenses)))throw new Error("تعذّر التحقق من كشف الجهة المطلوب.");
       const nextTotals = readPartyStatementTotals(payload.totals);
       setPayables(payload.payables as Payable[]);
       setExpenses(payload.expenses as Expense[]);
@@ -66,18 +80,20 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
       setError(null);
       setReadFailed(false);
     } catch (loadError) {
+      if(current!==sequence.current)return;
+      setPayables([]);setExpenses([]);setTotals([]);setPartyName("");setPaying(null);
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
       setReadFailed(true);
     } finally {
-      setLoading(false);
+      if(current===sequence.current)setLoading(false);
     }
-  }, [id]);
+  }, [id,canRead,governed]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return ()=>{++sequence.current}; }, [load]);
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy||!canMutate||uncertain||readFailed||loading) return;
     setBusy(true);
     try {
       const response = await fetch("/api/payables", {
@@ -86,13 +102,14 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
         body: JSON.stringify({ partyId: Number(id), ...form }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر الحفظ."); return; }
+      if (!response.ok) { if(governed&&response.status>=500){setUncertain(true);setError("لم تتأكد نتيجة تسجيل الالتزام. راجع الكشف قبل إعادة المحاولة.");return;}setError(payload?.message ?? "تعذّر الحفظ.");return; }
+      if(governed&&(response.status!==201||payload?.partyId!==Number(id)||!Number.isSafeInteger(payload.id)||payload.id<=0)){setUncertain(true);setError("لم تتأكد نتيجة تسجيل الالتزام. لا تكرّر التسجيل؛ راجع الكشف.");return;}
       setForm({ description: "", amount: "", currency: base, dueDate: "" });
       setAdding(false);
       setError(null);
       await load();
     } catch {
-      setError("تعذّر الاتصال بالخادم.");
+      if(governed){setUncertain(true);setError("انقطع الاتصال قبل إقرار الحفظ. لا تكرّر تسجيل الالتزام.");}else setError("تعذّر الاتصال بالخادم.");
     } finally {
       setBusy(false);
     }
@@ -106,16 +123,26 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
   const due = totals
     .map((row) => ({ ...row, netMinor: partyStatementNetMinor(row) }))
     .filter((row) => row.netMinor !== 0);
+  if(!canRead)return <p role="alert">لا تملك صلاحية قراءة كشف الجهة.</p>;
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main data-testid="canonical-party-statement" className="mx-auto max-w-3xl p-4 pb-24">
+      {governed&&<FinanceNavigation currentHref="/finance/parties"/>}
       <header className="mb-4">
         <h1 className="text-xl font-extrabold leading-tight">{partyName || "كشف حساب جهة"}</h1>
         <p className="text-xs text-slate-500">ما عليها وما دُفع لها</p>
-        <nav className="mt-2 flex flex-wrap gap-1.5">
+        <nav className="mt-2 flex flex-wrap items-center gap-1.5">
           <a href="/finance/parties" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">‹ الجهات</a>
-          <a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>
-          <a href={`/print/party/${id}`} target="_blank" rel="noopener"
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">🖨 طباعة الكشف</a>
+          {(!governed||session?.isOwner||session?.capabilities?.includes("finance.shifts.view"))&&<a href="/finance" className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">الصندوق</a>}
+          {!loading&&!readFailed&&<a href={`/print/party/${id}`} target="_blank" rel="noopener"
+            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">🖨 طباعة الكشف</a>}
+          {Number.isInteger(Number(id)) && Number(id) > 0 && (
+            <OwnerRecordActionMenu
+              entityKind="party"
+              entityId={Number(id)}
+              entityLabel={partyName || `جهة #${id}`}
+              triggerLabel="سياسة المالك"
+            />
+          )}
         </nav>
       </header>
 
@@ -144,7 +171,7 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
         ))}
       </section>}
 
-      {!canMutate ? null : !adding ? (
+      {!canMutate||loading||readFailed ? null : !adding ? (
         <button onClick={() => setAdding(true)}
           className="mb-4 w-full rounded-2xl bg-navy-800 py-2.5 text-sm font-extrabold text-white">
           + سجّل التزامًا (فاتورة مورّد أو عمل مختبر)
@@ -169,7 +196,7 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
               className="w-40 rounded-xl border border-slate-200 px-3 py-2 text-sm" />
           </div>
           <div className="flex gap-2">
-            <button type="submit" disabled={busy || !form.description.trim() || !form.amount.trim()}
+            <button type="submit" disabled={busy || uncertain || !form.description.trim() || !form.amount.trim()}
               className="flex-1 rounded-xl bg-navy-800 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">
               احفظ
             </button>
@@ -218,15 +245,15 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
                         {row.remainingMinor > 0 ? `متبقٍ ${formatMoney(row.remainingMinor, row.currency)}` : "مسدَّدة"}
                       </p>
                     </div>
-                    {canMutate && row.remainingMinor > 0 && paying !== row.id ? (
+                    {canPay && row.remainingMinor > 0 && paying !== row.id ? (
                       <button type="button" onClick={() => setPaying(row.id)}
                         className="shrink-0 rounded-xl bg-navy-800 px-3 py-1.5 text-xs font-bold text-white">
                         سداد
                       </button>
                     ) : null}
-                    {canMutate && paying === row.id ? (
-                      <PayBillForm partyId={Number(id)} payable={row} isAdmin={isAdmin}
-                        onCancel={() => setPaying(null)}
+                    {canPay && paying === row.id ? (
+                      <PayBillForm partyId={Number(id)} payable={row} isAdmin={isAdmin} governed={governed}
+                        onCancel={() => {setPaying(null);if(governed)void load();}}
                         onPaid={async () => { setPaying(null); await load(); }} />
                     ) : null}
                   </li>
@@ -255,10 +282,15 @@ export default function PartyStatementPage({ params }: { params: Promise<{ id: s
                       </p>
                     </div>
                     <p className="text-sm font-extrabold text-emerald-800">{formatMoney(row.amountMinor, row.currency)}</p>
-                    <a href={`/print/voucher/${row.id}`} target="_blank" rel="noopener"
+                    {(!access||access.printVoucher)&&<a href={`/print/voucher/${row.id}`} target="_blank" rel="noopener"
                       className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-navy-800">
                       السند
-                    </a>
+                    </a>}
+                    <OwnerRecordActionMenu
+                      entityKind="expense"
+                      entityId={row.id}
+                      entityLabel={row.voucherNumber}
+                    />
                   </li>
                 ))}
               </ul>

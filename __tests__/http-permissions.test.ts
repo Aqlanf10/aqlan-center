@@ -160,7 +160,7 @@ describe("TD-04: المصفوفة والباب متفقان", () => {
 });
 
 describe("TD-04: كل مسار طاقم يستدعي حارسًا معروفًا", () => {
-  const GUARDS = /\b(requireSession|requireSessionStrict|readSessionPayload|guardPatient|familyWriter|requireBackupAdminReadOnly|requireBackupAdminSession)\(/;
+  const GUARDS = /\b(requireSession|requireSessionStrict|readSessionPayload|guardPatient|familyWriter|requireBackupAdminReadOnly|requireBackupAdminSession|canonicalHrRoute)\(/;
 
   it("لا مسار طاقم بلا حارس جلسة في ملفه", () => {
     const unguarded = ROUTES.filter((route) => {
@@ -219,5 +219,15 @@ describe("reception handoff registration matches its existing authority boundary
     }
     expect(apiRouteVerdict(path, "OPTIONS")).toEqual({ kind: "registered", pattern, access: null });
     expect(matchApiRoute(`${path}/extra`)).toBeNull();
+  });
+});
+
+describe("inherited exact clinical capability and coverage routes", () => {
+  it("restricts lab capability and operation reconciliation to existing clinical roles", () => {
+    expect(HTTP_PERMISSIONS["/api/lab/work-intents/capability"]).toEqual({ GET: ["admin", "doctor"] });
+    expect(HTTP_PERMISSIONS["/api/visits/[id]/lab-work-command"]).toEqual({ GET: ["admin", "doctor"] });
+  });
+  it("keeps every followup coverage action admin-only", () => {
+    expect(HTTP_PERMISSIONS["/api/ortho/[id]/followup-coverage"]).toEqual({ GET: ["admin"], POST: ["admin"], PUT: ["admin"] });
   });
 });

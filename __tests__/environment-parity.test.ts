@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -179,12 +180,25 @@ describe("أمان قاعدة CI — لا تُصيب إنتاجًا عبر اف�
   const ciYaml = readRepoFile(".github/workflows/ci.yml");
 
   it("روابط CI في الـworkflow محلية (loopback) وقواعد الاختبار المعروفة", () => {
-    const databaseUrls = [...ciYaml.matchAll(/postgresql:\/\/[^\s]+/g)].map((m) => m[0]);
-    expect(databaseUrls.length).toBeGreaterThanOrEqual(3);
-    for (const url of databaseUrls) {
-      const host = new URL(url).hostname;
-      expect(isLoopbackHost(host), url).toBe(true);
-    }
+    expect(ciYaml).toContain("node scripts/ci-isolated-environment.mjs");
+    const directory = mkdtempSync(join(tmpdir(), "ci-generated-environment-"));
+    try {
+      const credentials = ["first", "second"].map(name => {
+        const path = join(directory, name);
+        const result = spawnSync(process.execPath, ["scripts/ci-isolated-environment.mjs"], {
+          env: { NODE_ENV:"test", GITHUB_ACTIONS:"true", GITHUB_ENV:path }, stdio:"ignore",
+        });
+        expect(result.status).toBe(0);
+        return Object.fromEntries(readFileSync(path, "utf8").trim().split("\n").map(line=>line.split(/=(.*)/s).slice(0,2)));
+      });
+      for (const [key, pathname] of Object.entries({ DATABASE_URL:"/aqlan_center_ci", TEST_DATABASE_URL:"/aqlan_p1_test", CI_MAINTENANCE_DATABASE_URL:"/postgres" })) {
+        const first=new URL(credentials[0][key]), second=new URL(credentials[1][key]);
+        expect(isLoopbackHost(first.hostname) && isLoopbackHost(second.hostname)).toBe(true);
+        expect(first.pathname).toBe(pathname);
+        expect(first.password.length >= 32 && first.password !== second.password).toBe(true);
+      }
+      expect(credentials[0].SESSION_SECRET.length >= 32 && credentials[0].SESSION_SECRET !== credentials[1].SESSION_SECRET).toBe(true);
+    } finally { rmSync(directory,{recursive:true,force:true}); }
   });
 
   it("الفحص الحي يمرّ روابط CI الافتراضية بلا انتهاك", () => {
@@ -321,9 +335,12 @@ describe("عقد المتغيرات — لا أسرار في المستودع (�
     }
   });
 
-  it("سرّ CI قيمةٌ مكانية معلنة لا سرًّا حقيقيًا", () => {
+  it("يولّد CI بيانات اعتماد خاصة بكل مهمة معزولة", () => {
     const ciYaml = readRepoFile(".github/workflows/ci.yml");
-    expect(ciYaml).toContain("SESSION_SECRET: ci-placeholder-secret-0123456789abcdef");
+    expect(ciYaml).not.toMatch(/^\s*(?:SESSION_SECRET|POSTGRES_PASSWORD):/m);
+    expect(ciYaml).toContain("POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid");
+    expect(ciYaml).toContain("node scripts/ci-isolated-environment.mjs");
+    expect(readRepoFile("scripts/ci-isolated-environment.mjs")).toContain("randomBytes(48)");
     // لا أسرار منصوبة في الـworkflow — المتغيرات البيئية قيم معلنة كلها
     expect(ciYaml).not.toMatch(/secrets\./);
   });

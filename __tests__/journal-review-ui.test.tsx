@@ -10,6 +10,7 @@ vi.mock('react',async(original)=>({...await original<typeof import('react')>(),
 }));
 vi.mock('../components/PageHeader',()=>({PageHeader:({children}:{children:ReactNode})=>createElement('header',null,children),StatCard:()=>null}));
 vi.mock('../components/financeLinks',()=>({financeLinks:()=>[]}));
+vi.mock('../components/SessionProvider',()=>({useSession:()=>({username:'synthetic-finance',role:'admin'})}));
 import FxPage from '../app/finance/fx/page';
 import ExecutivePage from '../components/leadership/ExecutiveFinancialOverview';
 import { JOURNAL_REVIEW_RESPONSE } from '../lib/journal-read-integrity';
@@ -39,7 +40,13 @@ for(const [name,Page,feedIndex] of [['FX',FxPage,0],['executive',ExecutivePage,2
   });
 }
 it('FX reserves the empty-currency message for a successful empty response',async()=>{
-  vi.stubGlobal('fetch',vi.fn(async()=>response({asOf:'2026-08-07',baseCurrency:'YER',positions:[],historicalRevaluations:[]})));
+  vi.stubGlobal('fetch',vi.fn(async()=>response({asOf:'2026-08-07',baseCurrency:'YER',mode:'translation_only',positions:[],historicalRevaluations:[]})));
   render(FxPage);harness.effects[0]();await settle();const html=render(FxPage);
   expect(html).toContain('لا عملات أجنبية');expect(html).not.toContain('role="alert"');
+});
+
+it('FX does not treat an unproven translation envelope as a successful empty response',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async()=>response({asOf:'2026-08-07',baseCurrency:'YER',positions:[],historicalRevaluations:[]})));
+  render(FxPage);harness.effects[0]();await settle();const html=render(FxPage);
+  expect(html).toContain('role=\"alert\"');expect(html).not.toContain('لا عملات أجنبية');
 });

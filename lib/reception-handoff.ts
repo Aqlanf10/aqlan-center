@@ -23,6 +23,19 @@ export function canReadReceptionHandoff(role: string | null | undefined): boolea
   return role === "admin" || role === "reception";
 }
 
+/** A handoff status derives from invoices, payments and the patient ledger.
+ * Roles alone are never evidence for a governed session. */
+export const HANDOFF_GRANTS = ["visits.manage", "finance.payments.collect", "finance.invoices.view", "finance.payments.view", "finance.patient-ledger.view"] as const;
+export function canOpenGovernedCheckout(session: {
+  canonical?: boolean; role: string; isOwner?: boolean; patientScope?: string; capabilities?: readonly string[];
+} | null): boolean {
+  return session?.canonical === true && (session.isOwner === true || (
+    canReadReceptionHandoff(session.role)
+    && (session.patientScope === "all" || session.patientScope === "own")
+    && HANDOFF_GRANTS.every(grant => session.capabilities?.includes(grant))
+  ));
+}
+
 export function isHandoffDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "0001-01-02") return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -35,9 +48,9 @@ const positiveId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 /** Reject incomplete/wrong-owner transport instead of announcing a false empty register. */
-export function readReceptionHandoffs(value: unknown, owner: { username: string; role: string }, requestedDate: string | null): ReceptionHandoffSnapshot | null {
+export function readReceptionHandoffs(value: unknown, owner: { username: string; role: string }, requestedDate: string | null, protectedOwner = false): ReceptionHandoffSnapshot | null {
   if (!record(value) || !record(value.owner) || value.owner.username !== owner.username
-    || value.owner.role !== owner.role || !canReadReceptionHandoff(owner.role)
+    || value.owner.role !== owner.role || (!protectedOwner && !canReadReceptionHandoff(owner.role))
     || !isHandoffDate(value.fromDate) || !isHandoffDate(value.toDate)
     || (requestedDate !== null && value.toDate !== requestedDate)
     || new Date(`${value.toDate}T00:00:00Z`).getTime() - new Date(`${value.fromDate}T00:00:00Z`).getTime() !== 86_400_000
