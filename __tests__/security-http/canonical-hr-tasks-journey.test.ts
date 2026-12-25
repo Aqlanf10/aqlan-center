@@ -387,7 +387,13 @@ it("governed HR: identity reconcile is explicit, owner-protected and rotates the
   await panel.getByRole("checkbox",{name:new RegExp("حساب #"+journey.ids.directoryOnly+" —")}).check();
   await panel.getByLabel(/سبب التسوية الإلزامي/).fill("شاهد ربط صريح من واجهة الهوية");
   await panel.getByLabel(/أؤكد أن المعرفات المختارة/).check();
-  await panel.getByTestId("reconcile-build-plan-btn").click();
+  const [planned]=await Promise.all([
+    owner.waitForResponse(response=>new URL(response.url()).pathname==="/api/hr/identity-reconcile"&&response.request().method()==="POST"&&response.request().postDataJSON().mode==="plan"),
+    panel.getByTestId("reconcile-build-plan-btn").click(),
+  ]);
+  expect(planned.status()).toBe(200);
+  const plannedBody=await planned.json();
+  expect(plannedBody.plan.steps[0]).toMatchObject({action:"create",userIds:[journey.ids.directoryOnly],partyId:null,conflicts:[]});
   const plan=panel.getByTestId("reconcile-plan-box");
   await plan.waitFor();
   await plan.getByLabel(/أوافق صراحةً على تطبيق خطة التسوية/).check();

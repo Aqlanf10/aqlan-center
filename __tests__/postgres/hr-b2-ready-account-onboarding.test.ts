@@ -50,7 +50,8 @@ import { changeCanonicalStaffServiceLifecycleIn } from "../../lib/canonical-staf
 import { admitCanonicalStaffSessionIn } from "../../lib/staff-session-admission";
 import { readHrIdentitySources } from "../../lib/hr-identity-sources";
 import { buildPersonIdentityPlan } from "../../lib/hr-person-identity-plan";
-import { applyCanonicalPersonIdentityPlanIn } from "../../lib/hr-stage3-route-handlers";
+import { reconcileDecisionKey } from "../../lib/hr-identity-preview-shared";
+import { applyCanonicalPersonIdentityPlanIn, handleHrIdentityReconcilePost } from "../../lib/hr-stage3-route-handlers";
 import { changeCanonicalHrAccountLinkIn } from "../../lib/canonical-hr-account-link";
 import {
   adminClient,
@@ -1365,10 +1366,26 @@ describe("B2 — Ready-State HR Account Creation & Per-Account Binding (PG18)", 
     const pool=db.getPool();
     const owner=await loginCanonical("syn.b2.owner","SynOwnerPass#2026");
     const target=await loginCanonical("syn.b2.reception","SynReceptionPass#2026");
-    const plan=buildPersonIdentityPlan(await readHrIdentitySources(pool),[{
-      key:"explicit-reception",staffId:null,expectedRevision:null,fullName:"هوية اصطناعية من الحساب الصريح",userIds:[ids.receptionViewerId],partyId:null,
+    
+    const decision={
+      key:reconcileDecisionKey(null),staffId:null,expectedRevision:null,fullName:"هوية اصطناعية من الحساب الصريح",userIds:[ids.receptionViewerId],partyId:null,
       confirmedSamePerson:true,reason:"ربط حساب اصطناعي بلا تخمين",sourceRef:"synthetic-account-explicit",closeAccountLinkIds:[],closePartyLinkId:null
-    }]);
+    };
+    const expected=buildPersonIdentityPlan(await readHrIdentitySources(pool),[decision]);
+    const planRequest=(key:string)=>new Request("http://127.0.0.1:3000/api/hr/identity-reconcile",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"plan",expectedSourceDigest:expected.sourceFingerprint,decisions:[{...decision,key}]})});
+    const priorCookie=activeCookieToken;activeCookieToken=owner.token;
+    let response:Response;
+    try{
+      // The snapshot wrapper currently redacts this malformed-domain error to 500;
+      // the strict parser unit asserts its 400 domain refusal. No plan is returned.
+      const malformed=await handleHrIdentityReconcilePost(planRequest("new:"+ids.receptionViewerId));
+      expect(malformed.status).toBe(500);
+      expect(await malformed.json()).not.toHaveProperty("plan");
+      response=await handleHrIdentityReconcilePost(planRequest(decision.key));
+    }finally{activeCookieToken=priorCookie;}
+    expect(response.status).toBe(200);
+    const plan=(await response.json()).plan;
+    expect(plan).toEqual(expected);
     expect(plan.steps[0].action).not.toBe("conflict");
     const before=(await pool.query("SELECT permissions,authorization_epoch::text epoch FROM users WHERE id=$1",[ids.receptionViewerId])).rows[0];
     const receipt=await applyCanonicalPersonIdentityPlanIn(pool,owner.handle,{requestId:"identity-explicit-account-001",plan});

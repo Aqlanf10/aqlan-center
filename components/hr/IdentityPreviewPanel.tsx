@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IDENTITY_ACTION_LABEL, IDENTITY_REASON_LABEL, type IdentityPreview } from '@/lib/hr-identity-preview-shared';
+import { IDENTITY_ACTION_LABEL, IDENTITY_REASON_LABEL, reconcileDecisionKey, type IdentityPreview } from '@/lib/hr-identity-preview-shared';
 import type { PersonIdentityPlan } from '@/lib/hr-person-identity-plan';
 import type { PersonIdentityReceipt } from '@/lib/hr-person-identity';
 
@@ -147,7 +147,7 @@ export function HrIdentityPreviewPanel({ canReconcile = true, canLinkParty = tru
         ? preview.sources.staff.find((s) => s.id === Number(recStaffId)) ?? null
         : null;
       const decision = {
-        key: targetStaff ? `staff:${targetStaff.id}` : `new:${recUserIds.join(',') || recPartyId || 'staff'}`,
+        key: reconcileDecisionKey(targetStaff?.id ?? null),
         staffId: targetStaff ? targetStaff.id : null,
         expectedRevision: targetStaff ? targetStaff.identityRevision ?? 0 : null,
         fullName: targetStaff ? null : recFullName.trim() || null,
