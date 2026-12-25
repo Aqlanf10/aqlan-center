@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { httpTestCredential } from "./_credentials";
+import { SYNTHETIC_PLAN_TEMPLATES } from "../fixtures/canonical-plan-template-catalog";
 import { openCanonicalJourney, journeyPassword, type CanonicalJourney } from "./_canonical-journey-harness";
 
 const ACCOUNTS = {
@@ -13,6 +14,9 @@ const ACCOUNTS = {
     display: "المالك التجريبي",
   },
   adminZero: { username: "canon-f50-admin-zero", role: "admin", display: "مدير دون منح", grants: {} },
+  templateReader: { username:"canon-f50-template-reader",role:"doctor",display:"قارئ قوالب",grants:{"clinical.plans.view":true} },
+  templateEditor: { username:"canon-f50-template-editor",role:"reception",display:"محرر القوالب",grants:{"clinical.plans.view":true,"settings.view":true,"settings.operational.edit":true} },
+  costOnly: { username:"canon-f50-cost-only",role:"accountant",display:"قارئ ربط المواد",grants:{"finance.cost-prices.view":true} },
   costReader: { username:"canon-f50-cost-reader",role:"accountant",display:"قارئ التكلفة",grants:{"settings.view":true,"finance.cost-prices.view":true} },
   policyEditor: { username:"canon-f50-policy-editor",role:"accountant",display:"محرر سياسة الخصم",grants:{"settings.view":true,"finance.cost-prices.view":true,"settings.finance.edit":true} },
   opsCoord: {
@@ -236,4 +240,59 @@ it("native specialized settings keep operational and finance controls independen
     }finally{await page.close();}
   }
   expect(await journey.ddlLog()).toEqual([]);
+},120_000);
+
+it("native template settings protect clinical-only reads, and material mapping is read-only without priced selectors",async()=>{
+ const planKey="plans.specialty_templates";
+ await journey.db.query("INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[planKey,JSON.stringify(SYNTHETIC_PLAN_TEMPLATES)]);
+ const {rows:[service]}=await journey.db.query("INSERT INTO services(name,price_minor,is_active,price_configured,category) VALUES('SYN mapping service',998877,TRUE,TRUE,'cleaning') RETURNING id");
+ const {rows:[item]}=await journey.db.query("INSERT INTO inventory_items(name,unit,created_by) VALUES('SYN mapping material','box','synthetic') RETURNING id");
+ await journey.db.query("INSERT INTO service_materials(service_id,item_id,qty_per_unit,created_by) VALUES($1,$2,$3,'synthetic')",[service.id,item.id,0.25]);
+ for(const key of ["templateEditor","templateReader"] as const){
+  const page=await journey.browser.newPage({viewport:key==="templateEditor"?{width:1280,height:860}:{width:390,height:844}});
+  const settingsRequests:string[]=[];
+  page.on("request",r=>{if(new URL(r.url()).pathname==="/api/settings") settingsRequests.push(r.method());});
+  try{
+   await journey.browserLogin(page,key);
+   await page.goto(journey.baseUrl+"/settings/plan-templates");
+   await page.locator('[data-testid="plan-templates-summary"][data-loaded="1"]').waitFor();
+   const editor=key==="templateEditor";
+   expect(await page.getByTestId("template-settings-editor").count()).toBe(editor?1:0);
+   if(editor){
+    expect(settingsRequests).toContain("GET");
+    await page.getByRole("button",{name:/قالب خطة اصطناعي/}).click();
+    await page.getByLabel("اسم القالب",{exact:true}).fill("قالب اصطناعي معدل");
+    const [saved]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/settings"&&r.request().method()==="PATCH"),page.getByRole("button",{name:"احفظ القوالب",exact:true}).click()]);
+    expect(saved.status()).toBe(200);
+    await page.locator('[data-testid="plan-templates-summary"][data-loaded="1"]').waitFor();
+    await page.getByRole("button",{name:/قالب اصطناعي معدل/}).waitFor();
+    const row=(await journey.db.query("SELECT value FROM settings WHERE key=$1",[planKey])).rows[0];
+    expect(JSON.parse(row.value)[0].name).toBe("قالب اصطناعي معدل");
+   }else{
+    await page.getByRole("button",{name:/قالب اصطناعي معدل/}).waitFor();
+    expect(settingsRequests).toEqual([]);
+    expect(await page.getByRole("button",{name:"احفظ القوالب",exact:true}).count()).toBe(0);
+   }
+  }finally{await page.close();}
+ }
+ for(const key of ["owner","costOnly","opsCoord"] as const){
+  const page=await journey.browser.newPage({viewport:{width:390,height:844}});
+  const selectorRequests:string[]=[];
+  page.on("request",r=>{if(["/api/services","/api/inventory"].includes(new URL(r.url()).pathname))selectorRequests.push(r.url());});
+  try{
+   await journey.browserLogin(page,key);
+   await page.goto(journey.baseUrl+"/settings/service-materials");
+   if(key==="opsCoord"){
+    await page.getByTestId("canonical-workspace").waitFor();
+    expect(await page.getByTestId("service-material-read-only").count()).toBe(0);
+   }else{
+    await page.getByTestId("service-material-read-only").waitFor();
+    await page.getByTestId("service-material-mappings").getByText("SYN mapping service",{exact:false}).waitFor();
+    expect(await page.getByTestId("service-material-editor").count()).toBe(0);
+    expect(await page.getByRole("button",{name:"احذف الربط"}).count()).toBe(0);
+   }
+   expect(selectorRequests).toEqual([]);
+  }finally{await page.close();}
+ }
+ expect(await journey.ddlLog()).toEqual([]);
 },120_000);
