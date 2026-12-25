@@ -653,7 +653,9 @@ vi.mock("@/lib/debt-repayment-agreement-db", () => ({
 
 vi.mock("@/lib/canonical-ceph-reads", () => ({
   readCephStudyWith: vi.fn(async (_q: unknown, scope: CanonicalSnapshotScope, studyId: number) => {
-    const patientId = studyId === 801 || studyId === 802 ? 101 : studyId === 803 ? 202 : null;
+    const patientId = [801, 802, 804, 805].includes(studyId) ? 101 : studyId === 803 ? 202 : null;
+    const draft = studyId === 804;
+    const noValues = draft || studyId === 805;
     if (!patientId) throw new Error("CEPH_NOT_FOUND");
     if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
     if (
@@ -663,34 +665,40 @@ vi.mock("@/lib/canonical-ceph-reads", () => ({
       throw new Error("CEPH_OUT_OF_SCOPE");
     }
     return {
+      projection: "ceph-saved-study",
+      clinicTimeZone: "Asia/Aden",
+      measurementsState: draft ? "saved-unapproved" : "saved-approved",
       analysis: {
         id: studyId,
         patientId,
-        phase: studyId === 802 ? "progress" : "initial",
-        status: "completed",
+        phase: studyId === 802 ? "during" : "pretreatment",
+        status: draft ? "draft" : "completed",
+        imageState: "unavailable",
+        findings: null,
         xrayDate: studyId === 802 ? "2027-06-01" : "2027-01-01",
         device: "SYN-CEPH-SCANNER",
         refSet: "steiner_default",
         note: "ملاحظة سيفالو اصطناعية",
-        mmPerPixel: 0.1,
-        calibration: { x1: 0, y1: 0, x2: 100, y2: 0, mm: 10 },
+        mmPerPixel: noValues ? null : 0.1,
+        calibration: noValues ? null : { x1: 0, y1: 0, x2: 100, y2: 0, mm: 10 },
         createdBy: "syn_doc_a",
         createdAt: "2027-01-02T10:00:00Z",
-        completedBy: "syn_doc_a",
-        completedAt: "2027-01-02T11:00:00Z",
+        completedBy: noValues ? null : "syn_doc_a",
+        completedAt: draft ? null : "2027-01-02T11:00:00Z",
       },
       landmarks: [
-        { code: "S", x: 100, y: 100 },
-        { code: "N", x: 200, y: 100 },
-        { code: "A", x: 195, y: 180 },
-        { code: "B", x: 185, y: 240 },
+        { code: "S", x: 100, y: 100, source: "manual", confirmedBy: "syn_doc_a" },
+        { code: "N", x: 200, y: 100, source: "manual", confirmedBy: "syn_doc_a" },
+        { code: "A", x: 195, y: 180, source: "suggested", confirmedBy: "syn_doc_a" },
+        { code: "B", x: 185, y: 240, source: "manual", confirmedBy: "syn_doc_a" },
       ],
-      measurements: [
-        { code: "SNA", value: studyId === 802 ? 81.5 : 83.0 },
+      measurements: noValues ? [] : [
+        { code: "SNA", value: studyId === 802 ? 81.5 : 83.123456 },
         { code: "SNB", value: 79.0 },
         { code: "ANB", value: studyId === 802 ? 2.5 : 4.0 },
+        ...(studyId === 802 ? [{ code: "SYN-AFTER-UNKNOWN", value: 0 }] : [{ code: "SYN-BEFORE-UNKNOWN", value: -7.123456 }]),
       ],
-      diagnosis: {
+      diagnosis: noValues ? null : {
         skeletal: "SYN-SKELETAL-CLASS-II",
         dental: "بروز قواطع علوية",
         softTissue: "متوازن",
@@ -701,23 +709,6 @@ vi.mock("@/lib/canonical-ceph-reads", () => ({
       },
     };
   }),
-}));
-
-vi.mock("@/lib/canonical-ceph-pair-reads", () => ({
-  compareCephPairWith: vi.fn(
-    async (_q: unknown, scope: CanonicalSnapshotScope, firstId: number, secondId: number) => {
-      if (!((firstId === 801 && secondId === 802) || (firstId === 802 && secondId === 801))) {
-        throw new Error("CEPH_PAIR_INVALID");
-      }
-      if (
-        scope.patientScope.kind === "own" &&
-        !DOCTOR_PATIENTS[scope.patientScope.clinicianPartyId]?.has(101)
-      ) {
-        throw new Error("CEPH_PAIR_OUT_OF_SCOPE");
-      }
-      return { patientId: 101, before: { id: 801 }, after: { id: 802 } };
-    },
-  ),
 }));
 
 vi.mock("@/lib/db", async () => {
@@ -1569,7 +1560,34 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     const html = renderToStaticMarkup(await CephPrintReportPage({ params: Promise.resolve({ id: "801" }) }));
     expect(html).toContain("مريض وهمي أول — د. أ");
     expect(html).toContain("SYN-FINAL-DX-ORTHO");
-    expect(html).toContain("83");
+    expect(html).toContain("83.123456");
+    expect(html).toContain("SYN-BEFORE-UNKNOWN");
+    expect(html).toContain("-7.123456");
+    expect(html).toContain("0.1 mm/px");
+    expect(html).toContain("المعتمد المسجل");
+    expect(html).not.toContain("حرر واعُتمد بواسطة");
+  });
+
+  it("18a. saved-only print does not derive a result, norm or physician for incomplete studies", async () => {
+    setCanonicalActor(ACTORS.owner);
+    for (const id of ["804", "805"]) {
+      const html = renderToStaticMarkup(await CephPrintReportPage({ params: Promise.resolve({ id }) }));
+      expect(html).toContain("لا توجد قياسات محفوظة؛ لم تُحسب نتائج بديلة");
+      expect(html).toContain("لا يوجد تشخيص محفوظ");
+      expect(html).not.toContain("syn_owner");
+      expect(html).not.toContain("canonical-ceph-print-measurements");
+      expect(html).not.toContain("SYN-FINAL-DX-ORTHO");
+      expect(html).not.toContain("px/mm");
+      expect(html).not.toContain("المعدلات القياسية المدمجة");
+      if (id === "804") {
+        expect(html).toContain("canonical-ceph-print-draft");
+        expect(html).toContain("لم تُعتمد هذه المسودة");
+        expect(html).not.toContain("المعتمد المسجل");
+      } else {
+        expect(html).toContain("المعتمد المسجل");
+        expect(html).toContain("غير مسجل");
+      }
+    }
   });
 
   it("19. /print/ceph-compare — renders chronological before/after cephalometric comparison for authorized doctor in scope, denies reception, doctor without xrays grant, and out-of-scope doctor", async () => {
@@ -1592,7 +1610,24 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     );
     expect(html).toContain("مريض وهمي أول — د. أ");
     expect(html).toContain("SNA");
-    expect(html).toContain("83");
+    expect(html).toContain("83.123456");
     expect(html).toContain("81.5");
+    expect(html).toContain("SYN-BEFORE-UNKNOWN");
+    expect(html).toContain("SYN-AFTER-UNKNOWN");
+    expect(html).not.toContain(">الحكم<");
+    expect(html).toContain("المعايير المرجعية التاريخية غير محفوظة");
+    expect(html.indexOf("#801")).toBeLessThan(html.indexOf("#802"));
+    const reverse = renderToStaticMarkup(await CephComparePrintPage({ searchParams: Promise.resolve({ first: "802", second: "801" }) }));
+    expect(reverse).toEqual(html);
+  });
+
+  it("19a. compare forbids cross-patient pairs even for owner and labels unapproved/no-common rows", async () => {
+    setCanonicalActor(ACTORS.owner);
+    await expect(CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "803" }) })).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "801" }) })).rejects.toThrow("NEXT_NOT_FOUND");
+    const draft = renderToStaticMarkup(await CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "804" }) }));
+    expect(draft).toContain("تتضمن المقارنة مسودة غير معتمدة");
+    expect(draft).toContain("لا توجد قياسات محفوظة مشتركة");
+    expect(draft).not.toContain("canonical-ceph-print-comparison");
   });
 });

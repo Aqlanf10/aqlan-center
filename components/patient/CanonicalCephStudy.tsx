@@ -56,6 +56,7 @@ export function CanonicalCephStudy({ patientId,studyId,ownerKey,canAnalyze,onCop
       <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-bold text-navy-900">السجل المحفوظ للسيفالومتري</h4>
         <button type="button" onClick={()=>{setFeed(null);setError(null);setRefresh(value=>value+1);}} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs font-bold text-navy-800">تحديث الدراسة</button></div>
       <p className="text-xs text-slate-600">عرض البيانات المسجلة كما حُفظت؛ يبقى الأصل المعتمد دون تغيير.</p>
+      {feed && <a className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 px-3 text-xs font-bold" href={`/print/ceph/${studyId}`} target="_blank" rel="noopener noreferrer">طباعة السجل المحفوظ</a>}
       {error?<p role="alert" className="text-sm text-red-700">{error}</p>:!feed?<p role="status">جارٍ تحميل الدراسة…</p>:<div data-testid="canonical-ceph-saved" className="space-y-3">
         {feed.analysis.status==="draft"?<p className="text-amber-800">مسودة غير معتمدة؛ القياسات والملاحظات المحفوظة هنا ليست نتائج معتمدة.</p>:<p className="text-navy-800">حالة السجل: دراسة معتمدة</p>}
         {canAnalyze && feed.analysis.status === "completed" ? <CanonicalCephCopy key={`${ownerKey}:${patientId}:${studyId}`} patientId={patientId} studyId={studyId} ownerKey={ownerKey} onCopied={onCopied} refreshStudy={() => { setFeed(null); setRefresh(value => value + 1); }} /> : null}

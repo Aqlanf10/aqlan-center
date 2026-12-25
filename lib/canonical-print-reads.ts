@@ -13,7 +13,6 @@ import {
   familyMemberBalancesInSnapshot,
   familyMembersInDoctorScopeWith,
   getAppointmentWith,
-  getCephReferenceSetWith,
   getDocumentForDownloadWith,
   getExpenseWith,
   getPartyWith,
@@ -681,55 +680,13 @@ export async function readCanonicalCephStudyPrint(
     session,
     "read:ceph.study",
     async (q, scope) => {
-      const canonical = await readCephStudyWith(q, scope, studyId);
-      const [patient, settings, refSet] = await Promise.all([
-        getPatientWith(q, canonical.analysis.patientId),
+      const study = await readCephStudyWith(q, scope, studyId);
+      const [patient, settings] = await Promise.all([
+        getPatientWith(q, study.analysis.patientId),
         getSettingsWith(q),
-        getCephReferenceSetWith(q, canonical.analysis.refSet),
       ]);
-      return {
-        study: {
-          analysis: {
-            id: canonical.analysis.id,
-            patientId: canonical.analysis.patientId,
-            documentId: null,
-            orthoCaseId: null,
-            phase: canonical.analysis.phase,
-            status: canonical.analysis.status,
-            xrayDate: canonical.analysis.xrayDate,
-            device: canonical.analysis.device,
-            refSet: canonical.analysis.refSet,
-            note: canonical.analysis.note,
-            mmPerPixel: canonical.analysis.mmPerPixel,
-            calX1: canonical.analysis.calibration?.x1 ?? null,
-            calY1: canonical.analysis.calibration?.y1 ?? null,
-            calX2: canonical.analysis.calibration?.x2 ?? null,
-            calY2: canonical.analysis.calibration?.y2 ?? null,
-            calMm: canonical.analysis.calibration?.mm ?? null,
-            createdBy: canonical.analysis.createdBy,
-            createdAt: canonical.analysis.createdAt,
-            completedBy: canonical.analysis.completedBy,
-            completedAt: canonical.analysis.completedAt,
-          },
-          landmarks: canonical.landmarks,
-          measurements: canonical.measurements,
-          diagnosis: canonical.diagnosis
-            ? {
-                skeletal: canonical.diagnosis.skeletal,
-                dental: canonical.diagnosis.dental,
-                softTissue: canonical.diagnosis.softTissue,
-                note: canonical.diagnosis.note,
-                finalDx: canonical.diagnosis.finalDx,
-                createdBy: canonical.diagnosis.createdBy,
-                updatedAt: canonical.diagnosis.updatedAt,
-              }
-            : null,
-        },
-        patient,
-        refSet,
-        settings,
-        actorUsername: scope.username,
-      };
+      if (!patient) return null;
+      return { study, patient, settings };
     },
     { errorPrefix: "PRINT_CEPH_STUDY", maxBytes: PRINT_MAX_BYTES },
   );
@@ -745,36 +702,15 @@ export async function readCanonicalCephComparePrint(
     session,
     "read:ceph.compare",
     async (q, scope) => {
-      // يثبت صلاحية وقانونية الزوج والمريض في لقطة واحدة عبر المحرّك الموحّد
+      // Preserve the same chronological pair, saved code/value rows and
+      // missing historical norms as the canonical comparison API.
       const pair = await compareCephPairWith(q, scope, firstId, secondId);
-      const [firstStudy, secondStudy, patient, settings] = await Promise.all([
-        readCephStudyWith(q, scope, pair.before.id),
-        readCephStudyWith(q, scope, pair.after.id),
+      const [patient, settings] = await Promise.all([
         getPatientWith(q, pair.patientId),
         getSettingsWith(q),
       ]);
-      const toComparable = (s: typeof firstStudy) => ({
-        id: s.analysis.id,
-        patientId: s.analysis.patientId,
-        phase: s.analysis.phase,
-        xrayDate: s.analysis.xrayDate,
-        createdAt: s.analysis.createdAt,
-        status: s.analysis.status,
-        refSet: s.analysis.refSet,
-        measurements: s.measurements.map((m) => ({
-          code: m.code,
-          name: m.code,
-          value: m.value,
-          unit: "",
-          mean: null as number | null,
-        })),
-      });
-      return {
-        one: toComparable(firstStudy),
-        two: toComparable(secondStudy),
-        patient,
-        settings,
-      };
+      if (!patient) return null;
+      return { pair, patient, settings };
     },
     { errorPrefix: "PRINT_CEPH_COMPARE", maxBytes: PRINT_MAX_BYTES },
   );

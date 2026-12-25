@@ -55,6 +55,8 @@ it("browser: 390px clinical read keeps saved unknown codes, has no editor/tracer
  const context=await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
  const page=await context.newPage(),calls:string[]=[];await journey.browserLogin(page,"own");page.on("request",r=>{const p=new URL(r.url()).pathname;if(p.startsWith("/api/"))calls.push(`${r.method()} ${p}`);});
  const panel=await openStudy(page,"own",true);expect(await panel.textContent()).toContain("SYN_OLD_CODE");expect(await panel.getByText("3.125",{exact:true}).count()).toBe(1);
+ const printLink=panel.getByRole("link",{name:"طباعة السجل المحفوظ",exact:true});expect(await printLink.getAttribute("href")).toBe(`/print/ceph/${ids.completed}`);
+
  expect(await panel.locator("input,textarea,img,canvas,select").count()).toBe(0);expect(await panel.getByRole("button",{name:/حفظ|اعتماد|تعديل|رسم/}).count()).toBe(0);
  expect(calls.filter(c=>c.includes("/ceph"))).toEqual([`GET /api/patients/${ids.own}/ceph`,`GET /api/ceph/${ids.completed}`]);expect(calls.some(c=>/\/api\/(documents|images|plans|invoices)\//.test(c))).toBe(false);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -73,7 +75,7 @@ it("browser and HTTP: removing imaging authority clears the detail and rejects f
  const context=await journey.browser.newContext(),original=(await journey.db.query("SELECT permissions FROM users WHERE id=$1",[journey.ids.all])).rows[0].permissions;
  try{const stale=await journey.login("all"),page=await context.newPage(),panel=await openStudy(page,"all");
  await journey.db.query("UPDATE users SET permissions=jsonb_set(jsonb_set(permissions::jsonb,'{revision}','2'),'{grants,clinical.xrays.view}','false')::text WHERE id=$1",[journey.ids.all]);
- await panel.getByRole("button",{name:"تحديث الدراسة"}).click();await panel.getByRole("alert").waitFor();expect(await panel.getByTestId("canonical-ceph-saved").count()).toBe(0);
+ await panel.getByRole("button",{name:"تحديث الدراسة"}).click();await panel.getByRole("alert").waitFor();expect(await panel.getByTestId("canonical-ceph-saved").count()).toBe(0);expect(await panel.getByRole("link",{name:"طباعة السجل المحفوظ"}).count()).toBe(0);
  expect((await journey.api(`/api/ceph/${ids.completed}`,stale.cookie)).status).toBe(401);const fresh=await journey.login("all");expect((await journey.api(`/api/ceph/${ids.completed}`,fresh.cookie)).status).toBe(403);
  }finally{await context.close();await journey.db.query("UPDATE users SET permissions=$1 WHERE id=$2",[original,journey.ids.all]);}
 });
@@ -95,4 +97,27 @@ it("browser: stored clinical instants use the clinic day on an American device, 
     const page = await context.newPage(), panel = await openStudy(page); expect(await panel.textContent()).toContain(label);
     await panel.getByRole("button", { name: "تحديث الدراسة", exact: true }).click(); await panel.getByText("SYN استنتاج محفوظ", { exact: true }).waitFor(); expect(await panel.textContent()).toContain(label);
   } finally { await context.close(); await journey.db.query("UPDATE ceph_diagnoses SET updated_at=$1 WHERE analysis_id=$2", [old.updated_at, ids.completed]); }
+});
+
+it("browser: saved study print from the native panel displays exact measurements and diagnosis",async()=>{
+ const context=await journey.browser.newContext();try{
+ const page=await context.newPage(),panel=await openStudy(page);
+ const printLink=panel.getByRole("link",{name:"طباعة السجل المحفوظ",exact:true});
+ const [printed]=await Promise.all([page.waitForEvent("popup"),printLink.click()]);
+ await printed.getByTestId("canonical-ceph-print-measurements").waitFor();
+ expect(await printed.getByTestId("canonical-ceph-print-measurements").textContent()).toContain("3.125");
+ expect(await printed.locator(".sheet").textContent()).toContain("SYN_OLD_CODE");
+ expect(await printed.locator(".sheet").textContent()).toContain("SYN استنتاج محفوظ");
+ }finally{await context.close();}
+});
+it("HTTP: print uses the same saved-study scope and does not disclose unauthorized records",async()=>{
+ const own=await journey.login("own"), owner=await journey.login("owner");
+ const printed=await journey.api(`/print/ceph/${ids.completed}`,own.cookie);
+ expect(printed.status).toBe(200);expect(await printed.text()).toContain("canonical-ceph-print-measurements");
+ const draft=await journey.api(`/print/ceph/${ids.draft}`,owner.cookie);expect(draft.status).toBe(200);expect(await draft.text()).toContain("canonical-ceph-print-draft");
+ for(const key of ["denied","none"] as const){
+  const response=await journey.api(`/print/ceph/${ids.completed}`,(await journey.login(key)).cookie);
+  expect(response.status).toBe(404);expect(await response.text()).not.toContain("SYN استنتاج محفوظ");
+ }
+ const foreign=await journey.api(`/print/ceph/${ids.foreign}`,own.cookie);expect(foreign.status).toBe(404);expect(await foreign.text()).not.toContain("مريض دراسة تجريبي outside");
 });
