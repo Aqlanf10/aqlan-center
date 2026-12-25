@@ -10,10 +10,10 @@ const ACCOUNTS={
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
   installmentReader:{username:"syn-daily-fin-installment",role:"accountant",display:"قراءة الأقساط الاصطناعية",patientScope:"all",grants:{"finance.invoices.view":true,"finance.patient-ledger.view":true,"appointments.create":true,"messages.use":true}},
   openingPatientReader:{username:"syn-daily-fin-opening-patient",role:"accountant",display:"قراءة أرصدة المرضى",patientScope:"all",grants:{"finance.reconciliation.view":true}},
-  openingPartyEditor:{username:"syn-daily-fin-opening-party",role:"accountant",display:"أرصدة الجهات",grants:{"finance.opening-balances.manage":true}},
+  openingPartyEditor:{username:"syn-daily-fin-opening-party",role:"accountant",display:"أرصدة الجهات",patientScope:"none",grants:{"finance.patient-ledger.view":true,"finance.opening-balances.manage":true}},
   labMappingEditor:{username:"syn-daily-fin-labmap",role:"accountant",display:"محرر ربط المعمل",grants:{"finance.reconciliation.view":true,"finance.reconciliation.manage":true}},
   reconcileRead:{username:"syn-daily-fin-reconcile-ro",role:"accountant",display:"قراءة المطابقة",grants:{"finance.reconciliation.view":true}},
-  reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.operate":true}},
+  reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.view":true,"finance.shifts.operate":true}},
   priceRead:{username:"syn-daily-fin-price-ro",role:"accountant",display:"قراءة الأسعار",grants:{"finance.service-prices.view":true}},
   priceEdit:{username:"syn-daily-fin-price-edit",role:"reception",display:"تحرير الأسعار",grants:{"finance.service-prices.view":true,"finance.service-prices.edit":true}},
   own:{username:"syn-daily-fin-doctor",role:"doctor",display:"طبيب نطاقه",doctor:true,patientScope:"own",grants:{"finance.patient-ledger.view":true}},
@@ -70,7 +70,10 @@ it("debt list only reads the granted patient's rows and shows no false clinic-wi
   expect(result.rows.some((x:{patientId:number})=>x.patientId===theirs)).toBe(false);
   expect((await j.api("/api/finance/debts",no.cookie)).status).toBe(403);
   const c=await j.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
-    const page=await c.newPage();await j.browserLogin(page,"own");expect(await page.locator('a[href="/finance/accounting"]').count()).toBe(0);await page.locator('a[href="/finance/debts"]:visible').first().click();
+    const page=await c.newPage();await j.browserLogin(page,"own");expect(await page.locator('a[href="/finance/accounting"]').count()).toBe(0);const nav=page.getByTestId("canonical-native-mobile-nav");
+    const debtsLink=nav.locator('a[href="/finance/debts"]');
+    if(!(await debtsLink.isVisible()))await nav.getByRole("button",{name:"المزيد",exact:true}).click();
+    await debtsLink.click();
     const main=page.getByTestId("canonical-debts-workspace");await main.getByText("مدين ضمن النطاق",{exact:true}).waitFor();
     expect(await main.getByText("مدين خارج النطاق").count()).toBe(0);
     expect(await main.getByText(/إجمالي المديونية ضمن مرضاك/).count()).toBe(1);
@@ -236,7 +239,10 @@ it("opening balances loads exactly the admitted tab with no hidden unauthorized 
       const tabs=page.getByRole("tab");expect(await tabs.count()).toBe(1);
       expect(await tabs.first().innerText()).toContain(role==="openingPatientReader"?"أرصدة المرضى":"ديون المعامل");
       expect(observed).not.toContain(blocked);
-      const login=await j.login(role);expect((await j.api(blocked,login.cookie)).status).toBe(403);
+      const login=await j.login(role);expect(login.status).toBe(200);expect((await j.api(blocked,login.cookie)).status).toBe(403);
+      if(role==="openingPartyEditor"){
+        const outside=await j.api(`/api/patients/${mine}/ledger`,login.cookie);expect(outside.status).toBe(403);expect(outside.headers.get("cache-control")).toContain("no-store");
+      }
     }finally{await c.close()}
   }
 });

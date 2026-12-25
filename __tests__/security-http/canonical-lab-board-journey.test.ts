@@ -83,8 +83,13 @@ it("browser: the coordinator's board shows the overdue crown and the backlog, wi
   const context = await journey.browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar", timezoneId: "Asia/Aden" });
   const page = await context.newPage();
   const apiCalls: string[] = [];
-  page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) apiCalls.push(path); });
+  page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) apiCalls.push(`${request.method()} ${path}`); });
   await journey.browserLogin(page, "coordinator");
+  // Separate and verify the governed landing reads before testing the lab.
+  await page.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
+  expect(apiCalls).toContain("GET /api/visits");
+  expect(apiCalls.filter(call => !/^(POST \/api\/auth\/login|GET \/api\/(auth\/me|visits(\/readiness)?))$/.test(call))).toEqual([]);
+  apiCalls.length = 0;
   await page.goto(`${journey.baseUrl}/lab`);
   const board = page.getByTestId("canonical-lab-board");
   await board.getByTestId("lab-orders").waitFor();
@@ -97,7 +102,7 @@ it("browser: the coordinator's board shows the overdue crown and the backlog, wi
   // No horizontal overflow at phone width.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await context.close();
-  expect(apiCalls.filter(path => !/^\/api\/auth\/(login|me)$/.test(path) && !["/api/lab", "/api/lab/backlog"].includes(path))).toEqual([]);
+  expect(apiCalls.filter(call => !/^(GET \/api\/auth\/me|POST \/api\/auth\/login|GET \/api\/lab(\/backlog)?)$/.test(call))).toEqual([]);
   expect(await journey.ddlLog()).toEqual([]);
 });
 
