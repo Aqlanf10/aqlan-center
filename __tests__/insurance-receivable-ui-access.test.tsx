@@ -53,7 +53,7 @@ const bucket={currency:"USD",approvalCount:2,approvedMinor:40000,collectedMinor:
 const approval={id:11,patientId:1,patientName:"SYN own patient",patientNumber:"SYN-1",approvalNumber:"SYN-APP-11",approvalDate:"2026-12-01",approvedMinor:20000,insurerCollectedMinor:0,insurerRemainingMinor:20000,currency:"USD",status:"active",recordedBy:"SYN"};
 const other={...approval,id:12,patientId:2,patientName:"SYN other patient",approvalNumber:"SYN-APP-12"};
 const payment={id:13,approvalId:11,patientId:1,receiptNumber:"SYN-PAY-13",paymentDate:"2026-12-02",kind:"payment",method:"transfer",amountMinor:10000,currency:"USD",recordedBy:"SYN"};
-const report={statements:[{company,byCurrency:[bucket],approvals:[approval,other],payments:[payment]}],totalsByCurrency:[bucket],actionAccess:{collectApprovalIds:[11],voidApprovalIds:[11],refundPaymentIds:[13]}};
+const report={statements:[{company,byCurrency:[bucket],approvals:[approval,other],payments:[payment]}],totalsByCurrency:[bucket],pagination:{approvals:{offset:0,limit:100,total:502},payments:{offset:0,limit:100,total:503}},actionAccess:{collectApprovalIds:[11],voidApprovalIds:[11],refundPaymentIds:[13]}};
 const fetchMock=vi.fn();
 const response=(data:unknown,status=200)=>({status,ok:status>=200&&status<300,json:async()=>data}) as Response;
 function deferred<T>(){let resolve!:(v:T)=>void;const promise=new Promise<T>(yes=>resolve=yes);return{promise,resolve};}
@@ -99,4 +99,20 @@ it("hides totals on filter change and rejects stale older completion after denia
 it("never trusts the legacy isAdmin label or missing canonical action-access metadata",async()=>{
  fetchMock.mockResolvedValueOnce(response({...report,actionAccess:undefined}));render();
  const view=await settle();expect(view.html).not.toContain('data-testid="insurer-summary-USD"');expect(buttons(view,"تحصيل")).toHaveLength(0);
+});
+
+
+it("keeps complete totals distinct from independent bounded history pages and suppresses previous page while pending",async()=>{
+ fetchMock.mockResolvedValueOnce(response(report));render();
+ const view=await settle();expect(view.html).toContain("الإجماليات أعلاه تشمل جميع السجلات المطابقة");
+ // Page controller is a real child; invoke the approvals pager onPage callback.
+ const pager=view.nodes.find(n=>typeof n.type==="function"&&n.type.name==="ReceivablePager"&&n.props.label==="الموافقات")!;
+ const next=deferred<Response>();fetchMock.mockReturnValueOnce(next.promise);
+ (pager.props.onPage as (n:number)=>void)(100);
+ expect(render().html).not.toContain('data-testid="insurer-summary-USD"');
+ expect(fetchMock.mock.calls.at(-1)?.[0]).toContain("approvalOffset=100");
+ expect(fetchMock.mock.calls.at(-1)?.[0]).not.toContain("paymentOffset");
+ next.resolve(response({...report,pagination:{...report.pagination,approvals:{offset:100,limit:100,total:502}},statements:[{...report.statements[0],approvals:[other]}]}));
+ const current=await settle();expect(current.html).toContain('data-testid="insurer-summary-USD"');
+ expect(current.html).toContain("من 502");expect(current.html).toContain("من 503");
 });

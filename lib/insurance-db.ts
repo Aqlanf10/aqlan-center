@@ -19,6 +19,9 @@ import {
 import { paddedSequenceSql } from "./document-numbers";
 import {
   computeInvoiceInsuranceSplit,
+  INSURANCE_RECEIVABLE_PAGE_SIZE,
+  type InsuranceReceivableFilters,
+  type InsuranceReceivablePagination,
   emptyPatientInsuranceSummary,
   isIsoDate,
   type InsuranceApproval,
@@ -1338,7 +1341,7 @@ export async function listInsuranceApprovals(filters?: {
   invoiceId?: number;
   currency?: Currency;
   status?: "active" | "voided" | "all";
-}, client?: Pick<DbClient, "query">): Promise<InsuranceApproval[]> {
+}, client?: Pick<DbClient, "query">, page?:{limit:number;offset:number}): Promise<InsuranceApproval[]> {
   if (!client) await ensureSchema();
   const statusFilter = filters?.status ?? "all";
   const { rows } = await (client ?? getPool()).query<ApprovalRow>(
@@ -1362,13 +1365,14 @@ export async function listInsuranceApprovals(filters?: {
         AND ($4::text IS NULL OR a.currency = $4)
         AND ($5::text = 'all' OR a.status = $5)
       ORDER BY a.approval_date DESC, a.id DESC
-      LIMIT 500`,
+      LIMIT $6 OFFSET $7`,
     [
       filters?.companyId ?? null,
       filters?.patientId ?? null,
       filters?.invoiceId ?? null,
       filters?.currency ?? null,
       statusFilter,
+      page?.limit??500,page?.offset??0,
     ],
   );
   return rows.map(mapApproval);
@@ -1379,7 +1383,7 @@ export async function listInsurancePayments(filters?: {
   approvalId?: number;
   invoiceId?: number;
   currency?: Currency;
-}, client?: Pick<DbClient, "query">): Promise<InsurancePayment[]> {
+}, client?: Pick<DbClient, "query">,page?:{limit:number;offset:number}): Promise<InsurancePayment[]> {
   if (!client) await ensureSchema();
   const { rows } = await (client ?? getPool()).query<InsurerPaymentRow>(
     `SELECT ip.id, ip.receipt_number, ip.insurance_company_id, a.insurer_name_snapshot AS insurer_name,
@@ -1396,128 +1400,79 @@ export async function listInsurancePayments(filters?: {
         AND ($3::int IS NULL OR ip.invoice_id = $3)
         AND ($4::text IS NULL OR ip.currency = $4)
       ORDER BY ip.payment_date DESC, ip.id DESC
-      LIMIT 500`,
+      LIMIT $5 OFFSET $6`,
     [
       filters?.companyId ?? null,
       filters?.approvalId ?? null,
       filters?.invoiceId ?? null,
       filters?.currency ?? null,
+      page?.limit??500,page?.offset??0,
     ],
   );
   return rows.map(mapPayment);
 }
 
-export async function readInsuranceReceivablesStatement(filters?: {
-  companyId?: number;
-  currency?: Currency;
-}, client?: Pick<DbClient, "query">): Promise<{
-  statements: InsurerReceivableStatement[];
-  totalsByCurrency: InsurerCurrencySummary[];
-}> {
-  if (!client) await ensureSchema();
-  const companies = await listInsuranceCompanies({ activeOnly: false }, client);
-  const targetCompanies = filters?.companyId
-    ? companies.filter((c) => c.id === filters.companyId)
-    : companies;
-
-  const [approvals, payments] = await Promise.all([
-    listInsuranceApprovals({
-      companyId: filters?.companyId,
-      currency: filters?.currency,
-      status: "all",
-    }, client),
-    listInsurancePayments({
-      companyId: filters?.companyId,
-      currency: filters?.currency,
-    }, client),
-  ]);
-
-  const grandTotals = new Map<Currency, InsurerCurrencySummary>();
-  const ensureGrand = (currency: Currency): InsurerCurrencySummary => {
-    let entry = grandTotals.get(currency);
-    if (!entry) {
-      entry = {
-        currency,
-        approvalCount: 0,
-        approvedMinor: 0,
-        collectedMinor: 0,
-        refundedMinor: 0,
-        netCollectedMinor: 0,
-        remainingMinor: 0,
-      };
-      grandTotals.set(currency, entry);
-    }
-    return entry;
-  };
-
-  const statements: InsurerReceivableStatement[] = targetCompanies.map((company) => {
-    const companyApprovals = approvals.filter((a) => a.insuranceCompanyId === company.id);
-    const companyPayments = payments.filter((p) => p.insuranceCompanyId === company.id);
-
-    const byCurrencyMap = new Map<Currency, InsurerCurrencySummary>();
-    const ensureBucket = (currency: Currency): InsurerCurrencySummary => {
-      let bucket = byCurrencyMap.get(currency);
-      if (!bucket) {
-        bucket = {
-          currency,
-          approvalCount: 0,
-          approvedMinor: 0,
-          collectedMinor: 0,
-          refundedMinor: 0,
-          netCollectedMinor: 0,
-          remainingMinor: 0,
-        };
-        byCurrencyMap.set(currency, bucket);
-      }
-      return bucket;
-    };
-
-    for (const approval of companyApprovals) {
-      if (approval.status !== "active") continue;
-      const bucket = ensureBucket(approval.currency);
-      bucket.approvalCount += 1;
-      bucket.approvedMinor += approval.approvedMinor;
-    }
-
-    for (const payment of companyPayments) {
-      const bucket = ensureBucket(payment.currency);
-      if (payment.kind === "payment") {
-        bucket.collectedMinor += payment.amountMinor;
-      } else {
-        bucket.refundedMinor += payment.amountMinor;
-      }
-    }
-
-    const byCurrency: InsurerCurrencySummary[] = [];
-    for (const currency of CURRENCIES) {
-      const bucket = byCurrencyMap.get(currency);
-      if (!bucket) continue;
-      bucket.netCollectedMinor = Math.max(0, bucket.collectedMinor - bucket.refundedMinor);
-      bucket.remainingMinor = Math.max(0, bucket.approvedMinor - bucket.netCollectedMinor);
-      byCurrency.push(bucket);
-
-      const grand = ensureGrand(currency);
-      grand.approvalCount += bucket.approvalCount;
-      grand.approvedMinor += bucket.approvedMinor;
-      grand.collectedMinor += bucket.collectedMinor;
-      grand.refundedMinor += bucket.refundedMinor;
-      grand.netCollectedMinor += bucket.netCollectedMinor;
-      grand.remainingMinor += bucket.remainingMinor;
-    }
-
-    return {
-      company,
-      byCurrency,
-      approvals: companyApprovals,
-      payments: companyPayments,
-    };
+/** Exact company/currency totals from every matching row; the two detail streams
+ * are independently paginated, never the source of report totals. */
+export async function readInsuranceReceivablesStatement(filters:InsuranceReceivableFilters={}, client?: Pick<DbClient,"query">):Promise<{
+ statements:InsurerReceivableStatement[];
+ totalsByCurrency:InsurerCurrencySummary[];
+ pagination:InsuranceReceivablePagination;
+}>{
+  const limit=INSURANCE_RECEIVABLE_PAGE_SIZE, approvalOffset=filters.approvalOffset??0,paymentOffset=filters.paymentOffset??0;
+  if(![approvalOffset,paymentOffset].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647))throw new InsuranceError("invalid","صفحة كشف التأمين غير صالحة.");
+  // Legacy callers also need one coherent snapshot; canonical callers supply
+  // their already-admitted read-only snapshot and we never open another.
+  if(!client)return runTx(async q=>{
+    await q.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    return readInsuranceReceivablesStatement(filters,q);
   });
-
-  const totalsByCurrency = CURRENCIES
-    .map((currency) => grandTotals.get(currency))
-    .filter((entry): entry is InsurerCurrencySummary => Boolean(entry));
-
-  return { statements, totalsByCurrency };
+  const companies=await listInsuranceCompanies({activeOnly:false},client);
+  const targetCompanies=filters.companyId?companies.filter(c=>c.id===filters.companyId):companies;
+  const {rows}=await client.query<{company_id:number;currency:string;approval_count:string;approval_rows:string;payment_rows:string;approved_minor:string;collected_minor:string;refunded_minor:string}>(`
+    WITH all_groups AS (
+      SELECT insurance_company_id AS company_id,currency,
+        COUNT(*) FILTER (WHERE status='active') AS approval_count,COUNT(*) AS approval_rows,0::bigint AS payment_rows,
+        COALESCE(SUM(approved_minor) FILTER(WHERE status='active'),0) AS approved_minor,0::numeric AS collected_minor,0::numeric AS refunded_minor
+      FROM insurance_approvals WHERE ($1::int IS NULL OR insurance_company_id=$1) AND ($2::text IS NULL OR currency=$2)
+      GROUP BY insurance_company_id,currency
+      UNION ALL
+      SELECT insurance_company_id AS company_id,currency,0::bigint AS approval_count,0::bigint AS approval_rows,COUNT(*) AS payment_rows,
+        0::numeric AS approved_minor,COALESCE(SUM(amount_minor) FILTER(WHERE kind='payment'),0) AS collected_minor,
+        COALESCE(SUM(amount_minor) FILTER(WHERE kind='refund'),0) AS refunded_minor
+      FROM insurance_payments WHERE ($1::int IS NULL OR insurance_company_id=$1) AND ($2::text IS NULL OR currency=$2)
+      GROUP BY insurance_company_id,currency
+    ) SELECT company_id,currency,SUM(approval_count)::text AS approval_count,SUM(approval_rows)::text AS approval_rows,
+       SUM(payment_rows)::text AS payment_rows,SUM(approved_minor)::text AS approved_minor,
+       SUM(collected_minor)::text AS collected_minor,SUM(refunded_minor)::text AS refunded_minor
+      FROM all_groups GROUP BY company_id,currency ORDER BY company_id,currency
+    `,[filters.companyId??null,filters.currency??null]);
+  // Reads are serialized by the caller-owning snapshot; no independent pool
+  // reads can race authority revocation, payment posting or an approval void.
+  const approvals=await listInsuranceApprovals({companyId:filters.companyId,currency:filters.currency,status:"all"},client,{limit,offset:approvalOffset});
+  const payments=await listInsurancePayments({companyId:filters.companyId,currency:filters.currency},client,{limit,offset:paymentOffset});
+  const grand=new Map<Currency,InsurerCurrencySummary>(), byCompany=new Map<number,InsurerCurrencySummary[]>();
+  let totalApprovals=0,totalPayments=0;
+  const sum=(a:number,b:number)=>toMinor(String(BigInt(a)+BigInt(b)));
+  for(const row of rows){
+    const currency=requireCurrency(row.currency,"كشف ذمم التأمين",row.company_id);
+    const approvalCount=toMinor(row.approval_count),paymentCount=toMinor(row.payment_rows);
+    totalApprovals=sum(totalApprovals,toMinor(row.approval_rows));totalPayments=sum(totalPayments,paymentCount);
+    // A void-only company/currency has historical rows, but no active balance.
+    if(approvalCount===0&&paymentCount===0)continue;
+    const approvedMinor=toMinor(row.approved_minor),collectedMinor=toMinor(row.collected_minor),refundedMinor=toMinor(row.refunded_minor);
+    const netCollectedMinor=Math.max(0,collectedMinor-refundedMinor);
+    const bucket={currency,approvalCount,approvedMinor,collectedMinor,refundedMinor,netCollectedMinor,remainingMinor:Math.max(0,approvedMinor-netCollectedMinor)};
+    byCompany.set(row.company_id,[...(byCompany.get(row.company_id)??[]),bucket]);
+    const totals=grand.get(currency);
+    if(!totals)grand.set(currency,{...bucket});else for(const key of ["approvalCount","approvedMinor","collectedMinor","refundedMinor","netCollectedMinor","remainingMinor"] as const)totals[key]=sum(totals[key],bucket[key]);
+  }
+  const statements=targetCompanies.map(company=>({
+    company,byCurrency:CURRENCIES.flatMap(currency=>(byCompany.get(company.id)??[]).filter(row=>row.currency===currency)),
+    approvals:approvals.filter(a=>a.insuranceCompanyId===company.id),payments:payments.filter(p=>p.insuranceCompanyId===company.id),
+  }));
+  return {statements,totalsByCurrency:CURRENCIES.flatMap(currency=>{const value=grand.get(currency);return value?[value]:[];}),
+    pagination:{approvals:{offset:approvalOffset,limit,total:totalApprovals},payments:{offset:paymentOffset,limit,total:totalPayments}}};
 }
 
 // ── اشتقاق القيود المحاسبية التلقائية لليومية وميزان المراجعة ────────────────

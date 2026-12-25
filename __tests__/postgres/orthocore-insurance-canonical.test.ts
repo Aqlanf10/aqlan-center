@@ -519,3 +519,62 @@ describe("Canonical Insurance & OrthoCore acceptance on PostgreSQL 18", () => {
     expect(blindBody.workspace).toBeUndefined();
   });
 });
+
+it("over 500 insurer approvals and receipts: exact complete native-currency totals, independent stable pages, and no hidden refund eligibility",async()=>{
+  const getReport=(query:string="",actor:Key="financeReporter")=>asActor(actor,()=>insRoutes.canonicalInsuranceReceivablesGet(new Request("http://localhost/api/insurance/receivables"+query)));
+  const baseline=await (await getReport())!.json();
+  const company=(await fx.pool.query<{id:number}>(`INSERT INTO insurance_companies(name,code,default_currency,created_by) VALUES('SYN pagination insurer','SYN-PAGE-U','USD','synthetic') RETURNING id`)).rows[0].id;
+  const patient=(await fx.pool.query<{id:number}>(`INSERT INTO patients(patient_number,full_name) VALUES('SYN-PAGE-P','SYN page patient') RETURNING id`)).rows[0].id;
+  for(const [currency,n,approved,paid] of [["USD",505,100,40],["SAR",2,600,200]] as const){
+    await fx.pool.query(`WITH inserted AS (
+      INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      SELECT 'SYN-PAGE-'||$1||'-'||g,$2,$1,0,$3,'open','synthetic' FROM generate_series(1,$4::int) g RETURNING id,invoice_number
+    ) INSERT INTO insurance_approvals(insurance_company_id,insurer_name_snapshot,patient_id,invoice_id,approval_number,approval_date,approved_minor,currency,recorded_by)
+       SELECT $5,'SYN pagination insurer',$2,id,'APR-'||invoice_number,'2026-01-01',$3,$1,'synthetic' FROM inserted`,[currency,patient,approved,n,company]);
+    await fx.pool.query(`INSERT INTO insurance_payments(receipt_number,insurance_company_id,approval_id,invoice_id,patient_id,kind,amount_minor,currency,method,payment_date,recorded_by)
+      SELECT 'SYN-PAGE-REC-'||id,insurance_company_id,id,invoice_id,patient_id,'payment',$3,currency,'transfer','2026-01-01','synthetic'
+      FROM insurance_approvals WHERE insurance_company_id=$1 AND currency=$2 ORDER BY id`,[company,currency,paid]);
+  }
+  const oldest=(await fx.pool.query<{id:number}>(`SELECT id FROM insurance_payments WHERE insurance_company_id=$1 AND currency='USD' ORDER BY id LIMIT 1`,[company])).rows[0].id;
+  // The full refund falls on page 1; the original payment is on the last page.
+  // No page-local projection may make it refundable a second time.
+  await fx.pool.query(`INSERT INTO insurance_payments(receipt_number,insurance_company_id,approval_id,invoice_id,patient_id,kind,reversal_of_id,amount_minor,currency,method,payment_date,recorded_by)
+    SELECT 'SYN-PAGE-REFUND',insurance_company_id,approval_id,invoice_id,patient_id,'refund',id,amount_minor,currency,'transfer','2026-02-01','synthetic' FROM insurance_payments WHERE id=$1`,[oldest]);
+  const filter=`?companyId=${company}`;
+  const response=await getReport(filter);
+  expect(response?.status).toBe(200);expect(response?.headers.get("cache-control")).toContain("no-store");
+  const first=await response!.json();
+  const usd={currency:"USD",approvalCount:505,approvedMinor:50500,collectedMinor:20200,refundedMinor:40,netCollectedMinor:20160,remainingMinor:30340};
+  const sar={currency:"SAR",approvalCount:2,approvedMinor:1200,collectedMinor:400,refundedMinor:0,netCollectedMinor:400,remainingMinor:800};
+  expect(first.totalsByCurrency).toEqual([sar,usd]);
+  expect(first.statements[0].byCurrency).toEqual([sar,usd]);
+  expect(first.pagination).toEqual({approvals:{offset:0,limit:100,total:507},payments:{offset:0,limit:100,total:508}});
+  expect(first.statements[0].approvals.length).toBe(100);expect(first.statements[0].payments.length).toBe(100);
+  const approvalIds=new Set<number>(),paymentIds=new Set<number>();
+  for(let offset=0;offset<507;offset+=100){
+    const r=await getReport(filter+`&approvalOffset=${offset}&paymentOffset=${offset}`);
+    expect(r?.status).toBe(200);const page=await r!.json();
+    expect(page.totalsByCurrency).toEqual(first.totalsByCurrency);
+    expect(page.pagination.approvals.offset).toBe(offset);expect(page.pagination.payments.offset).toBe(offset);
+    for(const row of page.statements[0].approvals){expect(approvalIds.has(row.id)).toBe(false);approvalIds.add(row.id);}
+    for(const row of page.statements[0].payments){expect(paymentIds.has(row.id)).toBe(false);paymentIds.add(row.id);}
+  }
+  expect(approvalIds.size).toBe(507);expect(paymentIds.size).toBe(508);
+  const independentlyPaged=await (await getReport(filter+"&approvalOffset=500"))!.json();
+  expect(independentlyPaged.statements[0].approvals).toHaveLength(7);expect(independentlyPaged.statements[0].payments).toEqual(first.statements[0].payments);
+  const last=await (await getReport(filter+"&currency=USD&paymentOffset=500","owner"))!.json();
+  expect(last.statements[0].payments.some((p:{id:number})=>p.id===oldest)).toBe(true);
+  expect(last.statements[0].payments.some((p:{kind:string})=>p.kind==="refund")).toBe(false);
+  expect(last.actionAccess.refundPaymentIds).not.toContain(oldest);
+  expect(last.actionAccess.refundPaymentIds.length).toBeGreaterThan(0);
+  expect(last.totalsByCurrency).toEqual([usd]);
+  const all=await (await getReport())!.json();
+  for(const addition of [sar,usd]){
+    const before=baseline.totalsByCurrency.find((t:{currency:string})=>t.currency===addition.currency);
+    const after=all.totalsByCurrency.find((t:{currency:string})=>t.currency===addition.currency);
+    for(const key of ["approvalCount","approvedMinor","collectedMinor","refundedMinor","netCollectedMinor","remainingMinor"] as const)expect(after[key]-(before?.[key]??0)).toBe(addition[key]);
+  }
+  for(const query of ["?approvalOffset=-1","?paymentOffset=1.5","?approvalOffset=0&approvalOffset=1","?companyId=-1","?currency=XXX"]){
+    const refused=await getReport(query);expect(refused?.status).toBe(400);expect(refused?.headers.get("cache-control")).toContain("no-store");
+  }
+});
