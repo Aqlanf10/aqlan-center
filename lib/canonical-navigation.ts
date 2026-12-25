@@ -102,6 +102,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/settings/material-rates", exact: true, label: "نسب إهلاك المواد", anyOf: ["settings.view", "finance.cost-prices.view"], description: "عرض النسب عند اجتماع منحتي الإعدادات والتكلفة، والتعديل بإذن مستقل." },
  { href: "/settings/plan-templates", exact: true, label: "قوالب خطط العلاج", anyOf: ["clinical.plans.view"], description: "القوالب السريرية؛ التعديل من إعدادات التشغيل وفق الإذن وإصدار الإعداد." },
  { href: "/settings/service-materials", exact: true, label: "مواد الخدمات", anyOf: ["finance.cost-prices.view"], description: "قراءة ارتباطات المواد بالخدمات وفق منحة التكلفة؛ التعديل من الواجهة غير معتمد بعد." },
+ { href: "/settings/backup", exact: true, label: "حالة النسخ الاحتياطي", anyOf: [], ownerOnly: true, description: "حالة السجل والتخزين للمالك الموثق؛ قراءة فقط دون تنزيل أو تنفيذ أو استعادة." },
  { href: "/settings/readiness", exact: true, label: "جاهزية التشغيل", anyOf: ["audit.view"], description: "فحص الإعدادات والتخزين والجاهزية بحسب صلاحية التدقيق؛ لا يشغّل النسخ أو الاستعادة." },
  { href: "/settings/audit", exact: true, label: "سجل التدقيق", anyOf: ["audit.view"], description: "قراءة سجل العمليات بالإسقاط المصرح؛ لا تعديل أو حذف مباشر للسجل." },
  { href: "/settings/history", exact: true, label: "سجل تغييرات الإعدادات", anyOf: ["audit.view"], description: "مراجعة التغييرات؛ استعادة قيمة فقط عند السماح بها من الخادم." },

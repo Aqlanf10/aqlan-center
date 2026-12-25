@@ -22,7 +22,10 @@ describe("native chrome keeps canonical authority", () => {
     expect(canonicalDestinationAllowed("/settings/audit", ["audit.view"], false)).toBe(true);
     expect(canonicalDestinationAllowed("/settings/readiness", ["audit.view"], false)).toBe(true);
     expect(canonicalDestinationAllowed("/settings/readiness", ["settings.view"], false)).toBe(false);
-    for (const held of ["/settings/backup", "/settings/export", "/settings/reset", "/settings/import"]) {
+    expect(canonicalDestinationAllowed("/settings/backup", ["settings.view", "staff.permissions.edit"], false)).toBe(false);
+    expect(canonicalDestinationAllowed("/settings/backup", [], true)).toBe(true);
+    expect(canonicalDestinationAllowed("/settings/backup/restore", [], true)).toBe(false);
+    for (const held of ["/settings/export", "/settings/reset", "/settings/import"]) {
       expect(canonicalDestinationAllowed(held, [], true)).toBe(false);
     }
   });

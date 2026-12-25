@@ -556,6 +556,7 @@ export default function SettingsPage() {
               ...SPECIALIZED_LINKS.map(([href, label]) => [href, label] as [string, string]),
               ["/settings/patient-numbering", "ترقيم ملفات المرضى والأرشفة"],
               ["/settings/history", "سجل تغييرات الإعدادات"],
+              ["/settings/backup", "حالة النسخ الاحتياطي (قراءة فقط)"],
               ["/settings/audit", "سجل التدقيق"],
               ["/inventory/procurement/setup", "تهيئة المواد والمواقع"],
               ["/inventory/review", "مراجعة تقييم المخزون"],
