@@ -69,7 +69,7 @@ export const FINANCE_PILLARS: FinancePillar[] = [
     links: [
       { href: "/finance/accounting", label: "الدفاتر والقيود المحاسبية", description: "ميزان المراجعة، الأستاذ العام، وقائمة الدخل والأرباح" },
       { href: "/finance/opening", label: "الأرصدة الافتتاحية", description: "أرصدة بداية الفترة للصناديق والجهات والمصارف" },
-      { href: "/finance/fx", label: "إعادة تقييم العملات", description: "معالجة فروق أسعار الصرف للعملات الأجنبية" },
+      { href: "/finance/fx", label: "مراكز العملات الأجنبية", description: "ترجمة للعلم بسعر الإعدادات دون ترحيل" },
       { href: "/finance/reports", label: "التقارير المالية التحليلية", description: "صافي دخل المركز، التدفقات النقدية، والمؤشرات" },
     ],
   },
@@ -96,7 +96,7 @@ const ORDERED_LINKS: { href: string; label: string; group: string; pillarId: "ca
   // ٤. المحاسبة والرقابة والتقارير
   { href: "/finance/accounting", label: "الدفاتر المحاسبية", group: "المحاسبة والتقارير", pillarId: "gl" },
   { href: "/finance/opening", label: "الأرصدة الافتتاحية", group: "المحاسبة والتقارير", pillarId: "gl" },
-  { href: "/finance/fx", label: "إعادة التقييم", group: "المحاسبة والتقارير", pillarId: "gl" },
+  { href: "/finance/fx", label: "مراكز العملات", group: "المحاسبة والتقارير", pillarId: "gl" },
   { href: "/finance/reports", label: "التقارير المالية", group: "المحاسبة والتقارير", pillarId: "gl" },
 ];
 

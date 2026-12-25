@@ -12,6 +12,10 @@ assertRealPostgresUrl();
 stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-finance-g4-9798-xyz");
 
+import { NextRequest } from "next/server";
+import type { VerifiedDurableSession } from "../../lib/staff-durable-session";
+let activeEnvelope:{kind:"canonical";handle:VerifiedDurableSession}|{kind:"denied"}={kind:"denied"};
+vi.mock("../../lib/staff-session-admission",()=>({selectRequestStaffEnvelope:async()=>activeEnvelope}));
 const db = await import("../../lib/db");
 const ops = await import("../../lib/canonical-finance-operations");
 const acc = await import("../../lib/canonical-accounting-commissions");
@@ -473,4 +477,35 @@ describe("Slice 98: accounting journal, financial summary report & commissions",
     );
     expect(listedOverrides.overrides.some((o: { id: number }) => o.id === createdOverride.override.id)).toBe(true);
   });
+});
+
+it("FX and expense categories HTTP: exact grants, no-store, no posting, malformed budgets never become zero",async()=>{
+  const fxRoute=await import("../../app/api/finance/fx/route");
+  const categories=await import("../../app/api/finance/expense-categories/route");
+  const request=(path:string,method="GET",body?:unknown)=>new NextRequest("http://localhost"+path,{method,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+  const check=async(response:Response,status:number)=>{
+    expect(response.status).toBe(status);expect(response.headers.get("Cache-Control")).toContain("no-store");
+    return response.json();
+  };
+  try{
+    activeEnvelope={kind:"canonical",handle:await fx.session("reconciler")};
+    const before=await q("SELECT id FROM journal_manual ORDER BY id");
+    expect(await check(await fxRoute.GET(request("/api/finance/fx")),200)).toMatchObject({mode:"translation_only",positions:expect.any(Array)});
+    expect(await check(await fxRoute.POST(request("/api/finance/fx","POST",{currency:"USD"})),409)).toMatchObject({reason:"native_ledger"});
+    expect(await q("SELECT id FROM journal_manual ORDER BY id")).toEqual(before);
+    await check(await categories.GET(request("/api/finance/expense-categories")),403);
+    activeEnvelope={kind:"canonical",handle:await fx.session("expViewer")};
+    expect(await check(await categories.GET(request("/api/finance/expense-categories")),200)).toMatchObject({visibility:"full"});
+    await check(await fxRoute.GET(request("/api/finance/fx")),403);
+    await check(await categories.POST(request("/api/finance/expense-categories","POST",{name:"SYN denied",accountCode:"5502"})),403);
+    activeEnvelope={kind:"canonical",handle:await fx.session("finSettings")};
+    const created=await check(await categories.POST(request("/api/finance/expense-categories","POST",{key:"syn_budget_verification",name:"SYN budget verification",accountCode:"5502",monthlyBudgetMinor:12345})),200);
+    const id=created.category.id;
+    for(const malformed of ["bad","",null,-1,1.5]){
+      await check(await categories.PATCH(request("/api/finance/expense-categories","PATCH",{id,monthlyBudgetMinor:malformed})),400);
+    }
+    expect(await q("SELECT monthly_budget_minor::int AS n FROM expense_categories WHERE id=$1",[id])).toEqual([{n:12345}]);
+    await check(await categories.PATCH(request("/api/finance/expense-categories","PATCH",{updates:[{id,monthlyBudgetMinor:0}]})),200);
+    expect(await q("SELECT monthly_budget_minor::int AS n FROM expense_categories WHERE id=$1",[id])).toEqual([{n:0}]);
+  }finally{activeEnvelope={kind:"denied"};}
 });

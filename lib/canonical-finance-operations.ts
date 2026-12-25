@@ -428,6 +428,13 @@ export async function readCanonicalExpenseCategories(session: VerifiedDurableSes
   }, { errorPrefix: "STAFF_READ", maxBytes: MAX_BYTES });
 }
 
+function optionalBudgetMinor(value: unknown): number | undefined {
+  if(value===undefined)return undefined;
+  const amount=typeof value==="number"?value:typeof value==="string"&&/^\d+$/.test(value.trim())?Number(value.trim()):NaN;
+  if(!Number.isSafeInteger(amount)||amount<0)throw badRequest("invalid_budget_minor","قيمة الميزانية غير صحيحة؛ الصفر يُدخل صراحةً.");
+  return amount;
+}
+
 export async function commandCanonicalExpenseCategoryCreateOrSync(
   session: VerifiedDurableSession,
   body: Record<string, unknown>,
@@ -473,8 +480,8 @@ export async function commandCanonicalExpenseCategoryCreateOrSync(
       name,
       categoryGroup: typeof body.categoryGroup === "string" ? body.categoryGroup : undefined,
       accountCode,
-      monthlyBudgetMinor: Number(body.monthlyBudgetMinor) || 0,
-      annualBudgetMinor: Number(body.annualBudgetMinor) || 0,
+      monthlyBudgetMinor: optionalBudgetMinor(body.monthlyBudgetMinor) ?? 0,
+      annualBudgetMinor: optionalBudgetMinor(body.annualBudgetMinor) ?? 0,
       budgetCurrency,
       autoPostJournal: body.autoPostJournal !== false,
       description: typeof body.description === "string" ? body.description : null,
@@ -512,8 +519,8 @@ export async function commandCanonicalExpenseCategoryUpdate(
         name: typeof item.name === "string" ? item.name : undefined,
         categoryGroup: typeof item.categoryGroup === "string" ? item.categoryGroup : undefined,
         accountCode: typeof item.accountCode === "string" ? item.accountCode : undefined,
-        monthlyBudgetMinor: item.monthlyBudgetMinor !== undefined ? Number(item.monthlyBudgetMinor) : undefined,
-        annualBudgetMinor: item.annualBudgetMinor !== undefined ? Number(item.annualBudgetMinor) : undefined,
+        monthlyBudgetMinor: optionalBudgetMinor(item.monthlyBudgetMinor),
+        annualBudgetMinor: optionalBudgetMinor(item.annualBudgetMinor),
         isActive: typeof item.isActive === "boolean" ? item.isActive : undefined,
         autoPostJournal: typeof item.autoPostJournal === "boolean" ? item.autoPostJournal : undefined,
       }))
@@ -541,8 +548,8 @@ export async function commandCanonicalExpenseCategoryUpdate(
       name: typeof body.name === "string" ? body.name : undefined,
       categoryGroup: typeof body.categoryGroup === "string" ? body.categoryGroup : undefined,
       accountCode: typeof body.accountCode === "string" ? body.accountCode : undefined,
-      monthlyBudgetMinor: body.monthlyBudgetMinor !== undefined ? Number(body.monthlyBudgetMinor) : undefined,
-      annualBudgetMinor: body.annualBudgetMinor !== undefined ? Number(body.annualBudgetMinor) : undefined,
+      monthlyBudgetMinor: optionalBudgetMinor(body.monthlyBudgetMinor),
+      annualBudgetMinor: optionalBudgetMinor(body.annualBudgetMinor),
       budgetCurrency: isCurrency(body.budgetCurrency) ? body.budgetCurrency : undefined,
       isActive: typeof body.isActive === "boolean" ? body.isActive : undefined,
       autoPostJournal: typeof body.autoPostJournal === "boolean" ? body.autoPostJournal : undefined,

@@ -12,6 +12,9 @@ import { waitForBlockedBy } from "./_canonical-ready-fixture";
 assertRealPostgresUrl();
 stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-services-2026-xyz");
+import type { VerifiedDurableSession } from "../../lib/staff-durable-session";
+let activeEnvelope:{kind:"canonical";handle:VerifiedDurableSession}|{kind:"denied"}={kind:"denied"};
+vi.mock("../../lib/staff-session-admission",()=>({selectRequestStaffEnvelope:async()=>activeEnvelope}));
 const db = await import("../../lib/db");
 const services = await import("../../lib/canonical-services");
 
@@ -212,4 +215,27 @@ describe("service materials", () => {
     } finally { holder.release(); await side.end(); }
     expect(await q("SELECT id FROM service_materials WHERE service_id=$1", [id])).toEqual([]);
   });
+});
+
+it("service prices HTTP: clinical catalogue never contains prices and writes require the independent edit grant",async()=>{
+  const route=await import("../../app/api/services/route");
+  const request=(path:string,method="GET",body?:unknown)=>new Request("http://localhost"+path,{method,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+  const check=async(response:Response,status:number)=>{
+    expect(response.status).toBe(status);expect(response.headers.get("Cache-Control")).toContain("no-store");return response.json();
+  };
+  try{
+    activeEnvelope={kind:"canonical",handle:await fx.session("documenter")};
+    await check(await route.GET(request("/api/services?all=1")),403);
+    const catalogue=await check(await route.GET(request("/api/services?catalogue=1")),200);
+    for(const row of catalogue)expect(Object.keys(row).sort()).toEqual(["category","id","name","sortOrder"]);
+    activeEnvelope={kind:"canonical",handle:await fx.session("viewer")};
+    const priced=await check(await route.GET(request("/api/services?all=1")),200);
+    expect(priced.find((row:{id:number})=>row.id===ctx.priced)).toHaveProperty("priceMinor",expect.any(Number));
+    await check(await route.POST(request("/api/services","POST",{name:"SYN denied",category:"filling",price:"10"})),403);
+    activeEnvelope={kind:"canonical",handle:await fx.session("editor")};
+    const created=await check(await route.POST(request("/api/services","POST",{name:"SYN HTTP verified price",category:"filling",price:"١٢٣٤"})),201);
+    expect(created).toMatchObject({priceMinor:1234,priceConfigured:true});
+    await check(await route.POST(request("/api/services","POST",{name:"SYN invalid price",category:"filling",price:"abc"})),400);
+    expect(await q("SELECT id FROM services WHERE name='SYN invalid price'")).toEqual([]);
+  }finally{activeEnvelope={kind:"denied"};}
 });

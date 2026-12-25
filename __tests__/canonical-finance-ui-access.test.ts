@@ -12,3 +12,13 @@ it("keeps patient ledger, supplier settlement and shift operation authorities in
   expect(access({role:"accountant",capabilities:["finance.suppliers.view","finance.expenses.create"]})).toMatchObject({parties:true,settlePayable:true,recordPayable:false,overrideRate:false,manageParties:false});
   expect(access({role:"accountant",capabilities:["finance.reconciliation.view"]})).toMatchObject({reconciliation:true,operateShift:false});
 });
+
+it("gates the three familiar price/budget/FX views independently of role labels and never exposes edit/export by read alone",()=>{
+  expect(access({role:"admin",capabilities:[]})).toMatchObject({fx:false,expenseCategories:false,services:false,editExpenseCategories:false,editServices:false,exportExpenseCategories:false});
+  expect(access({role:"doctor",capabilities:["clinical.visits.document"]}).services).toBe(false);
+  expect(access({role:"reception",capabilities:["finance.service-prices.view","finance.service-prices.edit"]})).toMatchObject({services:true,editServices:true,fx:false,expenseCategories:false});
+  expect(access({role:"accountant",capabilities:["finance.expenses.view","finance.reconciliation.view"]})).toMatchObject({fx:true,expenseCategories:true,editExpenseCategories:false,exportExpenseCategories:false,services:false});
+  expect(access({role:"accountant",capabilities:["finance.expenses.view","settings.finance.edit","reports.export"]})).toMatchObject({expenseCategories:true,editExpenseCategories:true,exportExpenseCategories:true});
+  expect(access({role:"admin",capabilities:["settings.finance.edit","finance.export","finance.fx.manage"]})).toMatchObject({fx:false,expenseCategories:false,editExpenseCategories:false,exportExpenseCategories:false});
+  expect(access({role:"admin",isOwner:true})).toMatchObject({fx:true,expenseCategories:true,editExpenseCategories:true,exportExpenseCategories:true,services:true,editServices:true});
+});

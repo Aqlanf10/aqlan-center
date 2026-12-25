@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CURRENCY_LABEL, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { friendlyDateLong } from "@/lib/reminders";
@@ -41,7 +44,26 @@ interface Report {
   historicalRevaluations: HistoricalEntry[];
 }
 
+function validReport(value: unknown): value is Report {
+  if (!value || typeof value !== "object") return false;
+  const r=value as Partial<Report>;
+  const minor=(n:unknown)=>typeof n==="number"&&Number.isSafeInteger(n);
+  const nullableMinor=(n:unknown)=>n===null||minor(n);
+  return r.mode==="translation_only"&&isCurrency(r.baseCurrency)&&typeof r.asOf==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(r.asOf)
+    &&Array.isArray(r.positions)&&r.positions.every(p=>p&&isCurrency(p.currency)&&minor(p.cashMinor)&&minor(p.clearingMinor)
+      &&(p.rate===null||typeof p.rate==="number"&&Number.isFinite(p.rate)&&p.rate>0)
+      &&nullableMinor(p.translatedCashMinor)&&nullableMinor(p.translatedClearingMinor)
+      &&(p.rate!==null||p.translatedCashMinor===null&&p.translatedClearingMinor===null))
+    &&Array.isArray(r.historicalRevaluations)&&r.historicalRevaluations.every(e=>e&&minor(e.entryId)&&typeof e.date==="string"&&typeof e.description==="string"
+      &&Array.isArray(e.lines)&&e.lines.every(l=>l&&isCurrency(l.currency)&&typeof l.accountCode==="string"&&minor(l.amountMinor)&&["debit","credit"].includes(l.side)));
+}
+
 export default function FxPage() {
+  const session=useSession();
+  if (session?.canonical && !canonicalFinanceScreenAccess(session).fx) return <p role="alert" className="p-4">لا تملك صلاحية عرض مراكز العملات.</p>;
+  return <FxReportPage key={JSON.stringify([session?.username,session?.canonical,session?.isOwner,[...(session?.capabilities??[])].sort()])} canonical={session?.canonical===true}/>;
+}
+function FxReportPage({canonical}:{canonical:boolean}) {
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +80,8 @@ export default function FxPage() {
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       if (sequence !== loadSequence.current) return;
-      setReport(payload as Report);
+      if (!validReport(payload)) throw new Error("تعذّر التحقق من بيانات مراكز العملات.");
+      setReport(payload);
       setError(null);
     } catch (loadError) {
       if (sequence !== loadSequence.current) return;
@@ -69,7 +92,7 @@ export default function FxPage() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { loadSequence.current++; }; }, [load]);
 
   const base: Currency = isCurrency(report?.baseCurrency) ? report.baseCurrency : "YER";
 
@@ -78,9 +101,10 @@ export default function FxPage() {
       <PageHeader
         title="العملات الأجنبية"
         subtitle={`${report ? friendlyDateLong(report.asOf) : "…"} — ما نملكه من كل عملة، وقيمته بسعر اليوم للعلم`}
-        links={financeLinks("/finance/fx")}
+        links={canonical?undefined:financeLinks("/finance/fx")}
       />
 
+      {canonical && <FinanceNavigation currentHref="/finance/fx"/>}
       {error ? (
         <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}
           <button type="button" onClick={() => void load()} className="ms-3 underline">إعادة المحاولة</button>
