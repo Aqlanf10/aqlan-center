@@ -398,6 +398,7 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
   const [receipt, setReceipt] = useState<number | null>(null);
   const [labOrdersOpen,setLabOrdersOpen]=useState(false);
   const [collectionNotice,setCollectionNotice]=useState<string|null>(null);
+  const [collectionConfirmed,setCollectionConfirmed]=useState(false);
   const pendingReceipt=useRef<number|null>(null);
   const sequence = useRef(0);
   const read = useCallback(async () => {
@@ -415,7 +416,16 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
       if (current !== sequence.current) return;
       if (!isLedgerRead(payload) || !payload.balances || payload.invoices.some(row=>row.patientId!==patientId) || payload.payments.some(row=>row.patientId!==patientId) || payload.openings?.some(row=>row.patientId!==patientId) || (payload.opening && payload.opening.patientId!==patientId)) throw new Error("تعذّر التحقق من الأرصدة بعملاتها المستقلة.");
       setLedger(payload);
-      if (pendingReceipt.current !== null && payload.payments.some(payment=>payment.id===pendingReceipt.current)) { setReceipt(pendingReceipt.current); pendingReceipt.current=null; setCollectionNotice(null); }
+      // CollectPaymentModal invokes onSuccess exclusively for a durable, exact
+      // payment acknowledgment. A collector may not have a payment-list grant.
+      // After a fresh, validated ledger read, that confirmed write is enough;
+      // payment-list readers additionally verify the exact row in their view.
+      if (pendingReceipt.current !== null && (!canPayment || payload.payments.some(payment=>payment.id===pendingReceipt.current))) {
+        setReceipt(pendingReceipt.current);
+        pendingReceipt.current=null;
+        setCollectionNotice(null);
+        setCollectionConfirmed(true);
+      }
       return payload;
     } catch (failure) {
       if (current === sequence.current) {
@@ -424,7 +434,7 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
         setError(failure instanceof Error ? failure.message : "تعذّر تحميل حساب المريض.");
       }
     } finally { if (current === sequence.current) setLoading(false); }
-  }, [canRead, patientId]);
+  }, [canRead, canPayment, patientId]);
   useEffect(() => { void read(); return () => { ++sequence.current; }; }, [read]);
   const canLeave = useCallback(() => !collectOpen, [collectOpen]);
   useLayoutEffect(() => onNavigationGuardChange?.(canLeave), [canLeave, onNavigationGuardChange]);
@@ -449,15 +459,16 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
         <span className="mr-2 rounded-full bg-white/70 px-2 py-0.5 text-[11px] font-bold text-slate-600">{CURRENCY_LABEL[currency]}</span></p>
       <p className="mt-1 text-[11px] font-bold text-slate-500 tabular-nums">مفوتر {formatMoney(bucket.billedMinor, currency)} · محصّل من المريض {formatMoney(bucket.collectedMinor, currency)}{bucket.openingMinor !== 0 ? ` · رصيد افتتاحي ${formatMoney(bucket.openingMinor, currency)}` : ""}</p>
     </div>)}
+    {collectionConfirmed && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">سُجّلت الدفعة وحُدّث حساب المريض.</p>}
     {collectionNotice && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">{collectionNotice}</p>}
     <div className="flex flex-wrap gap-2">
-      {canCollect ? <button type="button" data-testid="patient-account-collect" className="min-h-11 rounded-xl bg-brand-orange px-4 text-xs font-bold text-white" disabled={collectionNotice!==null} onClick={() => setCollectOpen(true)}>قبض دفعة</button> : null}
+      {canCollect ? <button type="button" data-testid="patient-account-collect" className="min-h-11 rounded-xl bg-brand-orange px-4 text-xs font-bold text-white" disabled={collectionNotice!==null} onClick={() => { setCollectionConfirmed(false); setReceipt(null); setCollectOpen(true); }}>قبض دفعة</button> : null}
       <a href={`/print/statement/${patientId}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-navy-800">كشف حساب</a>
       <button type="button" className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-navy-800" onClick={() => void read()}>تحديث الحساب</button>
       {receipt !== null && (canPrintOwn || canPrintAll) ? <a href={`/print/receipt/${receipt}`} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-xs font-bold text-emerald-800">طباعة السند</a> : null}
     </div>
     {canCollect ? <CollectPaymentModal patientId={patientId} patientName={displayPatientName ?? "المريض"} isOpen={collectOpen} receiptAllowed={false}
-      onClose={() => setCollectOpen(false)} onSuccess={id => { setCollectOpen(false); setReceipt(null); pendingReceipt.current=id; setCollectionNotice("وصل إقرار الحفظ؛ جارٍ التحقق من السند في الحساب. لا تكرّر التحصيل."); void read(); onClinicalChange?.(); }}
+      onClose={() => setCollectOpen(false)} onSuccess={id => { setCollectOpen(false); setReceipt(null); setCollectionConfirmed(false); pendingReceipt.current=id; setCollectionNotice("وصل إقرار الحفظ؛ جارٍ التحقق من تحديث الحساب. لا تكرّر التحصيل."); void read(); onClinicalChange?.(); }}
       invoices={ledger.invoices.filter(invoice => invoice.status === "open")}
       plans={ledger.plans.filter(plan => plan.status === "active" && !plan.legacy).map(plan => ({ id: plan.id, title: canPlan ? plan.title : `اتفاق رقم ${plan.id}`, baseCurrency: plan.baseCurrency }))}
       openings={(ledger.legacyOpeningPositions ?? []).filter(opening => opening.remainingMinor > 0 && ledger.balances![opening.currency].dueMinor > 0).map(opening => ({currency: opening.currency, dueMinor: Math.min(opening.remainingMinor, ledger.balances![opening.currency].dueMinor)}))} /> : null}
@@ -466,6 +477,14 @@ function CanonicalPatientLedgerContent({ patientId, session, onClinicalChange, o
       <ul className="space-y-2">{ledger.plans.map(plan => <li key={plan.id} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm"><p className="font-bold">{plan.title} · {PLAN_STATUS_LABEL[plan.status]}</p>
         <p className="text-xs text-slate-600">{formatMoney(plan.currentAgreement?.totalMinor ?? plan.totalMinor, plan.baseCurrency ?? ledger.baseCurrency)}</p></li>)}</ul>
     </details> : null}
+    {!canInvoice && <section aria-label="مراجع فواتير الحساب">
+      <h3 className="mb-2 text-sm font-bold">مراجع فواتير الحساب</h3>
+      {ledger.invoices.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-500">لا فواتير في الحساب.</p> :
+        <ul className="space-y-2">{ledger.invoices.map(invoice => <li key={invoice.id} className="rounded-xl border border-slate-200 bg-white p-3 text-sm font-bold" data-testid="account-invoice-reference">
+          <bdi>{invoice.invoiceNumber}</bdi>
+        </li>)}</ul>}
+      <p className="mt-2 text-xs text-slate-500">تفاصيل الفاتورة وطباعتها تتطلب صلاحية عرض الفواتير.</p>
+    </section>}
     {canInvoice ? <section aria-label="الفواتير"><h3 className="mb-2 text-sm font-bold">الفواتير ({ledger.invoices.length})</h3>
       {ledger.invoices.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-500">لا فواتير.</p> : <ul className="space-y-2">{ledger.invoices.map(invoice => <li key={invoice.id} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-bold"><bdi>{invoice.invoiceNumber}</bdi> · {STATUS_LABEL[invoice.status]}</span><bdi className="font-extrabold">{formatMoney(invoiceNet(invoice), invoice.baseCurrency)}</bdi>
