@@ -95,9 +95,9 @@ export function CanonicalCephComparePrint({ pair, patient, settings }: PrintCont
     <PrintHeader settings={settings} title="تقرير مقارنة السجلات السيفالومترية المحفوظة · Saved Cephalometric Comparison" />
     <PrintMetadata><PatientIdentity patient={patient} /><StudyIdentity label="الأقدم" study={pair.before} /><StudyIdentity label="الأحدث" study={pair.after} /></PrintMetadata>
     {(pair.before.status === "draft" || pair.after.status === "draft") && <p style={{ color:"#92400e",fontWeight:800 }}>تتضمن المقارنة مسودة غير معتمدة؛ ليست كل القيم نتائج معتمدة.</p>}
-    <p>{normNotice} الفرق هو الأحدث ناقص الأقدم؛ لا يصدر التقرير حكم تحسّن أو تراجع.</p>
+    <p>{normNotice} الفرق الرقمي حسابي فقط: الأحدث ناقص الأقدم. لا يثبت قابلية المقارنة السريرية إذا كانت الوحدة أو المعايرة التاريخية مجهولة، ولا يصدر حكم تحسّن أو تراجع.</p>
     {pair.rows.length ? <PrintTableFrame><table className="items" data-testid="canonical-ceph-print-comparison">
-      <thead><tr><th>الرمز</th><th>الأقدم</th><th>الأحدث</th><th>الفرق</th></tr></thead>
+      <thead><tr><th>الرمز</th><th>الأقدم</th><th>الأحدث</th><th>الفرق الحسابي فقط</th></tr></thead>
       <tbody>{pair.rows.map(row => <tr key={row.code}><td><bdi>{row.code}</bdi></td><td><bdi>{row.before}</bdi></td><td><bdi>{row.after}</bdi></td><td><bdi>{row.delta}</bdi></td></tr>)}</tbody>
     </table></PrintTableFrame> : <p>لا توجد قياسات محفوظة مشتركة.</p>}
     {pair.onlyBefore.length > 0 && <p>مسجلة في الأقدم فقط، دون فرق: <bdi>{pair.onlyBefore.join("، ")}</bdi></p>}
