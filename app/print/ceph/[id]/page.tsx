@@ -9,6 +9,7 @@ import {
 } from "@/lib/ceph";
 import { PrintFooter, PrintHeader } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
+import { CanonicalCephStudyPrint } from "@/components/CanonicalCephPrint";
 import { requireSession } from "@/lib/session";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
@@ -92,11 +93,7 @@ export default async function CephPrintReportPage({
     const { readCanonicalCephStudyPrint } = await import("@/lib/canonical-print-reads");
     const canonical = await readCanonicalCephStudyPrint(selected.handle, id).catch(() => null);
     if (!canonical) notFound();
-    study = canonical.study as unknown as NonNullable<Awaited<ReturnType<typeof getCephStudy>>>;
-    settings = canonical.settings;
-    patient = canonical.patient;
-    refSet = canonical.refSet;
-    actorUsername = canonical.actorUsername;
+    return <CanonicalCephStudyPrint {...canonical} />;
   } else {
     const session = await requireSession();
     // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.
