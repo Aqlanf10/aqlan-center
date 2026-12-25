@@ -31,6 +31,15 @@ describe('Classic finance links use existing governed grants',()=>{
    for(const [,other] of cases) if(other!==grant) expect(canonicalPageAllowed(page,[other],false,{role:'accountant'})).toBe(false);
   }
  });
+ it('lab accounting uses exact reconciliation read, not clinical lab or admin role',()=>{
+  const page=canonicalPageFor('/finance/lab-accounting')!;
+  expect(page).not.toBeNull();
+  expect(canonicalPageFor('/finance/lab-accounting/extra')).toBeNull();
+  expect(canonicalPageAllowed(page,[],false,{role:'admin'})).toBe(false);
+  expect(canonicalPageAllowed(page,['clinical.lab.view'],false,{role:'doctor'})).toBe(false);
+  expect(canonicalPageAllowed(page,['finance.reconciliation.view'],false,{role:'accountant'})).toBe(true);
+  expect(canonicalPageAllowed(page,[],true)).toBe(true);
+ });
  it('commission statement link inherits only existing commission read grants and is not a navigation entry',()=>{
   const print=canonicalPageFor('/print/commission-statement/12')!;
   expect(print).not.toBeNull();expect(canonicalPageAllowed(print,[],false)).toBe(false);

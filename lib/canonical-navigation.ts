@@ -76,6 +76,7 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/finance/fx", label: "أسعار الصرف", anyOf: ["finance.reconciliation.view"], exact: true, description: "عرض أسعار التحويل؛ لا يُنشئ حركة مالية." },
  { href: "/finance/expense-categories", label: "بنود المصروفات", anyOf: ["finance.expenses.view"], exact: true, description: "عرض دليل المصروفات؛ التعديل والتصدير لهما منح مستقلة." },
  { href: "/finance/services", label: "أسعار الخدمات", anyOf: ["finance.service-prices.view"], exact: true, description: "عرض الأسعار؛ التعديل مرتبط بمنحة مستقلة." },
+ { href: "/finance/lab-accounting", label: "محاسبة المعامل", anyOf: ["finance.reconciliation.view"], exact: true, description: "مطابقة حسابات المعامل بالقيمة المكافئة الأساسية؛ التعديل بمنحة المطابقة المستقلة." },
  { href: "/finance/insurance", label: "ذمم شركات التأمين", anyOf: ["reports.financial.view"], exact: true, description: "كشف ذمم وموافقات وتحصيلات شركات التأمين مصنّفة بكل عملة على حدة." },
  { href: "/finance/insurance/settings", label: "إعدادات شركات التأمين", anyOf: ["finance.parties.manage"], exact: true, description: "شركات التأمين المتعاقدة ونسب التغطية والحسابات المحاسبية المرتبطة." },
  { href: "/patients/[id]", label: "ملف المريض", anyOf: [], record: "patient", pattern: /^\/patients\/[1-9][0-9]{0,9}$/, description: "ملف مريضٍ ضمن نطاق مرضاك." },
@@ -122,7 +123,7 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
   const a = canonicalLeadershipAccess({role: scopes.role ?? "reception", isOwner, capabilities, patientScope: scopes.patientScope, appointmentScope: scopes.appointmentScope});
   return a.finance || a.day || a.lanes.length > 0 || a.lab || a.tasks || a.attendance || a.inventory;
  }
- if (["/finance/accounting", "/finance/debts", "/finance/parties", "/finance/parties/[id]", "/finance/reconciliation", "/finance/fx", "/finance/expense-categories", "/finance/services"].includes(page.href)) {
+ if (["/finance/accounting", "/finance/debts", "/finance/parties", "/finance/parties/[id]", "/finance/reconciliation", "/finance/fx", "/finance/expense-categories", "/finance/services", "/finance/lab-accounting"].includes(page.href)) {
   const a=canonicalFinanceScreenAccess({role:scopes.role ?? "reception",isOwner,capabilities,patientScope:scopes.patientScope,linkedClinician:scopes.linkedClinician});
   if(page.href==="/finance/accounting") return a.accounting;
   if(page.href==="/finance/debts") return a.debt;
@@ -130,6 +131,7 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
   if(page.href==="/finance/fx") return a.fx;
   if(page.href==="/finance/expense-categories") return a.expenseCategories;
   if(page.href==="/finance/services") return a.services;
+  if(page.href==="/finance/lab-accounting") return a.labAccounting;
   return a.parties;
  }
  if (page.href === "/settings/appointment-services" || page.href === "/settings/material-rates") {
