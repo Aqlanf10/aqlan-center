@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canonicalSpecializedSettingsAccess } from "../lib/canonical-specialized-settings-access";
 import { SPECIALTY_LABEL, type AppointmentService } from "../lib/appointment-services";
 import AppointmentServicesPage, {
   ServiceFormFields,
@@ -507,5 +508,28 @@ describe("شاشة خدمات المواعيد — الرسائل وإمكاني
     for (const label of [...pageSource.matchAll(/htmlFor="[^"]+">([^<]+)</g)].map((m) => m[1])) {
       expect(label.trim()).toMatch(ARABIC);
     }
+  });
+});
+
+describe("governed specialized settings controls",()=>{
+  it("separates appointment read, operational rate write and financial policy toggle",()=>{
+    const r=canonicalSpecializedSettingsAccess(["settings.view","finance.cost-prices.view"],false);
+    expect(r).toEqual({appointmentRead:true,appointmentEdit:false,materialRead:true,materialRateEdit:false,materialPolicyEdit:false});
+    expect(canonicalSpecializedSettingsAccess(["settings.view","settings.operational.edit"],false)).toMatchObject({appointmentEdit:true,materialRead:false,materialRateEdit:false});
+    expect(canonicalSpecializedSettingsAccess(["settings.view","finance.cost-prices.view","settings.finance.edit"],false)).toMatchObject({materialPolicyEdit:true,materialRateEdit:false});
+  });
+  it("actual read-only table markup contains no service write or trash actions",()=>{
+    const markup=renderToStaticMarkup(createElement(ServicesTable,{services:CATALOG,canEdit:false}));
+    expect(markup).toContain("data-testid=\"service-name\"");
+    expect(markup).not.toContain("data-testid=\"service-edit\"");
+    expect(markup).not.toContain("data-testid=\"service-toggle\"");
+  });
+  it("governed edit sends only fields changed from the displayed original",async()=>{
+    const original=formFromService(CATALOG[0]);
+    const next={...original,defaultDurationMinutes:"25"};
+    fetchMock.mockResolvedValueOnce(jsonResponse(200,{...CATALOG[0],defaultDurationMinutes:25}));
+    expect((await submitService(next,CATALOG[0].id,original)).ok).toBe(true);
+    const request=fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(request.body))).toEqual({defaultDurationMinutes:25});
   });
 });

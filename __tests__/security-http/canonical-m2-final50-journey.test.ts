@@ -13,6 +13,8 @@ const ACCOUNTS = {
     display: "المالك التجريبي",
   },
   adminZero: { username: "canon-f50-admin-zero", role: "admin", display: "مدير دون منح", grants: {} },
+  costReader: { username:"canon-f50-cost-reader",role:"accountant",display:"قارئ التكلفة",grants:{"settings.view":true,"finance.cost-prices.view":true} },
+  policyEditor: { username:"canon-f50-policy-editor",role:"accountant",display:"محرر سياسة الخصم",grants:{"settings.view":true,"finance.cost-prices.view":true,"settings.finance.edit":true} },
   opsCoord: {
     username: "canon-f50-ops",
     role: "reception",
@@ -192,3 +194,46 @@ it("owner setup status is restricted to the protected canonical owner, not admin
   expect(stale.headers.get("cache-control")).toContain("no-store");
   expect(await journey.ddlLog()).toEqual([]);
 });
+
+it("native specialized settings keep operational and finance controls independent in actual RTL browser", async()=>{
+  const cases=[["owner",true,true,true,true],["opsCoord",true,false,false,false],["costReader",false,true,false,false],["policyEditor",false,true,false,true]] as const;
+  for(const [key,canAppointmentEdit,canReadRates,canWriteRates,canToggle] of cases){
+    const page=await journey.browser.newPage({viewport:key==="owner"?{width:1280,height:820}:{width:390,height:844}});
+    const pricedCalls:string[]=[];
+    page.on("request",r=>{if(new URL(r.url()).pathname==="/api/services")pricedCalls.push(r.url());});
+    try{
+      await journey.browserLogin(page,key);
+      await page.goto(journey.baseUrl+"/settings");
+      await page.getByRole("heading",{name:/إعدادات/}).first().waitFor();
+      await page.locator("main a[href='/settings/appointment-services']").first().waitFor();
+      expect(await page.locator("main a[href='/settings/material-rates']").count()>0).toBe(canReadRates);
+      await page.goto(journey.baseUrl+"/settings/appointment-services");
+      await page.getByRole("heading",{name:"خدمات المواعيد"}).waitFor();
+      await page.getByTestId("no-delete-note").waitFor();
+      await expect.poll(()=>page.getByTestId("add-service").count()).toBe(canAppointmentEdit?1:0);
+      if(!canAppointmentEdit)expect(await page.getByTestId("service-edit").count()+await page.getByTestId("service-toggle").count()).toBe(0);
+      await page.goto(journey.baseUrl+"/settings/material-rates");
+      if(!canReadRates){
+        await page.getByTestId("canonical-workspace").waitFor();
+        expect(await page.getByRole("heading",{name:"نسب إهلاك المواد"}).count()).toBe(0);
+      }else{
+        await page.getByRole("heading",{name:"نسب إهلاك المواد"}).waitFor();
+        // Wait for the fully resolved cost snapshot rather than a loading shell.
+        await page.locator('[data-testid="material-rates-list"][data-loaded="1"]').waitFor();
+        await expect.poll(()=>page.getByTestId("material-rate-editor").count()).toBe(canWriteRates?1:0);
+        await expect.poll(()=>page.getByTestId("material-policy-toggle").count()).toBe(canToggle?1:0);
+        if(key==="owner"){
+          await page.getByLabel("التخصص",{exact:true}).selectOption("__custom");
+          await page.getByLabel("اسم الفئة (لاتيني)").fill("syn-browser");
+          await page.getByLabel("النسبة %").fill("7.5");
+          const [saved]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==="/api/settings/material-rates"&&r.request().method()==="POST"), page.getByRole("button",{name:"حفظ النسبة"}).click()]);
+          expect(saved.status()).toBe(200);
+          await page.getByTestId("material-rates-list").getByText("syn-browser",{exact:true}).waitFor();
+        }
+      }
+      expect(pricedCalls).toEqual([]);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+    }finally{await page.close();}
+  }
+  expect(await journey.ddlLog()).toEqual([]);
+},120_000);
