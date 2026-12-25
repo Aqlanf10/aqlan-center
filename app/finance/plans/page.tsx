@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CURRENCIES, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { installmentReminderText, type PlanStatus } from "@/lib/plans";
 import { useClinicName, useClinicToday, useSetting } from "@/components/SettingsProvider";
 import { friendlyDateLong, toWhatsAppNumber } from "@/lib/reminders";
 import { PageHeader } from "@/components/PageHeader";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
 import { financeLinks } from "@/components/financeLinks";
 import { useSession } from "@/components/SessionProvider";
 
@@ -90,13 +92,19 @@ function formatReminderDate(dateStr: string | null | undefined): { text: string;
 
 export default function PlansPage() {
   const session = useSession();
-  const canSendReminders = session?.role !== "cashier" && session?.role !== "accountant";
+  const access=session?.canonical?canonicalFinanceScreenAccess(session):null;
+  if(access&&!access.installmentPlans)return <p role="alert">لا تملك صلاحية عرض الأقساط المالية.</p>;
+  return <PlansContent key={JSON.stringify([session?.username,session?.role,session?.patientScope,session?.isOwner,session?.canonical,[...(session?.capabilities??[])].sort()])}
+    governed={!!access} canSendReminders={!access&&session?.role!=="cashier"&&session?.role!=="accountant"}/>;
+}
+function PlansContent({governed,canSendReminders}:{governed:boolean;canSendReminders:boolean}) {
   // (TD-05) الأساس دستوري من الكود.
   const clinicName = useClinicName();
   const clinicPhone = useSetting("clinic.phone");
   const today = useClinicToday();
 
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [coverage,setCoverage]=useState<{returned:number;total:number;complete:boolean}|null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("overdue");
@@ -112,27 +120,43 @@ export default function PlansPage() {
   }>({ currentIndex: 0, total: 0, isRunning: false });
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
 
+  const loadSequence=useRef(0);
   const load = useCallback(async () => {
+    const current=++loadSequence.current;
+    if(governed){setPlans([]);setCoverage(null);setError(null);}
+
     setLoading(true);
     try {
       const response = await fetch("/api/plans", { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       if (!Array.isArray(payload.plans) || payload.plans.some((plan: Plan) => !isCurrency(plan.baseCurrency))) throw new Error("عملة الخطة غير صالحة؛ راجع الربط المالي.");
+      if(current!==loadSequence.current)return;
+      if(governed){
+        const coverage=payload.listCoverage;
+        if(payload.canSeeFinancial!==true||payload.projection?.prices!==true||payload.projection?.account!==true
+          ||!coverage||coverage.returned!==payload.plans.length||!Number.isSafeInteger(coverage.total)||coverage.total<coverage.returned
+          ||coverage.complete!==(coverage.total===coverage.returned)
+          ||payload.plans.some((plan:Plan)=>!plan.progress||![plan.totalMinor,plan.progress.overdueMinor,plan.progress.remainingMinor,plan.progress.nextDueAmountMinor,plan.progress.paidCount,plan.progress.count].every(Number.isSafeInteger)))
+          throw new Error("تعذّر التحقق من تفاصيل الأقساط المالية.");
+        setCoverage(coverage);
+      }
       setPlans(payload.plans as Plan[]);
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
+      if(current===loadSequence.current)setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
-      setLoading(false);
+      if(current===loadSequence.current)setLoading(false);
     }
-  }, []);
+  }, [governed]);
 
   useEffect(() => {
     void load();
+    return()=>{++loadSequence.current};
   }, [load]);
 
   const recordReminder = async (planId: number) => {
+    if(!canSendReminders)return;
     try {
       const res = await fetch("/api/plans/reminders", {
         method: "POST",
@@ -233,6 +257,7 @@ export default function PlansPage() {
 
   // Initialize selected for batch modal
   const openBatchModal = () => {
+    if(!canSendReminders)return;
     const ids = new Set(overdueList.map((p) => p.id));
     setSelectedPlanIds(ids);
     setBatchProgress({ currentIndex: 0, total: overdueList.length, isRunning: false });
@@ -258,6 +283,7 @@ export default function PlansPage() {
   };
 
   const runBatchDispatch = async () => {
+    if(!canSendReminders)return;
     const selectedPlans = overdueList.filter((p) => selectedPlanIds.has(p.id));
     if (selectedPlans.length === 0) return;
 
@@ -332,8 +358,8 @@ export default function PlansPage() {
     <main className="mx-auto max-w-5xl p-4 pb-24" dir="rtl">
       <PageHeader
         title="أقساط العلاج"
-        subtitle="الخطط الجارية ومتابعة الأقساط المتأخرة وإصدار التنبيهات التلقائية عبر واتساب"
-        links={financeLinks("/finance/plans")}
+        subtitle={governed?"الخطط الجارية والأقساط المستحقة ضمن نطاقك":"الخطط الجارية ومتابعة الأقساط المتأخرة وإصدار التنبيهات التلقائية عبر واتساب"}
+        links={governed?undefined:financeLinks("/finance/plans")}
       >
         <div className="flex flex-wrap items-center gap-2">
           {canSendReminders && <button
@@ -348,6 +374,8 @@ export default function PlansPage() {
         </div>
       </PageHeader>
 
+      {governed&&<FinanceNavigation currentHref="/finance/plans"/>}
+      {governed&&coverage&&!coverage.complete&&<p role="alert" className="mb-4 rounded-xl border border-amber-300 p-3">عرض {coverage.returned} من {coverage.total} خطة نشطة ضمن نطاقك. المجاميع العامة غير معروضة لأن القائمة غير مكتملة؛ راجع الحساب الفردي للمريض لبقية الخطط.</p>}
       {error ? (
         <p
           role="alert"
@@ -361,7 +389,7 @@ export default function PlansPage() {
         توجد خطط تحتاج مراجعة مصادر الدين في حساب المريض؛ المبالغ غير المثبتة مستبعدة من المجاميع والتذكيرات.
       </p> : null}
       {/* Metric Cards */}
-      <section className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+      {(!governed||coverage?.complete&&!error&&!loading)&&<section className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
         <div className="rounded-2xl border border-red-200 bg-red-50/80 p-3.5 shadow-2xs">
           <p className="text-base font-black text-red-700 font-mono">
             {totals.byCurrency.map(bucket=><span className="block" key={bucket.currency}>{formatMoney(bucket.overdue,bucket.currency)}</span>)}
@@ -382,11 +410,11 @@ export default function PlansPage() {
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 shadow-2xs">
           <p className="text-base font-black text-emerald-800 font-mono">
-            {overdueList.length}
+            {governed?totals.overdueCount:overdueList.length}
           </p>
-          <p className="text-[11px] font-bold text-emerald-700 mt-0.5">متأخرين متاح لهم واتساب</p>
+          <p className="text-[11px] font-bold text-emerald-700 mt-0.5">{governed?"خطط متأخرة مثبتة":"متأخرين متاح لهم واتساب"}</p>
         </div>
-      </section>
+      </section>}
 
       {/* Filter and Search Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -403,7 +431,7 @@ export default function PlansPage() {
               }`}
             >
               {FILTER_LABEL[option]}
-              {option === "overdue" && totals.overdueCount > 0 && (
+              {option === "overdue" && (!governed||coverage?.complete) && totals.overdueCount > 0 && (
                 <span className="mr-1 rounded-full bg-red-500 text-white px-1.5 py-0.2 text-[10px]">
                   {totals.overdueCount}
                 </span>
@@ -429,9 +457,9 @@ export default function PlansPage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
           جارٍ تحميل بيانات الأقساط والتنبيهات…
         </div>
-      ) : visible.length === 0 ? (
+      ) : governed&&(error||!coverage) ? null : visible.length === 0 ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-8 text-center text-xs font-bold text-emerald-800">
-          {filter === "overdue" ? "✓ لا توجد أي أقساط متأخرة حالياً!" : "لا توجد خطط تطابق الفلتر المحدد."}
+          {governed&&!coverage?.complete ? "لا توجد خطط تطابق الفلتر في القائمة المعروضة؛ بقية الخطط لم تُقرأ." : filter === "overdue" ? "✓ لا توجد أي أقساط متأخرة حالياً!" : "لا توجد خطط تطابق الفلتر المحدد."}
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
@@ -444,7 +472,7 @@ export default function PlansPage() {
                   <th className="py-3 px-3">تاريخ الاستحقاق</th>
                   <th className="py-3 px-3 text-left">المبلغ المستحق</th>
                   <th className="py-3 px-3 text-center">تاريخ آخر تذكير ⭐</th>
-                  <th className="py-3 px-3 text-center">تنبيه واتساب</th>
+                  <th className="py-3 px-3 text-center">{governed?"الإجراء":"تنبيه واتساب"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
@@ -574,7 +602,7 @@ export default function PlansPage() {
       )}
 
       {/* Automated WhatsApp Batch Alerts Modal */}
-      {showBatchModal && (
+      {canSendReminders&&showBatchModal && (
         <div
           id="plans-batch-modal-backdrop"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
