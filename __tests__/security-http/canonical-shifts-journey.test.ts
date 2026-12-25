@@ -226,7 +226,7 @@ for (const width of [390, 1280]) it(`records a receipt reprint before opening th
     await page.emulateMedia({ media: "screen" });
     await page.route("**/api/print-log", route => route.abort());
     await page.getByRole("button", { name:"اطبع" }).click();
-    await page.getByRole("alert").waitFor();
+    await page.getByRole("alert").filter({ hasText: "تعذّر تأكيد تسجيل طباعة السند" }).waitFor();
     expect(await page.locator("body").getAttribute("data-print-dialog")).toBeNull();
   } finally { await context.close(); }
 });
