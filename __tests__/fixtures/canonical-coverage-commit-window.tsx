@@ -13,11 +13,21 @@ const context = { projection: "ortho-followup-coverage-editor", patientId: 801, 
     clinicalCaseId: 803, planId: 804, planItemId: 805, invoiceId: 806, fingerprint: "a".repeat(64), invoiceNumber: "SYN-806", serviceName: "Synthetic coverage" }] };
 const events: string[] = [], unexpected: string[] = [];
 let resolveBody: ((value: unknown) => void) | undefined, command: FollowupCoverageCommand | undefined;
+// The real SessionProvider now requires a full server-proved canonical tuple.
+// Keep each fixture incarnation distinct and supply only its current synthetic proof.
+function fixtureSession(owner: string, allowed: boolean) {
+  return { username: owner, userId: owner === originalScope.actor ? 901 : 902,
+    role: "doctor", canonical: true, isOwner: false, patientScope: "own" as const,
+    appointmentScope: "none" as const, clinicianPartyId: owner === originalScope.actor ? 903 : 904,
+    capabilities: allowed ? grants : [] };
+}
+let sessionProof = fixtureSession(originalScope.actor, true);
 let posts = 0, jsonCalls = 0, saved = 0, acknowledgments = 0, passiveEpoch = 0;
 window.addEventListener("synthetic-coverage-acknowledgment", () => { acknowledgments++; });
 let early: { passiveEpoch: number; saved: number; acknowledgments: number } | null = null;
 window.fetch = async (input, init) => {
   const url = String(input), method = init?.method ?? "GET";
+  if (method === "GET" && url === "/api/auth/me") return { ok: true, status: 200, redirected: false, json: async () => sessionProof } as Response;
   if (method === "GET" && url === "/api/ortho/802/followup-coverage?patientId=801&edit=1") return { ok: true, status: 200, redirected: false, json: async () => context } as Response;
   if (method === "POST" && url === "/api/ortho/802/followup-coverage?patientId=801") {
     posts++; command = JSON.parse(String(init?.body)) as FollowupCoverageCommand;
@@ -42,6 +52,7 @@ function Fixture() {
     return () => { transition = () => { throw new Error("fixture unmounted"); }; };
   }, []);
   useLayoutEffect(() => {
+    sessionProof = fixtureSession(state.owner, state.allowed);
     if (state.epoch !== 1 || state.mode === "refresh") return;
     events.push("commit:1");
     if (!resolveBody || !command || jsonCalls !== 1) throw new Error("POST must already await its JSON body");
@@ -51,7 +62,7 @@ function Fixture() {
     void (async () => { for (let tick = 0; tick < 8; tick++) await Promise.resolve(); early = { passiveEpoch, saved, acknowledgments }; events.push("microtasks:1"); })();
   }, [state.epoch, state.mode]);
   useEffect(() => { passiveEpoch = state.epoch; events.push(`passive:${state.epoch}`); }, [state.epoch]);
-  return <SessionProvider key={`${state.owner}:${state.allowed}`} value={{ username: state.owner, role: "doctor", canonical: true, patientScope: "own", capabilities: state.allowed ? grants : [] }}>
+  return <SessionProvider key={`${state.owner}:${state.allowed}`} value={fixtureSession(state.owner, state.allowed)}>
     {state.mounted ? <OrthoFollowupCoveragePanel key={state.epoch} canonical patientId={801} orthoCaseId={802} draftOwner={draftOwner} onSaved={() => { saved++; events.push("saved"); }} /> : null}
   </SessionProvider>;
 }
