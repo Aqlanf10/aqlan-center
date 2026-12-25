@@ -190,7 +190,9 @@ export async function canonicalAppointmentServicesIdPatch(
       "settings.operational.edit",
       async (client, op) => {
         const identity = await staffOperationIdentity(client, op, "settings.operational.edit");
-        const current = await getAppointmentServiceWith(client, id);
+        // Hold row before merging the partial payload; no stale read across wait.
+        const current = await getAppointmentServiceWith(client, id, true);
+        await assertStaffOperation(client, op, "settings.operational.edit");
         if (!current) {
           throw new SettingsRouteRefusal(404, "الخدمة غير موجودة.", "service_not_found");
         }
@@ -520,8 +522,12 @@ export async function canonicalMaterialRatesGet(
         }
         const settings = await getSettingsWith(q);
         const rates = await listMaterialRatesWith(q);
+        // Only category names, never the priced service catalogue. This stays
+        // inside the same authorized bounded cost-rate snapshot.
+        const { rows } = await q.query<{ category: string }>("SELECT DISTINCT category FROM services WHERE is_active = TRUE AND category IS NOT NULL AND category <> '' ORDER BY category");
         return {
           rates,
+          categories: rows.map(row => row.category),
           applied: settings["finance.commission_material_rate"] === "on",
         };
       },

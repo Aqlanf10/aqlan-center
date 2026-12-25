@@ -6,6 +6,7 @@ import type { StaffCapability } from "./staff-capability-catalogue";
 import { HR_ENTRY_GRANTS } from "./hr-navigation";
 import { canonicalLeadershipAccess } from "./canonical-leadership-ui";
 import { canonicalFinanceScreenAccess } from "./canonical-finance-ui";
+import { canonicalSpecializedSettingsAccess } from "./canonical-specialized-settings-access";
 
 export type CanonicalRecordScopeView = "none" | "own" | "all";
 export interface CanonicalPage {
@@ -95,6 +96,8 @@ export const CANONICAL_PAGES: readonly CanonicalPage[] = Object.freeze([
  { href: "/settings/lab-pricing", label: "أسعار المختبرات", anyOf: ["finance.cost-prices.view", "finance.lab-prices.edit"], exact: true, description: "أسعار خدمات كل مختبر وتواريخ سريانها؛ الأسعار لمن يملك رؤية التكلفة فقط، والتعديل لمن يملك تعديل الأسعار." },
  { href: "/settings/lab-services", label: "خدمات المختبر", anyOf: ["clinical.lab.view"], exact: true, description: "دليل خدمات المختبر ومددها؛ الإضافة والتعديل لمن يملك تعديل أسعار المختبر. لا أسعار هنا." },
  { href: "/settings", label: "الإعدادات", anyOf: ["settings.view"], exact: true, description: "إعدادات العيادة والتشغيل والمالية؛ تعدّل ما تسمح به صلاحيتك فقط، وما للمالك يبقى للمالك." },
+ { href: "/settings/appointment-services", exact: true, label: "خدمات المواعيد", anyOf: ["settings.view"], description: "أنواع المواعيد ومدتها؛ تعديل الإعدادات التشغيلية بإذن مستقل." },
+ { href: "/settings/material-rates", exact: true, label: "نسب إهلاك المواد", anyOf: ["settings.view", "finance.cost-prices.view"], description: "عرض النسب عند اجتماع منحتي الإعدادات والتكلفة، والتعديل بإذن مستقل." },
  { href: "/settings/readiness", exact: true, label: "جاهزية التشغيل", anyOf: ["audit.view"], description: "فحص الإعدادات والتخزين والجاهزية بحسب صلاحية التدقيق؛ لا يشغّل النسخ أو الاستعادة." },
  { href: "/settings/audit", exact: true, label: "سجل التدقيق", anyOf: ["audit.view"], description: "قراءة سجل العمليات بالإسقاط المصرح؛ لا تعديل أو حذف مباشر للسجل." },
  { href: "/settings/history", exact: true, label: "سجل تغييرات الإعدادات", anyOf: ["audit.view"], description: "مراجعة التغييرات؛ استعادة قيمة فقط عند السماح بها من الخادم." },
@@ -126,6 +129,10 @@ export function canonicalPageAllowed(page: CanonicalPage, capabilities: readonly
   if(page.href==="/finance/expense-categories") return a.expenseCategories;
   if(page.href==="/finance/services") return a.services;
   return a.parties;
+ }
+ if (page.href === "/settings/appointment-services" || page.href === "/settings/material-rates") {
+  const a=canonicalSpecializedSettingsAccess(capabilities,isOwner);
+  return page.href==="/settings/appointment-services"?a.appointmentRead:a.materialRead;
  }
  if (page.href === "/finance/reports") return isOwner === true || (typeof scopes.role === "string" && scopes.role !== "reception" && capabilities?.includes("reports.financial.view") === true);
  if (page.href === "/finance/commissions" || page.href === "/print/commission-statement/[id]") {
