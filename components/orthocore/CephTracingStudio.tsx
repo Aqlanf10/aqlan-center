@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { rasterForMedia, rulerScale, sameRaster } from '@/lib/orthocore/cephRaster';
 import { cephScope, selectCephImage } from '@/lib/orthocore/cephImageScope';
 import {
@@ -48,6 +49,8 @@ interface CephTracingStudioProps {
   actorName: string;
   actorUserId?: string;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
+  readOnly?: boolean;
+  readOnlyPickerHost?: HTMLElement | null;
   onChange: (next: PatientCase, timelineMsg?: { ar: string; en: string }) => void;
 }
 
@@ -96,7 +99,7 @@ function computeToothPolygon(apex: Point2D, tip: Point2D, widthNorm = 0.018): st
 }
 
 export const CephTracingStudio: React.FC<CephTracingStudioProps> = props => (
-  <CaseTracing key={JSON.stringify([props.patient.id, props.patient.patientNumericId, props.patient.caseNumericId, props.actorUserId])} {...props} />
+  <CaseTracing key={JSON.stringify([props.patient.id, props.patient.patientNumericId, props.patient.caseNumericId, props.actorUserId, props.readOnly])} {...props} />
 );
 
 type Landmarks = Record<string, Point2D>;
@@ -115,7 +118,7 @@ function CaseTracing(props: CephTracingStudioProps) {
   const draftKey = JSON.stringify([imageKey, view.current?.id]);
   const landmarks = drafts.get(draftKey) ?? view.current?.landmarks ?? {};
   const setLandmarks = (next: Landmarks) => {
-    if (view.image) setDrafts(previous => new Map(previous).set(draftKey, next));
+    if (!props.readOnly && view.image) setDrafts(previous => new Map(previous).set(draftKey, next));
   };
 
   // Remount before paint: discard pointer capture, half-calibrations, loupe, errors and overlays.
@@ -125,7 +128,7 @@ function CaseTracing(props: CephTracingStudioProps) {
 }
 
 function ImageTracing({
-  patient, stage, lang, role, actorName, actorUserId, orthoPerms, onChange,
+  patient, stage, lang, role, actorName, actorUserId, orthoPerms, readOnly = false, readOnlyPickerHost, onChange,
   view, historyLength, selectImage, landmarks, setLandmarks,
 }: CephTracingStudioProps & {
   view: ReturnType<typeof selectCephImage>;
@@ -217,7 +220,7 @@ function ImageTracing({
   };
 
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!raster) return;
+    if (readOnly || !raster) return;
     if (panMode || e.button === 1) {
       panStartRef.current = { clientX: e.clientX, clientY: e.clientY, origX: pan.x, origY: pan.y };
       setCursorLoupe(null);
@@ -278,7 +281,7 @@ function ImageTracing({
         });
       }
     }
-    if (draggingKey) {
+    if (!readOnly && draggingKey) {
       const pt = toNormalizedCoords(e.clientX, e.clientY);
       if (pt) {
         setLandmarks({ ...landmarks, [draggingKey]: pt });
@@ -321,7 +324,7 @@ function ImageTracing({
   );
 
   const handleSaveCeph = (approveOfficial: boolean) => {
-    if (!raster || !selectedMedia || !stageMatchesMedia) return;
+    if (readOnly || !raster || !selectedMedia || !stageMatchesMedia) return;
     const validMetricsCount = allComputedMetrics.filter((m) => m.value !== null && Number.isFinite(m.value)).length;
     if (cephValidation.validLandmarkCount === 0 || validMetricsCount === 0) {
       setSaveError(
@@ -407,7 +410,7 @@ function ImageTracing({
 
   const handleSecondaryApprove = () => {
     if (
-      !raster || !existingCeph ||
+      readOnly || !raster || !existingCeph ||
       existingCeph.isManualEntry ||
       existingCeph.analysisSystem === 'manual' ||
       !existingCeph.approvedBy ||
@@ -477,28 +480,33 @@ function ImageTracing({
     .map((p) => `${(p.x * 1000).toFixed(1)},${(p.y * 1000).toFixed(1)}`)
     .join(' ');
 
+  // Only a view selector may escape the disabled clinical fieldset.
+  const imagePicker = (
+    <select
+      aria-label={tr(lang, 'صورة السيفالومتري', 'Cephalogram')}
+      value={selectedMedia?.id || ''}
+      onChange={(e) => selectImage(e.target.value)}
+      className="min-w-0 max-w-full px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
+    >
+      {!selectedMedia && <option value="" disabled>
+        {cephMediaOptions.length === 0
+          ? tr(lang, 'لا توجد صورة متاحة لهذه المرحلة', 'No image available for this stage')
+          : tr(lang, 'اختر صورة لهذه المرحلة', 'Choose an image for this stage')}
+      </option>}
+      {cephMediaOptions.map((m) => (
+        <option key={m.id} value={m.id}>
+          {m.title} ({m.stage})
+        </option>
+      ))}
+    </select>
+  );
+
   return (
     <div className="space-y-4">
       {/* Studio Top Bar — Aqlan Navy Dark Control Strip */}
       <div className="bg-navy-900 text-white rounded-xl border border-navy-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
-          <select
-            aria-label={tr(lang, 'صورة السيفالومتري', 'Cephalogram')}
-            value={selectedMedia?.id || ''}
-            onChange={(e) => selectImage(e.target.value)}
-            className="min-w-0 max-w-full px-3 py-1.5 text-xs bg-navy-800 border border-navy-700 text-white rounded-lg focus:outline-none focus:border-brand-orange"
-          >
-            {!selectedMedia && <option value="" disabled>
-              {cephMediaOptions.length === 0
-                ? tr(lang, 'لا توجد صورة متاحة لهذه المرحلة', 'No image available for this stage')
-                : tr(lang, 'اختر صورة لهذه المرحلة', 'Choose an image for this stage')}
-            </option>}
-            {cephMediaOptions.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.title} ({m.stage})
-              </option>
-            ))}
-          </select>
+          {readOnly && readOnlyPickerHost ? createPortal(imagePicker, readOnlyPickerHost) : imagePicker}
 
           <div
             role="group"
@@ -1132,7 +1140,7 @@ function ImageTracing({
                           transform={`translate(${pt.x * 1000}, ${pt.y * 1000})`}
                           className="cursor-move"
                           onPointerDown={(ev) => {
-                            if (panMode || calibrating) return;
+                            if (readOnly || panMode || calibrating) return;
                             ev.stopPropagation();
                             setActiveLandmark(k);
                             setDraggingKey(k);
@@ -1374,7 +1382,7 @@ function ImageTracing({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={!raster}
+                disabled={readOnly || !raster}
                 onClick={() => handleSaveCeph(false)}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-navy-900 text-[11px] font-semibold rounded-lg shrink-0"
               >
@@ -1384,7 +1392,7 @@ function ImageTracing({
               {canApproveMeasurements && (
                 <button
                   type="button"
-                  disabled={!meetsApprovalGate}
+                  disabled={readOnly || !meetsApprovalGate}
                   onClick={() => handleSaveCeph(true)}
                   title={
                     meetsApprovalGate
@@ -1487,7 +1495,7 @@ function ImageTracing({
               {raster && canApproveMeasurements && getAnalysisApprovalStatus(existingCeph) === 'pending_second_approval' && (
                 <button
                   type="button"
-                  disabled={isSameDoctorAsPrimary}
+                  disabled={readOnly || isSameDoctorAsPrimary}
                   onClick={handleSecondaryApprove}
                   title={
                     isSameDoctorAsPrimary
