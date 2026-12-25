@@ -1,6 +1,6 @@
 /** Real built-app, synthetic PostgreSQL records: accounting authority and scoped debt read. */
 import { afterAll,beforeAll,expect,it } from "vitest";
-import { openCanonicalJourney,type CanonicalJourney } from "./_canonical-journey-harness";
+import { openCanonicalJourney,type CanonicalJourney,type JourneyAccount } from "./_canonical-journey-harness";
 const ACCOUNTS={
   owner:{username:"syn-daily-fin-owner",role:"admin",display:"مالك اصطناعي"},
   reader:{username:"syn-daily-fin-reader",role:"accountant",display:"محاسب القراءة",grants:{"reports.financial.view":true}},
@@ -8,7 +8,7 @@ const ACCOUNTS={
   receptor:{username:"syn-daily-fin-reception",role:"reception",display:"استقبال",patientScope:"all",grants:{"reports.financial.view":true}},
   buyer:{username:"syn-daily-fin-buyer",role:"accountant",display:"مسؤول المورد",grants:{"finance.suppliers.view":true,"finance.payables.record":true,"finance.expenses.create":true,"finance.expenses.view":true}},
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
-  installmentReader:{username:"syn-daily-fin-installment",role:"accountant",patientScope:"all",grants:{"finance.invoices.view":true,"finance.patient-ledger.view":true,"appointments.create":true,"messages.use":true}},
+  installmentReader:{username:"syn-daily-fin-installment",role:"accountant",display:"قراءة الأقساط الاصطناعية",patientScope:"all",grants:{"finance.invoices.view":true,"finance.patient-ledger.view":true,"appointments.create":true,"messages.use":true}},
   openingPatientReader:{username:"syn-daily-fin-opening-patient",role:"accountant",display:"قراءة أرصدة المرضى",patientScope:"all",grants:{"finance.reconciliation.view":true}},
   openingPartyEditor:{username:"syn-daily-fin-opening-party",role:"accountant",display:"أرصدة الجهات",grants:{"finance.opening-balances.manage":true}},
   labMappingEditor:{username:"syn-daily-fin-labmap",role:"accountant",display:"محرر ربط المعمل",grants:{"finance.reconciliation.view":true,"finance.reconciliation.manage":true}},
@@ -17,7 +17,7 @@ const ACCOUNTS={
   priceRead:{username:"syn-daily-fin-price-ro",role:"accountant",display:"قراءة الأسعار",grants:{"finance.service-prices.view":true}},
   priceEdit:{username:"syn-daily-fin-price-edit",role:"reception",display:"تحرير الأسعار",grants:{"finance.service-prices.view":true,"finance.service-prices.edit":true}},
   own:{username:"syn-daily-fin-doctor",role:"doctor",display:"طبيب نطاقه",doctor:true,patientScope:"own",grants:{"finance.patient-ledger.view":true}},
-} as const;
+} as const satisfies Readonly<Record<string,JourneyAccount>>;
 type Key=keyof typeof ACCOUNTS;
 let j:CanonicalJourney<Key>;
 let mine=0,theirs=0,supplier=0,labMappingId=0;
