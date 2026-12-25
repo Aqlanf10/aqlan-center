@@ -149,6 +149,14 @@ const ACTORS = {
       "finance.patient-ledger.view",
     ],
   }),
+  ledgerOnlyClerk: makeActor({
+    userId: 32, username: "syn_ledger_only", role: "reception", patientScope: "all",
+    grants: ["finance.patient-ledger.view"],
+  }),
+  doctorAWithBothMoney: makeActor({
+    userId: 14, username: "syn_doc_a_both", role: "doctor", clinicianPartyId: 11, patientScope: "own",
+    grants: ["clinical.plans.view", "finance.patient-ledger.view", "finance.invoices.view"],
+  }),
   doctorB: makeActor({
     userId: 22,
     username: "syn_doc_b",
@@ -653,7 +661,9 @@ vi.mock("@/lib/debt-repayment-agreement-db", () => ({
 
 vi.mock("@/lib/canonical-ceph-reads", () => ({
   readCephStudyWith: vi.fn(async (_q: unknown, scope: CanonicalSnapshotScope, studyId: number) => {
-    const patientId = studyId === 801 || studyId === 802 ? 101 : studyId === 803 ? 202 : null;
+    const patientId = [801, 802, 804, 805].includes(studyId) ? 101 : studyId === 803 ? 202 : null;
+    const draft = studyId === 804;
+    const noValues = draft || studyId === 805;
     if (!patientId) throw new Error("CEPH_NOT_FOUND");
     if (scope.patientScope.kind === "none") throw new Error("STAFF_OPERATION_RECORD_SCOPE_DENIED");
     if (
@@ -663,34 +673,40 @@ vi.mock("@/lib/canonical-ceph-reads", () => ({
       throw new Error("CEPH_OUT_OF_SCOPE");
     }
     return {
+      projection: "ceph-saved-study",
+      clinicTimeZone: "Asia/Aden",
+      measurementsState: draft ? "saved-unapproved" : "saved-approved",
       analysis: {
         id: studyId,
         patientId,
-        phase: studyId === 802 ? "progress" : "initial",
-        status: "completed",
+        phase: studyId === 802 ? "during" : "pretreatment",
+        status: draft ? "draft" : "completed",
+        imageState: "unavailable",
+        findings: null,
         xrayDate: studyId === 802 ? "2027-06-01" : "2027-01-01",
         device: "SYN-CEPH-SCANNER",
         refSet: "steiner_default",
         note: "ملاحظة سيفالو اصطناعية",
-        mmPerPixel: 0.1,
-        calibration: { x1: 0, y1: 0, x2: 100, y2: 0, mm: 10 },
+        mmPerPixel: noValues ? null : 0.1,
+        calibration: noValues ? null : { x1: 0, y1: 0, x2: 100, y2: 0, mm: 10 },
         createdBy: "syn_doc_a",
         createdAt: "2027-01-02T10:00:00Z",
-        completedBy: "syn_doc_a",
-        completedAt: "2027-01-02T11:00:00Z",
+        completedBy: noValues ? null : "syn_doc_a",
+        completedAt: draft ? null : "2027-01-02T11:00:00Z",
       },
       landmarks: [
-        { code: "S", x: 100, y: 100 },
-        { code: "N", x: 200, y: 100 },
-        { code: "A", x: 195, y: 180 },
-        { code: "B", x: 185, y: 240 },
+        { code: "S", x: 100, y: 100, source: "manual", confirmedBy: "syn_doc_a" },
+        { code: "N", x: 200, y: 100, source: "manual", confirmedBy: "syn_doc_a" },
+        { code: "A", x: 195, y: 180, source: "suggested", confirmedBy: "syn_doc_a" },
+        { code: "B", x: 185, y: 240, source: "manual", confirmedBy: "syn_doc_a" },
       ],
-      measurements: [
-        { code: "SNA", value: studyId === 802 ? 81.5 : 83.0 },
+      measurements: noValues ? [] : [
+        { code: "SNA", value: studyId === 802 ? 81.5 : 83.123456 },
         { code: "SNB", value: 79.0 },
         { code: "ANB", value: studyId === 802 ? 2.5 : 4.0 },
+        ...(studyId === 802 ? [{ code: "SYN-AFTER-UNKNOWN", value: 0 }] : [{ code: "SYN-BEFORE-UNKNOWN", value: -7.123456 }]),
       ],
-      diagnosis: {
+      diagnosis: noValues ? null : {
         skeletal: "SYN-SKELETAL-CLASS-II",
         dental: "بروز قواطع علوية",
         softTissue: "متوازن",
@@ -701,23 +717,6 @@ vi.mock("@/lib/canonical-ceph-reads", () => ({
       },
     };
   }),
-}));
-
-vi.mock("@/lib/canonical-ceph-pair-reads", () => ({
-  compareCephPairWith: vi.fn(
-    async (_q: unknown, scope: CanonicalSnapshotScope, firstId: number, secondId: number) => {
-      if (!((firstId === 801 && secondId === 802) || (firstId === 802 && secondId === 801))) {
-        throw new Error("CEPH_PAIR_INVALID");
-      }
-      if (
-        scope.patientScope.kind === "own" &&
-        !DOCTOR_PATIENTS[scope.patientScope.clinicianPartyId]?.has(101)
-      ) {
-        throw new Error("CEPH_PAIR_OUT_OF_SCOPE");
-      }
-      return { patientId: 101, before: { id: 801 }, after: { id: 802 } };
-    },
-  ),
 }));
 
 vi.mock("@/lib/db", async () => {
@@ -927,9 +926,9 @@ vi.mock("@/lib/db", async () => {
     }),
     listPatientPlansWith: vi.fn(async () => []),
     getPlanWith: vi.fn(async (_q: unknown, id: number) => {
-      if (id !== 300) return null;
+      if (id !== 300 && id !== 302) return null;
       return {
-        id: 300,
+        id,
         patientId: 101,
         patientName: "مريض وهمي أول — د. أ",
         patientPhone: "777000101",
@@ -942,11 +941,16 @@ vi.mock("@/lib/db", async () => {
           remainingMinor: 200000,
         },
         startDate: "2027-01-01",
-        note: "خطة تقويم اصطناعية",
-        items: [],
+        note: "SYN-PRIVATE-PLAN-NOTE",
+        consentAt: id === 302 ? "2027-01-01" : null,
+        consentBy: id === 302 ? "SYN-PRIVATE-CONSENT-ACTOR" : null,
+        consentNote: id === 302 ? "SYN-PRIVATE-CONSENT-NOTE" : null,
+        items: id === 302 ? [{ id: 155, serviceName: "SYN-PRIVATE-HISTORIC-ITEM", toothCode: 16, totalMinor: 300000,
+          legacyAgreementId: 1, legacyAgreementStatus: "void", legacyCurrentConsentRequired: true }] : [],
+        itemsProgress: { count: id === 302 ? 1 : 0, doneCount: 0, totalMinor:300000, doneMinor: 0, remainingMinor: 300000 },
         installments: [
           {
-            id: 1,
+            id: 1, number: 1,
             label: "دفعة أولى",
             dueDate: "2027-01-01",
             amountMinor: 100000,
@@ -954,7 +958,7 @@ vi.mock("@/lib/db", async () => {
             status: "paid",
           },
           {
-            id: 2,
+            id: 2, number: 2,
             label: "قسط ثانٍ",
             dueDate: "2027-02-01",
             amountMinor: 200000,
@@ -1349,6 +1353,10 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     const planHtml = renderToStaticMarkup(await PlanAgreementPage({ params: Promise.resolve({ id: "300" }) }));
     expect(planHtml).toContain("SYN-ORTHO-PLAN-2027");
     expect(planHtml).toContain("300,000");
+    expect(planHtml).toContain("canonical-partial-plan-print");
+    expect(planHtml).toContain("partial-plan-account");
+    expect(planHtml).not.toContain("partial-plan-schedule");
+    expect(planHtml).not.toContain("SYN-PRIVATE-PLAN-NOTE");
 
     const debtElement = await PlanAgreementPage({
       params: Promise.resolve({ id: "301" }),
@@ -1362,6 +1370,57 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     expect(debtHtml).toContain("INV-DEBT-301");
     expect(debtHtml).toContain("مرجع جدول السداد: #301 · نسخة 2 · YER");
     expect(debtHtml).toContain("100,000 ر.ي");
+  });
+
+  it("10a. financial plan print separates ledger, prices, clinical and complete agreement groups exactly", async () => {
+    const regular = { params: Promise.resolve({ id: "300" }) };
+    const historical = { params: Promise.resolve({ id: "302" }) };
+    for (const actor of [ACTORS.ledgerOnlyClerk,ACTORS.invoiceOnlyClerk,ACTORS.fullAccountant]) {
+      setCanonicalActor(actor);
+      for (const request of [regular,historical]) {
+        const html=renderToStaticMarkup(await PlanAgreementPage(request));
+        expect(html).toContain("canonical-partial-plan-print");
+        expect(html).toContain("خطة مالية #");
+        expect(html).toContain("مرجع للقراءة فقط");
+        expect(html).toContain("300,000");
+        expect(html).not.toMatch(/SYN-ORTHO-PLAN-2027|SYN-PRIVATE-PLAN-NOTE|SYN-PRIVATE-CONSENT|SYN-PRIVATE-HISTORIC-ITEM/);
+        expect(html).not.toContain("legacy-plan-print-reference");
+        expect(html.includes("partial-plan-account")).toBe(actor!==ACTORS.invoiceOnlyClerk);
+        expect(html.includes("partial-plan-schedule")).toBe(actor!==ACTORS.ledgerOnlyClerk);
+      }
+    }
+    for(const actor of [ACTORS.owner,ACTORS.doctorAWithBothMoney]){
+      setCanonicalActor(actor);
+      const html=renderToStaticMarkup(await PlanAgreementPage(regular));
+      expect(html).toContain("current-plan-financial-summary");
+      expect(html).toContain("SYN-ORTHO-PLAN-2027");
+      expect(html).toContain("300,000");
+      expect(html).not.toContain("canonical-partial-plan-print");
+      const history=renderToStaticMarkup(await PlanAgreementPage(historical));
+      expect(history).toContain("legacy-plan-print-reference");
+      expect(history).toContain("SYN-PRIVATE-HISTORIC-ITEM");
+      expect(history).toContain("SYN-PRIVATE-CONSENT-NOTE");
+    }
+    // No matching money grant, even though clinical scope is present.
+    setCanonicalActor(ACTORS.doctorA);
+    for(const request of [regular,historical]) await expect(PlanAgreementPage(request)).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("10b. saved debt repayment requires ledger authority, current patient scope and the exact version", async () => {
+    const request={params:Promise.resolve({id:"301"}),searchParams:Promise.resolve({source:"debt-repayment",version:"2"})};
+    for(const actor of [ACTORS.invoiceOnlyClerk, ACTORS.doctorA, ACTORS.doctorB, ACTORS.receptionBasic]){
+      setCanonicalActor(actor);
+      await expect(PlanAgreementPage(request)).rejects.toThrow("NEXT_NOT_FOUND");
+    }
+    for(const actor of [ACTORS.ledgerOnlyClerk, ACTORS.owner]){
+      setCanonicalActor(actor);
+      const element=await PlanAgreementPage(request);
+      const rendered=typeof element.type==="function"?await (element.type as (p:unknown)=>Promise<typeof element>)(element.props):element;
+      const html=renderToStaticMarkup(rendered);
+      expect(html).toContain("INV-DEBT-301");
+      expect(html).toContain("100,000 ر.ي");
+      await expect(PlanAgreementPage({...request,searchParams:Promise.resolve({source:"debt-repayment",version:"3"})})).rejects.toThrow("NEXT_NOT_FOUND");
+    }
   });
 
   it("11. /print/prescription/[id] — renders stored Rx for prescribing doctor in scope, denies reception, out-of-scope doctor, cross-patient Rx ID, and legacy draft query keys", async () => {
@@ -1539,12 +1598,22 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
       PostOpPrintPage({ params: Promise.resolve({ id: "101" }), searchParams: Promise.resolve({}) }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
 
-    setCanonicalActor(ACTORS.doctorA);
-    const html = renderToStaticMarkup(
-      await PostOpPrintPage({ params: Promise.resolve({ id: "101" }), searchParams: Promise.resolve({}) }),
-    );
-    expect(html).toContain("مريض وهمي أول — د. أ");
-    expect(html).toContain("د. syn_doc_a");
+    // Authorization to prepare a sheet is not evidence of who treated the patient.
+    for (const actor of [ACTORS.doctorA, ACTORS.owner]) {
+      setCanonicalActor(actor);
+      const html = renderToStaticMarkup(
+        await PostOpPrintPage({
+          params: Promise.resolve({ id: "101" }),
+          searchParams: Promise.resolve({ templateId: "endodontics", notes: "SYN-UNVERIFIED-NOTE" }),
+        }),
+      );
+      expect(html).toContain("مريض وهمي أول — د. أ");
+      expect(html).toContain("كود الإجراء: endodontics");
+      expect(html).toContain("أُعدّت البطاقة عبر نظام المركز");
+      expect(html).not.toContain("الطبيب المعالج");
+      expect(html).not.toContain("SYN-UNVERIFIED-NOTE");
+      expect(html).not.toContain(actor.username);
+    }
   });
 
   it("18. /print/ceph/[id] — renders cephalometric report for doctor with clinical.xrays.view in scope, denies reception, doctor without xrays grant, and out-of-scope doctor", async () => {
@@ -1559,7 +1628,34 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     const html = renderToStaticMarkup(await CephPrintReportPage({ params: Promise.resolve({ id: "801" }) }));
     expect(html).toContain("مريض وهمي أول — د. أ");
     expect(html).toContain("SYN-FINAL-DX-ORTHO");
-    expect(html).toContain("83");
+    expect(html).toContain("83.123456");
+    expect(html).toContain("SYN-BEFORE-UNKNOWN");
+    expect(html).toContain("-7.123456");
+    expect(html).toContain("0.1 mm/px");
+    expect(html).toContain("المعتمد المسجل");
+    expect(html).not.toContain("حرر واعُتمد بواسطة");
+  });
+
+  it("18a. saved-only print does not derive a result, norm or physician for incomplete studies", async () => {
+    setCanonicalActor(ACTORS.owner);
+    for (const id of ["804", "805"]) {
+      const html = renderToStaticMarkup(await CephPrintReportPage({ params: Promise.resolve({ id }) }));
+      expect(html).toContain("لا توجد قياسات محفوظة؛ لم تُحسب نتائج بديلة");
+      expect(html).toContain("لا يوجد تشخيص محفوظ");
+      expect(html).not.toContain("syn_owner");
+      expect(html).not.toContain("canonical-ceph-print-measurements");
+      expect(html).not.toContain("SYN-FINAL-DX-ORTHO");
+      expect(html).not.toContain("px/mm");
+      expect(html).not.toContain("المعدلات القياسية المدمجة");
+      if (id === "804") {
+        expect(html).toContain("canonical-ceph-print-draft");
+        expect(html).toContain("لم تُعتمد هذه المسودة");
+        expect(html).not.toContain("المعتمد المسجل");
+      } else {
+        expect(html).toContain("المعتمد المسجل");
+        expect(html).toContain("غير مسجل");
+      }
+    }
   });
 
   it("19. /print/ceph-compare — renders chronological before/after cephalometric comparison for authorized doctor in scope, denies reception, doctor without xrays grant, and out-of-scope doctor", async () => {
@@ -1582,7 +1678,26 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     );
     expect(html).toContain("مريض وهمي أول — د. أ");
     expect(html).toContain("SNA");
-    expect(html).toContain("83");
+    expect(html).toContain("83.123456");
     expect(html).toContain("81.5");
+    expect(html).toContain("SYN-BEFORE-UNKNOWN");
+    expect(html).toContain("SYN-AFTER-UNKNOWN");
+    expect(html).not.toContain(">الحكم<");
+    expect(html).toContain("المعايير المرجعية التاريخية غير محفوظة");
+    expect(html).toContain("الفرق الحسابي فقط");
+    expect(html).toContain("لا يثبت قابلية المقارنة السريرية إذا كانت الوحدة أو المعايرة التاريخية مجهولة");
+    expect(html.indexOf("#801")).toBeLessThan(html.indexOf("#802"));
+    const reverse = renderToStaticMarkup(await CephComparePrintPage({ searchParams: Promise.resolve({ first: "802", second: "801" }) }));
+    expect(reverse).toEqual(html);
+  });
+
+  it("19a. compare forbids cross-patient pairs even for owner and labels unapproved/no-common rows", async () => {
+    setCanonicalActor(ACTORS.owner);
+    await expect(CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "803" }) })).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "801" }) })).rejects.toThrow("NEXT_NOT_FOUND");
+    const draft = renderToStaticMarkup(await CephComparePrintPage({ searchParams: Promise.resolve({ first: "801", second: "804" }) }));
+    expect(draft).toContain("تتضمن المقارنة مسودة غير معتمدة");
+    expect(draft).toContain("لا توجد قياسات محفوظة مشتركة");
+    expect(draft).not.toContain("canonical-ceph-print-comparison");
   });
 });

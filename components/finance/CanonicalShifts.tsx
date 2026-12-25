@@ -1,12 +1,51 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
+import { useSession } from "@/components/SessionProvider";
 import { ActionButton, PageHeader } from "@/components/PageHeader";
 import { CURRENCIES, formatMoney, type Currency } from "@/lib/money";
 import { EXPENSE_CATEGORY_LABEL } from "@/lib/expenses";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import type { CanonicalShiftFeed } from "@/lib/canonical-shifts";
 import type { ReceiptProvenance } from "@/lib/receipt-provenance";
+
+const QuickAccount = dynamic(() => import("@/components/PatientLedger").then(module => module.CanonicalPatientLedger), { ssr: false });
+interface AccountMatch { id: number; patientNumber: string; fullName: string }
+function PatientCollection({ onCollected }: { onCollected: () => void }) {
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<AccountMatch[]>([]);
+  const [selected, setSelected] = useState<AccountMatch | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const guard = useRef<() => boolean>(() => true);
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2 || selected) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/patients?q=${encodeURIComponent(term)}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("read refused");
+        const data: unknown = await response.json();
+        if (!cancelled) setMatches(Array.isArray(data) ? data.filter(row => Number.isSafeInteger(row.id) && typeof row.fullName === "string" && typeof row.patientNumber === "string").slice(0, 8) : []);
+      } catch { if (!cancelled) { setMatches([]); setError("تعذّر البحث ضمن نطاق المرضى المسموح."); } }
+    }, 250);
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
+  }, [query, selected]);
+  return <section aria-label="تحصيل حساب المريض" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+    <h2 className="font-bold text-navy-900">تحصيل حساب المريض</h2>
+    {selected ? <>
+      <div className="flex items-center justify-between gap-2"><p className="font-bold">{selected.fullName} · <bdi>{selected.patientNumber}</bdi></p>
+        <button type="button" className="min-h-11 rounded-xl border px-3 text-sm" onClick={() => { if (!guard.current()) return; setSelected(null); setMatches([]); setQuery(""); }}>اختيار مريض آخر</button></div>
+      <QuickAccount patientId={selected.id} displayPatientName={selected.fullName} onClinicalChange={onCollected} onNavigationGuardChange={check => { guard.current = check; return () => { if (guard.current === check) guard.current = () => true; }; }} />
+    </> : <>
+      <label className="block text-xs font-bold">ابحث بالاسم أو رقم الملف أو الهاتف<input type="search" value={query} onChange={event => { setMatches([]); setError(null); setQuery(event.target.value); }} className={inputClass} /></label>
+      <ul className="space-y-1">{matches.map(match => <li key={match.id}><button className="min-h-11 w-full rounded-xl border px-3 text-right text-sm" type="button" onClick={() => { setSelected(match); setMatches([]); }}>{match.fullName} · <bdi>{match.patientNumber}</bdi></button></li>)}</ul>
+      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+    </>}
+  </section>;
+}
 
 const empty = () => ({ YER: "", SAR: "", USD: "" });
 const inputClass = "mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-navy-900";
@@ -33,6 +72,8 @@ function ReceiptState({ value, currency }: { value?: ReceiptProvenance; currency
 }
 
 export function CanonicalShifts({ username }: { username: string }) {
+  const session = useSession();
+  const canCollect = session?.isOwner || (session?.capabilities?.includes("finance.patient-ledger.view") && session.capabilities.includes("finance.payments.collect") && (session.patientScope === "all" || session.patientScope === "own"));
   const [feed, setFeed] = useState<CanonicalShiftFeed | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -140,6 +181,7 @@ export function CanonicalShifts({ username }: { username: string }) {
       <p>نتيجة الأمر السابق غير مؤكدة. راجع حالة الصندوق وآخر الورديات؛ ربما فُتحت الوردية ثم أُقفلت. لن تُعاد العملية تلقائيًا.</p>
       <ActionButton tone="quiet" disabled={!feed || loading} onClick={() => void acknowledgeNewIntent()}>راجعت النتيجة وأريد بدء عملية جديدة</ActionButton>
     </section> : null}
+    {canCollect && !error ? <PatientCollection onCollected={() => { void load(); }} /> : null}
     {feed ? <>
       <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-card" aria-label={feed.projection.statusOnly ? "حالة الوردية" : "إجمالي الصندوق"}>
         <h2 className="font-bold text-navy-900">{feed.open ? `الوردية المفتوحة #${feed.open.id}` : "لا توجد وردية مفتوحة"}</h2>

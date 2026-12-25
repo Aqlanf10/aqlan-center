@@ -32,7 +32,7 @@ import { LAB_BACKLOG_FILTER_LABEL, LAB_BACKLOG_FILTERS, labBacklogPatientHref, t
  */
 type Order = LabOrderClinicalDTO & Partial<Pick<LabOrder, "costMinor" | "costCurrency">>;
 interface Feed {
-  orders: Order[]; labs: { labName: string }[]; projection: { costs: boolean };
+  orders: Order[]; labs: { labName: string }[]; projection: { costs: boolean; bookingOrderIds?: number[] };
   /** The creation form's directory (slice 68), sent only to those who may create orders. */
   labParties?: { id: number; name: string }[]; doctors?: { id: number; name: string }[];
 }
@@ -43,6 +43,9 @@ export function CanonicalLabBoard() {
   const whole = session?.isOwner === true || session?.patientScope === "all";
   const holds = (capability: string) => session?.isOwner === true || (session?.capabilities ?? []).includes(capability);
   const canOrder = holds("clinical.lab.order"), canCancel = holds("clinical.lab.cancel"), canDocument = holds("clinical.visits.document"), canRecordPayables = holds("finance.payables.record");
+  const canBook = canOrder && holds("appointments.create") && (session?.isOwner === true || session?.appointmentScope === "all" || session?.appointmentScope === "own");
+  const [search, setSearch] = useState("");
+  const [labFilter, setLabFilter] = useState("");
   const [feed, setFeed] = useState<Feed | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<LabFilter>("late");
@@ -68,9 +71,9 @@ export function CanonicalLabBoard() {
       const response = await fetch("/api/lab", { cache: "no-store" });
       const payload = await response.json().catch(() => null);
       if (current !== sequence.current) return;
-      if (!response.ok || !payload || !Array.isArray(payload.orders)) { setError(payload?.message ?? "تعذّر تحميل أعمال المختبر."); return; }
+      if (!response.ok || !payload || !Array.isArray(payload.orders)) { setDirectory({}); setBacklog(null); setCustodyOrderId(null); setBookingOrder(null); setError(payload?.message ?? "تعذّر تحميل أعمال المختبر."); return; }
       setFeed(payload as Feed);
-      if (Array.isArray(payload.labParties)) setDirectory({ labParties: payload.labParties, doctors: payload.doctors });
+      setDirectory(Array.isArray(payload.labParties) ? { labParties: payload.labParties, doctors: payload.doctors } : {});
     } catch { if (current === sequence.current) setError("تعذّر الاتصال بالخادم."); }
     if (!whole) return;
     setBacklog(null); setBacklogError(null);
@@ -93,7 +96,8 @@ export function CanonicalLabBoard() {
     return () => { clearTimeout(first); clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, [load]);
 
-  const orders = feed ? filterOrders(feed.orders, filter, today) : [];
+  const bookingAllowed = (id: number) => canBook && (feed?.projection.bookingOrderIds?.includes(id) ?? false);
+  const orders = feed ? filterOrders(feed.orders, filter, today).filter(order => (!labFilter || order.labName === labFilter) && (!search.trim() || [order.patientName, order.patientNumber, order.workType, `RX-${order.id}`].some(value => value?.includes(search.trim())))) : [];
   return (
     <section dir="rtl" aria-labelledby="lab-board-title" className="mx-auto max-w-5xl space-y-4" data-testid="canonical-lab-board">
       <header className="flex flex-wrap items-end justify-between gap-2">
@@ -106,25 +110,25 @@ export function CanonicalLabBoard() {
 
       <div className="flex flex-wrap items-center gap-2">
         {canOrder ? <CanonicalLabCreateForm directory={directory} onCreated={() => { void load(); setOpsRefresh((v) => v + 1); }} /> : null}
-        <button
+        {whole && canOrder ? <button
           type="button"
           onClick={() => setShowOperationsPanel((prev) => !prev)}
           data-testid="lab-operations-toggle"
           className="min-h-11 rounded-xl border border-navy-200 bg-navy-50 px-3 text-xs font-bold text-navy-900 hover:bg-navy-100"
         >
           {showOperationsPanel ? "إخفاء لوحة الحيازة والاستثناءات" : "لوحة المتابعة اليومية والحيازة والاستثناءات"}
-        </button>
+        </button> : null}
       </div>
-      {showOperationsPanel ? (
+      {showOperationsPanel && whole && canOrder ? (
         <LabOperationsQueuesPanel
           onOpenCustodyDrawer={(orderId, staffDirectory) => {
             setOpsStaff(staffDirectory);
             setCustodyOrderId(orderId);
           }}
-          onBookAppointmentOrderId={(orderId) => {
+          onBookAppointmentOrderId={canBook && (session?.isOwner === true || session?.appointmentScope === "all") ? (orderId) => {
             const found = feed?.orders.find((o) => o.id === orderId) ?? null;
-            if (found) setBookingOrder(found);
-          }}
+            if (found && bookingAllowed(found.id)) setBookingOrder(found);
+          } : undefined}
           refreshSignal={opsRefresh}
         />
       ) : null}
@@ -158,6 +162,10 @@ export function CanonicalLabBoard() {
         </section>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+        <input aria-label="بحث في أعمال المختبر" type="search" placeholder="اسم المريض أو رقم العمل أو نوعه" value={search} onChange={event => setSearch(event.target.value)} className="min-h-11 flex-1 rounded-xl border border-slate-300 px-3 text-sm" />
+        <select aria-label="المختبر" value={labFilter} onChange={event => setLabFilter(event.target.value)} className="min-h-11 rounded-xl border border-slate-300 px-3 text-sm"><option value="">كل المختبرات</option>{[...new Set(feed?.orders.map(order => order.labName) ?? [])].map(name => <option key={name} value={name}>{name}</option>)}</select>
+      </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="تصفية الأوامر">
         {FILTERS.map(key => (
           <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
@@ -208,7 +216,7 @@ export function CanonicalLabBoard() {
                     </button>
                     <Link href={`/print/lab/${order.id}?mode=label`} target="_blank" className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">🏷 ملصق</Link>
                     <Link href={`/print/lab/${order.id}?mode=handover`} target="_blank" className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50">📦 إيصال حيازة</Link>
-                    {(order.canBookTryIn || order.canBookFinal) ? (
+                    {bookingAllowed(order.id) && (order.canBookTryIn || order.canBookFinal) ? (
                       <button
                         type="button"
                         onClick={() => setBookingOrder(order)}
@@ -228,12 +236,15 @@ export function CanonicalLabBoard() {
         )
       ) : error ? null : <p role="status" className="text-sm text-slate-600">جارٍ تحميل أعمال المختبر…</p>}
       <LabCustodyOperationsDrawer
+        key={custodyOrderId ?? "no-order"}
         orderId={custodyOrderId}
+        canWrite={canOrder}
+        canLoadStaff={whole && canOrder}
         staffDirectory={opsStaff}
         onClose={() => setCustodyOrderId(null)}
         onMutated={() => { void load(); setOpsRefresh((v) => v + 1); }}
       />
-      {bookingOrder ? (
+      {bookingOrder && canBook ? (
         <LabDeliveryAppointmentModal
           order={bookingOrder}
           isOpen={true}

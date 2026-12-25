@@ -72,6 +72,7 @@ function PatientDocumentsForPatient({
   onPhotoChange,
 }: PatientDocumentsProps) {
   const session = useSession();
+  const desk = session?.canonical === true && session.role === "reception" && !session.isOwner;
   // Canonical sessions: the explicit hide grant (the server enforces it either way).
   const admin = session?.canonical ? session.isOwner === true || (session.capabilities ?? []).includes("patients.documents.delete") : isAdmin(session?.role);
   const canRead = session?.canonical ? session.isOwner || session.capabilities?.includes("clinical.xrays.view") : session?.role !== "reception";
@@ -302,7 +303,7 @@ function PatientDocumentsForPatient({
             <select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}
               aria-label="نوع المستند"
               className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
-              {KINDS.map((value) => (
+              {KINDS.filter(value => !desk || value !== "photo").map((value) => (
                 <option key={value} value={value}>{KIND_LABEL[value]}</option>
               ))}
             </select>
@@ -369,7 +370,7 @@ function PatientDocumentsForPatient({
           </label>
           {/* كاميرا الجوال من داخل الملف: العنصر المخفي بـ`capture` يفتح الكاميرا
               مباشرة، والصورة تدخل مسار الرفع نفسه — لا مجلّد جوالٍ يضيع. */}
-          <input ref={cameraInput} type="file" id="document-camera" aria-label="كاميرا التصوير"
+          {!desk && <><input ref={cameraInput} type="file" id="document-camera" aria-label="كاميرا التصوير"
             accept="image/*" capture="environment" disabled={busy}
             onChange={(event) => {
               const cameraFile = event.target.files?.[0];
@@ -381,7 +382,7 @@ function PatientDocumentsForPatient({
           <button type="button" disabled={busy} onClick={() => cameraInput.current?.click()}
             className="rounded-lg bg-navy-800 px-3 py-1.5 text-xs font-extrabold text-white">
             📷 التقاط صورة الآن
-          </button>
+          </button></>}
           <span className="min-w-0 flex-1 truncate text-[11px] text-slate-500">
             {picked?.name ?? "لم يُختَر ملف بعد — صورة أو PDF"}
           </span>
@@ -429,7 +430,7 @@ function PatientDocumentsForPatient({
                   className="text-[11px] font-bold text-navy-800 underline decoration-slate-300 underline-offset-4">
                   نزّل
                 </a>
-                {onPhotoChange && document.isImage && !document.removedAt ? (
+                {!desk && onPhotoChange && document.isImage && !document.removedAt ? (
                   photoDocumentId === document.id ? (
                     <span className="text-[11px] font-bold text-emerald-700">✓ صورة المريض</span>
                   ) : (
@@ -450,7 +451,7 @@ function PatientDocumentsForPatient({
                     <span>طباعة الإقرار (A4)</span>
                   </a>
                 )}
-                {document.isImage && canUpload && !document.removedAt && (
+                {!desk && document.isImage && canUpload && !document.removedAt && (
                   <button
                     type="button"
                     onClick={() => setEditingDoc(document)}
@@ -513,7 +514,7 @@ function PatientDocumentsForPatient({
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {viewing.isImage && canUpload && !viewing.removedAt && (
+                {!desk && viewing.isImage && canUpload && !viewing.removedAt && (
                   <button
                     type="button"
                     onClick={() => {

@@ -190,9 +190,24 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  const ownerContext = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
  const page = await ownerContext.newPage();
  const legacyCalls: string[] = [];
+ // The governed native Today landing is now part of entry. Explicit methods and
+ // paths only: no blanket visits/settings/appointments prefix exceptions, no
+ // clinical/financial writers, and no direct legacy UI API fallback.
+ const allowed = new Set([
+  "POST /api/auth/login", "GET /api/auth/me", "POST /api/auth/logout",
+  "GET /api/staff-access", `GET /api/staff-access/${ids.target}`, `PATCH /api/staff-access/${ids.target}`,
+  `GET /api/staff-access/${ids.target}/account`,
+  "GET /api/visits", "GET /api/visits/readiness", "GET /api/appointments", "GET /api/display/notice",
+  "GET /api/settings", "GET /api/users",
+ ]);
  page.on("request", request => {
   const path = new URL(request.url()).pathname;
-  if (path.startsWith("/api/") && !/^\/api\/(auth\/(login|me|logout)|staff-access)/.test(path)) legacyCalls.push(path);
+  const operation = `${request.method()} ${path}`;
+  if (path.startsWith("/api/") && !allowed.has(operation)) legacyCalls.push(operation);
+ });
+ const queueReply = page.waitForResponse(response => {
+  const url = new URL(response.url());
+  return url.pathname === "/api/visits" && !url.search && response.request().method() === "GET";
  });
  await page.goto(`${baseUrl}/login`);
  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
@@ -200,12 +215,23 @@ it("browser journey: owner → shell → directory → grant; target's live sess
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
  await expect.poll(() => page.getByTestId("canonical-display-name").textContent()).toBe(ACCOUNTS.owner.display);
+ const queueResponse = await queueReply;
+ expect(queueResponse.status()).toBe(200);
+ expect(queueResponse.headers()["cache-control"]).toMatch(/no-store/);
+ expect(await queueResponse.json()).toMatchObject({ visits: expect.any(Array), projection: { note: true }, canManage: true });
+ await page.getByTestId("queue-summary").waitFor();
  // An unmigrated screen shows the workspace notice, never its legacy UI.
- await page.goto(`${baseUrl}/reports`);
+ await page.goto(`${baseUrl}/settings/ai`);
  await page.getByTestId("canonical-workspace").waitFor();
  await expect.poll(() => page.getByRole("status").first().textContent()).toMatch(/لم تُنقل بعد/);
- await page.getByRole("link", { name: "صلاحيات الطاقم" }).first().click();
+ const desktopNav = page.getByTestId("canonical-native-sidebar");
+ expect(await desktopNav.locator('a[href="/staff-access"], a[href="/settings/users"]').count()).toBe(0);
+ await desktopNav.getByRole("link", { name: "الإعدادات", exact: true }).click();
+ await page.getByTestId("settings-pending-areas").getByRole("link", { name: "الطاقم والصلاحيات", exact: true }).click();
+ await page.waitForURL(/\/settings\/users$/);
+ await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
  await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
+ expect(await page.getByTestId("staff-accounts-list").count()).toBe(0);
  const row = page.getByTestId("staff-directory").locator("li", { hasText: ACCOUNTS.target.username });
  await row.getByRole("button", { name: "الصلاحيات" }).click();
  const editor = page.getByTestId("capability-editor");
@@ -254,11 +280,22 @@ it("mobile shell keeps navigation usable and logout clears the browser cookie", 
  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.manager.password);
  await page.locator("#login-submit-btn").click();
  await page.getByTestId("canonical-shell").waitFor();
- const link = page.getByRole("link", { name: "صلاحيات الطاقم" }).first();
+ const mobileNav = page.getByTestId("canonical-native-mobile-nav");
+ const more = mobileNav.getByRole("button", { name: "المزيد", exact: true });
+ // The restored Today/appointments/patients/waiting-list entries occupy the
+ // primary bar for this exact manager scope. The staff link is in More.
+ await more.click();
+ expect(await more.getAttribute("aria-expanded")).toBe("true");
+ const link = mobileNav.getByRole("link", { name: "صلاحيات الطاقم", exact: true });
  await link.waitFor();
  const box = await link.boundingBox();
  expect(box && box.height >= 44).toBe(true);
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+ expect(await link.getAttribute("href")).toBe("/settings/users");
+ await link.click();
+ await page.waitForURL(/\/settings\/users$/);
+ await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
+ await page.getByTestId("staff-directory").getByText(ACCOUNTS.target.username).waitFor();
  await page.getByRole("button", { name: "تسجيل الخروج" }).click();
  await page.waitForURL(/\/login/);
  expect((await context.cookies()).find(cookie => cookie.name === SESSION_COOKIE && cookie.value)).toBeUndefined();
@@ -318,3 +355,231 @@ it("owner decisions 3 and 4: a starting template only fills the form; hiding a m
  expect(audit).toEqual({ entity_id: String(ids.manager) });
  expect(await ddlLog()).toEqual([]);
 });
+
+it("familiar governed desktop and mobile chrome keeps settings and owner navigation capability-bound", async () => {
+ const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
+ const page = await context.newPage();
+ await page.goto(`${baseUrl}/login`);
+ await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
+ await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
+ await page.locator("#login-submit-btn").click();
+ await page.getByTestId("canonical-shell").waitFor();
+ await page.goto(`${baseUrl}/`);
+ await page.getByTestId("canonical-today-queue").waitFor();
+ const sidebar = page.getByTestId("canonical-native-sidebar");
+ await expect.poll(() => sidebar.isVisible()).toBe(true);
+ expect(await sidebar.locator("a[href='/display'], a[href='/book']").count()).toBe(0);
+ expect(await sidebar.locator("nav a").evaluateAll(links => links.slice(0,3).map(link => link.getAttribute("href")))).toEqual(["/visits", "/appointments", "/patients"]);
+ expect(await sidebar.locator("nav a[href='/settings/owner-setup']").count()).toBe(1);
+ expect(await sidebar.locator("nav a[href='/settings/audit']").count()).toBe(1);
+ const header = page.getByTestId("canonical-native-header");
+ await header.getByRole("searchbox", { name: "بحث عن شاشة مسموحة" }).fill("صلاحيات");
+ await expect.poll(() => header.locator("a[href='/settings/users']").count()).toBe(1);
+ await header.getByRole("searchbox", { name: "بحث عن شاشة مسموحة" }).fill("");
+ await page.goto(`${baseUrl}/settings/users`);
+ await page.getByRole("heading", { name: "الطاقم والصلاحيات" }).waitFor();
+ await page.getByText(ACCOUNTS.owner.username, { exact: false }).first().waitFor();
+ // The legacy account-security action is not reintroduced merely by showing the familiar page.
+ const allowedHr = await sidebar.locator("nav a[href='/hr']").count();
+ expect(await page.getByTestId("settings-hr-onboarding-link").count()).toBe(allowedHr);
+ const ownerStatus = page.waitForResponse(response => new URL(response.url()).pathname === "/api/settings/owner-setup");
+ await page.goto(`${baseUrl}/settings/owner-setup`);
+ await page.getByTestId("owner-setup-page").waitFor();
+ const ownerStatusResponse = await ownerStatus;
+ expect(ownerStatusResponse.status()).toBe(200);
+ expect(await ownerStatusResponse.json()).toMatchObject({ entryMode: "canonical", currentUserIsOwner: true, currentUserEligible: false });
+ expect(await page.locator("#owner-setup-token").count()).toBe(0);
+ const auditRead = page.waitForResponse(response => new URL(response.url()).pathname === "/api/audit");
+ await page.goto(`${baseUrl}/settings/audit`);
+ expect((await auditRead).status()).toBe(200);
+ const historyRead = page.waitForResponse(response => new URL(response.url()).pathname === "/api/settings/history");
+ await page.goto(`${baseUrl}/settings/history`);
+ expect((await historyRead).status()).toBe(200);
+ await context.close();
+
+ const delegated = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+ const phone = await delegated.newPage();
+ await phone.goto(`${baseUrl}/login`);
+ await phone.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.manager.username);
+ await phone.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.manager.password);
+ await phone.locator("#login-submit-btn").click();
+ await phone.getByTestId("canonical-native-mobile-nav").waitFor();
+ expect(await phone.getByTestId("canonical-native-sidebar").isVisible()).toBe(false);
+ expect(await phone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+ await phone.getByRole("button", { name: "المزيد" }).click();
+ expect(await phone.getByTestId("canonical-native-mobile-nav").locator("a[href='/settings/owner-setup']").count()).toBe(0);
+ expect(await phone.getByTestId("canonical-native-mobile-nav").locator("a[href='/settings/audit']").count()).toBe(0);
+ await phone.goto(`${baseUrl}/settings/owner-setup`);
+ await phone.getByTestId("canonical-workspace").waitFor();
+ expect(await phone.getByTestId("owner-setup-page").count()).toBe(0);
+ await phone.goto(`${baseUrl}/settings/audit`);
+ await phone.getByTestId("canonical-workspace").waitFor();
+ const manager = await login("manager");
+ expect((await api("/api/audit", manager.cookie)).status).toBe(403);
+ expect((await api("/api/settings/history", manager.cookie)).status).toBe(403);
+ await delegated.close();
+ expect(await ddlLog()).toEqual([]);
+});
+
+it("canonical staff self-password HTTP refuses selected targets, revokes all old credentials and requires fresh login", async () => {
+ const old = ACCOUNTS.target.password, next = httpTestCredential("canonical-target-rotated");
+ const first = await login("target"), second = await login("target");
+ const owner = await login("owner");
+ const change = (cookie: string, body: Record<string, unknown>) => api("/api/auth/password", cookie, { method: "POST", body: JSON.stringify(body) });
+ const bad = await change(first.cookie, { currentPassword: "invalid-current-password", newPassword: next });
+ expect(bad.status).toBe(403);
+ expect((await change(first.cookie, { currentPassword: old, newPassword: next, userId: ids.owner })).status).toBe(400);
+ const ok = await change(first.cookie, { currentPassword: old, newPassword: next });
+ expect(ok.status).toBe(200);
+ expect(await ok.json()).toEqual(expect.objectContaining({ ok: true, reloginRequired: true }));
+ expect(ok.headers.get("cache-control")).toContain("no-store");
+ expect(ok.headers.get("set-cookie")).toContain("Max-Age=0");
+ expect((await me(first.cookie)).status).toBe(401);
+ expect((await me(second.cookie)).status).toBe(401);
+ expect((await me(owner.cookie)).status).toBe(200);
+ expect((await login("target", old)).response.status).toBe(401);
+ const fresh = await login("target", next);
+ expect(fresh.response.status).toBe(200);
+ expect((await me(fresh.cookie)).status).toBe(200);
+ expect(await ddlLog()).toEqual([]);
+});
+
+it("canonical users settings restores B2 onboarding with explicit preview and one account", async () => {
+ const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
+ try {
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/login`);
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill(ACCOUNTS.owner.username);
+  await page.getByLabel("كلمة المرور", { exact: true }).fill(ACCOUNTS.owner.password);
+  await page.locator("#login-submit-btn").click();
+  await page.getByTestId("canonical-shell").waitFor();
+  await page.goto(`${baseUrl}/settings/users`);
+  const catalogPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/hr/onboarding" && response.request().method() === "GET");
+  await page.getByTestId("open-canonical-user-onboarding").click();
+  const catalogResponse = await catalogPromise;
+  expect(catalogResponse.status()).toBe(200);
+  expect(await catalogResponse.json()).toMatchObject({ staffEntryMode: "canonical", b2AccountCreateReserved: false, canCreateAccounts: true, canCreateAdminAccounts: true });
+  const modal = page.getByTestId("unified-onboarding-modal");
+  await modal.getByTestId("onboarding-kind-staff").click();
+  const name = "موظف اصطناعي من شاشة المستخدمين";
+  const username = "canon-b2-browser";
+  const password = httpTestCredential("canon-b2-browser");
+  await modal.getByLabel("الاسم الكامل للموظف أو الطبيب").fill(name);
+  await modal.getByLabel("نوع التعاقد").selectOption("unspecified");
+  await modal.getByLabel(/إنشاء حساب دخول جديد/).check();
+  await modal.getByLabel("اسم الدخول", { exact: true }).fill(username);
+  await modal.getByLabel("كلمة المرور الأولية").fill(password);
+  await modal.getByLabel("سبب التسجيل أو الربط").fill("اختبار التسجيل الموحّد من صفحة المستخدمين");
+  await modal.getByTestId("onboarding-preview-btn").click();
+  await modal.getByTestId("unified-onboarding-preview").waitFor();
+  await modal.getByLabel(/أؤكد مراجعة خطة الإنشاء والربط/).check();
+  const commitPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/hr/onboarding" && response.request().method() === "POST" && response.request().postDataJSON().mode === "commit");
+  await modal.getByTestId("onboarding-commit-btn").click();
+  const committed = await commitPromise;
+  expect(committed.status()).toBe(201);
+  const receipt = await committed.json();
+  await modal.getByTestId("unified-onboarding-receipt").waitFor();
+  expect(receipt.userId).toBeGreaterThan(0);
+  const found = (await db.query("SELECT id,permissions,authorization_mode FROM users WHERE username=$1", [username])).rows;
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ id: receipt.userId, authorization_mode: "canonical" });
+  expect(JSON.parse(found[0].permissions)).toMatchObject({ confirmation: "pending", patientScope: "none", appointmentScope: "none", grants: {} });
+  expect((await db.query("SELECT id FROM hr_staff WHERE full_name=$1", [name])).rows).toHaveLength(1);
+  const owner = await login("owner");
+  const replay = await api("/api/hr/onboarding", owner.cookie, { method: "POST", body: JSON.stringify(committed.request().postDataJSON()) });
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({ userId: receipt.userId, staffId: receipt.staffId, replayed: true });
+  expect((await db.query("SELECT id FROM users WHERE username=$1", [username])).rows).toHaveLength(1);
+  const limited = await login("manager");
+  expect((await api("/api/hr/onboarding", limited.cookie)).status).toBe(403);
+
+  // Exactly zero-grant pending account gets its own password page, but not staff settings.
+  const worker = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+  try {
+   const own = await worker.newPage();
+   await own.goto(`${baseUrl}/login`);
+   await own.getByLabel("اسم المستخدم", { exact: true }).fill(username);
+   await own.getByLabel("كلمة المرور", { exact: true }).fill(password);
+   await own.locator("#login-submit-btn").click();
+   await own.getByTestId("canonical-shell").waitFor();
+   await own.goto(`${baseUrl}/account`);
+   const form = own.getByRole("form", { name: "تغيير كلمة المرور" });
+   await form.waitFor();
+   const nextPassword = httpTestCredential("canon-b2-browser-rotated");
+   await form.getByLabel("كلمة المرور الحالية", { exact: true }).fill(password);
+   await form.getByLabel(/كلمة المرور الجديدة \(8 أحرف/).fill(nextPassword);
+   await form.getByLabel("أعد كتابة كلمة المرور الجديدة").fill(nextPassword);
+   await form.getByRole("button", { name: "غيّر كلمة المرور" }).click();
+   await own.waitForURL("**/login");
+   await own.getByLabel("اسم المستخدم", { exact: true }).fill(username);
+   await own.getByLabel("كلمة المرور", { exact: true }).fill(nextPassword);
+   await own.locator("#login-submit-btn").click();
+   await own.getByTestId("canonical-shell").waitFor();
+   await own.goto(`${baseUrl}/settings/users`);
+   await own.getByTestId("canonical-workspace").waitFor();
+   expect(await own.getByTestId("open-canonical-user-onboarding").count()).toBe(0);
+  } finally { await worker.close(); }
+  expect(await ddlLog()).toEqual([]);
+ } finally { await context.close(); }
+});
+
+it("live canonical session preserves draft on transient failure and removes it on real revocation without reload", async()=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},locale:"ar"});
+  const page=await context.newPage();
+  try{
+    await page.goto(baseUrl+"/login");
+    await page.getByLabel("اسم المستخدم",{exact:true}).fill(ACCOUNTS.manager.username);
+    await page.getByLabel("كلمة المرور",{exact:true}).fill(ACCOUNTS.manager.password);
+    await page.locator("#login-submit-btn").click();
+    await page.getByTestId("canonical-shell").waitFor();
+    await page.goto(baseUrl+"/account");
+    const form=page.getByRole("form",{name:"تغيير كلمة المرور"});
+    await form.waitFor();
+    const input=form.getByLabel(/كلمة المرور الجديدة \(8/);
+    const draft=httpTestCredential("unsaved-canonical-draft");
+    await input.fill(draft);
+    // A native dialog may already own the top layer in a clinical editor.
+    // Synthetic-only witness: the verification hold must take priority without
+    // closing the previous dialog or discarding its own input.
+    await page.evaluate(()=>{
+      const root=document.querySelector('[data-testid="canonical-session-content"]')!;
+      const modal=document.createElement("dialog");modal.id="synthetic-draft-dialog";
+      const field=document.createElement("input");field.value="synthetic-modal-draft";modal.append(field);
+      root.append(modal);modal.showModal();
+    });
+    await page.route("**/api/auth/me",route=>route.fulfill({status:503,contentType:"application/json",body:"{}"}));
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    const hold=page.getByTestId("canonical-session-hold");
+    await hold.waitFor();
+    expect(await page.getByTestId("canonical-session-content").evaluate(el=>getComputedStyle(el).display)).toBe("none");
+    expect(await page.locator('input[autocomplete="new-password"]').first().inputValue()).toBe(draft);
+    expect(await page.locator("#synthetic-draft-dialog").isVisible()).toBe(false);
+    await page.unroute("**/api/auth/me");
+    await hold.getByRole("button",{name:"إعادة التحقق"}).click();
+    await hold.waitFor({state:"detached"});
+    expect(await page.locator("#synthetic-draft-dialog").isVisible()).toBe(true);
+    expect(await page.locator("#synthetic-draft-dialog input").inputValue()).toBe("synthetic-modal-draft");
+    await page.evaluate(()=>{const modal=document.querySelector<HTMLDialogElement>("#synthetic-draft-dialog");modal?.close();modal?.remove();});
+    expect(await input.inputValue()).toBe(draft);
+    const owner=await login("owner");
+    const previous=await login("manager");
+    const path="/api/staff-access/"+ids.manager;
+    const target=await (await api(path,owner.cookie)).json();
+    expect(await page.getByTestId("canonical-shell").count()).toBe(1);
+    expect((await api(path,owner.cookie,{method:"PATCH",body:JSON.stringify({expectedRevision:target.revision,patientScope:"none",appointmentScope:"none",grants:{}})})).status).toBe(200);
+    await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+    await page.getByTestId("canonical-session-relogin").waitFor();
+    expect(await page.getByTestId("canonical-session-content").count()).toBe(0);
+    expect(await page.locator('input[autocomplete="new-password"]').count()).toBe(0);
+    expect((await me(previous.cookie)).status).toBe(401);
+    const changed=await (await api(path,owner.cookie)).json();
+    expect((await api(path,owner.cookie,{method:"PATCH",body:JSON.stringify({expectedRevision:changed.revision,patientScope:"all",appointmentScope:"none",grants:{"staff.view":true,"staff.permissions.edit":true}})})).status).toBe(200);
+    expect((await me(previous.cookie)).status).toBe(401);
+    await page.getByRole("link",{name:"تسجيل الدخول من جديد"}).click();
+    await page.getByLabel("اسم المستخدم",{exact:true}).fill(ACCOUNTS.manager.username);
+    await page.getByLabel("كلمة المرور",{exact:true}).fill(ACCOUNTS.manager.password);
+    await page.locator("#login-submit-btn").click();
+    await page.getByTestId("canonical-shell").waitFor();
+    expect(await ddlLog()).toEqual([]);
+  }finally{await context.close();}
+},90_000);

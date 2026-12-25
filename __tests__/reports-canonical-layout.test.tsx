@@ -1,0 +1,23 @@
+import { expect,it,vi } from "vitest";
+import { createElement } from "react";
+import ReportsLayout from "../app/reports/layout";
+import type { SessionInfo } from "../components/SessionProvider";
+const state=vi.hoisted(()=>({session:null as SessionInfo|null}));
+vi.mock("../components/SessionProvider",()=>({useSession:()=>state.session}));
+const treeKey=()=>ReportsLayout({children:createElement("div",null,"private report")}).key;
+it("retires the entire report subtree immediately on grant or scope change, not fresh equivalent objects",()=>{
+  state.session={username:"synthetic",role:"accountant",canonical:true,isOwner:false,capabilities:["reports.financial.view","reports.export"],patientScope:"all",appointmentScope:"none"};
+  const before=treeKey();
+  state.session={...state.session,capabilities:["reports.export","reports.financial.view"]};
+  expect(treeKey()).toBe(before);
+  state.session={...state.session,capabilities:["reports.financial.view"]};
+  expect(treeKey()).not.toBe(before);
+  const revoked=treeKey();
+  state.session={...state.session,patientScope:"none"};
+  expect(treeKey()).not.toBe(revoked);
+  const scoped=treeKey();
+  state.session={...state.session,username:"synthetic-other"};
+  expect(treeKey()).not.toBe(scoped);
+  state.session=null;
+  expect(treeKey()).not.toBe(before);
+});

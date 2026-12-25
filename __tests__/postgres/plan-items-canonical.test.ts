@@ -14,11 +14,14 @@ stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-plan-items-secret-94c");
 const db = await import("../../lib/db");
 const items = await import("../../lib/canonical-plan-items");
+const layoutReads = await import("../../lib/canonical-plan-reads");
 
 const EDIT = { "clinical.plans.edit": true, "clinical.plans.view": true };
 const ACCOUNTS = {
   owner: { username: "SYN-PI-OWNER", role: "admin" },
   editor: { username: "SYN-PI-EDIT", role: "reception", patientScope: "all", grants: EDIT },
+  ledgerEditor: { username: "SYN-PI-LEDGER", role: "reception", patientScope: "all", grants: { ...EDIT, "finance.patient-ledger.view": true } },
+  priceEditor: { username: "SYN-PI-PRICE-EDITOR", role: "reception", patientScope: "all", grants: { ...EDIT, "finance.invoices.view": true } },
   discounter: { username: "SYN-PI-DISC", role: "reception", patientScope: "all", grants: { ...EDIT, "finance.discounts.apply": true } },
   overrider: { username: "SYN-PI-OVER", role: "reception", patientScope: "all", grants: { ...EDIT, "finance.discounts.apply": true, "finance.discounts.override": true } },
   raiser: { username: "SYN-PI-RAISE", role: "reception", patientScope: "all", grants: { ...EDIT, "finance.price-increases.apply": true } },
@@ -59,10 +62,25 @@ afterAll(async () => { await blockers?.end(); await fx?.close(); });
 describe("plan items", () => {
   it("a base-currency plan takes the catalogue price; the item audit commits with the item", async () => {
     const p = await plan(await patient());
-    expect(await items.commandCanonicalPlanItemAdd(await fx.session("editor"), p, item({ price: "1" }))).toEqual({ totalMinor: 20000 });
+    expect(await items.commandCanonicalPlanItemAdd(await fx.session("editor"), p, item({ price: "1" }))).toEqual({ ok: true });
     expect(await itemsOf(p)).toEqual([{ id: expect.any(Number), price: 20000 }]);
     expect(await audits("plan.item_add", p)).toEqual(["SYN-PI-EDIT"]);
     expect(await audits("plan.price_override", p)).toEqual([]);
+  });
+
+  it("returns the exact plan total only with an independent invoice or ledger read grant, not a writer grant", async () => {
+    for (const key of ["owner", "ledgerEditor", "priceEditor", "editor"] as const) {
+      const p = await plan(await patient());
+      const result = await items.commandCanonicalPlanItemAdd(await fx.session(key), p, item());
+      expect(result).toEqual(key === "editor" ? { ok:true } : { ok:true, totalMinor:20000 });
+      expect(await itemsOf(p)).toEqual([{ id:expect.any(Number), price:20000 }]);
+      expect((await q("SELECT total_minor::int AS total FROM treatment_plans WHERE id=$1",[p]))[0].total).toBe(20000);
+    }
+    await fx.setGrants("ledgerEditor", EDIT, { patientScope:"all" });
+    try {
+      const p = await plan(await patient());
+      expect(await items.commandCanonicalPlanItemAdd(await fx.session("ledgerEditor"),p,item())).toEqual({ok:true});
+    } finally { await fx.setGrants("ledgerEditor", {...EDIT,"finance.patient-ledger.view":true},{patientScope:"all"}); }
   });
 
   it("an agreement-currency price by the price grants: within the ceiling, beyond it, above the catalogue", async () => {
@@ -70,11 +88,11 @@ describe("plan items", () => {
     const priced = (price: string) => item({ price, priceReason: "SYN reason" });
     expect(await refusal(items.commandCanonicalPlanItemAdd(await fx.session("editor"), p, item()))).toMatchObject({ code: "price_required", status: 400 });
     expect(await refusal(items.commandCanonicalPlanItemAdd(await fx.session("editor"), p, priced("95")))).toMatchObject({ code: "price_authority", status: 400 });
-    expect(await items.commandCanonicalPlanItemAdd(await fx.session("discounter"), p, priced("95"))).toMatchObject({ totalMinor: expect.any(Number) });
+    expect(await items.commandCanonicalPlanItemAdd(await fx.session("discounter"), p, priced("95"))).toEqual({ ok: true });
     expect(await refusal(items.commandCanonicalPlanItemAdd(await fx.session("discounter"), p, priced("80")))).toMatchObject({ code: "price_authority" });
-    expect(await items.commandCanonicalPlanItemAdd(await fx.session("overrider"), p, priced("80"))).toMatchObject({ totalMinor: expect.any(Number) });
+    expect(await items.commandCanonicalPlanItemAdd(await fx.session("overrider"), p, priced("80"))).toEqual({ ok: true });
     expect(await refusal(items.commandCanonicalPlanItemAdd(await fx.session("editor"), p, priced("110")))).toMatchObject({ code: "price_authority" });
-    expect(await items.commandCanonicalPlanItemAdd(await fx.session("raiser"), p, priced("110"))).toMatchObject({ totalMinor: expect.any(Number) });
+    expect(await items.commandCanonicalPlanItemAdd(await fx.session("raiser"), p, priced("110"))).toEqual({ ok: true });
     expect((await itemsOf(p)).map(row => row.price)).toEqual([9500, 8000, 11000]);
     expect(await audits("plan.price_override", p)).toEqual(["SYN-PI-DISC", "SYN-PI-OVER", "SYN-PI-RAISE"]);
   });
@@ -93,6 +111,67 @@ describe("plan items", () => {
     expect(await itemsOf(p)).toHaveLength(1);
   });
 
+  it("layout changes require an actually unused draft and stale source is refused without mutating any clinical/financial history", async () => {
+    const own=await patient(fx.parties.doctor!), outside=await patient(), p=await plan(own), foreign=await plan(outside);
+    const doctor=await fx.session("doctor"), owner=await fx.session("owner");
+    await items.commandCanonicalPlanItemAdd(doctor,p,item());
+    await items.commandCanonicalPlanItemAdd(owner,foreign,item());
+    const [row]=await itemsOf(p),[external]=await itemsOf(foreign);
+    const original={plannedVisitNumber:1,sessionCount:1,note:null};
+    const available=await layoutReads.readCanonicalClinicalPlans(doctor,own);
+    expect(available.plans[0].items[0]).toMatchObject({id:row.id,layoutEditable:true});
+    expect((await layoutReads.readCanonicalClinicalPlans(await fx.session("viewer"),own)).plans[0].items[0]).not.toHaveProperty("layoutEditable");
+    const change={itemId:row.id,plannedVisitNumber:2,sessionCount:3,note:"SYN draft layout",expectedLayout:original};
+    expect(await items.commandCanonicalPlanItemUpdate(doctor,p,change)).toEqual({ok:true});
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{...change,note:"SYN stale overwrite"}))).toMatchObject({code:"plan_refused",status:409,message:expect.stringContaining("تغيّر البند")});
+    const read=()=>q("SELECT planned_visit_number,session_count,note,unit_price_minor::int AS price,status FROM plan_items WHERE id=$1",[row.id]);
+    const accepted=await read();
+    expect(accepted).toEqual([{planned_visit_number:2,session_count:3,note:"SYN draft layout",price:20000,status:"planned"}]);
+    const exact={itemId:row.id,plannedVisitNumber:4};
+    for(const key of ["viewer","pricer","label"] as const) expect(await refusal(items.commandCanonicalPlanItemUpdate(await fx.session(key),p,exact))).toMatchObject(denied);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(doctor,foreign,{itemId:external.id,note:"SYN foreign"}))).toMatchObject({code:"plan_not_found",status:404});
+    const missing=await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:2147483647,note:"SYN missing"}));
+    const foreignItem=await refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:external.id,note:"SYN foreign"}));
+    expect({code:foreignItem?.code,message:foreignItem?.message,status:foreignItem?.status}).toEqual({code:missing?.code,message:missing?.message,status:missing?.status});
+    // Existing session row, even still planned, makes the independent layout unavailable.
+    await q("INSERT INTO treatment_sessions(plan_item_id,sequence,status) VALUES($1,1,'planned')",[row.id]);
+    expect((await layoutReads.readCanonicalClinicalPlans(doctor,own)).plans[0].items[0]).not.toHaveProperty("layoutEditable");
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,exact))).toMatchObject({code:"plan_refused",status:409});
+    await q("DELETE FROM treatment_sessions WHERE plan_item_id=$1",[row.id]);
+    await q("UPDATE treatment_plans SET status='completed' WHERE id=$1",[p]);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN completed"}))).toMatchObject({code:"plan_refused",status:409});
+    await q("UPDATE treatment_plans SET status='active' WHERE id=$1",[p]);
+    // Financial lineage without currently posted cash still protects note/layout.
+    const invoice=(await q("INSERT INTO invoices(invoice_number,patient_id,created_by) VALUES($1,$2,'SYN-PI-OWNER') RETURNING id",["SYN-PI-DRAFT-"+(++serial),own]))[0].id;
+    await q("UPDATE plan_items SET billed_invoice_id=$1 WHERE id=$2",[invoice,row.id]);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN financial"}))).toMatchObject({code:"plan_refused",status:409});
+    await q("UPDATE plan_items SET billed_invoice_id=NULL WHERE id=$1",[row.id]);
+    await items.commandCanonicalPlanConsent(doctor,p,null,null);
+    expect(await refusal(items.commandCanonicalPlanItemUpdate(owner,p,{itemId:row.id,note:"SYN signed"}))).toMatchObject({code:"plan_refused",status:409});
+    expect(await read()).toEqual(accepted);
+    await fx.setGrants("doctor",{"clinical.plans.view":true},{patientScope:"own"});
+    try {expect(await refusal(items.commandCanonicalPlanItemUpdate(await fx.session("doctor"),p,exact))).toMatchObject(denied);}
+    finally {await fx.setGrants("doctor",EDIT,{patientScope:"own"});}
+    expect((await q("SELECT actor FROM audit_log WHERE action='plan.item_update' AND entity_id=$1::text",[row.id])).map(x=>x.actor)).toEqual(["SYN-PI-DR"]);
+  });
+
+  it("a waiting layout writer observes newly committed consent before mutating", async () => {
+    const pid=await patient(fx.parties.doctor!), p=await plan(pid), doctor=await fx.session("doctor");
+    await items.commandCanonicalPlanItemAdd(doctor,p,item());const [row]=await itemsOf(p);
+    const blocker=await blockers.connect();let pending:Promise<unknown>|undefined;
+    try{
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT id FROM patients WHERE id=$1 FOR NO KEY UPDATE",[pid]);
+      await blocker.query("UPDATE treatment_plans SET consent_at=NOW(),consent_by='SYN OWNER' WHERE id=$1",[p]);
+      pending=refusal(items.commandCanonicalPlanItemUpdate(doctor,p,{itemId:row.id,sessionCount:4}));
+      let waiting=false;
+      for(let i=0;i<500&&!waiting;i++){waiting=(await q("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM patients WHERE id = $1 FOR NO KEY UPDATE%'")).length>0;if(!waiting)await new Promise(r=>setTimeout(r,10));}
+      expect(waiting).toBe(true);await blocker.query("COMMIT");
+      expect(await pending).toMatchObject({code:"plan_refused",status:409});
+    } finally {await blocker.query("ROLLBACK");blocker.release();await pending;}
+    expect((await q("SELECT session_count FROM plan_items WHERE id=$1",[row.id]))[0].session_count).toBe(1);
+  });
+
   it("view grants, price grants alone and the label never write; outside reads like missing; revocation", async () => {
     const outside = await plan(await patient()), mine = await plan(await patient(fx.parties.doctor!));
     for (const key of ["viewer", "pricer", "label"] as const) {
@@ -104,7 +183,7 @@ describe("plan items", () => {
     expect(outsideRefusal).toMatchObject({ code: "plan_not_found", status: 404 });
     expect({ code: outsideRefusal?.code, message: outsideRefusal?.message }).toEqual({ code: missingRefusal?.code, message: missingRefusal?.message });
     expect(await refusal(items.commandCanonicalPlanConsent(doctor, outside, null, null))).toMatchObject({ code: "plan_not_found", status: 404 });
-    expect(await items.commandCanonicalPlanItemAdd(doctor, mine, item())).toEqual({ totalMinor: 20000 });
+    expect(await items.commandCanonicalPlanItemAdd(doctor, mine, item())).toEqual({ ok: true });
     await fx.setGrants("editor", {}, { patientScope: "all" });
     try { expect(await refusal(items.commandCanonicalPlanItemAdd(await fx.session("editor"), outside, item()))).toMatchObject(denied); }
     finally { await fx.setGrants("editor", EDIT, { patientScope: "all" }); }
@@ -186,11 +265,19 @@ describe("consent", () => {
   it("records the consent with its schedule in one operation", async () => {
     const p = await plan(await patient(), "SAR");
     expect(await items.commandCanonicalPlanConsent(await fx.session("editor"), p, "SYN consent", { count: 3, everyDays: 30, firstDueDate: "2026-12-01" }))
-      .toEqual({ kind: "consented", totalMinor: 30000, installments: 3 });
+      .toEqual({ kind: "consented", installments: 3 });
     expect((await q("SELECT consent_by FROM treatment_plans WHERE id=$1", [p]))[0]).toEqual({ consent_by: "SYN-PI-EDIT" });
     expect(await q("SELECT number FROM plan_installments WHERE plan_id=$1 ORDER BY number", [p])).toHaveLength(3);
   });
 
+  it("consent retains exact records while withholding totals from clinical-only writer", async () => {
+    for (const key of ["owner", "ledgerEditor", "priceEditor", "editor"] as const) {
+      const p=await plan(await patient(),"SAR");
+      const result=await items.commandCanonicalPlanConsent(await fx.session(key),p,"SYN consent totals",null);
+      expect(result).toEqual(key==="editor"?{kind:"consented",installments:0}:{kind:"consented",totalMinor:30000,installments:0});
+      expect((await q("SELECT consent_at IS NOT NULL AS consented,total_minor::int AS total FROM treatment_plans WHERE id=$1",[p]))[0]).toEqual({consented:true,total:30000});
+    }
+  });
   it("a schedule refusal keeps the consent and undoes only the schedule, as legacy", async () => {
     const p = await plan(await patient(), "SAR", [{ number: 1, dueDate: "2026-12-01", amountMinor: 30000 }]);
     expect(await items.commandCanonicalPlanConsent(await fx.session("editor"), p, null, { count: 2, everyDays: 30, firstDueDate: "2026-12-01" }))

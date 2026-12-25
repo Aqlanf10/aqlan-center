@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { inventoryAction } from "@/lib/inventory-ui-access";
 import { useSession } from "@/components/SessionProvider";
 import {
   MINOR_UNITS,
@@ -116,6 +117,7 @@ export function SupplierFinancePanel({
     [generation, setGeneration] = useState(0),
     [view, setView] = useState<{
       orderId: string;
+      generation: number;
       data: SupplierFinanceView;
     } | null>(null),
     [error, setError] = useState("");
@@ -127,8 +129,11 @@ export function SupplierFinancePanel({
     [editing, setEditing] = useState<string | null>(null),
     [notice, setNotice] = useState("");
   const [returnSource,setReturnSource]=useState(""), [returnQty,setReturnQty]=useState("1"), [creditNote,setCreditNote]=useState(""), [creditMinor,setCreditMinor]=useState("");
-  const canonicalSession = useSession()?.canonical === true;
-  const current = view?.orderId === orderId ? view.data : null;
+  const session=useSession();
+  const canonicalSession = session?.canonical === true;
+  const canRecord=inventoryAction(session,"inventory.supplier-invoices.record"),canCancel=inventoryAction(session,"inventory.supplier-invoices.cancel"),canReturn=canCancel&&inventoryAction(session,"inventory.receipts.post");
+  const canReadSupplier=inventoryAction(session,"finance.suppliers.view");
+  const current = view?.orderId === orderId && view.generation===generation && canReadSupplier ? view.data : null;
   const commands = useSupplierCommand(current?.authority ?? null, () => {
     setNotice(
       t(
@@ -140,7 +145,7 @@ export function SupplierFinancePanel({
     onChanged();
   });
   useEffect(() => {
-    if (!orderId) return;
+    if (!orderId||!canReadSupplier) return;
     let active = true;
     const controller = new AbortController();
     fetch(
@@ -150,7 +155,7 @@ export function SupplierFinancePanel({
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body.code ?? "supplier_result_uncertain");
-        if (active) { setError(""); setView({ orderId, data: body }); }
+        if (active) { setError(""); setView({ orderId, generation, data: body }); }
       })
       .catch((e) => {
         if (active) {
@@ -164,7 +169,7 @@ export function SupplierFinancePanel({
       active = false;
       controller.abort();
     };
-  }, [orderId, generation]);
+  }, [orderId, generation,canReadSupplier]);
   const pendingFor = (id: string) =>
     commands.saved.some((s) => s.intent.input.invoiceId === id);
   const busy = commands.busy || !commands.ready;
@@ -422,7 +427,7 @@ export function SupplierFinancePanel({
               </p>
             ) : null}
             <div className="flex flex-wrap gap-2">
-              <button
+              {canRecord&&<button
                 type="button"
                 className={styles.button}
                 disabled={
@@ -435,8 +440,8 @@ export function SupplierFinancePanel({
                 }
               >
                 {t("مراجعة الإصدار", "Revise invoice")}
-              </button>
-              <button
+              </button>}
+              {canRecord&&<button
                 type="button"
                 className={`${styles.button} ${styles.primary}`}
                 disabled={
@@ -448,12 +453,12 @@ export function SupplierFinancePanel({
                 }}
               >
                 {t("ترحيل مستحق المورد", "Post supplier payable")}
-              </button>
-              <button type="button" className={styles.button} disabled={busy || pendingFor(invoice.invoiceId) || !invoice.canReturn}
+              </button>}
+              {canReturn&&<button type="button" className={styles.button} disabled={busy || pendingFor(invoice.invoiceId) || !invoice.canReturn}
                 onClick={()=>{setConfirmation({invoice,action:"return"});setReason("");setReturnSource("");setCreditNote("");setCreditMinor("");setReturnQty("1");}}>
                 {t("مرتجع جزئي وإشعار دائن","Return goods with a supplier credit")}
-              </button>
-              <button
+              </button>}
+              {canCancel&&<button
                 type="button"
                 className={styles.button}
                 disabled={
@@ -465,9 +470,9 @@ export function SupplierFinancePanel({
                 }}
               >
                 {t("إلغاء الفاتورة غير المسدّدة", "Cancel unpaid invoice")}
-              </button>
+              </button>}
             </div>
-            {editing === invoice.invoiceId ? (
+            {canRecord&&editing === invoice.invoiceId ? (
               <RevisionEditor
                 invoice={invoice}
                 data={data}
@@ -487,7 +492,7 @@ export function SupplierFinancePanel({
             ) : null}
           </article>
         ))}
-        {confirmation ? (
+        {current&&confirmation&&(confirmation.action==="post"?canRecord:confirmation.action==="return"?canReturn:canCancel) ? (
           <form
             className="space-y-3 rounded border-2 border-orange-300 bg-orange-50 p-4"
             data-testid="supplier-confirmation"

@@ -10,6 +10,12 @@ const mocks = vi.hoisted(() => ({
   poolQuery: vi.fn(),
 }));
 
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
+vi.mock("@/lib/canonical-message-attachment", () => ({ canonicalMessageAttachmentResponse: () => { throw new Error("Canonical reader is not the legacy fixture"); } }));
+vi.mock("@/lib/legacy-message-attachment", () => ({
+  messageAttachmentMetadata: vi.fn(async () => ({senderType: "patient", recipientType: "staff_all", senderPatientId: 99})),
+  admittedFileMessagePayload: vi.fn(async () => { throw new Error("Out-of-scope fixture must not read attachment bytes"); }),
+}));
 vi.mock("@/lib/session", () => ({
   requireSession: mocks.staff,
   requireSessionStrict: mocks.staff,

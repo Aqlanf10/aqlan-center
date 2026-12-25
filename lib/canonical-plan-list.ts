@@ -1,5 +1,5 @@
 import "server-only";
-import { CLINIC_TIME_ZONE, listActivePlansWith, listPatientPlansWith, patientInDoctorScopeWith, type DbClient, type PlanItem, type TreatmentPlan } from "./db";
+import { CLINIC_TIME_ZONE, listActivePlansWith, listPatientPlansWith, patientIdsInDoctorScopeWith, patientInDoctorScopeWith, type DbClient, type PlanItem, type TreatmentPlan } from "./db";
 import { CanonicalPatientReadRefusal } from "./canonical-patient-reads";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
 import { clinicDateString } from "./schedule";
@@ -81,6 +81,7 @@ export async function readCanonicalPlanList(session: VerifiedDurableSession, raw
     const grants: PlanListGrants = { clinical: has("clinical.plans.view"), prices: has("finance.invoices.view"), account: has("finance.patient-ledger.view") };
     const today = clinicDateString(new Date(), CLINIC_TIME_ZONE);
     let plans: TreatmentPlan[];
+    let listCoverage:{returned:number;total:number;complete:boolean}|undefined;
     if (patientId !== null) {
       if (patientScope.kind === "own" && !await patientInDoctorScopeWith(client, patientScope.clinicianPartyId, patientId)) {
         throw new CanonicalPatientReadRefusal("patient_not_found", "المريض غير موجود.");
@@ -88,10 +89,15 @@ export async function readCanonicalPlanList(session: VerifiedDurableSession, raw
       plans = await listPatientPlansWith(client, patientId, today);
     } else {
       plans = await listActivePlansWith(client, today, patientScope.kind === "own" ? patientScope.clinicianPartyId : null);
+      const owned=patientScope.kind==="own"?await patientIdsInDoctorScopeWith(client,patientScope.clinicianPartyId):null;
+      const {rows:[count]}=await client.query<{total:string}>("SELECT COUNT(*)::text AS total FROM treatment_plans WHERE status='active' AND ($1::int[] IS NULL OR patient_id=ANY($1::int[]))",[owned]);
+      const total=Number(count.total);
+      if(!Number.isSafeInteger(total)||total<plans.length)throw new Error("PLAN_LIST_COVERAGE_INVALID");
+      listCoverage={returned:plans.length,total,complete:total===plans.length};
     }
     // The legacy envelope; canSeeFinancial only when both money groups are present, so a screen
     // never renders an absent group as zero.
     return { plans: plans.map(plan => projectCanonicalPlan(plan, grants)), today, baseCurrency: CLINIC_BASE_CURRENCY,
-      canSeeFinancial: grants.prices && grants.account, projection: grants };
+      canSeeFinancial: grants.prices && grants.account, projection: grants, ...(listCoverage?{listCoverage}:{}) };
   }, { errorPrefix: "STAFF_READ", maxBytes: 4 * 1024 * 1024 });
 }

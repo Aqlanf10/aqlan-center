@@ -58,7 +58,7 @@ it("HTTP: a terminal case cannot reopen and an old version cannot replay after a
   const terminal=await patch(cookie,(await readCase(cookie)).version,"active");expect(terminal.status).toBe(409);expect((await terminal.json()).code).toBe("case_status_transition");
 });
 async function openEditor(page:import("playwright").Page,key:keyof typeof ACCOUNTS="own"){
-  page.setDefaultTimeout(10000);await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();const panel=page.getByTestId("canonical-patient-cases");await panel.getByText("SYN root case",{exact:true}).first().waitFor();const editor=page.getByTestId("canonical-case-status-editor");await editor.getByRole("button",{name:"تغيير حالة العلاج",exact:true}).click();await editor.getByLabel("الحالة المراد تحديثها",{exact:true}).selectOption(String(ids.caseId));return{panel,editor};
+  page.setDefaultTimeout(10000);await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();const panel=page.getByTestId("canonical-patient-cases");await panel.getByText("SYN root case",{exact:true}).first().waitFor();const editor=page.getByTestId("canonical-case-status-editor");await editor.getByRole("button",{name:"تغيير حالة العلاج",exact:true}).click();await editor.getByLabel("الحالة المراد تحديثها",{exact:true}).selectOption(String(ids.caseId));return{panel,editor};
 }
 it("browser: 390px clinical state form preserves cancellation reasons and terminal non-reopening",async()=>{
   const context=await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{const page=await context.newPage(),{editor}=await openEditor(page),before=await auditCount();
@@ -69,7 +69,7 @@ it("browser: 390px clinical state form preserves cancellation reasons and termin
   }finally{await context.close();}
 });
 it("browser: a plan reader has no clinical state writer",async()=>{
-  const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"read");await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();await page.getByTestId("canonical-patient-cases").getByText("SYN root case",{exact:true}).first().waitFor();expect(await page.getByTestId("canonical-case-status-editor").count()).toBe(0);}finally{await context.close();}
+  const context=await journey.browser.newContext();try{const page=await context.newPage();await journey.browserLogin(page,"read");await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);await page.getByRole("button",{name:"عرض الحالات وترتيب الخطة",exact:true}).click();await page.getByTestId("canonical-patient-cases").getByText("SYN root case",{exact:true}).first().waitFor();expect(await page.getByTestId("canonical-case-status-editor").count()).toBe(0);}finally{await context.close();}
 });
 it("browser: a committed transition with a lost response cannot replay after reload",async()=>{
   const context=await journey.browser.newContext();try{const page=await context.newPage(),{editor}=await openEditor(page),before=await auditCount();let count=0,first=true;

@@ -106,9 +106,15 @@ it("browser: reader has no booking action; revoked writer clears the booking for
 it("browser: scheduler without clinical or queue-management grants can book return from the completed visit",async () => {
   const browser=await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"}),page=await browser.newPage();
   await journey.browserLogin(page,"scheduler");await page.goto(`${journey.baseUrl}/visits`);
-  const form=page.getByTestId(`next-session-${visitId}`);
+  // The familiar Today board shows finished visits in its explicit status filter.
+  const queue = page.getByTestId("canonical-today-queue");
+  await queue.getByRole("group",{name:"الحالة",exact:true}).getByRole("button",{name:"أُنجز",exact:true}).click();
+  const completed = queue.getByRole("region", { name: "أُنجز اليوم" });
+  const form=completed.getByTestId(`next-session-${visitId}`);
   await form.getByRole("button",{name:"حجز الجلسة القادمة",exact:true}).click();await form.getByText("الطبيب المسؤول الحالي: طبيب الحالة التجريبي").waitFor();
   expect(await page.getByRole("button",{name:"انتهى",exact:true}).count()).toBe(0);
+  expect(await queue.getByTestId("arrival-form").count()).toBe(0);
+  expect(await queue.getByRole("button",{name:"أنهِ الجلوس",exact:true}).count()).toBe(0);
   const later=(await journey.db.query("SELECT to_char($1::date+21,'YYYY-MM-DD') AS d",[date])).rows[0].d;
   await form.getByLabel("التاريخ",{exact:true}).fill(later);await form.getByRole("button",{name:"تأكيد حجز الجلسة القادمة",exact:true}).click();
   await form.getByRole("status").filter({hasText:"حُجزت الجلسة القادمة"}).waitFor();

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
-import { fileMessagePayload } from "@/lib/db";
+import { admittedFileMessagePayload, messageAttachmentMetadata } from "@/lib/legacy-message-attachment";
 import { requireSessionStrict } from "@/lib/session";
 import { requirePortalSession } from "@/lib/portal-server";
 import { canAccessPatient } from "@/lib/patient-access";
+import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
+import { canonicalMessageAttachmentResponse } from "@/lib/canonical-message-attachment";
 
 export const dynamic = "force-dynamic";
 
@@ -21,55 +23,47 @@ export async function GET(
   const { id } = await params;
   const messageId = Number(id);
   if (!Number.isInteger(messageId) || messageId <= 0) {
-    return NextResponse.json({ message: "مرفق غير صالح." }, { status: 400 });
+    return refused("مرفق غير صالح.", 400);
   }
 
   // (TD-04) الهوية قبل قراءة السجل: بلا جلسة بوابة ولا جلسة طاقم ⇒ 401 دون أن
   // يُقرأ الجسم من القاعدة — فلا يكشف المجهول وجود رسالةٍ برقمها ولا يُحمِّل الخادم جسمها.
   const portal = await requirePortalSession();
+  if (!portal) {
+    const selected = await selectRequestStaffEnvelope();
+    if (selected.kind === "canonical") return canonicalMessageAttachmentResponse(selected.handle, messageId, "file");
+    if (selected.kind !== "legacy") return NextResponse.json({ message: "انتهت الجلسة." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+  }
   const session = portal ? null : await requireSessionStrict();
   if (!portal && !session) {
-    return NextResponse.json({ message: "سجّل الدخول للوصول إلى الملف." }, { status: 401 });
+    return refused("سجّل الدخول للوصول إلى الملف.", 401);
   }
 
-  const payload = await fileMessagePayload(messageId);
-  if (!payload) {
-    return NextResponse.json({ message: "المرفق غير موجود." }, { status: 404 });
-  }
-
+  const meta = await messageAttachmentMetadata(messageId, "file");
+  if (!meta) return refused("المرفق غير موجود.", 404);
+  // A valid portal identity is used exclusively. A portal refusal never falls
+  // through to a coincident staff cookie (nor does a staff refusal become portal).
   if (portal) {
-    const mine = payload.senderPatientId === portal.patientId
-      || payload.recipientPatientId === portal.patientId;
-    if (!mine) {
-      return NextResponse.json({ message: "لا يمكنك الوصول إلى هذا الملف." }, { status: 403 });
-    }
-    return fileResponse(payload.mime, payload.data, payload.name);
-  }
-
-  if (!session) {
-    return NextResponse.json({ message: "سجّل الدخول للوصول إلى الملف." }, { status: 401 });
-  }
-
-  if (payload.senderType === "user" && payload.recipientType === "user") {
-    const participant = payload.senderUserId === session.userId
-      || payload.recipientUserId === session.userId;
-    if (!participant) {
-      return NextResponse.json(
-        { message: "هذا مرفق رسالة خاصة بين زميلين." },
-        { status: 403 },
-      );
+    const mine = meta.senderPatientId === portal.patientId || meta.recipientPatientId === portal.patientId;
+    if (!mine) return refused("لا يمكنك الوصول إلى هذا المرفق.", 403);
+  } else {
+    if (!session) return refused("سجّل الدخول للوصول إلى المرفق.", 401);
+    if (meta.senderType === "user" && meta.recipientType === "user") {
+      if (meta.senderUserId !== session.userId && meta.recipientUserId !== session.userId) return refused("هذه رسالة خاصة بين زميلين.", 403);
+    } else {
+      const patientId = meta.recipientPatientId ?? meta.senderPatientId;
+      if (patientId && !(await canAccessPatient(session, patientId))) return refused("غير مصرّح لك بالوصول إلى مرفقات هذا المريض.", 403);
+      if (!patientId && !(meta.senderType === "user" && meta.recipientType === "staff_all")) return refused("المرفق غير موجود.", 404);
     }
   }
-
-  const patientId = payload.recipientPatientId ?? payload.senderPatientId;
-  if (patientId && !(await canAccessPatient(session, patientId))) {
-    return NextResponse.json(
-      { message: "غير مصرّح لك بالوصول إلى مرفقات هذا المريض." },
-      { status: 403 },
-    );
-  }
-
+  const payload = await admittedFileMessagePayload(messageId);
+  // A concurrent deletion also makes the final body read return null.
+  if (!payload) return refused("المرفق غير موجود.", 404);
   return fileResponse(payload.mime, payload.data, payload.name);
+}
+
+function refused(message: string, status: number) {
+  return NextResponse.json({ message }, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 
 function fileResponse(mime: string, base64: string, name: string | null): NextResponse {
@@ -84,7 +78,7 @@ function fileResponse(mime: string, base64: string, name: string | null): NextRe
       "Content-Type": mime,
       "Content-Length": String(buffer.byteLength),
       "Content-Disposition": `${isImage ? "inline" : "attachment"}; filename*=UTF-8''${encodedName}`,
-      "Cache-Control": "private, max-age=86400",
+      "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       "Accept-Ranges": "none",
     },

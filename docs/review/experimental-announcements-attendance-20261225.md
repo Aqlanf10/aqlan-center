@@ -1,0 +1,6 @@
+# Native announcements and attendance
+Base f337afd825f682634013bdff204c2ff2cde999da. No API or DDL changes.
+* Existing M2 announcement reader settings.view; all write controls gated by settings.operational.edit in addition to read. Read-only records have no create, drag, toggle, edit, save or deletion controls. Public display remains held; marker-free behavior unchanged.
+* Directory-only admits native attendance tab schedules and staff directory, never personnel records, attendance, tasks or payroll. Schedule mutation needs manage in addition to directory. Record-only admits attendance and quick checkout without granting correction or directory. Valid correction+record admits correction without directory. All read refreshes re-check their own grants.
+* The canonical capability dependency graph remains unchanged: correction requires record, schedules.manage requires directory.view, operational.edit requires settings.view. A forged correction-only document fails closed at session admission (401), not a valid role. No new scope or fallback.
+* Unit/PG18 synthetic tests and built-browser witness cover the independent paths; browser execution is pending the integrated CI, not claimed locally.

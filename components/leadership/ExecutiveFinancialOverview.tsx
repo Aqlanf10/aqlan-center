@@ -25,12 +25,17 @@ import { friendlyDateLong } from "@/lib/reminders";
 
 const PRESETS: PeriodPreset[] = ["thisMonth", "lastMonth", "last3", "thisYear", "lastYear"];
 
+type FinancialFeed = Omit<ExecutiveKpis, "cashMovements" | "expensesByCurrency" | "parties"> &
+  Partial<Pick<ExecutiveKpis, "cashMovements" | "expensesByCurrency" | "parties">> & {
+    cashReceiptsByCurrency?: Pick<ExecutiveKpis["cashMovements"][number], "currency" | "collectedMinor">[];
+  };
+
 export default function ExecutiveFinancialOverview({
-  standalone = false,
-}: { standalone?: boolean } = {}) {
+  standalone = false, allowExport = true, showAdminLinks = !standalone,
+}: { standalone?: boolean; allowExport?: boolean; showAdminLinks?: boolean } = {}) {
   const [preset, setPreset] = useState<PeriodPreset | null>("thisMonth");
   const [range, setRange] = useState(() => periodRange("thisMonth", new Date()));
-  const [feed, setFeed] = useState<ExecutiveKpis | null>(null);
+  const [feed, setFeed] = useState<FinancialFeed | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const loadSequence = useRef(0);
@@ -46,7 +51,7 @@ export default function ExecutiveFinancialOverview({
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       if (sequence !== loadSequence.current) return;
-      setFeed(payload as ExecutiveKpis);
+      setFeed(payload as FinancialFeed);
       setError(null);
     } catch (loadError) {
       if (sequence !== loadSequence.current) return;
@@ -124,7 +129,7 @@ export default function ExecutiveFinancialOverview({
               />
             </label>
             {preset === null && <span className={styles.attention}>فترة مخصّصة</span>}
-            {feed && (
+            {feed && allowExport && (
               <a
                 className={styles.smallButton}
                 href={`/api/executive?from=${range.from}&to=${range.to}&format=csv`}
@@ -170,7 +175,7 @@ export default function ExecutiveFinancialOverview({
               ))}
             </nav>
           </div>
-          <FinancialReadout feed={feed} view={view} showAdminLinks={!standalone} />
+          <FinancialReadout feed={feed} view={view} showAdminLinks={showAdminLinks} />
         </>
       )}
     </section>
@@ -240,17 +245,23 @@ export function FinancialReadout({
   view,
   showAdminLinks = false,
 }: {
-  feed: ExecutiveKpis;
+  feed: FinancialFeed;
   view: FinanceView;
   showAdminLinks?: boolean;
 }) {
-  const activeCash = feed.cashMovements.filter(
+  const activeCash = (feed.cashMovements ?? []).filter(
     (row) => row.collectedMinor !== 0 || row.paidOutMinor !== 0 || row.netMinor !== 0,
   );
-  const quietCash = feed.cashMovements.filter(
+  const quietCash = (feed.cashMovements ?? []).filter(
     (row) => row.collectedMinor === 0 && row.paidOutMinor === 0 && row.netMinor === 0,
   );
 
+  if (view === "cash" && !feed.cashMovements) return <section className={styles.stack}>
+    <h2>التحصيل بحسب العملة</h2>
+    <p className={styles.sourceLine}>المصروفات وصافي حركة الصندوق غير متاحة ضمن صلاحية هذه القراءة.</p>
+    {feed.cashReceiptsByCurrency ? <div className={styles.amountGrid}>{feed.cashReceiptsByCurrency.map(row =>
+      <AmountCard key={row.currency} label={CURRENCY_LABEL[row.currency]} currencyCode={row.currency} value={formatMoney(row.collectedMinor,row.currency)} scope="المقبوضات وفق المصدر المالي" />)}</div> : <p>بيانات المقبوضات غير متاحة.</p>}
+  </section>;
   if (view === "cash")
     return (
       <section className={styles.stack} aria-labelledby="leadership-cash-title">
@@ -360,7 +371,7 @@ export function FinancialReadout({
               <h2 id="leadership-expenses-title">المصروفات</h2>
             </div>
           </div>
-          {feed.expensesByCurrency.length === 0 ? (
+          {feed.expensesByCurrency === undefined ? <p className={styles.empty}>بيانات المصروفات غير متاحة في هذه القراءة.</p> : feed.expensesByCurrency.length === 0 ? (
             <p className={styles.empty}>لا مصروفات في الفترة.</p>
           ) : (
             <div className={styles.amountGrid}>
@@ -459,11 +470,11 @@ export function FinancialReadout({
               ))}
             </div>
           )}
-          {feed.parties.filter((party) => party.dueMinor > 0).length > 0 && (
+          {(feed.parties ?? []).filter((party) => party.dueMinor > 0).length > 0 && (
             <details className={`${styles.panel} ${styles.recordDetails}`}>
               <summary>جهات ذات رصيد مستحق · أول 5 من المصدر</summary>
               <dl className={styles.factList}>
-                {feed.parties
+                {(feed.parties ?? [])
                   .filter((party) => party.dueMinor > 0)
                   .slice(0, 5)
                   .map((party) => (

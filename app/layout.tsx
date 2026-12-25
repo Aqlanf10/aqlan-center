@@ -99,6 +99,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
   const sessionValue = canonicalView
     ? {
+        userId: canonicalView.userId,
         username: canonicalView.username,
         role: canonicalView.roleLabel,
         displayName: canonicalView.displayName,
@@ -108,6 +109,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         capabilities: [...canonicalView.capabilities],
         patientScope: canonicalView.patientScope,
         appointmentScope: canonicalView.appointmentScope,
+        clinicianPartyId: canonicalView.clinicianPartyId,
+        linkedClinician: canonicalView.clinicianPartyId !== null && Number.isSafeInteger(canonicalView.clinicianPartyId) && canonicalView.clinicianPartyId > 0,
       }
     : session
       ? {

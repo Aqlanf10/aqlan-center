@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getCephReferenceSet: vi.fn(),
 }));
 
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: async () => ({ kind: "legacy" }) }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
 vi.mock("@/lib/patient-access", () => ({ canAccessPatient: mocks.canAccessPatient }));
 vi.mock("@/lib/db", async (importOriginal) => {

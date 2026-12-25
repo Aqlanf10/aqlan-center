@@ -8,7 +8,7 @@ import { operationalStatusLabel } from '@/lib/hr-operational-employment-shared';
 import { HR_ATTENDANCE_STATUS_LABELS, HR_CONTRACT_STATUS_LABELS, type HrAttendanceRecordView, type HrContractView, type HrLeaveBalanceView } from '@/lib/hr-contracts-attendance-shared';
 import { CURRENCIES, CURRENCY_SHORT, formatAmount, type Currency } from '@/lib/money';
 import { CLINIC_ZONE_FALLBACK } from '@/lib/clinicZone';
-import { hrHref, type HrProfileTab } from '@/lib/hr-navigation';
+import { governedHr, hrHref, type HrProfileTab } from '@/lib/hr-navigation';
 import { useHrReadEpoch } from './useHrReadEpoch';
 import { useHrNavigation } from './HrNavigation';
 import { CurrentPaySummary } from './CurrentPaySummary';
@@ -23,7 +23,12 @@ type ReadResult = { key: string; detail: StaffDetail; contracts: HrContractView[
 function StaffProfileView({ staffId, onClose, onEdit }: Props) {
   const navigation = useHrNavigation(), readEpoch = useHrReadEpoch();
   const [localTab, setLocalTab] = useState<HrProfileTab>('overview');
-  const tab = navigation?.profileTab ?? localTab;
+  const access = governedHr(useSession());
+  const canPay = access?.canPay ?? true;
+  const visible = (id: HrProfileTab) => !access || (id === 'attendance'
+    ? access.has('hr.attendance.record') : id !== 'leaves' || access.allows('leaves'));
+  const requested = navigation?.profileTab ?? localTab;
+  const tab = visible(requested) ? requested : 'overview';
   const key = `${staffId}:${tab}:${readEpoch}`;
   const [result, setResult] = useState<ReadResult | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
@@ -74,27 +79,27 @@ function StaffProfileView({ staffId, onClose, onEdit }: Props) {
         </div>
       </div>
       <nav aria-label="تبويبات ملف الموظف" className="mb-4 flex flex-wrap gap-2">
-        {tabs.map(([id, label]) => <Link key={id} href={href({ profileTab: id })} prefetch={false} scroll={false} aria-current={tab === id ? 'page' : undefined}
+        {tabs.filter(([id]) => visible(id)).map(([id, label]) => <Link key={id} href={href({ profileTab: id })} prefetch={false} scroll={false} aria-current={tab === id ? 'page' : undefined}
           onClick={event => { if (!navigation) { event.preventDefault(); setLocalTab(id); } }}
           className={`rounded-xl px-3 py-2 text-sm ${tab === id ? 'bg-navy-900 text-white' : 'bg-navy-50 text-navy-700'}`}>{label}</Link>)}
       </nav>
       {error?.key === key ? <p role="alert" className="text-danger-700">{error.message}</p> : !current || !staff ? <p role="status">جارٍ تحميل الملف…</p> : <div className="space-y-4">
         {tab === 'overview' && <>
-          <CurrentPaySummary pay={staff.currentPay} staffId={staff.id} />
+          {canPay && <CurrentPaySummary pay={staff.currentPay} staffId={staff.id} />}
           <dl className="grid gap-3 rounded-xl bg-navy-50 p-3 text-sm sm:grid-cols-2">
             <div><dt>تاريخ الالتحاق</dt><dd>{staff.hireDate ?? '—'}</dd></div>
             <div><dt>الهاتف</dt><dd><bdi>{staff.phone ?? '—'}</bdi></dd></div>
             <div><dt>حساب الدخول</dt><dd>{current.detail.linkedUser ? `${current.detail.linkedUser.displayName} (${current.detail.linkedUser.username}) — ${current.detail.linkedUser.role}` : 'بلا حساب دخول'}</dd></div>
             <div><dt>ملاحظة</dt><dd>{staff.note ?? '—'}</dd></div>
           </dl>
-          <button onClick={() => onEdit(current.detail)} className="rounded-xl bg-navy-800 px-4 py-2 text-sm font-bold text-white">تعديل بيانات الموظف وربط الحساب</button>
+          <button onClick={() => onEdit(current.detail)} className="rounded-xl bg-navy-800 px-4 py-2 text-sm font-bold text-white">{(access?.canLink ?? true) ? 'تعديل بيانات الموظف وربط الحساب' : 'تعديل بيانات الموظف'}</button>
         </>}
         {tab === 'contract' && <>
-          <CurrentPaySummary pay={staff.currentPay} staffId={staff.id} />
+          {canPay && <CurrentPaySummary pay={staff.currentPay} staffId={staff.id} />}
           {current.contracts.length ? current.contracts.map(c => <article key={c.id} className="space-y-2 rounded-xl border p-3 text-sm">
             <h3 className="font-bold">{c.title} · {c.contractNumber} · {HR_CONTRACT_STATUS_LABELS[c.status]}</h3>
             <p>من <bdi>{c.startDate}</bdi> إلى <bdi>{c.endDate ?? 'غير محدد'}</bdi></p>
-            <p>الراتب: {c.baseSalaryMinor != null && CURRENCIES.includes(c.salaryCurrency as Currency) ? `${formatAmount(c.baseSalaryMinor, c.salaryCurrency as Currency)} ${CURRENCY_SHORT[c.salaryCurrency as Currency]}` : 'غير موثق'} · النسبة: {c.commissionRatePercent == null ? 'غير موثقة' : `${c.commissionRatePercent}%`}</p>
+            {canPay && <p>الراتب: {c.baseSalaryMinor != null && CURRENCIES.includes(c.salaryCurrency as Currency) ? `${formatAmount(c.baseSalaryMinor, c.salaryCurrency as Currency)} ${CURRENCY_SHORT[c.salaryCurrency as Currency]}` : 'غير موثق'} · النسبة: {c.commissionRatePercent == null ? 'غير موثقة' : `${c.commissionRatePercent}%`}</p>}
             <Link href={href({ tab: 'contracts', contractId: String(c.id) })} prefetch={false} scroll={false} className="font-bold text-brand-blue underline">فتح العقد وملاحقه</Link>
           </article>) : <p>لا توجد عقود موثقة.</p>}
         </>}

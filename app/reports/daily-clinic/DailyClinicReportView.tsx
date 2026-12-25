@@ -331,8 +331,9 @@ export function DailyClinicReportBody({ report, clinicName, printScope = "summar
 export function DailyClinicReportView({ initialDate, clinicTimeZone }: { initialDate: string; clinicTimeZone: string }) {
   const clinicName = useClinicName();
   const session = useSession();
-  const allowed = session?.role === "admin";
-  const principal = session ? JSON.stringify([session.username, session.role]) : "anonymous";
+  const canonical = session?.canonical === true;
+  const allowed = canonical ? session?.isOwner === true : session?.role === "admin";
+  const principal = session ? JSON.stringify([session.username, session.role, canonical, session.isOwner === true]) : "anonymous";
   const [authorization, setAuthorization] = useState({ principal, generation: 0 });
   if (authorization.principal !== principal) {
     // Render-observed generation retires A's result before effects, including
@@ -383,7 +384,7 @@ export function DailyClinicReportView({ initialDate, clinicTimeZone }: { initial
 
   return <article className={styles.report} data-testid="daily-clinic-report" data-print-scope={printScope} dir="rtl">
     <div className={styles.screenOnly}>
-      <PageHeader title={TITLE} subtitle="حضور اليوم، الأعمال الموثّقة، والقراءة المالية المفصولة حسب العملة" back={{ href: "/reports", label: "مركز التقارير" }}>
+      <PageHeader title={TITLE} subtitle="حضور اليوم، الأعمال الموثّقة، والقراءة المالية المفصولة حسب العملة" back={canonical ? { href: "/visits", label: "اليوم" } : { href: "/reports", label: "مركز التقارير" }}>
         {report ? <button type="button" data-testid="daily-clinic-print" className={styles.primaryButton} onClick={() => window.print()}>{printScope === "full" ? "طباعة الكشف الكامل" : "طباعة ملخص كشف اليوم"}</button> : null}
       </PageHeader>
       {allowed ? <div className={styles.controls}>

@@ -14,6 +14,7 @@ stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-lab-orders-2026-xyz");
 const db = await import("../../lib/db");
 const lab = await import("../../lib/canonical-lab-orders");
+const ops = await import("../../lib/canonical-lab-operations");
 
 const ACCOUNTS = {
   owner: { username: "SYN-LO-OWNER", role: "admin" },
@@ -21,6 +22,7 @@ const ACCOUNTS = {
   manager: { username: "SYN-LO-MGR", role: "reception", patientScope: "all", grants: { "clinical.lab.view": true, "clinical.lab.order": true, "clinical.lab.cancel": true } },
   canceller: { username: "SYN-LO-CANCEL", role: "reception", patientScope: "all", grants: { "clinical.lab.view": true, "clinical.lab.cancel": true } },
   doctor: { username: "SYN-LO-DOC", role: "doctor", doctor: true, patientScope: "own", grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
+  doctorTwo: { username: "SYN-LO-DOC-TWO", role: "doctor", doctor: true, patientScope: "own", grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
   viewer: { username: "SYN-LO-VIEW", role: "reception", patientScope: "all", grants: { "clinical.lab.view": true } },
   noScope: { username: "SYN-LO-NOSCOPE", role: "reception", grants: { "clinical.lab.view": true, "clinical.lab.order": true } },
 } as const;
@@ -48,10 +50,36 @@ beforeAll(async () => {
   const patient = async (number: string, doctor: number | null) =>
     (await q("INSERT INTO patients(patient_number,full_name,phone,primary_doctor_id) VALUES ($1,$2,'0500000900',$3) RETURNING id", [number, `SYN Lab ${number}`, doctor]))[0].id as number;
   ctx.mine = await patient("SYN-LO-1", fx.parties.doctor!);
-  ctx.theirs = await patient("SYN-LO-2", null);
+  ctx.theirs = await patient("SYN-LO-2", fx.parties.doctorTwo!);
   ctx.labParty = (await q("INSERT INTO parties(name,kind,currency) VALUES('SYN Lab Orders','lab','YER') RETURNING id"))[0].id;
 }, 180_000);
 afterAll(async () => { await fx?.close(); });
+
+describe("custody scope and global action boundary", () => {
+  it("keeps own order detail, rejects clinic-wide audit/handovers/sync, and refuses a read-only writer", async () => {
+    const mine = await order("sent", "mine");
+    const theirs = await order("sent", "theirs");
+    const doctor = await fx.session("doctor");
+    expect(await ops.readCanonicalLabOperations(doctor, mine)).toHaveProperty("detail");
+    expect(await refusal(ops.readCanonicalLabOperations(doctor, theirs))).toMatchObject({ status: 404 });
+    expect(await refusal(ops.readCanonicalLabOperations(doctor, null))).toMatchObject({ message: "STAFF_OPERATION_RECORD_SCOPE_DENIED" });
+    const before = await q("SELECT count(*)::int AS count FROM lab_daily_piece_audits");
+    for (const action of ["sync_exceptions", "submit_daily_piece_audit", "record_handover"]) {
+      expect(await refusal(ops.commandCanonicalLabOperation(doctor, { action, items: [] }))).toMatchObject({ message: "STAFF_OPERATION_RECORD_SCOPE_DENIED" });
+    }
+    expect(await q("SELECT count(*)::int AS count FROM lab_daily_piece_audits")).toEqual(before);
+    const doctorTwo = await fx.session("doctorTwo");
+    expect(await ops.readCanonicalLabOperations(doctorTwo, theirs)).toHaveProperty("detail");
+    expect(await refusal(ops.readCanonicalLabOperations(doctorTwo, mine))).toMatchObject({ status: 404 });
+    const coordinator = await fx.session("coordinator");
+    expect(await ops.readCanonicalLabOperations(coordinator, null)).toHaveProperty("queues");
+    expect(await ops.readCanonicalLabOperations(coordinator, mine)).toHaveProperty("detail");
+    expect(await ops.readCanonicalLabOperations(coordinator, theirs)).toHaveProperty("detail");
+    const viewer = await fx.session("viewer");
+    expect(await ops.readCanonicalLabOperations(viewer, null)).toHaveProperty("queues");
+    expect(await refusal(ops.commandCanonicalLabOperation(viewer, { action: "sync_exceptions" }))).not.toBeNull();
+  });
+});
 
 describe("status", () => {
   it("moves through the transition map with tracking by the admitted actor; receipt recognises the saved cost once", async () => {

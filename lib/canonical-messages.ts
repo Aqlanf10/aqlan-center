@@ -75,6 +75,16 @@ function messageFailure(error: unknown, fallback: string): NextResponse {
   return NextResponse.json({ message: fallback }, { status: 500, headers: NO_STORE });
 }
 
+/** A logical deletion retains audit storage, not the message body or its attachment names
+ * in any wire projection. Apply to every thread and reply preview. */
+function redactMessage<T extends { deletedAt?: string | null; body?: string | null; fileName?: string | null; fileMime?: string | null; fileSize?: number | null; voiceMime?: string | null; voiceMs?: number | null; replyTo?: { deleted?: boolean; body?: string | null; fileName?: string | null; voiceMs?: number | null } | null }>(message: T): T {
+  const reply = message.replyTo?.deleted ? { ...message.replyTo, body: null, fileName: null, voiceMs: null } : message.replyTo;
+  return { ...message, ...(message.deletedAt ? { body: null, fileName: null, fileMime: null, fileSize: null, voiceMime: null, voiceMs: null } : {}), replyTo: reply };
+}
+function redactPreview<T extends { lastDeleted?: boolean; lastBody?: string | null; lastFileName?: string | null; lastVoiceMs?: number | null }>(preview: T): T {
+  return preview.lastDeleted ? { ...preview, lastBody: null, lastFileName: null, lastVoiceMs: null } : preview;
+}
+
 /* ── 1) /api/messages (GET, POST, PATCH, DELETE) ─────────────────────────── */
 
 export async function canonicalMessagesGet(request: Request): Promise<NextResponse | null> {
@@ -94,7 +104,7 @@ export async function canonicalMessagesGet(request: Request): Promise<NextRespon
           const list = await staffConversationListWith(q, scope.userId, scope.patientScope);
           const unread = await unreadMessageCountWith(q, scope.userId, scope.patientScope);
           const urgent = await urgentUnreadMessageCountWith(q, scope.userId, scope.patientScope);
-          return { ...list, unread, urgent, meUserId: scope.userId };
+          return { ...list, staff: list.staff.map(redactPreview), patients: list.patients.map(redactPreview), broadcast: list.broadcast ? redactPreview(list.broadcast) : list.broadcast, unread, urgent, meUserId: scope.userId };
         },
         { errorPrefix: "CANONICAL_MESSAGES_CONVERSATIONS", maxBytes: MAX_BYTES },
       );
@@ -129,12 +139,12 @@ export async function canonicalMessagesGet(request: Request): Promise<NextRespon
       if (isBroadcast) {
         const messages = await broadcastMessagesWith(client);
         await markConversationReadOn(client, identity.userId, { broadcast: true });
-        return { messages };
+        return { messages: messages.map(redactMessage) };
       }
       if (Number.isInteger(withUser) && withUser > 0) {
         const messages = await directMessagesWith(client, identity.userId, withUser);
         await markConversationReadOn(client, identity.userId, { withUserId: withUser });
-        return { messages };
+        return { messages: messages.map(redactMessage) };
       }
       const patientScope = await staffOperationPatientScope(client, opHandle, "messages.use");
       if (patientScope.kind === "none") {
@@ -152,7 +162,7 @@ export async function canonicalMessagesGet(request: Request): Promise<NextRespon
       }
       const messages = await patientThreadMessagesWith(client, withPatient);
       await markConversationReadOn(client, identity.userId, { withPatientId: withPatient });
-      return { messages };
+      return { messages: messages.map(redactMessage) };
     });
     return NextResponse.json(payload, { headers: NO_STORE });
   } catch (error) {
@@ -249,7 +259,7 @@ export async function canonicalMessagesPost(request: Request): Promise<NextRespo
         replyToId: message.replyToId,
       });
     });
-    return NextResponse.json(created, { status: 201, headers: NO_STORE });
+    return NextResponse.json(redactMessage(created), { status: 201, headers: NO_STORE });
   } catch (error) {
     return messageFailure(error, "تعذّر إرسال الرسالة.");
   }
@@ -305,7 +315,7 @@ export async function canonicalMessagesPatch(request: Request): Promise<NextResp
       }
       return res.message;
     });
-    return NextResponse.json(updated, { headers: NO_STORE });
+    return NextResponse.json(redactMessage(updated), { headers: NO_STORE });
   } catch (error) {
     return messageFailure(error, "تعذّر تعديل الرسالة.");
   }
@@ -363,7 +373,7 @@ export async function canonicalMessagesDelete(request: Request): Promise<NextRes
       }
       return res.message;
     });
-    return NextResponse.json(deleted, { headers: NO_STORE });
+    return NextResponse.json(redactMessage(deleted), { headers: NO_STORE });
   } catch (error) {
     return messageFailure(error, "تعذّر حذف الرسالة.");
   }

@@ -83,7 +83,7 @@ it("HTTP: reads and canonical rejected writes preserve strategy history, financi
 });
 async function openStrategy(page: import("playwright").Page, key:Key="doctor", alreadyLoggedIn=false) {
   if (!alreadyLoggedIn) await journey.browserLogin(page,key);
-  await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
   await page.getByRole("button",{name:"عرض حالات التقويم"}).click();
   const item = page.getByTestId("canonical-ortho-cases").getByRole("listitem").filter({has:page.getByText("0.014 NiTi",{exact:true})});
   await item.getByRole("button",{name:"عرض تفاصيل الحالة"}).click();

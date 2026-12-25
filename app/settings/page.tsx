@@ -29,6 +29,8 @@ import {
 } from "@/lib/settings-ui";
 import { CLINIC_HOURS_KEYS, validateSettingSet, validateTypedSetting } from "@/lib/settings-validate";
 import { SETTING_KEY_CLASSES, SETTING_WRITE_REQUIREMENT } from "@/lib/settings-capabilities";
+import { canonicalAnnouncementsAccess } from "@/lib/canonical-announcements-access";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 
 interface SettingsSnapshot {
   values: Record<string, string>;
@@ -96,6 +98,7 @@ const SPECIALIZED_LINKS = [
   ["/settings/laboratories", "المختبرات"],
   ["/settings/lab-services", "دليل خدمات المختبر"],
   ["/settings/lab-pricing", "تسعير المختبر"],
+  ["/settings/readiness", "جاهزية التشغيل"],
   ["/settings/export", "النسخ والتصدير"],
   ["/settings/reset", "إعادة الضبط (مسح البيانات التجريبية)"],
   ["/settings/import", "استيراد مرضى المركز القديم"],
@@ -184,6 +187,7 @@ export default function SettingsPage() {
   // Canonical identity (owner decision 5): editability comes from the server's
   // per-key answer, never from a role label; screens not yet canonical are not linked.
   const canonical = session?.canonical === true;
+  const announcementsAccess = canonicalAnnouncementsAccess(session?.capabilities, session?.isOwner);
   const categories = useMemo(() => visibleCategories(), []);
   const [selectedCategory, setSelectedCategory] = useState<SettingCategory>(categories[0] ?? "general");
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>({ values: {}, versions: {}, secrets: {}, canWrite: null });
@@ -341,7 +345,8 @@ export default function SettingsPage() {
     }
   }, [backupRunning]);
 
-  const canViewHistory = !canonical && roleCan(role, "settings.view_history");
+  const destinationAllowed = (href: string) => canonicalDestinationAllowed(href, session?.capabilities, session?.isOwner, { patientScope: session?.patientScope, appointmentScope: session?.appointmentScope });
+  const canViewHistory = canonical ? destinationAllowed("/settings/history") : roleCan(role, "settings.view_history");
   const mayEdit = (definition: SettingDefinition) => canonical
     ? Boolean(snapshot.canWrite?.has(definition.key))
     : Boolean(role && canManageCategory(role, definition.category) && !definition.systemLocked);
@@ -349,11 +354,13 @@ export default function SettingsPage() {
   const hoursEditable = canonical
     ? CLINIC_HOURS_KEYS.every((key) => snapshot.canWrite?.has(key))
     : Boolean(role && canManageCategory(role, "hours"));
-  const staffTab = canonical && (session?.isOwner === true || (session?.capabilities ?? []).includes("staff.view"));
+  const staffTab = canonical && destinationAllowed("/settings/users");
 
   const headerLinks = canonical ? [
-    { href: "/settings", label: "العيادة والتشغيل والمالية", current: true },
-    ...(staffTab ? [{ href: "/staff-access", label: "الطاقم والصلاحيات" }] : []),
+    { href: "/settings", label: "الإعدادات المركزية", current: true },
+    ...(staffTab ? [{ href: "/settings/users", label: "المستخدمون والصلاحيات" }] : []),
+    ...(canViewHistory ? [{ href: "/settings/history", label: "سجل تغييرات الإعدادات" }] : []),
+    ...(destinationAllowed("/settings/audit") ? [{ href: "/settings/audit", label: "سجل التدقيق العام" }] : []),
   ] : [
     { href: "/settings", label: "الإعدادات المركزية", current: true },
     ...(canViewHistory ? [{ href: "/settings/history", label: "سجل تغييرات الإعدادات" }] : []),
@@ -378,7 +385,7 @@ export default function SettingsPage() {
           <p className="mt-1 text-xs text-slate-500">{canEditAny ? (canonical ? "يمكنك تعديل المفاتيح المصرّح بها لحسابك فقط؛ كل حفظ يُتحقّق منه على الخادم ويُسجّل في التدقيق." : "يمكنك تعديل الفئات المصرح بها. التغييرات الحساسة تُسجّل مع سببها.") : "عرض للقراءة فقط حسب صلاحيات حسابك."}</p>
         </div>
         <div className="flex items-center gap-2">
-          {!canonical ? <Link href="/settings/plan-templates" className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">قوالب الخطط</Link> : null}
+          {(!canonical || destinationAllowed("/settings/plan-templates")) ? <Link href="/settings/plan-templates" className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">قوالب الخطط</Link> : null}
           {canViewHistory ? <Link href="/settings/history" className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">سجل التغييرات</Link> : null}
           <button type="button" onClick={() => void load()} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">تحديث</button>
         </div>
@@ -520,11 +527,11 @@ export default function SettingsPage() {
               </div>
             ) : null}
 
-            {!canonical && !query && selectedCategory === "reception" && canManageCategory(role, "reception") ? (
+            {!query && selectedCategory === "reception" && (canonical ? announcementsAccess.read : canManageCategory(role, "reception")) ? (
               <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
                 <h2 className="mb-2 text-sm font-black text-navy-950">إعلانات شاشة الصالة</h2>
                 <p className="mb-3 text-xs text-slate-500">الإعلانات سجلات مستقلة؛ الحقل النصّي القديم مقفل للقراءة حفاظًا على التوافق.</p>
-                <AnnouncementsManager />
+                <AnnouncementsManager key={canonical ? String(announcementsAccess.write) : "legacy"} canWrite={!canonical || announcementsAccess.write} />
               </div>
             ) : null}
 
@@ -545,15 +552,17 @@ export default function SettingsPage() {
           <h2 className="text-sm font-black text-navy-950">إدارات متخصصة</h2>
           <p className="mt-1 text-xs text-slate-500">الشاشات الموحّدة المتاحة لحسابك تظهر أدناه بحسب منحك الفعلية؛ أما الشاشات الإدارية المتبقية فتُنقل تباعًا بصلاحياتها الخاصة، وما لم يُنقل بعد لا يظهر هنا.</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {staffTab ? <Link href="/staff-access" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">استوديو صلاحيات الطاقم والحوكمة</Link> : null}
-            {session?.isOwner === true ? <Link href="/settings/patient-numbering" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">ترقيم ملفات المرضى والأرشفة</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.laboratories.manage")) ? <Link href="/settings/laboratories" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل المختبرات</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("clinical.lab.view")) ? <Link href="/settings/lab-services" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">دليل خدمات المختبر</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).some((c) => c === "finance.cost-prices.view" || c === "finance.lab-prices.edit")) ? <Link href="/settings/lab-pricing" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تسعير المختبرات</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.references.view")) ? <Link href="/inventory/procurement/setup" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">تهيئة المواد والمواقع</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("inventory.costs.view")) ? <Link href="/inventory/review" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">مراجعة تقييم المخزون</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("staff.permissions.edit")) ? <Link href="/settings/ortho-privacy" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">خصوصية وصلاحيات التقويم</Link> : null}
-            {(session?.isOwner === true || (session?.capabilities ?? []).includes("finance.parties.manage")) ? <Link href="/finance/insurance/settings" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">إعدادات شركات التأمين</Link> : null}
+            {Array.from(new Map<string, string>([
+              ...SPECIALIZED_LINKS.map(([href, label]) => [href, label] as [string, string]),
+              ["/settings/patient-numbering", "ترقيم ملفات المرضى والأرشفة"],
+              ["/settings/history", "سجل تغييرات الإعدادات"],
+              ["/settings/backup", "حالة النسخ الاحتياطي (قراءة فقط)"],
+              ["/settings/audit", "سجل التدقيق"],
+              ["/inventory/procurement/setup", "تهيئة المواد والمواقع"],
+              ["/inventory/review", "مراجعة تقييم المخزون"],
+            ])).filter(([href]) => destinationAllowed(href)).map(([href, label]) => (
+              <Link key={href} href={href} prefetch={false} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">{label}</Link>
+            ))}
           </div>
         </section>
       ) : (

@@ -175,7 +175,7 @@ function PatientFileEntry({ id, initialSearch, checkoutVisitRequest }: {
   checkoutVisitRequest: CheckoutVisitRequest;
 }) {
   const session = useSession();
-  if (session?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} initialSearch={initialSearch} />;
+  if (session?.canonical === true) return <CanonicalPatientProfile key={id} patientId={id} initialSearch={initialSearch} checkoutVisitRequest={checkoutVisitRequest} />;
   const effectiveSearch = initialSearch || (typeof window !== "undefined" ? window.location.search : "");
   if (session?.role === "reception") {
     const loc = readPatientLocation(effectiveSearch);

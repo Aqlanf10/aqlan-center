@@ -1,10 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CLINIC_BASE_CURRENCY, CURRENCIES, CURRENCY_LABEL, formatMoney, isCurrency, type Currency } from "@/lib/money";
 import { useClinicName, useSetting } from "@/components/SettingsProvider";
 import { toWhatsAppNumber } from "@/lib/reminders";
 import { PageHeader } from "@/components/PageHeader";
+import { useSession } from "@/components/SessionProvider";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
 import { financeLinks } from "@/components/financeLinks";
 
 /**
@@ -35,6 +38,10 @@ const BUCKETS: [string, number, number][] = [
 
 export default function DebtsPage() {
   // (TD-05) الأساس دستوري من الكود.
+  const session=useSession();
+  const access=session?.canonical ? canonicalFinanceScreenAccess(session) : null;
+  const canRead=access?.debt ?? true;
+  const sequence=useRef(0);
   const baseSetting = CLINIC_BASE_CURRENCY;
   const clinicName = useClinicName();
   const clinicPhone = useSetting("clinic.phone");
@@ -45,22 +52,28 @@ export default function DebtsPage() {
   const [bucket, setBucket] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if(!canRead) return;
+    const current=++sequence.current;
+    setLoading(true);setRows([]);setError(null);
     try {
       const response = await fetch("/api/finance/debts", { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
+      if(current!==sequence.current)return;
+      if(!Array.isArray(payload.rows)||!payload.rows.every((row:DebtRow)=>Number.isSafeInteger(row.patientId)&&row.patientId>0&&typeof row.patientName==="string"&&isCurrency(row.currency)&&Number.isSafeInteger(row.dueMinor)))throw new Error("تعذّر التحقق من صفوف المديونية.");
       setRows(payload.rows as DebtRow[]);
       if (isCurrency(payload.baseCurrency)) setBase(payload.baseCurrency);
       setError(null);
     } catch (loadError) {
+      if(current!==sequence.current)return;
+      setRows([]);
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
-      setLoading(false);
+      if(current===sequence.current)setLoading(false);
     }
-  }, []);
+  }, [canRead]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return ()=>{++sequence.current}; }, [load]);
 
   // (P-01/D-1) الإجماليات داخل كل عملة — لا رقمٌ واحد يمزج الدلاء.
   const totals = useMemo(() => {
@@ -91,12 +104,14 @@ export default function DebtsPage() {
     return rows.filter((row) => row.ageDays >= min && row.ageDays <= max);
   }, [rows, bucket]);
 
+  if(!canRead)return <p role="alert">لا تملك صلاحية عرض المديونية ضمن نطاق المرضى.</p>;
   return (
-    <main className="mx-auto max-w-3xl p-4 pb-24">
+    <main data-testid="canonical-debts-workspace" className="mx-auto max-w-3xl p-4 pb-24">
+      {access && <FinanceNavigation currentHref="/finance/debts"/>}
       <PageHeader
         title="مديونية المرضى"
         subtitle="كم من مال العيادة عند الناس — ومنذ متى"
-        links={financeLinks("/finance/debts")}
+        links={access ? undefined : financeLinks("/finance/debts")}
       />
 
       {error ? (
@@ -104,14 +119,14 @@ export default function DebtsPage() {
       ) : null}
 
 
-      <section className="mb-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-center">
+      {!loading&&!error&&<section className="mb-4 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 text-center">
         <p className="text-2xl font-extrabold text-amber-900">{totalText}</p>
         <p className="mt-1 text-[11px] font-bold text-amber-800">
-          إجمالي المديونية في {rows.length} صفًا ({new Set(rows.map((row) => row.patientId)).size} مريضًا) — كل عملة بدلوها
+          {session?.canonical&&session.patientScope==="own"&&!session.isOwner?"إجمالي المديونية ضمن مرضاك":"إجمالي المديونية"} في {rows.length} صفًا ({new Set(rows.map((row) => row.patientId)).size} مريضًا) — كل عملة بدلوها
         </p>
-      </section>
+      </section>}
 
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {!loading&&!error&&<div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {BUCKETS.map(([label], index) => (
           <button key={label} onClick={() => setBucket(bucket === index ? null : index)}
             className={`rounded-2xl border p-3 text-center ${
@@ -121,11 +136,11 @@ export default function DebtsPage() {
             <p className="text-[11px] font-bold opacity-70">{label}</p>
           </button>
         ))}
-      </div>
+      </div>}
 
       {loading ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
-      ) : visible.length === 0 ? (
+      ) : error ? <button type="button" onClick={()=>void load()} className="rounded-xl border p-3">إعادة المحاولة</button> : visible.length === 0 ? (
         <p className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center text-sm font-bold text-emerald-800">
           {rows.length === 0 ? "لا مديونية على أحد." : "لا مديونية في هذه الفئة."}
         </p>
@@ -157,7 +172,7 @@ export default function DebtsPage() {
                 </div>
                 <span className="shrink-0 text-[10px] font-bold text-slate-500">{CURRENCY_LABEL[row.currency]}</span>
                 <span className="shrink-0 text-sm font-extrabold">{formatMoney(row.dueMinor, row.currency)}</span>
-                {number ? (
+                {number && (!access||access.debtReminder) ? (
                   <a href={`https://wa.me/${number}?text=${encodeURIComponent(text)}`}
                     target="_blank" rel="noopener"
                     className="shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">
@@ -165,7 +180,7 @@ export default function DebtsPage() {
                   </a>
                 ) : (
                   <span className="shrink-0 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-bold text-amber-600">
-                    بلا رقم
+                    {number?"التذكير غير متاح":"بلا رقم"}
                   </span>
                 )}
               </li>

@@ -122,6 +122,24 @@ describe("staff view — salaries never leak through shared views", () => {
     created_at: new Date(), updated_at: new Date(),
   };
 
+  it.each(["Asia/Aden", "UTC", "America/New_York"])("retains HR calendar days and UTC task instants in %s", (zone) => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = zone;
+      const date = new Date(2028, 1, 29);
+      const instant = new Date("2028-02-28T22:45:00Z");
+      // Uncast DATE columns arrive from pg at local midnight despite the string-only query type.
+      const raw = { ...row, hire_date: date, end_date: date, salary_effective_on: date, created_at: instant };
+      expect(staffToView(raw as unknown as HrStaffRow, true))
+        .toMatchObject({ hireDate: "2028-02-29", endDate: "2028-02-29", payTerms: { effectiveOn: "2028-02-29" }, createdAt: instant.toISOString() });
+      expect(taskToView(sharedRow({ planned_for: date, due_at: instant, completed_at: instant })))
+        .toMatchObject({ plannedFor: "2028-02-29", dueAt: instant.toISOString(), completedAt: instant.toISOString() });
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   it("includePayTerms=true shows the triple; false strips it to null", () => {
     expect(staffToView(row, true).payTerms).toEqual({ amountMinor: 1200000, currency: "YER", period: "monthly", effectiveOn: "2026-01-01" });
     const stripped = staffToView(row, false);

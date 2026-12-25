@@ -95,7 +95,7 @@ it("browser: the reference reader remains unchanged and does not mount an unrevi
   try {
     const page = await context.newPage(); await journey.browserLogin(page, "planEdit");
     const calls: string[] = []; page.on("request", request => { if (new URL(request.url()).pathname.endsWith("/strategy")) calls.push(request.method()); });
-    await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+    await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
     await page.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click();
     await page.getByRole("button", { name: "عرض تفاصيل الحالة", exact: true }).click();
     await page.getByRole("button", { name: "عرض الاستراتيجية المحفوظة", exact: true }).click();

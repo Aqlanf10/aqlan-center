@@ -40,3 +40,16 @@ describe("clinical plan DTO and query boundary", () => {
 });
 
 it.each([undefined, null, 3, "SYN/Unknown"]) ("rejects a missing or invalid clinic zone: %s", clinicTimeZone => { expect(isCanonicalClinicalPlans({ ...sample(), clinicTimeZone }, 9)).toBe(false); });
+
+it("a layout eligibility marker is only accepted on an active unconsented, unused draft item",()=>{
+ const valid=sample();valid.plans[0].items[0].layoutEditable=true;
+ expect(isCanonicalClinicalPlans(valid,9)).toBe(true);
+ for(const kind of ["consent","completed","done","session"]){
+ const bad=structuredClone(valid),plan=bad.plans[0],item=plan.items[0];
+ if(kind==="consent")plan.consentAt="2024-03-01T10:00:00Z";
+ if(kind==="completed")plan.status="completed";
+ if(kind==="done")item.status="done";
+ if(kind==="session")item.sessionsCompleted=1;
+ expect(isCanonicalClinicalPlans(bad,9)).toBe(false);
+ }
+});

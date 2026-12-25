@@ -6739,7 +6739,7 @@
   "anyOf": [],
   "scope": null,
   "status": "owner-only",
-  "note": "Backup/restore stays owner-only and is gated by the restore protocol (M4)."
+  "note": "Protected canonical owner can read bounded, redacted status metadata only with settings.view and clinic.backup.manage; no probes, archives, writes or restore. All other backup commands remain held for M4."
  },
  {
   "route": "/api/settings/backup/archive/[backupId]",

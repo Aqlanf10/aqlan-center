@@ -29,6 +29,8 @@ const db = await import("../../lib/db");
 const settingsUsers = await import("../../lib/canonical-settings-users");
 const reportsAuditExec = await import("../../lib/canonical-reports-audit-executive");
 const messagesMod = await import("../../lib/canonical-messages");
+const messageAttachments = await import("../../lib/canonical-message-attachment");
+const legacyAttachments = await import("../../lib/legacy-message-attachment");
 const inventoryMod = await import("../../lib/canonical-inventory-remaining");
 
 const ACCOUNTS = {
@@ -54,6 +56,14 @@ const ACCOUNTS = {
       "finance.cost-prices.view": true,
       "reports.financial.view": true,
     },
+  },
+  profitScoped: {
+    username: "SYN-F50-PROFIT-ALL", role:"accountant", patientScope:"all", appointmentScope:"all",
+    grants: {"reports.financial.view":true,"finance.profits.view":true}
+  },
+  profitNoScope: {
+    username: "SYN-F50-PROFIT-NOSCOPE", role:"accountant",patientScope:"all",appointmentScope:"none",
+    grants: {"reports.financial.view":true,"finance.profits.view":true}
   },
   auditorNoMoney: {
     username: "SYN-F50-AUD",
@@ -286,6 +296,21 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     expect(execDocBody).not.toHaveProperty("expensesByCurrency");
     expect(execDocBody).not.toHaveProperty("payableByCurrency");
 
+    const cost = await reportsAuditExec.canonicalExecutiveGet(new Request("http://localhost/api/executive"), await asHandle("costViewer"));
+    expect(cost.status).toBe(200);
+    const partial=await cost.json();
+    expect(partial.cashReceiptsByCurrency).toEqual(expect.any(Array));
+    expect(partial).not.toHaveProperty("cashMovements");
+    expect(partial).not.toHaveProperty("expensesByCurrency");
+    expect(partial).not.toHaveProperty("parties");
+    const scoped = await asHandle("profitScoped"), noScope = await asHandle("profitNoScope");
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=day"),scoped)).status).toBe(200);
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=tasks"),scoped)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutivePulseGet(new Request("http://localhost/api/executive/pulse?view=day"),noScope)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=reception"),scoped)).status).toBe(200);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=doctor"),scoped)).status).toBe(403);
+    expect((await reportsAuditExec.canonicalExecutiveOperationsGet(new Request("http://localhost/api/executive/operations?lane=reception"),noScope)).status).toBe(403);
+
     // settingsOps (patientScope all, reports.operational.view without reports.financial.view) sees operational daily-clinic only
     const dailyOps = await reportsAuditExec.canonicalDailyClinicReportGet(
       new Request("http://localhost/api/reports/daily-clinic?date=2026-12-01"),
@@ -314,6 +339,55 @@ describe("M2 Slices 101–105 — Real PostgreSQL 18 canonical verification", ()
     const dailyOwnerBody = await dailyOwner.json();
     expect(dailyOwnerBody).toHaveProperty("invoices");
     expect(dailyOwnerBody).toHaveProperty("expenses");
+  });
+
+  it("never returns operational financial fields, even when a reception report requests monetary filters", async () => {
+    const base = "http://localhost/api/reports?report=visits&preset=custom&from=2026-12-01&to=2026-12-31";
+    const owner = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base), await asHandle("owner"));
+    expect(owner.status).toBe(200);
+    const ownerBody = await owner.json();
+    expect(ownerBody.result.columns.map((c: { key: string }) => c.key)).toContain("invoiceText");
+    const ops = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base + "&currency=USD&debtStatus=overdue&receivedBy=SYN-HIDDEN"), await asHandle("settingsOps"));
+    expect(ops.status).toBe(200);
+    const result = (await ops.json()).result;
+    expect(result.columns.map((c: { key: string }) => c.key)).toContain("patientName");
+    expect(result.columns.map((c: { key: string }) => c.key)).not.toContain("invoiceText");
+    expect(result.columns.map((c: { key: string }) => c.key)).not.toContain("collection");
+    expect(result.kpis.map((k: { key: string }) => k.key)).not.toContain("invoiced");
+    expect(JSON.stringify(result)).not.toContain("SYN-HIDDEN");
+    expect(result).not.toHaveProperty("sections");
+    const denied = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base.replace("report=visits","report=appointments")), await asHandle("settingsOps"));
+    expect(denied.status).toBe(403); // patient-all is not appointment-all.
+    const scoped = await reportsAuditExec.canonicalUnifiedReportsGet(new Request(base), await asHandle("ownCommissionDoctor"));
+    expect(scoped.status).toBe(403);
+  });
+
+  it("requires attachment participation, current messages grant and patient scope; deleted bytes never leave the server", async () => {
+    const sender = fx.ids.settingsOps, recipient = fx.ids.ownCommissionDoctor;
+    const file = await fx.pool.query<{ id: number }>(`INSERT INTO messages(sender_type,sender_user_id,recipient_type,recipient_user_id,kind,file_name,file_mime,file_size,file_data)
+      VALUES('user',$1,'user',$2,'file','SYN.pdf','application/pdf',5,'JVBERi0=') RETURNING id`, [sender, recipient]);
+    const id = file.rows[0].id;
+    const mine = await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), id, "file");
+    expect(mine.status).toBe(200);
+    expect(mine.headers.get("cache-control")).toBe("private, no-store");
+    expect(await mine.text()).toBe("%PDF-");
+    expect(await legacyAttachments.messageAttachmentMetadata(id, "file")).toMatchObject({senderUserId: sender,recipientUserId: recipient});
+    expect(await legacyAttachments.admittedFileMessagePayload(id)).toMatchObject({data:"JVBERi0="});
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), id, "file")).status).toBe(200);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("owner"), id, "file")).status).toBe(404);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("costViewer"), id, "file")).status).toBe(403);
+    const patient = await fx.pool.query<{ id: number }>(`INSERT INTO patients(patient_number,full_name) VALUES('SYN-MSG-P','SYN attachment patient') RETURNING id`);
+    const voice = await fx.pool.query<{ id: number }>(`INSERT INTO messages(sender_type,sender_patient_id,recipient_type,kind,voice_mime,voice_data,voice_ms)
+      VALUES('patient',$1,'staff_all','voice','audio/webm','YWJjZA==',1000) RETURNING id`, [patient.rows[0].id]);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), voice.rows[0].id, "voice")).status).toBe(200);
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("ownCommissionDoctor"), voice.rows[0].id, "voice")).status).toBe(404);
+    await fx.pool.query("UPDATE messages SET deleted_at=NOW() WHERE id=$1", [id]);
+    expect(await legacyAttachments.messageAttachmentMetadata(id, "file")).toBeNull();
+    expect(await legacyAttachments.admittedFileMessagePayload(id)).toBeNull();
+    expect((await messageAttachments.canonicalMessageAttachmentResponse(await asHandle("settingsOps"), id, "file")).status).toBe(404);
+    const thread = await asActor("settingsOps", () => messagesMod.canonicalMessagesGet(new Request(`http://localhost/api/messages?withUser=${recipient}`)));
+    expect(thread?.status).toBe(200);
+    expect((await thread!.json()).messages.find((entry: { id: number }) => entry.id === id)).toMatchObject({ fileName: null, fileMime: null, fileSize: null, body: null });
   });
 
   it("supports canonical colleague messaging, saved reports ownership, and guarded legacy inventory item creation", async () => {

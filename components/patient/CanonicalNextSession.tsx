@@ -7,15 +7,17 @@ import { addDays, clinicDateString } from "@/lib/schedule";
 import { CLINIC_ZONE_FALLBACK } from "@/lib/clinicZone";
 import { MAX_DURATION, MIN_DURATION } from "@/lib/appointment-services";
 
-export function CanonicalNextSession({ visitId, patientId }: { visitId: number; patientId: number }) {
+type AfterFinish = { needsPhone: boolean; onDismiss: () => void };
+export function CanonicalNextSession({ visitId, patientId, afterFinish }: { visitId: number; patientId: number; afterFinish?: AfterFinish }) {
   const session = useSession();
   if (!session?.canonical || !(session.isOwner || session.capabilities?.includes("appointments.create"))
     || !session.isOwner && (session.patientScope === "none" || session.appointmentScope === "none")) return null;
-  return <NextSessionForm key={JSON.stringify([session, visitId, patientId])} visitId={visitId} patientId={patientId} username={session.username} />;
+  return <NextSessionForm key={JSON.stringify([session, visitId, patientId])} visitId={visitId} patientId={patientId} username={session.username} afterFinish={afterFinish} />;
 }
-function NextSessionForm({ visitId, patientId, username }: { visitId: number; patientId: number; username: string }) {
+function NextSessionForm({ visitId, patientId, username, afterFinish }: { visitId: number; patientId: number; username: string; afterFinish?: AfterFinish }) {
   const uid = useId();
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [open, setOpen] = useState(Boolean(afterFinish)), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false);
   const [date, setDate] = useState(() => addDays(clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), 28));
   const [time, setTime] = useState("10:00"), [duration, setDuration] = useState(30);
   const [message, setMessage] = useState(""), [saved, setSaved] = useState(false);
@@ -27,7 +29,7 @@ function NextSessionForm({ visitId, patientId, username }: { visitId: number; pa
   const recoveryKey = `aqlan.next-session.uncertain:${username}:${patientId}:${visitId}`;
   const clearRecovery = () => { try { sessionStorage.removeItem(recoveryKey); } catch { /* in-memory gate remains */ } };
   const context = useReturnBookingContext({ patientId, source: { kind: "visit", id: visitId }, enabled: open && !denied && !saved && !uncertain, locked: busy });
-  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([visitId, patientId, date, time, duration, context.fingerprint]));
+  const { bookingFetch, nearbyBookingDialog } = useNearbyBooking(JSON.stringify([visitId, patientId, date, time, duration, phone, context.fingerprint]));
   useEffect(() => {
     live.current = true;
     try {
@@ -52,7 +54,7 @@ function NextSessionForm({ visitId, patientId, username }: { visitId: number; pa
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
       const response = await bookingFetch(`/api/visits/${visitId}/next`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ date, time, durationMinutes: duration, ...context.intrinsicPayload }), signal: controller.signal }, () => live.current && context.isCurrent());
+        body: JSON.stringify({ date, time, durationMinutes: duration, ...(afterFinish?.needsPhone && phone.trim() ? { phone: phone.trim() } : {}), ...context.intrinsicPayload }), signal: controller.signal }, () => live.current && context.isCurrent());
       const payload = await response.json().catch(() => null);
       if (!live.current) return;
       if (response.status === 401 || response.status === 403 || response.status === 404) { clearRecovery(); setDenied(true); setMessage("انتهت الجلسة أو تغيّرت صلاحية الوصول. حدّث الملف قبل الحجز."); return; }
@@ -88,13 +90,26 @@ function NextSessionForm({ visitId, patientId, username }: { visitId: number; pa
     {!open ? <button type="button" className="min-h-11 rounded-xl border border-slate-300 px-3 text-xs font-bold text-navy-800" onClick={() => setOpen(true)}>حجز الجلسة القادمة</button> : null}
     {open && !denied && !saved && !uncertain ? <div className="mt-2 space-y-3 rounded-xl border border-slate-200 p-3">
       {context.view}
+      {afterFinish ? <div className="flex flex-wrap gap-1.5">
+        {([[2, "بعد أسبوعين"], [3, "بعد ٣ أسابيع"], [4, "بعد ٤ أسابيع"], [6, "بعد ٦ أسابيع"]] as const).map(([weeks, label]) => {
+          const candidate = addDays(clinicDateString(new Date(), CLINIC_ZONE_FALLBACK), weeks * 7);
+          return <button key={weeks} type="button" disabled={busy} aria-pressed={date === candidate}
+            onClick={() => setDate(candidate)} className="min-h-11 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 aria-pressed:border-brand-blue aria-pressed:bg-brand-blue aria-pressed:text-white">{label}</button>;
+        })}
+      </div> : null}
       <div className="grid min-w-0 gap-2 sm:grid-cols-3">
         <label htmlFor={`${uid}-date`} className="min-w-0 text-xs font-bold">التاريخ<input id={`${uid}-date`} type="date" value={date} disabled={busy} onChange={e => setDate(e.target.value)} className="mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border p-2" /></label>
         <label htmlFor={`${uid}-time`} className="min-w-0 text-xs font-bold">الوقت<input id={`${uid}-time`} type="time" value={time} disabled={busy} onChange={e => setTime(e.target.value)} className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border p-2" /></label>
         <label htmlFor={`${uid}-duration`} className="min-w-0 text-xs font-bold">المدة بالدقائق<input id={`${uid}-duration`} type="number" min={MIN_DURATION} max={MAX_DURATION} value={duration} disabled={busy} onChange={e => setDuration(Number(e.target.value))} className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border p-2" /></label>
       </div>
+      {afterFinish?.needsPhone ? <label className="block text-xs font-bold">رقم الجوال — بلا رقم لا يمكن تذكيره بالموعد
+        <input type="tel" dir="ltr" inputMode="tel" disabled={busy} value={phone} maxLength={24} onChange={event => setPhone(event.target.value)}
+          className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border p-2" />
+      </label> : null}
       <button type="button" disabled={busy || !context.ready} onClick={() => void book()} className="min-h-11 rounded-xl bg-navy-900 px-4 text-sm font-bold text-white disabled:opacity-50">تأكيد حجز الجلسة القادمة</button>
     </div> : null}
+    {afterFinish && !uncertain && !saved ? <button type="button" disabled={busy} onClick={afterFinish.onDismiss}
+      className="mt-2 min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600">ليس الآن</button> : null}
     {nearbyBookingDialog}
     {message ? <p role={saved ? "status" : "alert"} className="mt-2 text-sm font-bold text-navy-800">{message}</p> : null}
     {uncertain && !denied && !saved ? <div className="mt-2 flex flex-wrap gap-2">

@@ -34,7 +34,11 @@ afterAll(async () => {
   await db?.end();
 });
 
-async function mediaMessage(kind: "file" | "voice", target: "broadcast" | "direct" | "portal"): Promise<number> {
+// One real, decodable 1×1 PNG. text/plain is not an admitted message attachment.
+const TEST_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X/1sAAAAASUVORK5CYII=";
+async function mediaMessage(kind: "file" | "voice", target: "broadcast" | "direct" | "portal", unsupportedFile = false): Promise<number> {
+  const fileData = unsupportedFile ? "VEVTVA==" : TEST_PNG;
+
   const { rows: [admin] } = await db.query<{ id: number }>(`SELECT id FROM users WHERE username = 'secadmin'`);
   const { rows: [cashier] } = await db.query<{ id: number }>(`SELECT id FROM users WHERE username = 'seccashier'`);
   const patient = target === "portal";
@@ -46,9 +50,9 @@ async function mediaMessage(kind: "file" | "voice", target: "broadcast" | "direc
     [patient ? "patient" : "user", patient ? null : admin.id, patient ? h.seeded.patientAId : null,
       target === "direct" ? "user" : "staff_all", target === "direct" ? cashier.id : null, null,
       kind, kind === "voice" ? "audio/webm" : null, kind === "voice" ? "VEVTVA==" : null,
-      kind === "voice" ? 1000 : null, kind === "file" ? "test.txt" : null,
-      kind === "file" ? "text/plain" : null, kind === "file" ? 4 : null,
-      kind === "file" ? "VEVTVA==" : null],
+      kind === "voice" ? 1000 : null, kind === "file" ? (unsupportedFile ? "test.txt" : "synthetic.png") : null,
+      kind === "file" ? (unsupportedFile ? "text/plain" : "image/png") : null, kind === "file" ? Buffer.from(fileData, "base64").length : null,
+      kind === "file" ? fileData : null],
   );
   mediaIds.push(message.id);
   return message.id;
@@ -89,12 +93,22 @@ describe("cashier", () => {
           });
           expect(bearer.status).toBe(403);
         }
-        expect((await authedGet(`/api/messages/${kind}/${id}`, h.sessions.admin)).status).toBe(200);
+        const adminMedia = await authedGet(`/api/messages/${kind}/${id}`, h.sessions.admin);
+        expect(adminMedia.status).toBe(200);
+        expect(adminMedia.headers.get("cache-control")).toContain("no-store");
+        if (kind === "file") {
+          expect(adminMedia.headers.get("content-type")).toBe("image/png");
+          expect(Buffer.from(await adminMedia.arrayBuffer())).toEqual(Buffer.from(TEST_PNG,"base64"));
+        }
       }
       const portalId = await mediaMessage(kind, "portal");
       expect((await authedGet(`/api/messages/${kind}/${portalId}`, h.sessions.portalA)).status).toBe(200);
       expect((await authedGet(`/api/messages/${kind}/${portalId}`, h.sessions.portalB)).status).toBe(403);
     }
+    const invalid = await mediaMessage("file","broadcast",true);
+    const refused = await authedGet(`/api/messages/file/${invalid}`, h.sessions.admin);
+    expect(refused.status).toBe(404);
+    expect(refused.headers.get("cache-control")).toContain("no-store");
   });
   it("reaches the cash desk: shifts, payments, the patient's ledger", async () => {
     for (const path of ["/api/shifts", "/api/payments"]) {

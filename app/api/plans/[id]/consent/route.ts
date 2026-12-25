@@ -30,7 +30,7 @@ async function canonicalConsent(request: Request, context: { params: Promise<{ i
   try {
     const result = await commandCanonicalPlanConsent(handle, planId, typeof source.note === "string" ? source.note.slice(0, 300) : null, schedule);
     if (result.kind === "schedule_refused") return NextResponse.json({ message: result.message }, { status: 409, headers: NO_STORE });
-    return NextResponse.json({ totalMinor: result.totalMinor, installments: result.installments }, { status: 201, headers: NO_STORE });
+    return NextResponse.json({ ok: true, ...("totalMinor" in result ? { totalMinor: result.totalMinor } : {}), installments: result.installments }, { status: 201, headers: NO_STORE });
   } catch (error) {
     if (error instanceof CanonicalPlanRefusal) return NextResponse.json({ code: error.code, message: error.message }, { status: error.status, headers: NO_STORE });
     return canonicalPatientReadFailure(error, "تعذّر تسجيل الموافقة.");

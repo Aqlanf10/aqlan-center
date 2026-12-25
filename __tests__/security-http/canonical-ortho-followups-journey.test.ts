@@ -83,6 +83,68 @@ it("browser: own schedule states its coverage and never offers a false absence f
   try { const page = await context.newPage(), panel = await openBoard(page, "schedule"); expect(await panel.getByRole("button", { name: /بلا موعد متابعة دورية/ }).count()).toBe(0); await panel.getByText("المواعيد والغياب المسجّل تخص الطبيب", { exact: false }).waitFor(); expect(await panel.getByText("11:00", { exact: false }).count()).toBe(1); expect(await panel.getByText("10:00", { exact: false }).count()).toBe(0); }
   finally { await context.close(); }
 });
+it.each([390, 1280])("browser: the follow-up file opens the selected patient and case on adjustments at %ipx", async width => {
+  const context = await journey.browser.newContext({ viewport: { width, height: 900 }, locale: "ar" });
+  try {
+    const page = await context.newPage(), panel = await openBoard(page, width === 390 ? "own" : "owner");
+    const row = panel.getByTestId("canonical-ortho-followup-row").filter({ hasText: "SYN followup patient" });
+    expect(await row.getByRole("link", { name: "SYN followup patient", exact: true }).getAttribute("href")).toBe(`/patients/${ids.patient}`);
+    const link = row.getByRole("link", { name: "ملف التقويم", exact: true });
+    expect(await link.getAttribute("href")).toBe(`/patients/${ids.patient}?tab=treatment&sub=ortho&orthoCaseId=${caseId}&orthoPreview=1`);
+    const writes: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if ((path === "/api/ortho" || path.startsWith("/api/ortho/")) && request.method() !== "GET") writes.push(path);
+    });
+    const [workspace] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `/api/ortho/${caseId}/workspace` && response.request().method() === "GET"),
+      link.click(),
+    ]);
+    expect(workspace.status()).toBe(200);
+    expect(await workspace.json()).toMatchObject({ caseId, patientId: ids.patient });
+    const unit = page.getByTestId("unified-ortho-unit");
+    const sessions = unit.getByRole("button", { name: "الشدّات والجلسات", exact: true });
+    await sessions.waitFor();
+    expect(await sessions.getAttribute("aria-pressed")).toBe("true");
+    expect(await page.getByTestId("canonical-orthocore-studio").count()).toBe(0);
+    if (width === 1280) {
+      await unit.getByTestId("orthocore-session-tightening-form").waitFor();
+      await unit.getByRole("button", { name: "الصور والأشعة", exact: true }).click();
+      await unit.getByRole("button", { name: "القياسات والتحليلات", exact: true }).click();
+      await unit.getByRole("button", { name: "القياسات اليدوية وبولتون", exact: true }).click();
+      await unit.getByText("السيفالومتري اليدوي (16 قياساً)", { exact: true }).click();
+      await unit.getByText("ENTERED METRICS", { exact: true }).waitFor();
+      expect(await unit.locator('table input[type="number"][step="0.5"]').count()).toBe(16);
+      await unit.getByRole("button", { name: "رسم السيفالومتري", exact: true }).click();
+      await unit.getByText("ارفع صورة أشعة سيفالومترية في تبويب الصور والأشعة للبدء بالتتبع والرسم.", { exact: true }).waitFor();
+      await unit.getByRole("button", { name: "تحليل الصور السريرية", exact: true }).click();
+      await unit.getByText("ارفع صورة وجه أو ابتسامة في تبويب الصور لبدء التحليل.", { exact: true }).waitFor();
+      await unit.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click();
+      await unit.getByTestId("canonical-ceph-studies").getByText("لا توجد دراسات مسجلة لهذا المريض.", { exact: true }).waitFor();
+      expect(await unit.getByTestId("canonical-ceph-create").count()).toBe(0);
+    }
+    expect(writes).toEqual([]);
+  } finally { await context.close(); }
+}, 90_000);
+it("browser: an unavailable follow-up case does not open another workspace", async () => {
+  const context = await journey.browser.newContext({ locale: "ar" });
+  try {
+    const page = await context.newPage(), panel = await openBoard(page);
+    // Simulate the case no longer being in the authorized list between board refresh and click.
+    await page.route(`**/api/ortho?patientId=${ids.patient}`, route => route.fulfill({ json: { cases: [] } }));
+    const workspaces: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/workspace")) workspaces.push(path);
+    });
+    await panel.getByRole("link", { name: "ملف التقويم", exact: true }).click();
+    const unit = page.getByTestId("unified-ortho-unit");
+    await unit.getByRole("alert").filter({ hasText: "لم تُفتح حالة بديلة" }).waitFor();
+    expect(workspaces).toEqual([]);
+    expect(await unit.getByTestId("orthocore-session-tightening-form").count()).toBe(0);
+    expect(await page.getByTestId("canonical-orthocore-studio").count()).toBe(0);
+  } finally { await context.close(); }
+});
 it("browser: refresh failure clears prior names instead of pretending the list is empty", async () => {
   const context = await journey.browser.newContext();
   try {

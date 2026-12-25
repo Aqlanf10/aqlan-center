@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { mkdir } from "node:fs/promises";
 import type { Page } from "playwright";
+import { SESSION_COOKIE } from "../../lib/sessionCookie";
 import { openCanonicalJourney, type CanonicalJourney } from "./_canonical-journey-harness";
 const ACCOUNTS = {
   owner: { username: "canon-display-owner", role: "admin", display: "مالك تجريبي" },
@@ -233,10 +234,20 @@ it("browser hides stale notice authority after grant revocation on refresh", asy
   try {
     const page = await context.newPage(); await journey.browserLogin(page, "controller"); await page.goto(`${journey.baseUrl}/visits`);
     await page.getByRole("button", { name: "تشغيل رسالة التأخير" }).waitFor();
+    const cookie = (await context.cookies()).find(c => c.name === SESSION_COOKIE && c.value);
+    expect(cookie).toBeDefined();
     await journey.db.query("UPDATE users SET permissions=jsonb_set(jsonb_set(permissions::jsonb,'{revision}',to_jsonb((permissions::jsonb->>'revision')::int+1)),'{grants}','{}'::jsonb)::text WHERE id=$1", [journey.ids.controller]);
     await refresh(page);
-    await expect.poll(() => page.getByRole("button", { name: "تشغيل رسالة التأخير" }).count()).toBe(0);
-    expect(await page.getByTestId("canonical-display-controls").innerText()).not.toContain("رسالة التأخير:");
+    // The live session watcher now removes the entire protected workspace on a
+    // stale tuple, not merely the notice action. A missing control is required.
+    await page.getByTestId("canonical-session-relogin").waitFor();
+    expect(await page.getByRole("button", { name: "تشغيل رسالة التأخير" }).count()).toBe(0);
+    expect(await page.getByTestId("canonical-display-controls").count()).toBe(0);
+    expect(await page.getByTestId("canonical-shell").count()).toBe(0);
+    expect(await page.locator("body").innerText()).not.toContain("رسالة التأخير:");
+    const staleCookie = `${cookie!.name}=${cookie!.value}`;
+    expect((await journey.api("/api/auth/me", staleCookie)).status).toBe(401);
+    expect((await journey.api("/api/display/notice", staleCookie)).status).toBe(401);
   } finally { await context.close(); }
 });
 

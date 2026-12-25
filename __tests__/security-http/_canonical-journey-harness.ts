@@ -148,6 +148,14 @@ export async function openCanonicalJourney<K extends string>(options: {
         await page.getByLabel("كلمة المرور", { exact: true }).fill(journeyPassword(options.accounts[key].username));
         await page.locator("#login-submit-btn").click();
         await page.getByTestId("canonical-shell").waitFor();
+        // The admitted root Today board is lazy. Its absence immediately after
+        // the shell mounts is not proof it won't start requests: wait for the
+        // same exact rendered /visits admission the shell uses, even on mobile.
+        // Complete its initial governed reads before measuring the next page.
+        if (new URL(page.url()).pathname === "/" &&
+            await page.locator('nav[aria-label="شاشات الهوية الموحّدة"] a[href="/visits"]').count() > 0) {
+          await page.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
+        }
       },
       async ddlLog() { return (await db.query<{ tag: string }>("SELECT tag FROM public.synthetic_ddl_log ORDER BY id")).rows.map(r => r.tag); },
       close,

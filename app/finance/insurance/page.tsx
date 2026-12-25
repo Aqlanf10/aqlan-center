@@ -11,6 +11,7 @@ export default function InsuranceFinancePage() {
   const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_ZONE_FALLBACK }).format(new Date());
 
   const isCanonical = session?.canonical === true;
+  if(isCanonical && !session?.isOwner && !session?.capabilities?.includes("reports.financial.view"))return <p role="alert" className="p-4">لا تملك صلاحية عرض ذمم التأمين.</p>;
   const canManageInsurance = isCanonical
     ? session?.isOwner === true || Boolean(session?.capabilities?.includes("finance.parties.manage"))
     : session?.role === "admin";
@@ -37,7 +38,7 @@ export default function InsuranceFinancePage() {
       ) : (
         <FinanceNavigation currentHref="/finance/insurance" />
       )}
-      <InsuranceReceivablesWorkspace isAdmin={canManageInsurance} todayIso={todayIso} />
+      <InsuranceReceivablesWorkspace isAdmin={canManageInsurance} todayIso={todayIso} canonical={isCanonical} canCollect={session?.isOwner===true||session?.capabilities?.includes("finance.payments.collect")===true} canRefund={session?.isOwner===true||session?.capabilities?.includes("finance.payments.refund")===true} canVoid={session?.isOwner===true||session?.capabilities?.includes("finance.invoices.cancel")===true} key={JSON.stringify([session?.username,session?.isOwner,session?.patientScope,[...(session?.capabilities??[])].sort()])} />
     </div>
   );
 }

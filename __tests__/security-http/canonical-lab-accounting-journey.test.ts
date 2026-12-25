@@ -58,6 +58,11 @@ it("browser: the accountant posts from the board's accounting panel — canonica
   const apiCalls: string[] = [];
   page.on("request", request => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/")) apiCalls.push(`${request.method()} ${path}`); });
   await journey.browserLogin(page, "accountant");
+  // Separate and verify the governed landing reads before testing the lab.
+  await page.locator('[data-testid="canonical-today-queue"][aria-busy="false"]').waitFor();
+  expect(apiCalls).toContain("GET /api/visits");
+  expect(apiCalls.filter(call => !/^(POST \/api\/auth\/login|GET \/api\/(auth\/me|visits(\/readiness)?))$/.test(call))).toEqual([]);
+  apiCalls.length = 0;
   await page.goto(`${journey.baseUrl}/lab`);
   const board = page.getByTestId("canonical-lab-board");
   await board.getByRole("button", { name: /عند المختبر/ }).click();

@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { inventorySessionKey,inventoryWorkspaceCanWrite,inventoryCommandAllowed } from "@/lib/inventory-ui-access";
 import { useSession } from "@/components/SessionProvider";
 import { acknowledgeInventoryRecoveryCommand, InventoryCommandRecoveryError, readInventoryCommandJournal, reserveInventoryRecoveryCommand, type InventoryCommandJournal } from "@/lib/inventory-command-journal";
-import { createInventoryRecoveryCommand, describeInventoryRecoveryCommand, INVENTORY_RECOVERY_PROTOCOL, INVENTORY_RECOVERY_SESSION, INVENTORY_RECOVERY_STORAGE, INVENTORY_RECOVERY_UNCERTAIN, readInventoryRecoveryAcknowledgement, type InventoryRecoveryCommand, type InventoryWorkspace } from "@/lib/inventory-command-recovery";
+import { createInventoryRecoveryCommand, describeInventoryRecoveryCommand, INVENTORY_RECOVERY_PROTOCOL, INVENTORY_RECOVERY_SESSION, INVENTORY_RECOVERY_STORAGE, INVENTORY_RECOVERY_UNCERTAIN, readInventoryRecoveryAcknowledgement, inventoryRecoveryDocument, type InventoryRecoveryCommand, type InventoryWorkspace } from "@/lib/inventory-command-recovery";
 
 export const INVENTORY_COMMAND_EVENT = "aqlan-inventory-command-journal-updated";
 export const INVENTORY_COMMAND_DEADLINE_MS = 20_000;
@@ -21,8 +22,9 @@ async function boundedResponse(run: (signal: AbortSignal) => Promise<Response>):
  * recovery: generic 4xx, unavailable schema and revoked actors prove no outcome. */
 export function useInventoryCommand(workspace: InventoryWorkspace) {
   const session = useSession(), actor = session?.username ?? "";
-  const enabled = !!actor && ["admin", "reception", "doctor"].includes(session?.role ?? "");
-  const token = useMemo(() => ({ actor, workspace, session }), [actor, workspace, session]);
+  const enabled = !!actor && (session?.canonical?inventoryWorkspaceCanWrite(session,workspace):["admin","reception","doctor"].includes(session?.role??""));
+  const authorityKey=inventorySessionKey(session);
+  const token = useMemo(() => ({ actor, workspace, authorityKey }), [actor,workspace,authorityKey]);
   const [state, setState] = useState<State>(empty);
   const current = useRef<State>(empty), lifetime = useRef<object | null>(null), inFlight = useRef(false);
   const principal = useRef<{ token: object; id: number } | null>(null), readVersion = useRef(0);
@@ -95,6 +97,8 @@ export function useInventoryCommand(workspace: InventoryWorkspace) {
     const old = current.current.token === token ? current.current : empty;
     const actorUserId = principal.current?.token === token ? principal.current.id : null;
     if (!old.ready || actorUserId === null || old.status === "blocked" || old.pending && input || !old.pending && !input) return null;
+    const action=input?.command??(old.pending?inventoryRecoveryDocument(old.pending.body)?.command:undefined);
+    if(session?.canonical&&!inventoryCommandAllowed(session,action))return null;
     inFlight.current = true;
     let command = old.pending;
     let reservationStarted = false, reserved = false;
@@ -155,7 +159,9 @@ export function useInventoryCommand(workspace: InventoryWorkspace) {
     } finally { inFlight.current = false; }
     return null;
   };
-  return { status: active.status, message: active.message, locked: !enabled || active.status !== "idle", busy: active.status === "submitting",
-    describe: (locale: "ar" | "en") => describeInventoryRecoveryCommand(active.pending, locale),
+  const revokedPending=!!active.pending&&session?.canonical===true&&!inventoryCommandAllowed(session,inventoryRecoveryDocument(active.pending.body)?.command);
+  return { status:revokedPending?"blocked" as const:active.status, message:revokedPending?"الصلاحية لهذه العملية المحفوظة غير متاحة. تبقى محفوظة دون إعادة إرسال.":active.message,
+    locked:session?.canonical&&!enabled?false:!enabled||active.status!=="idle", busy:active.status==="submitting",
+    describe:(locale:"ar"|"en")=>revokedPending?null:describeInventoryRecoveryCommand(active.pending,locale),
     send: (command: string, body: Record<string, unknown>) => run({ command, body }), retry: () => run(), refresh };
 }

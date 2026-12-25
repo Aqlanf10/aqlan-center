@@ -265,9 +265,10 @@ export function LeadershipTasks({ compact = false }: { compact?: boolean }) {
 }
 
 export function LeadershipOverview({
-  onSection,
+  onSection, showLab = true, showTasks = true, showReviews = true, showModuleLinks = true,
 }: {
   onSection: (section: LeadershipSection) => void;
+  showLab?: boolean; showTasks?: boolean; showReviews?: boolean; showModuleLinks?: boolean;
 }) {
   const [day, setDay] = useState("");
   const [page, setPage] = useState(0);
@@ -279,7 +280,7 @@ export function LeadershipOverview({
   );
   const labs = useLeadershipRead("/api/lab/backlog?filter=all&page=0", (v) =>
     decodeLabBacklog(v, "all"),
-  );
+  showLab);
   // Empty day means server clinic-today at each read; paging pins the displayed cohort explicitly.
   const currentDay = selectedDay || daily.data?.day || "";
 
@@ -356,22 +357,22 @@ export function LeadershipOverview({
             document.getElementById("leadership-day-queue")?.scrollIntoView({ block: "start" })
           }
         />
-        <MetricCard
+        {showLab ? <MetricCard
           label="وصلت ولم تُركّب"
           value={labs.data?.counts.awaitingFitting ?? null}
           detail="طلبات معمل مفتوحة من كل الأيام"
           icon="flask"
           onClick={() => onSection("lab")}
           attention={(labs.data?.counts.awaitingFitting ?? 0) > 0}
-        />
-        <MetricCard
+        /> : null}
+        {showLab ? <MetricCard
           label="متأخرة عند المعمل"
           value={labs.data?.counts.overdue ?? null}
           detail="تجاوزت يوم الوصول المتوقع المسجّل"
           icon="calendar"
           onClick={() => onSection("lab")}
           attention={(labs.data?.counts.overdue ?? 0) > 0}
-        />
+        /> : null}
       </div>
 
       <div className={styles.overviewGrid}>
@@ -509,9 +510,9 @@ export function LeadershipOverview({
               <div className={styles.inlineLinks}>
                 <a href="/">شاشة تشغيل اليوم الحالي</a>
                 <a href={`/appointments?date=${daily.data.day}`}>مواعيد {daily.data.day}</a>
-                <button type="button" onClick={() => onSection("reviews")}>
+                {showReviews ? <button type="button" onClick={() => onSection("reviews")}>
                   مراجعة عدم الحضور والإحالات
-                </button>
+                </button> : null}
               </div>
             </>
           )}
@@ -520,7 +521,7 @@ export function LeadershipOverview({
           </p>
         </section>
 
-        <section className={styles.panel} data-testid="leadership-lab-preview">
+        {showLab ? <section className={styles.panel} data-testid="leadership-lab-preview">
           <SectionHeading
             eyebrow="كل الأيام · الطلبات المفتوحة الآن"
             title="متابعة التركيبات والمعمل"
@@ -601,19 +602,19 @@ export function LeadershipOverview({
               )}
             </>
           )}
-        </section>
+        </section> : null}
       </div>
 
-      <LeadershipTasks compact />
+      {showTasks ? <LeadershipTasks compact /> : null}
 
-      <nav className={styles.moduleLinks} aria-label="مصادر الإدارة">
+      {showModuleLinks ? <nav className={styles.moduleLinks} aria-label="مصادر الإدارة">
         <a href="/appointments">المواعيد وأوقات الأطباء</a>
         <a href="/waiting-list">انتظار موعد شاغر</a>
         <a href="/requests">طلبات الحجز</a>
         <a href="/inventory">المخزون والمشتريات</a>
         <a href="/reports">التقارير</a>
         <a href="/settings/audit">سجل الإجراءات</a>
-      </nav>
+      </nav> : null}
     </div>
   );
 }

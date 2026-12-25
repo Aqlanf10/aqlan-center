@@ -71,7 +71,7 @@ it("HTTP: invalid historical references fail with a bounded code and no partial 
 });
 async function openCases(page: import("playwright").Page, key: Key = "own", signed = false) {
   if (!signed) await journey.browserLogin(page, key);
-  await page.goto(`${journey.baseUrl}/patients/${ids.patient}`);
+  await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`);
   await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).click();
   const panel = page.getByTestId("canonical-patient-cases"); await panel.getByText("SYN root case", { exact: true }).first().waitFor(); return panel;
 }
@@ -96,7 +96,7 @@ it("browser: care without plans displays cases with an explicit plan permission 
 });
 it("browser: finance and appointment grants do not expose the clinical case entrance", async () => {
   const context = await journey.browser.newContext();
-  try { const page = await context.newPage(); await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}`); await page.getByText("SYN case patient", { exact: true }).first().waitFor();
+  try { const page = await context.newPage(); await journey.browserLogin(page, "adjacent"); await page.goto(`${journey.baseUrl}/patients/${ids.patient}?tab=treatment&sub=cases`); await page.getByText("SYN case patient", { exact: true }).first().waitFor();
     expect(await page.getByRole("button", { name: "عرض الحالات وترتيب الخطة", exact: true }).count()).toBe(0);
   } finally { await context.close(); }
 });

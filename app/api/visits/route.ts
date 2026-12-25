@@ -9,7 +9,7 @@ import { hasLiveCapability } from "@/lib/staff-access-server";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { NO_STORE, canonicalVisitFailure } from "@/lib/canonical-patient-http";
 import { patientNumberIssuanceHeldResponse } from "@/lib/patient-numbering-hold-error";
-import { readCanonicalTodayVisits, parseCanonicalArrival, commandCanonicalArrival } from "@/lib/canonical-visits";
+import { readCanonicalHandoffs, readCanonicalTodayVisits, parseCanonicalArrival, commandCanonicalArrival } from "@/lib/canonical-visits";
 
 
 export const dynamic = "force-dynamic";
@@ -24,8 +24,20 @@ export async function GET(request: Request) {
   if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   if (selected.kind === "canonical") {
     // Canonical identity (M2 slice 11): today's queue inside the actor's patient scope.
-    // The reception hand-off view is not canonical yet.
-    if (new URL(request.url).searchParams.size > 0) {
+    const params = new URL(request.url).searchParams;
+    if (params.get("view") === "reception-handoff") {
+      const date = params.get("date");
+      if (params.getAll("view").length !== 1 || params.getAll("date").length > 1
+        || (date !== null && !isHandoffDate(date)) || [...params.keys()].some(key => key !== "view" && key !== "date")) {
+        return NextResponse.json({ message: "عرض التوقيعات أو تاريخه غير صالح." }, { status: 400, headers: NO_STORE });
+      }
+      try {
+        return NextResponse.json(await readCanonicalHandoffs(selected.handle, date ?? undefined), { headers: NO_STORE });
+      } catch (error) {
+        return canonicalVisitFailure(error, "تعذّر تحديث الزيارات الموقّعة. أعد المحاولة.");
+      }
+    }
+    if (params.size > 0) {
       return NextResponse.json({ code: "view_not_canonical", message: "هذا العرض لم يُنقل بعد إلى الهوية الموحّدة." }, { status: 409, headers: NO_STORE });
     }
     try {

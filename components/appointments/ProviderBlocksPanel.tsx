@@ -30,7 +30,7 @@ export function clinicWallTimeToIso(date: string, time: string): string {
 const clock = (iso: string) => new Intl.DateTimeFormat("ar-YE-u-nu-latn", { timeZone: ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 const dayOf = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: ZONE }).format(new Date(iso));
 
-export function ProviderBlocksPanel({ date, onChanged }: { date: string; onChanged?: () => void }) {
+export function ProviderBlocksPanel({ date, onChanged, onDoctors }: { date: string; onChanged?: () => void; onDoctors?: (doctors: Panel["doctors"]) => void }) {
   const uid = useId();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,13 +50,13 @@ export function ProviderBlocksPanel({ date, onChanged }: { date: string; onChang
         const response = await fetch(`/api/provider-blocks?date=${encodeURIComponent(date)}`, { cache: "no-store" });
         const payload = await response.json().catch(() => null);
         if (cancelled) return;
-        if (!response.ok) { setPanel(null); setError(payload?.message ?? "تعذّر تحميل الحجب."); return; }
-        setPanel(payload as Panel); setError(null);
+        if (!response.ok || !Array.isArray(payload?.doctors) || !Array.isArray(payload?.blocks)) { onDoctors?.([]); setPanel(null); setError(payload?.message ?? "تعذّر تحميل الحجب."); return; }
+        setPanel(payload as Panel); setError(null); onDoctors?.(payload.doctors);
         setDoctor(current => current || String((payload as Panel).doctors[0]?.id ?? ""));
-      } catch { if (!cancelled) setError("تعذّر الاتصال بالخادم."); }
+      } catch { if (!cancelled) { setPanel(null); onDoctors?.([]); setError("تعذّر الاتصال بالخادم."); } }
     })();
     return () => { cancelled = true; };
-  }, [date, version]);
+  }, [date, version, onDoctors]);
 
   async function create() {
     if (busy || !doctor || !reason.trim()) return;

@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { PageHeader } from "@/components/PageHeader";
 import { useSession } from "@/components/SessionProvider";
 import { financeLinks } from "@/components/financeLinks";
@@ -56,7 +58,12 @@ interface SummaryData {
 
 export default function LabAccountingPage() {
   const session = useSession();
-  const readOnly = session?.role === "accountant";
+  const access=session?.canonical?canonicalFinanceScreenAccess(session):null;
+  if(access&&!access.labAccounting)return <p role="alert">لا تملك صلاحية قراءة ربط حسابات المختبرات.</p>;
+  return <LabAccountingContent key={JSON.stringify([session?.username,session?.role,session?.isOwner,session?.canonical,[...(session?.capabilities??[])].sort()])}
+    governed={!!access} readOnly={access?!access.editLabAccounting:session?.role==="accountant"} canSeeJournal={access?.accounting??true}/>;
+}
+function LabAccountingContent({governed,readOnly,canSeeJournal}:{governed:boolean;readOnly:boolean;canSeeJournal:boolean}) {
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting: Currency = CLINIC_BASE_CURRENCY;
   // useSetting يرجع الافتراضيات الرسمية عند غياب القيمة — فالسقوط النصي القديم
@@ -92,11 +99,15 @@ export default function LabAccountingPage() {
   const [reconcilePartyId, setReconcilePartyId] = useState<number | null>(null);
   const [agreementLab, setAgreementLab] = useState<{ id: number; name: string } | null>(null);
 
+  const loadSequence=useRef(0);
   const loadData = useCallback(async () => {
+    const current=++loadSequence.current;
+    if(governed){setMappings([]);setSummary(null);setDrafts({});setExpenseAccounts([]);setPayableAccounts([]);setPreviewLab(null);}
+
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/finance/lab-accounting");
+      const res = await fetch("/api/finance/lab-accounting",{cache:"no-store"});
       if (!res.ok) {
         if (res.status === 401) {
           window.location.assign("/login");
@@ -106,6 +117,11 @@ export default function LabAccountingPage() {
         throw new Error(data?.message || "تعذّر تحميل إعدادات الحسابات للمختبرات.");
       }
       const data = await res.json();
+      if(current!==loadSequence.current)return;
+      if(governed&&(!Array.isArray(data.mappings)||!Array.isArray(data.standardExpenseAccounts)||!Array.isArray(data.standardPayableAccounts)
+        ||!data.summary||!["totalLabs","activeLabs","totalOwedMinor","totalPaidMinor","totalDueMinor","activeOrdersTotal","customMappedCount"].every(k=>Number.isSafeInteger(data.summary[k]))
+        ||!data.mappings.every((m:LabMapping)=>m&&Number.isSafeInteger(m.id)&&typeof m.name==="string"&&typeof m.expenseAccountCode==="string"&&typeof m.payableAccountCode==="string"
+          &&Number.isSafeInteger(m.totalOwedMinor)&&Number.isSafeInteger(m.totalPaidMinor)&&Number.isSafeInteger(m.dueMinor))))throw new Error("تعذّر التحقق من بيانات ربط المختبرات.");
       setMappings(data.mappings || []);
       setExpenseAccounts(data.standardExpenseAccounts || []);
       setPayableAccounts(data.standardPayableAccounts || []);
@@ -128,14 +144,15 @@ export default function LabAccountingPage() {
       }
       setDrafts(initialDrafts);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "حدث خطأ غير متوقع.");
+      if(current===loadSequence.current)setError(err instanceof Error ? err.message : "حدث خطأ غير متوقع.");
     } finally {
-      setLoading(false);
+      if(current===loadSequence.current)setLoading(false);
     }
-  }, []);
+  }, [governed]);
 
   useEffect(() => {
     void loadData();
+    return ()=>{++loadSequence.current};
   }, [loadData]);
 
   const handleDraftChange = (id: number, key: string, value: any) => {
@@ -165,7 +182,7 @@ export default function LabAccountingPage() {
 
   const saveSingle = async (id: number) => {
     const draft = drafts[id];
-    if (!draft) return;
+    if (!draft||readOnly||loading||!!savingId||batchSaving) return;
     setSavingId(id);
     setError(null);
     setSuccess(null);
@@ -186,7 +203,7 @@ export default function LabAccountingPage() {
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.message || "تعذّر حفظ التعديلات.");
 
-      setMappings(data.mappings || []);
+      if(governed)await loadData();else setMappings(data.mappings || []);
       setSuccess("تم حفظ التعديلات بنجاح وربط المعمل بالبنود الحسابية في دفتر اليومية.");
       setTimeout(() => setSuccess(null), 3500);
     } catch (err) {
@@ -197,6 +214,7 @@ export default function LabAccountingPage() {
   };
 
   const saveAll = async () => {
+    if(readOnly||loading||!!savingId||batchSaving)return;
     const changedUpdates = mappings
       .filter((m) => isLabChanged(m))
       .map((m) => ({
@@ -223,7 +241,7 @@ export default function LabAccountingPage() {
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.message || "تعذّر حفظ التعديلات الجماعية.");
 
-      setMappings(data.mappings || []);
+      if(governed)await loadData();else setMappings(data.mappings || []);
       setSuccess(`تم تحديث وحفظ ربط ${changedUpdates.length} مختبرات بنجاح.`);
       setTimeout(() => setSuccess(null), 3500);
     } catch (err) {
@@ -321,12 +339,14 @@ export default function LabAccountingPage() {
       <PageHeader
         title="ربط حسابات المختبرات"
         subtitle="توجيه التزامات ومصروفات المعامل إلى بنود دليل الحسابات وقائمة الدخل تلقائيًا"
-        links={financeLinks("/finance/lab-accounting")}
+        links={governed?undefined:financeLinks("/finance/lab-accounting")}
       />
 
+      {governed&&<FinanceNavigation currentHref="/finance/lab-accounting"/>}
+      {governed&&<p className="mb-4 rounded-xl border border-amber-200 p-3 text-sm">الأرصدة المعروضة هنا مكافئات محاسبية بعملة الأساس (YER)، وليست أرصدة الصندوق أو الذمم بعملاتها الأصلية. السداد والتصدير والاتفاقيات خارج هذه الشاشة.</p>}
       {/* تنبيهات النجاح والخطأ */}
       {error && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800">
+        <div role="alert" className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-800">
           <Icon name="alert" className="h-5 w-5 shrink-0 text-rose-600" />
           <span>{error}</span>
           <button
@@ -354,15 +374,15 @@ export default function LabAccountingPage() {
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-bold tracking-tight text-slate-900">
-              {summary?.totalLabs || 0}
+              {summary?.totalLabs ?? "—"}
             </span>
             <span className="text-xs text-slate-500">
-              ({summary?.customMappedCount || 0} بحسابات مخصصة)
+              ({summary?.customMappedCount ?? "—"} بحسابات مخصصة)
             </span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-600 font-medium">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-            <span>{summary?.activeLabs || 0} مختبر نشط</span>
+            <span>{summary?.activeLabs ?? "—"} مختبر نشط</span>
           </div>
         </div>
 
@@ -373,7 +393,7 @@ export default function LabAccountingPage() {
           </div>
           <div className="mt-2">
             <span className="text-xl font-bold text-slate-900">
-              {formatMoney(summary?.totalOwedMinor || 0, baseSetting)}
+              {summary ? formatMoney(summary.totalOwedMinor, baseSetting) : "—"}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
@@ -388,7 +408,7 @@ export default function LabAccountingPage() {
           </div>
           <div className="mt-2">
             <span className="text-xl font-bold text-emerald-600">
-              {formatMoney(summary?.totalPaidMinor || 0, baseSetting)}
+              {summary ? formatMoney(summary.totalPaidMinor, baseSetting) : "—"}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
@@ -403,7 +423,7 @@ export default function LabAccountingPage() {
           </div>
           <div className="mt-2">
             <span className="text-xl font-bold text-rose-600">
-              {formatMoney(summary?.totalDueMinor || 0, baseSetting)}
+              {summary ? formatMoney(summary.totalDueMinor, baseSetting) : "—"}
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
@@ -431,13 +451,13 @@ export default function LabAccountingPage() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Link
+            {canSeeJournal&&<Link
               href="/finance/accounting"
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 shadow-xs hover:bg-indigo-50 transition-colors"
             >
               <Icon name="file" className="h-4 w-4" />
               <span>معاينة الدفاتر وقائمة الدخل</span>
-            </Link>
+            </Link>}
           </div>
         </div>
       </div>
@@ -474,7 +494,7 @@ export default function LabAccountingPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {/* أزرار تصدير تقرير التدقيق المحاسبي (Excel + PDF) */}
-          <div className="relative">
+          {!governed&&<div className="relative">
             <div className="inline-flex rounded-xl shadow-xs border border-slate-200 bg-white">
               <button
                 type="button"
@@ -545,7 +565,7 @@ export default function LabAccountingPage() {
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
           <button
             onClick={() => void loadData()}
@@ -560,7 +580,7 @@ export default function LabAccountingPage() {
           {!readOnly && hasAnyChanges && (
             <button
               onClick={saveAll}
-              disabled={batchSaving}
+              disabled={batchSaving || !!savingId || loading}
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition-colors"
             >
               {batchSaving ? (
@@ -607,7 +627,7 @@ export default function LabAccountingPage() {
               ) : filteredMappings.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-400">
-                    لا توجد مختبرات تطابق معايير البحث.
+                    {governed&&!summary?"تعذّر إثبات قائمة المختبرات.": "لا توجد مختبرات تطابق معايير البحث."}
                   </td>
                 </tr>
               ) : (
@@ -737,22 +757,22 @@ export default function LabAccountingPage() {
                       {/* زر الحفظ والمعاينة */}
                       <td className="py-3.5 pr-3 pl-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
+                          {!governed&&<button
                             type="button"
                             onClick={() => setReconcilePartyId(lab.id)}
                             className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                             title="مطابقة أوامر المعمل RX والكشف الدوري"
                           >
                             مطابقة RX
-                          </button>
-                          <button
+                          </button>}
+                          {!governed&&<button
                             type="button"
                             onClick={() => setAgreementLab({ id: lab.id, name: lab.name })}
                             className="rounded-lg border border-indigo-200 px-2 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
                             title="اتفاقية العمل ودورية كشف الحساب"
                           >
                             الاتفاقية
-                          </button>
+                          </button>}
                           <button
                             type="button"
                             onClick={() => setPreviewLab(lab)}
@@ -765,7 +785,7 @@ export default function LabAccountingPage() {
                           {!readOnly && <button
                             type="button"
                             onClick={() => saveSingle(lab.id)}
-                            disabled={!changed || isSaving}
+                            disabled={!changed || isSaving || batchSaving || loading}
                             className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
                               changed
                                 ? "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700"
@@ -880,7 +900,7 @@ export default function LabAccountingPage() {
       )}
 
       {/* نافذة تقرير التدقيق المحاسبي الرسمي A4 مع تصدير PDF وExcel */}
-      {showAuditModal && (
+      {!governed&&showAuditModal && (
         <LabAccountingAuditReportModal
           mappings={exportRows}
           summary={summary}
@@ -892,14 +912,14 @@ export default function LabAccountingPage() {
         />
       )}
 
-      {reconcilePartyId !== null ? (
+      {!governed&&reconcilePartyId !== null ? (
         <LabReconciliationModal
           initialPartyId={reconcilePartyId}
           onClose={() => setReconcilePartyId(null)}
         />
       ) : null}
 
-      {agreementLab ? (
+      {!governed&&agreementLab ? (
         <LabAgreementModal
           partyId={agreementLab.id}
           labName={agreementLab.name}

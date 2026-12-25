@@ -13,6 +13,7 @@ import { clinicDateString } from "@/lib/schedule";
 import { buildInstallmentPlanAgreement } from "@/lib/plans";
 import { AgreementFinancialSummary, AgreementInstallmentTable, AgreementTermsAndSignatures } from "@/components/InstallmentAgreementPresentation";
 import { DebtRepaymentAgreementPrint } from "@/components/DebtRepaymentAgreementPrint";
+import { CanonicalPartialPlanPrint } from "@/components/CanonicalPartialPlanPrint";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,7 @@ export default async function PlanAgreementPage({ params, searchParams }: { para
     const { readCanonicalPlanPrint } = await import("@/lib/canonical-print-reads");
     const canonical = await readCanonicalPlanPrint(selected.handle, id, today).catch(() => null);
     if (!canonical) notFound();
+    if (canonical.kind === "partial") return <CanonicalPartialPlanPrint {...canonical} />;
     plan = canonical.plan;
     settings = canonical.settings;
   } else {

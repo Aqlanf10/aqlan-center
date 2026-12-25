@@ -63,6 +63,12 @@ const ACCOUNTS = {
       "finance.payments.collect": true,
     },
   },
+  paymentDoctor:{username:"SYN-OI-PAYMENT-OWN",role:"doctor",doctor:true,patientScope:"own",grants:{"finance.payments.view":true}},
+  invoiceDoctor: {username:"SYN-OI-INVOICE-OWN",role:"doctor",doctor:true,patientScope:"own",grants:{"finance.invoices.view":true}},
+  ownInsuranceWriter: {username:"SYN-OI-INS-WRITER",role:"doctor",doctor:true,patientScope:"own",grants:{
+    "reports.financial.view":true,"finance.invoices.view":true,"finance.invoices.cancel":true,"finance.payments.view":true,"finance.payments.collect":true,"finance.payments.refund":true,
+  }},
+  companyManager: {username:"SYN-OI-COMPANY-MGR",role:"accountant",patientScope:"all",grants:{"reports.financial.view":true,"finance.parties.manage":true}},
   financeReporter: {
     username: "SYN-OI-FIN-REP",
     role: "accountant",
@@ -249,6 +255,70 @@ describe("Canonical Insurance & OrthoCore acceptance on PostgreSQL 18", () => {
       netCollectedMinor: 25000,
       remainingMinor: 15000,
     });
+    expect(recRes?.headers.get("cache-control")).toContain("no-store");
+    expect(recBody).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    const statementReq=()=>new Request(`http://localhost/api/insurance/receivables?companyId=${company.id}&currency=USD`);
+    for(const actor of ["invoiceDoctor","frontDeskBilling","delegatedAdmin"] as const){
+      const denied=await asActor(actor,()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+      expect(denied?.status).toBe(403);expect(denied?.headers.get("cache-control")).toContain("no-store");
+      const body=await denied!.json();expect(body).not.toHaveProperty("statements");expect(body).not.toHaveProperty("totalsByCurrency");
+    }
+    const manager=await asActor("companyManager",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(manager?.status).toBe(200);expect(await manager!.json()).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    const outside=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(outside?.status).toBe(200);expect(await outside!.json()).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    await fx.pool.query("UPDATE patients SET primary_doctor_id=$1 WHERE id=$2",[fx.parties.ownInsuranceWriter,patient.id]);
+    const payId=(await transferPay!.json()).payment.id;
+    const inside=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(inside?.status).toBe(200);
+    expect(await inside!.json()).toMatchObject({actionAccess:{collectApprovalIds:[aprBody1.approval.id],voidApprovalIds:[],refundPaymentIds:[payId]}});
+    // The unpaid approval is separately voidable, not its already-collected sibling.
+    const otherInvoice=(await fx.pool.query<{id:number}>(`INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      VALUES('SYN-INV-USD-UNPAID',$1,'USD',0,10000,'open','SYN-OI-OWNER') RETURNING id`,[patient.id])).rows[0].id;
+    const unpaid=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsuranceApprovalsPost(jsonReq("http://localhost/api/insurance/approvals","POST",{insuranceCompanyId:company.id,invoiceId:otherInvoice,approvalNumber:"SYN-APR-UNPAID",approvalDate:"2026-12-01",approvedMinor:10000,currency:"USD"},{"idempotency-key":"syn-ins-apr-unpaid"})));
+    expect(unpaid?.status).toBe(201);
+    const unpaidId=(await unpaid!.json()).approval.id;
+    const insideBoth=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    const actionAccess=(await insideBoth!.json()).actionAccess;
+    expect(actionAccess.collectApprovalIds.sort((a:number,b:number)=>a-b)).toEqual([aprBody1.approval.id,unpaidId].sort((a,b)=>a-b));
+    expect(actionAccess.voidApprovalIds).toEqual([unpaidId]);expect(actionAccess.refundPaymentIds).toEqual([payId]);
+    const refunded=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsurancePaymentsPost(jsonReq("http://localhost/api/insurance/payments","POST",{
+      approvalId:aprBody1.approval.id,kind:"refund",reversalOfId:payId,amountMinor:25000,currency:"USD",method:"transfer",paymentDate:"2026-12-03",
+    },{"idempotency-key":"syn-ins-fully-refunded"})));
+    expect(refunded?.status).toBe(201);
+    const afterRefund=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    const afterAccess=(await afterRefund!.json()).actionAccess;
+    expect(afterAccess.refundPaymentIds).toEqual([]);
+    expect(afterAccess.voidApprovalIds.sort((a:number,b:number)=>a-b)).toEqual([aprBody1.approval.id,unpaidId].sort((a,b)=>a-b));
+    // Two distinct patients: the physician's own receipts may be filtered, but
+    // malformed or duplicated record IDs cannot erase the SQL patient boundary.
+    await fx.pool.query("UPDATE patients SET primary_doctor_id=$1 WHERE id=$2",[fx.parties.paymentDoctor,patient.id]);
+    const outsider=await db.createPatient({fullName:"SYN outside payment patient",phone:"770001123",altPhone:null,gender:"male",birthYear:null,address:null,medicalAlert:null,note:null});
+    const outsideInvoice=(await fx.pool.query<{id:number}>(`INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      VALUES('SYN-INV-USD-OUTSIDE',$1,'USD',0,40000,'open','SYN-OI-OWNER') RETURNING id`,[outsider.id])).rows[0].id;
+    const outsideApproval=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsuranceApprovalsPost(jsonReq("http://localhost/api/insurance/approvals","POST",{insuranceCompanyId:company.id,invoiceId:outsideInvoice,approvalNumber:"SYN-APR-OUTSIDE",approvalDate:"2026-12-01",approvedMinor:20000,currency:"USD"},{"idempotency-key":"syn-ins-approval-outside"})));
+    expect(outsideApproval?.status).toBe(201);
+    const outsideApprovalId=(await outsideApproval!.json()).approval.id;
+    const outsidePayment=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsurancePaymentsPost(jsonReq("http://localhost/api/insurance/payments","POST",{approvalId:outsideApprovalId,kind:"payment",amountMinor:10000,currency:"USD",method:"transfer",paymentDate:"2026-12-02"},{"idempotency-key":"syn-ins-payment-outside"})));
+    expect(outsidePayment?.status).toBe(201);
+    const getPayments=async(actor:Key,query="")=>asActor(actor,()=>insRoutes.canonicalInsurancePaymentsGet(new Request("http://localhost/api/insurance/payments"+query)));
+    for(const query of ["?invoiceId=-1","?approvalId=1.5","?invoiceId=0","?invoiceId=abc","?approvalId=","?invoiceId=2147483648","?invoiceId=1&invoiceId=2","?currency=XXX","?companyId=-4","?unknown=1"]){
+      for(const actor of ["paymentDoctor","financeReporter"] as const){
+        const refused=await getPayments(actor,query);expect(refused?.status).toBe(400);expect(refused?.headers.get("cache-control")).toContain("no-store");expect(await refused!.json()).not.toHaveProperty("payments");
+      }
+    }
+    const noFilter=await getPayments("paymentDoctor");expect(noFilter?.status).toBe(403);expect(noFilter?.headers.get("cache-control")).toContain("no-store");
+    for(const query of [`?invoiceId=${outsideInvoice}`,`?approvalId=${outsideApprovalId}`,`?invoiceId=${invRow.id}&approvalId=${outsideApprovalId}`]){
+      const refused=await getPayments("paymentDoctor",query);expect(refused?.status).toBe(404);expect(await refused!.json()).not.toHaveProperty("payments");
+    }
+    for(const query of [`?invoiceId=${invRow.id}`,`?approvalId=${aprBody1.approval.id}`]){
+      const own=await getPayments("paymentDoctor",query);expect(own?.status).toBe(200);
+      const payments=(await own!.json()).payments;expect(payments).toHaveLength(2);expect(payments.every((p:{patientId:number})=>p.patientId===patient.id)).toBe(true);
+    }
+    const all=await getPayments("financeReporter");expect(all?.status).toBe(200);
+    expect(new Set((await all!.json()).payments.map((p:{patientId:number})=>p.patientId))).toEqual(new Set([patient.id,outsider.id]));
+
+
   });
 
   it("enforces OrthoCore patientScope, financial redaction, adjustment lock/reopen, and blind-entry assistant isolation", async () => {
@@ -448,4 +518,63 @@ describe("Canonical Insurance & OrthoCore acceptance on PostgreSQL 18", () => {
     expect(blindBody.blindEntrySaved).toBe(true);
     expect(blindBody.workspace).toBeUndefined();
   });
+});
+
+it("over 500 insurer approvals and receipts: exact complete native-currency totals, independent stable pages, and no hidden refund eligibility",async()=>{
+  const getReport=(query:string="",actor:Key="financeReporter")=>asActor(actor,()=>insRoutes.canonicalInsuranceReceivablesGet(new Request("http://localhost/api/insurance/receivables"+query)));
+  const baseline=await (await getReport())!.json();
+  const company=(await fx.pool.query<{id:number}>(`INSERT INTO insurance_companies(name,code,default_currency,created_by) VALUES('SYN pagination insurer','SYN-PAGE-U','USD','synthetic') RETURNING id`)).rows[0].id;
+  const patient=(await fx.pool.query<{id:number}>(`INSERT INTO patients(patient_number,full_name) VALUES('SYN-PAGE-P','SYN page patient') RETURNING id`)).rows[0].id;
+  for(const [currency,n,approved,paid] of [["USD",505,100,40],["SAR",2,600,200]] as const){
+    await fx.pool.query(`WITH inserted AS (
+      INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      SELECT 'SYN-PAGE-'||$1||'-'||g,$2,$1,0,$3,'open','synthetic' FROM generate_series(1,$4::int) g RETURNING id,invoice_number
+    ) INSERT INTO insurance_approvals(insurance_company_id,insurer_name_snapshot,patient_id,invoice_id,approval_number,approval_date,approved_minor,currency,recorded_by)
+       SELECT $5,'SYN pagination insurer',$2,id,'APR-'||invoice_number,'2026-01-01',$3,$1,'synthetic' FROM inserted`,[currency,patient,approved,n,company]);
+    await fx.pool.query(`INSERT INTO insurance_payments(receipt_number,insurance_company_id,approval_id,invoice_id,patient_id,kind,amount_minor,currency,method,payment_date,recorded_by)
+      SELECT 'SYN-PAGE-REC-'||id,insurance_company_id,id,invoice_id,patient_id,'payment',$3,currency,'transfer','2026-01-01','synthetic'
+      FROM insurance_approvals WHERE insurance_company_id=$1 AND currency=$2 ORDER BY id`,[company,currency,paid]);
+  }
+  const oldest=(await fx.pool.query<{id:number}>(`SELECT id FROM insurance_payments WHERE insurance_company_id=$1 AND currency='USD' ORDER BY id LIMIT 1`,[company])).rows[0].id;
+  // The full refund falls on page 1; the original payment is on the last page.
+  // No page-local projection may make it refundable a second time.
+  await fx.pool.query(`INSERT INTO insurance_payments(receipt_number,insurance_company_id,approval_id,invoice_id,patient_id,kind,reversal_of_id,amount_minor,currency,method,payment_date,recorded_by)
+    SELECT 'SYN-PAGE-REFUND',insurance_company_id,approval_id,invoice_id,patient_id,'refund',id,amount_minor,currency,'transfer','2026-02-01','synthetic' FROM insurance_payments WHERE id=$1`,[oldest]);
+  const filter=`?companyId=${company}`;
+  const response=await getReport(filter);
+  expect(response?.status).toBe(200);expect(response?.headers.get("cache-control")).toContain("no-store");
+  const first=await response!.json();
+  const usd={currency:"USD",approvalCount:505,approvedMinor:50500,collectedMinor:20200,refundedMinor:40,netCollectedMinor:20160,remainingMinor:30340};
+  const sar={currency:"SAR",approvalCount:2,approvedMinor:1200,collectedMinor:400,refundedMinor:0,netCollectedMinor:400,remainingMinor:800};
+  expect(first.totalsByCurrency).toEqual([sar,usd]);
+  expect(first.statements[0].byCurrency).toEqual([sar,usd]);
+  expect(first.pagination).toEqual({approvals:{offset:0,limit:100,total:507},payments:{offset:0,limit:100,total:508}});
+  expect(first.statements[0].approvals.length).toBe(100);expect(first.statements[0].payments.length).toBe(100);
+  const approvalIds=new Set<number>(),paymentIds=new Set<number>();
+  for(let offset=0;offset<507;offset+=100){
+    const r=await getReport(filter+`&approvalOffset=${offset}&paymentOffset=${offset}`);
+    expect(r?.status).toBe(200);const page=await r!.json();
+    expect(page.totalsByCurrency).toEqual(first.totalsByCurrency);
+    expect(page.pagination.approvals.offset).toBe(offset);expect(page.pagination.payments.offset).toBe(offset);
+    for(const row of page.statements[0].approvals){expect(approvalIds.has(row.id)).toBe(false);approvalIds.add(row.id);}
+    for(const row of page.statements[0].payments){expect(paymentIds.has(row.id)).toBe(false);paymentIds.add(row.id);}
+  }
+  expect(approvalIds.size).toBe(507);expect(paymentIds.size).toBe(508);
+  const independentlyPaged=await (await getReport(filter+"&approvalOffset=500"))!.json();
+  expect(independentlyPaged.statements[0].approvals).toHaveLength(7);expect(independentlyPaged.statements[0].payments).toEqual(first.statements[0].payments);
+  const last=await (await getReport(filter+"&currency=USD&paymentOffset=500","owner"))!.json();
+  expect(last.statements[0].payments.some((p:{id:number})=>p.id===oldest)).toBe(true);
+  expect(last.statements[0].payments.some((p:{kind:string})=>p.kind==="refund")).toBe(false);
+  expect(last.actionAccess.refundPaymentIds).not.toContain(oldest);
+  expect(last.actionAccess.refundPaymentIds.length).toBeGreaterThan(0);
+  expect(last.totalsByCurrency).toEqual([usd]);
+  const all=await (await getReport())!.json();
+  for(const addition of [sar,usd]){
+    const before=baseline.totalsByCurrency.find((t:{currency:string})=>t.currency===addition.currency);
+    const after=all.totalsByCurrency.find((t:{currency:string})=>t.currency===addition.currency);
+    for(const key of ["approvalCount","approvedMinor","collectedMinor","refundedMinor","netCollectedMinor","remainingMinor"] as const)expect(after[key]-(before?.[key]??0)).toBe(addition[key]);
+  }
+  for(const query of ["?approvalOffset=-1","?paymentOffset=1.5","?approvalOffset=0&approvalOffset=1","?companyId=-1","?currency=XXX"]){
+    const refused=await getReport(query);expect(refused?.status).toBe(400);expect(refused?.headers.get("cache-control")).toContain("no-store");
+  }
 });

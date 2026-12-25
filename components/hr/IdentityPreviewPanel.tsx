@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IDENTITY_ACTION_LABEL, IDENTITY_REASON_LABEL, type IdentityPreview } from '@/lib/hr-identity-preview-shared';
+import { IDENTITY_ACTION_LABEL, IDENTITY_REASON_LABEL, reconcileDecisionKey, type IdentityPreview } from '@/lib/hr-identity-preview-shared';
 import type { PersonIdentityPlan } from '@/lib/hr-person-identity-plan';
 import type { PersonIdentityReceipt } from '@/lib/hr-person-identity';
 
@@ -12,7 +12,7 @@ function makeReconcileRequestId(): string {
 }
 
 /** Read-only identity preview + explicitly gated, audited reconciliation workflow. */
-export function HrIdentityPreviewPanel() {
+export function HrIdentityPreviewPanel({ canReconcile = true, canLinkParty = true }: { canReconcile?: boolean; canLinkParty?: boolean }) {
   const [preview, setPreview] = useState<IdentityPreview | null>(null);
   const [userIds, setUserIds] = useState<number[]>([]), [partyIds, setPartyIds] = useState<number[]>([]);
   const [staffId, setStaffId] = useState(''), [confirmed, setConfirmed] = useState(false);
@@ -138,7 +138,7 @@ export function HrIdentityPreviewPanel() {
 
   const requestReconcilePlan = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!preview) return;
+    if (!canReconcile || !preview) return;
     setRecBusy(true);
     setRecError('');
     setRecReceipt(null);
@@ -147,12 +147,12 @@ export function HrIdentityPreviewPanel() {
         ? preview.sources.staff.find((s) => s.id === Number(recStaffId)) ?? null
         : null;
       const decision = {
-        key: targetStaff ? `staff:${targetStaff.id}` : `new:${recUserIds.join(',') || recPartyId || 'staff'}`,
+        key: reconcileDecisionKey(targetStaff?.id ?? null),
         staffId: targetStaff ? targetStaff.id : null,
-        expectedRevision: targetStaff?.identityRevision ?? 0,
+        expectedRevision: targetStaff ? targetStaff.identityRevision ?? 0 : null,
         fullName: targetStaff ? null : recFullName.trim() || null,
         userIds: recUserIds,
-        partyId: recPartyId ? Number(recPartyId) : null,
+        partyId: canLinkParty && recPartyId ? Number(recPartyId) : null,
         confirmedSamePerson: recConfirmedSamePerson,
         reason: recReason.trim(),
         sourceRef: recSourceRef.trim() || 'manual-hr-reconcile',
@@ -183,7 +183,7 @@ export function HrIdentityPreviewPanel() {
   };
 
   const applyReconcilePlan = async () => {
-    if (!recPlan || !recConfirmedPlan) return;
+    if (!canReconcile || !recPlan || !recConfirmedPlan) return;
     setRecBusy(true);
     setRecError('');
     try {
@@ -329,7 +329,7 @@ export function HrIdentityPreviewPanel() {
         </form>
       </details>
 
-      <details data-testid="identity-reconcile-section" className="min-w-0 rounded-2xl border border-navy-200 bg-white p-4">
+      {canReconcile && <details data-testid="identity-reconcile-section" className="min-w-0 rounded-2xl border border-navy-200 bg-white p-4">
         <summary className="cursor-pointer font-bold text-navy-900">
           تسوية واعتماد ربط سجل قائم (بصلاحية صريحة وسبب وموافقة على الخطة)
         </summary>
@@ -371,9 +371,10 @@ export function HrIdentityPreviewPanel() {
               </label>
             )}
             <label className="min-w-0 space-y-1 text-xs font-semibold">
-              <span>الجهة السريرية/المالية المقصودة (اختياري)</span>
+              <span>الجهة السريرية/المالية المقصودة (اختياري){!canLinkParty ? " — تتطلب إدارة الرواتب" : ""}</span>
               <select
-                value={recPartyId}
+                disabled={!canLinkParty}
+                value={canLinkParty ? recPartyId : ""}
                 onChange={(e) => {
                   setRecPartyId(e.target.value);
                   invalidateReconcilePlan();
@@ -504,7 +505,8 @@ export function HrIdentityPreviewPanel() {
             ✓ تم تطبيق التسوية بنجاح — رقم التشغيل: <span dir="ltr" className="font-mono">{recReceipt.runId}</span>
           </div>
         )}
-      </details>
+      </details>}
+      {!canReconcile && <p className="rounded-xl border bg-white p-3 text-sm text-slate-600">اعتماد تسوية روابط الهوية يتطلب صلاحية إدارة ملفات الحسابات.</p>}
 
       <div className="space-y-3" aria-label="مرشحو الهوية">
         {!preview.candidates.length && <p className="rounded-xl border bg-white p-4">لا توجد مصادر هوية للمراجعة.</p>}

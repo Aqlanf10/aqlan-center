@@ -45,7 +45,7 @@ it("HTTP: retainer and terminal state keep explicit none and no-reopen rules",as
  const close={expectedVersion:await version(cookie),status:"completed",note:"SYN done"};expect((await mutate(cookie,caseId,close)).status).toBe(200);expect((await mutate(cookie,caseId,close)).status).toBe(409);expect(await audits()).toBe(2);
 });
 async function openEditor(page: import("playwright").Page, key: keyof typeof ACCOUNTS = "own", signed = false, arm = true) {
-  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}`);
+  page.setDefaultTimeout(10000); if (!signed) await journey.browserLogin(page, key); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`);
   await page.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة", exact: true }).click();
   const editor = page.getByTestId("canonical-ortho-lifecycle"); await editor.waitFor();
   if (arm) { await editor.getByRole("button", { name: "تحديث مرحلة أو مثبت أو إقفال الحالة", exact: true }).click(); await editor.getByLabel("المرحلة الجديدة",{exact:true}).selectOption("finishing"); }
@@ -86,7 +86,7 @@ it("browser: retainer delivery then explicit completion refreshes the visible te
   } finally { await context.close(); }
 });
 it("browser: orthodontic reader sees the native case but has no edit control", async () => {
-  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}`); await page.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة", exact: true }).click(); await page.getByTestId("canonical-ortho-detail").waitFor(); expect(await page.getByTestId("canonical-ortho-lifecycle").count()).toBe(0); } finally { await context.close(); }
+  const context = await journey.browser.newContext(); try { const page = await context.newPage(); await journey.browserLogin(page, "read"); await page.goto(`${journey.baseUrl}/patients/${patientId}?tab=treatment&sub=ortho`); await page.getByRole("button", { name: "عرض حالات التقويم", exact: true }).click(); await page.getByRole("button", { name: "عرض تفاصيل الحالة", exact: true }).click(); await page.getByTestId("canonical-ortho-detail").waitFor(); expect(await page.getByTestId("canonical-ortho-lifecycle").count()).toBe(0); } finally { await context.close(); }
 });
 it("browser: committed lost reply survives reload without resend or claiming a request receipt", async () => {
   const context = await journey.browser.newContext(); try { const page = await context.newPage(), editor = await openEditor(page); let sends = 0;

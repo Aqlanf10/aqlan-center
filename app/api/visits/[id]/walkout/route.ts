@@ -27,7 +27,14 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return NextResponse.json({ message: "انتهت الجلسة. سجّل الدخول من جديد." }, { status: 401, headers: NO_STORE });
   if (selected.kind === "canonical") {
-    try { return NextResponse.json(await readCanonicalVisitWalkout(selected.handle, (await context.params).id), { headers: NO_STORE }); }
+    try {
+      const walkout = await readCanonicalVisitWalkout(selected.handle, (await context.params).id);
+      const expected = new URL(_request.url).searchParams.getAll("patientId");
+      if (expected.length && (expected.length !== 1 || walkout.patientId === null || patientAppointmentId(expected[0]) !== walkout.patientId)) {
+        return NextResponse.json({ message: "الزيارة غير متاحة لهذا المريض." }, { status: 404, headers: NO_STORE });
+      }
+      return NextResponse.json(walkout, { headers: NO_STORE });
+    }
     catch (error) { return canonicalPatientReadFailure(error, "تعذّر تحميل ملخّص المغادرة."); }
   }
 

@@ -41,6 +41,10 @@ interface PatientWorkspaceProps {
   lang: Language;
   initialTab?: WorkspaceTabId;
   orthoPerms?: Partial<Record<OrthoPermissionKey, boolean>>;
+  /** The admitted canonical projection is authoritative; absence is denial. */
+  strictPermissions?: boolean;
+  /** Canonical edit capability is independent of role and the read projection. */
+  canWrite?: boolean;
   blindEntryMode?: boolean;
   onBack: () => void;
   unified?: boolean;
@@ -59,6 +63,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   lang,
   initialTab = 'overview',
   orthoPerms,
+  strictPermissions = false,
+  canWrite = true,
   blindEntryMode = false,
   onBack,
   onSavePatient,
@@ -71,6 +77,8 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<TabId>(blindEntryMode ? 'sessions' : initialTab);
   const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [aiOpen, setAiOpen] = useState(false);
+  // An admitted read-only Ceph image picker is navigation, not a clinical mutation.
+  const [readOnlyCephPickerHost, setReadOnlyCephPickerHost] = useState<HTMLDivElement | null>(null);
   const [printState, setPrintState] = useState<{
     open: boolean;
     anonymize?: boolean;
@@ -93,7 +101,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   };
 
   const hasPerm = (key: OrthoPermissionKey, fallback: boolean): boolean => {
-    if (!orthoPerms || !(key in orthoPerms)) return fallback;
+    if (!orthoPerms || !(key in orthoPerms)) return strictPermissions ? false : fallback;
     return Boolean(orthoPerms[key]);
   };
 
@@ -226,6 +234,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   };
 
   const handleUpdate = (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
+    if (!canWrite) return;
     const enriched = enrichCaseUpdate(next, timelineMsg);
     pendingReqIdRef.current = null;
     setDraft(enriched);
@@ -234,6 +243,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   };
 
   const handleCommitImmediate = async (next: PatientCase, timelineMsg?: { ar: string; en: string }) => {
+    if (!canWrite) throw new Error("حسابك مصرح بالعرض فقط.");
     if (timerRef.current) {
       globalThis.clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -248,6 +258,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
   };
 
   const handleManualSave = async () => {
+    if (!canWrite) return;
     if (timerRef.current) globalThis.clearTimeout(timerRef.current);
     timerRef.current = null;
     if (!pendingReqIdRef.current) {
@@ -284,7 +295,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
         return hasPerm(t.permKey, defaultVisible);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [orthoPerms, blindEntryMode, user.role, unified],
+    [orthoPerms, blindEntryMode, user.role, unified, strictPermissions],
   );
 
   useEffect(() => {
@@ -295,7 +306,7 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
 
   const liveWires = getPatientCurrentWires(draft);
   const livePhase = ORTHO_PHASES.find((p) => p.id === inferOrthoPhase(draft));
-  const canUseAi = hasPerm('ortho.ai.use', user.role === 'doctor' || user.role === 'assistant');
+  const canUseAi = !strictPermissions && hasPerm('ortho.ai.use', user.role === 'doctor' || user.role === 'assistant');
   const canPrint = !blindEntryMode && hasPerm('ortho.report.print', false);
 
   return (
@@ -418,14 +429,14 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                   <span>{tr(lang, 'معاينة الطباعة / PDF', 'Print Summary')}</span>
                 </button>
               )}
-              <button
+              {canWrite && <button
                 type="button"
                 onClick={handleManualSave}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-brand-orange hover:bg-accent-600 text-white rounded-lg whitespace-nowrap shrink-0"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{tr(lang, 'حفظ الآن', 'Save Now')}</span>
-              </button>
+              </button>}
             </div>
           </div>
 
@@ -455,9 +466,13 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
             {tr(lang, 'لا توجد تبويبات مصرح بها لك في وحدة التقويم لهذه الحالة.', 'No orthodontic tabs are authorized for your account on this case.')}
           </div>
         ) : (
-          <div>
+          <>
+          {!canWrite ? <p role="note" className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">{tr(lang, "عرض فقط حسب صلاحيات الحساب.", "Read-only for this account.")}</p> : null}
+          {!canWrite && activeTab === 'analysis' && visibleTabs.some(t => t.id === 'analysis')
+            ? <div ref={setReadOnlyCephPickerHost} className="rounded-xl bg-navy-900 p-3" /> : null}
+          <fieldset disabled={!canWrite} className="min-w-0 border-0 p-0">
             {activeTab === 'overview' && visibleTabs.some((t) => t.id === 'overview') && (
-              <div className="space-y-3"><OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} />{!blindEntryMode && hasPerm('ortho.tab.overview', false) ? savedCaseDetails : null}</div>
+              <div className="space-y-3"><OverviewTab patient={draft} lang={lang} role={user.role} onChange={handleUpdate} /></div>
             )}
             {activeTab === 'questionnaire' && visibleTabs.some((t) => t.id === 'questionnaire') && (
               <QuestionnaireTab
@@ -485,9 +500,10 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 actorName={actorName}
                 actorUserId={user.id}
                 orthoPerms={orthoPerms}
+                readOnly={!canWrite}
+                readOnlyCephPickerHost={readOnlyCephPickerHost}
                 onChange={handleUpdate}
               />
-              {!blindEntryMode && hasPerm('ortho.tab.analysis', false) ? savedCephStudies : null}
               </div>
             )}
             {activeTab === 'diagnosis' && visibleTabs.some((t) => t.id === 'diagnosis') && (
@@ -526,7 +542,10 @@ export const PatientWorkspace: React.FC<PatientWorkspaceProps> = ({
                 onOpenPrintView={(opts) => setPrintState({ open: true, ...opts })}
               />
             )}
-          </div>
+          </fieldset>
+          {activeTab === 'overview' && visibleTabs.some(t => t.id === 'overview') && !blindEntryMode && hasPerm('ortho.tab.overview', false) ? savedCaseDetails : null}
+          {activeTab === 'analysis' && visibleTabs.some(t => t.id === 'analysis') && !blindEntryMode && hasPerm('ortho.tab.analysis', false) ? savedCephStudies : null}
+          </>
         )}
       </div>
 

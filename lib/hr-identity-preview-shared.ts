@@ -51,3 +51,10 @@ export interface IdentityPreview {
   sources: IdentitySources; candidates: IdentityCandidate[];
   counts: Record<IdentityAction, number>;
 }
+
+/** Reconcile plan keys are opaque per-decision labels, not preview candidate IDs.
+ * Keep the parser's strict ASCII contract; account and party identity remain in
+ * their explicit numeric fields, never inferred from this label. */
+export function reconcileDecisionKey(staffId:number|null, ordinal=0):string {
+  return staffId===null ? `new-staff-${ordinal}` : `staff-${staffId}-${ordinal}`;
+}

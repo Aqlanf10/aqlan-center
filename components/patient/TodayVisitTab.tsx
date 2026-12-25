@@ -34,6 +34,7 @@ function OwnedTodayVisitTab({
   visits,
   canCollect,
   requestedCheckoutVisitId = null,
+  receiptAllowed,
   currentVisitId = null,
   onVisitStarted,
   onChanged,
@@ -49,6 +50,7 @@ function OwnedTodayVisitTab({
   visits: { id: number; arrivedAt: string; status: string; chair: number | null }[];
   canCollect: boolean;
   requestedCheckoutVisitId?: number | null;
+  receiptAllowed?: boolean;
   currentVisitId?: number | null;
   onVisitStarted: () => void;
   onChanged: () => void;
@@ -206,6 +208,9 @@ function OwnedTodayVisitTab({
     livePreviousReferenceOwner.current = previousReferenceOwner;
   }, [previousReferenceOwner]);
   const [previousReference, setPreviousReference] = useState<{ owner: typeof previousReferenceOwner; id: number } | null>(null);
+  // Only the acknowledged payment for this exact checkout may open a receipt.
+  // The protected print page checks issuer, patient scope and grant again.
+  const [receipt, setReceipt] = useState<{ visitId: number; invoiceId: number; paymentId: number } | null>(null);
   const onPreviousVisitReferenceChange = useCallback((id: number | null) => {
     if (!mounted.current || livePreviousReferenceOwner.current !== previousReferenceOwner) return;
     setPreviousReference((current) => id === null ? null
@@ -552,7 +557,7 @@ function OwnedTodayVisitTab({
                 onClick={() => setCollectOpen(true)}
                 className="flex-[2] rounded-xl bg-brand-orange px-4 py-2.5 text-sm font-extrabold text-white"
               >
-                تحصيل وطباعة السند
+                {receiptAllowed === false ? "تحصيل دفعة" : "تحصيل وطباعة السند"}
               </button>
             ) : dueRecommendation.collectionAction === "account"
               ? <span className="font-bold text-amber-900">استحقاق الاتفاق أو الجدول مستقل عن كامل المتبقي؛ اختر المصدر من الحساب</span>
@@ -562,6 +567,13 @@ function OwnedTodayVisitTab({
             {!presetInvoice && financialRead === "verified" && (dueRecommendation?.collectionAction === "account" || !dueRecommendation) ? (
               <a href={`/patients/${patientId}?tab=account`} target="_blank" rel="noopener" title="يفتح الحساب في تبويب جديد لإبقاء مدخلات الزيارة والتحصيل هنا" className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-navy-800">
                 اختيار مصدر التحصيل من الحساب
+              </a>
+            ) : null}
+            {receiptAllowed && receipt && financialRead === "verified" && receipt.visitId === requestedCheckoutVisitId
+              && receipt.invoiceId === checkout.invoiceId && receipt.visitId === checkout.visitId ? (
+              <a href={`/print/receipt/${receipt.paymentId}?patientId=${patientId}`} target="_blank" rel="noopener noreferrer"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-navy-800">
+                طباعة سند الدفعة
               </a>
             ) : null}
             {checkout.invoiceId ? (
@@ -663,9 +675,14 @@ function OwnedTodayVisitTab({
         patientName={patientName}
         isOpen={canCollect && collectOpen && financialRead === "verified" && presetInvoice !== null}
         onClose={() => setCollectOpen(false)}
-        onSuccess={() => {
+        receiptAllowed={receiptAllowed}
+        onSuccess={(paymentId) => {
           setCollectOpen(false);
           if (!mounted.current || checkoutVisitRef.current !== checkout?.visitId) return;
+          if (receiptAllowed && checkout?.invoiceId && checkout.visitId === requestedCheckoutVisitId
+            && Number.isSafeInteger(paymentId) && paymentId > 0) {
+            setReceipt({ visitId: checkout.visitId, invoiceId: checkout.invoiceId, paymentId });
+          }
           setPaidSome(true);
           setCollected(false);
           onChanged();

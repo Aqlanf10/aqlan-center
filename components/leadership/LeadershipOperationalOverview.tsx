@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { canonicalLeadershipAccess } from "@/lib/canonical-leadership-ui";
 import { useSession } from "../SessionProvider";
 import styles from "./leadership.module.css";
 import { STATUS_LABEL } from "@/lib/appointment-lifecycle";
@@ -47,13 +48,18 @@ function instant(value: string, timeZone: string): string {
 /** Session-keyed child: logout/role or account changes unmount pending reads and all patient data. */
 export function LeadershipOperationalOverview() {
   const session = useSession();
-  if (!session || !canReadOperationalOverview(session.role)) return null;
+  if (!session) return null;
+  if (session.canonical) {
+    const access = canonicalLeadershipAccess(session);
+    return access.lanes.length ? <OperationalOverviewPanel key={JSON.stringify([session.username,session.capabilities,session.patientScope,session.appointmentScope])} lanes={access.lanes} /> : null;
+  }
+  if (!canReadOperationalOverview(session.role)) return null;
   return <OperationalOverviewPanel key={`${session.username}:${session.role}`} />;
 }
 
-export function OperationalOverviewPanel() {
+export function OperationalOverviewPanel({lanes = ["all","reception","doctor"]}: {lanes?: OperationalLane[]} = {}) {
   const [day, setDay] = useState("");
-  const [lane, setLane] = useState<OperationalLane>("all");
+  const [lane, setLane] = useState<OperationalLane>(lanes[0] ?? "all");
   const [pages, setPages] = useState({ appointments: 0, referrals: 0 });
   const [revision, setRevision] = useState(0);
   const [read, setRead] = useState<{
@@ -193,7 +199,7 @@ export function OperationalOverviewPanel() {
                 ["reception", "المواعيد"],
                 ["doctor", "الإحالات"],
               ] as const
-            ).map(([value, label]) => (
+            ).filter(([value])=>lanes.includes(value)).map(([value, label]) => (
               <button
                 key={value}
                 type="button"

@@ -7,7 +7,7 @@
   "readiness": "NOT_READY",
   "readinessMeaning": "Source inventory only; no full marker-bearing clinic journey or cutover decision exists. Presence of new symbols never promotes readiness.",
   "scope": "All explicit app route HTTP exports and matrix entries; all page/layout entries in JS, JSX, TS and TSX. Unsupported entry filenames are reported as unknown source issues. Rows and lexical references do not prove semantic workflow coverage. Framework implicit HEAD/OPTIONS and static assets are not independent workflows. AI/Dot listed for coverage only, excluded from implementation.",
-  "sourceDigest": "9671997b71d3486fad3620bbc5b1bfb9fa075a82236396b6026c9a80e816a6d3",
+  "sourceDigest": "231b1b41441b30878c17ec027643deea6415df3df911c902802f21b386662cdf",
   "runtimeActions": [
     "staff.view",
     "staff.permissions.edit",
@@ -530,6 +530,7 @@
     "app/recall/page.tsx",
     "app/report/page.tsx",
     "app/reports/daily-clinic/page.tsx",
+    "app/reports/layout.tsx",
     "app/reports/page.tsx",
     "app/requests/page.tsx",
     "app/settings/ai/page.tsx",
@@ -726,15 +727,15 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 60
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 128
         }
       ]
     },
@@ -777,7 +778,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 35
         },
         {
           "symbol": "findUserByUsername",
@@ -785,7 +786,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 36
+          "line": 40
         }
       ]
     },
@@ -798,7 +799,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 31
         },
         {
           "symbol": "findUserByUsername",
@@ -806,7 +807,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 66
+          "line": 93
         }
       ]
     },
@@ -2259,7 +2260,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 30
+          "line": 37
         }
       ]
     },
@@ -2314,7 +2315,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 29
+          "line": 36
         }
       ]
     },
@@ -3471,15 +3472,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -3487,7 +3488,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -4231,11 +4232,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 77
         }
       ]
     },
@@ -4669,7 +4670,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 41
         }
       ]
     },
@@ -4703,11 +4704,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 50
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 97
         }
       ]
     },
@@ -4835,11 +4836,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 61
+          "line": 59
         }
       ]
     },
@@ -4848,11 +4849,11 @@
       "evidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 13
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 98
         }
       ]
     },
@@ -4990,7 +4991,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 76
+          "line": 75
         }
       ]
     },
@@ -5029,7 +5030,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 45
         }
       ]
     },
@@ -5042,7 +5043,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 58
+          "line": 56
         }
       ]
     },
@@ -5159,7 +5160,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         }
       ]
     }
@@ -5216,6 +5217,10 @@
     },
     {
       "file": "app/print/layout.tsx",
+      "directHelperEvidence": []
+    },
+    {
+      "file": "app/reports/layout.tsx",
       "directHelperEvidence": []
     },
     {
@@ -5627,15 +5632,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 60
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 128
         }
       ]
     },
@@ -5673,15 +5678,15 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 14
+          "line": 17
         },
         {
           "symbol": "requireSession",
-          "line": 60
+          "line": 88
         },
         {
           "symbol": "requireSession",
-          "line": 100
+          "line": 128
         }
       ]
     },
@@ -6021,7 +6026,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 31
+          "line": 35
         },
         {
           "symbol": "findUserByUsername",
@@ -6029,7 +6034,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 36
+          "line": 40
         }
       ]
     },
@@ -6075,7 +6080,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 29
+          "line": 31
         },
         {
           "symbol": "findUserByUsername",
@@ -6083,7 +6088,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 66
+          "line": 93
         }
       ]
     },
@@ -13495,7 +13500,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 30
+          "line": 37
         }
       ]
     },
@@ -13606,7 +13611,7 @@
         },
         {
           "symbol": "requireSessionStrict",
-          "line": 29
+          "line": 36
         }
       ]
     },
@@ -19748,15 +19753,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19764,7 +19769,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -19806,15 +19811,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19822,7 +19827,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -19864,15 +19869,15 @@
         },
         {
           "symbol": "requireSession",
-          "line": 147
+          "line": 151
         },
         {
           "symbol": "requireSession",
-          "line": 279
+          "line": 283
         },
         {
           "symbol": "requireSession",
-          "line": 331
+          "line": 335
         },
         {
           "symbol": "findUserByUsername",
@@ -19880,7 +19885,7 @@
         },
         {
           "symbol": "findUserByUsername",
-          "line": 125
+          "line": 129
         }
       ]
     },
@@ -22250,10 +22255,10 @@
       "data": {
         "resource": "/api/settings/backup",
         "operation": "GET",
-        "projection": "Backup/restore stays owner-only and is gated by the restore protocol (M4)."
+        "projection": "Protected canonical owner can read bounded, redacted status metadata only with settings.view and clinic.backup.manage; no probes, archives, writes or restore. All other backup commands remain held for M4."
       },
       "boundary": "read",
-      "reason": "Backup/restore stays owner-only and is gated by the restore protocol (M4).",
+      "reason": "Protected canonical owner can read bounded, redacted status metadata only with settings.view and clinic.backup.manage; no probes, archives, writes or restore. All other backup commands remain held for M4.",
       "directHelperEvidence": []
     },
     {
@@ -23474,11 +23479,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 77
         }
       ]
     },
@@ -23516,11 +23521,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 33
         },
         {
           "symbol": "requireSession",
-          "line": 82
+          "line": 77
         }
       ]
     },
@@ -24968,11 +24973,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 50
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 97
         }
       ]
     },
@@ -25014,11 +25019,11 @@
         },
         {
           "symbol": "requireSession",
-          "line": 38
+          "line": 50
         },
         {
           "symbol": "requireSession",
-          "line": 85
+          "line": 97
         }
       ]
     },
@@ -25541,7 +25546,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 34
+          "line": 41
         }
       ]
     },
@@ -26748,11 +26753,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 8
+          "line": 9
         },
         {
           "symbol": "requireSession",
-          "line": 61
+          "line": 59
         }
       ]
     },
@@ -26780,11 +26785,11 @@
       "directHelperEvidence": [
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 13
         },
         {
           "symbol": "requireSession",
-          "line": 101
+          "line": 98
         }
       ]
     },
@@ -27110,7 +27115,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 76
+          "line": 75
         }
       ]
     },
@@ -27206,7 +27211,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 44
+          "line": 45
         }
       ]
     },
@@ -27238,7 +27243,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 58
+          "line": 56
         }
       ]
     },
@@ -27541,9 +27546,11 @@
       "guard": {
         "proxy": "staff page admission",
         "layouts": [
-          "app/layout.tsx"
+          "app/layout.tsx",
+          "app/reports/layout.tsx"
         ],
         "pageChecks": [
+          "selectRequestStaffEnvelope",
           "requireSession"
         ]
       },
@@ -27557,7 +27564,7 @@
         },
         {
           "symbol": "requireSession",
-          "line": 12
+          "line": 21
         }
       ]
     },
@@ -27569,9 +27576,12 @@
       "guard": {
         "proxy": "staff page admission",
         "layouts": [
-          "app/layout.tsx"
+          "app/layout.tsx",
+          "app/reports/layout.tsx"
         ],
-        "pageChecks": []
+        "pageChecks": [
+          "canFollow"
+        ]
       },
       "scope": "report-specific authorization",
       "data": "report menu and data from authorized endpoints",

@@ -5,6 +5,7 @@ import { compareAnalyses, comparisonSummary, chronologicalOrder, CHANGE_LABEL } 
 import { friendlyDateLong } from "@/lib/reminders";
 import { PrintHeader, PrintFooter } from "@/components/PrintHeader";
 import { PrintButton } from "@/components/PrintButton";
+import { CanonicalCephComparePrint } from "@/components/CanonicalCephPrint";
 import { requireSession } from "@/lib/session";
 import { selectRequestStaffEnvelope } from "@/lib/staff-session-admission";
 import { canAccessPatient } from "@/lib/patient-access";
@@ -53,10 +54,7 @@ export default async function CephComparePrintPage({
     const { readCanonicalCephComparePrint } = await import("@/lib/canonical-print-reads");
     const canonical = await readCanonicalCephComparePrint(selected.handle, first, second).catch(() => null);
     if (!canonical) notFound();
-    one = canonical.one as unknown as NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
-    two = canonical.two as unknown as NonNullable<Awaited<ReturnType<typeof getCephAnalysisForCompare>>>;
-    patient = canonical.patient;
-    settings = canonical.settings;
+    return <CanonicalCephComparePrint {...canonical} />;
   } else {
     const session = await requireSession();
     // P0 privacy: legacy canAccessPatient admits reception even for canViewXrays.

@@ -70,7 +70,7 @@ it("HTTP: assessment reads and denied POST preserve revisions, money and audit",
   expect((await journey.db.query(sql)).rows).toEqual(before);expect(await journey.ddlLog()).toEqual([]);
 });
 async function openAssessment(page: import("playwright").Page,key:Key="doctor",alreadyLoggedIn=false) {
-  if(!alreadyLoggedIn)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}`);
+  if(!alreadyLoggedIn)await journey.browserLogin(page,key);await page.goto(`${journey.baseUrl}/patients/${ids.own}?tab=treatment&sub=ortho`);
   await page.getByRole("button",{name:"عرض حالات التقويم"}).click();
   // The active case is identified by its recorded wire; later tests add closed cases.
   const item=page.getByTestId("canonical-ortho-cases").getByRole("listitem").filter({has:page.getByText("0.014 NiTi",{exact:true})});

@@ -48,14 +48,26 @@ interface Projection { care: boolean; operational?: boolean; schedule: boolean; 
 /** المرشّحات التي تحتاج بيانات العلاج — تُخفى لمن لا يملكها. */
 const CARE_FILTERS: readonly PatientListFilter[] = ["alert", "ortho"];
 
+const NO_COLUMNS: Projection = { care: false, operational: false, schedule: false, balances: false };
+
 export default function PatientsPage() {
+  const session = useSession();
+  if (!session) return null;
+  const identity = JSON.stringify([session.username, session.role, session.canonical, session.isOwner,
+    session.patientScope, session.appointmentScope, session.linkedClinician, session.capabilities]);
+  return <PatientDirectory key={identity} />;
+}
+
+function PatientDirectory() {
   /* الهوية الموحّدة (M2): القائمة تُقرأ بنطاق المرضى وبإسقاط الصلاحيات، والملف يفتح
      الملف الموحّد المُسقط (components/patient/CanonicalPatientProfile). */
   const session = useSession();
   const canonical = session?.canonical === true;
   const canCreate = !canonical || session?.isOwner === true || session?.capabilities?.includes("patients.create") === true;
+  const openOnCreate = !canonical || session?.isOwner === true || session?.patientScope === "all";
   const [created, setCreated] = useState<string | null>(null);
-  const [projection, setProjection] = useState<Projection | null>(null);
+  const [columns, setProjection] = useState<Projection | null>(null);
+  const projection = canonical ? columns ?? NO_COLUMNS : null;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PatientSummary[]>([]);
   /* (PAT-1) المرشّح والترتيب على الخادم — يعملان على كل المرضى لا على الصفحة المعروضة. */
@@ -74,22 +86,29 @@ export default function PatientsPage() {
 
   const filteredResults = results;
 
-  // رقم الطلب الأحدث: ردٌّ متأخر لمرشّح سابق لا يكتب فوق نتيجة المرشّح الحالي.
-  const latestRequest = useRef(0);
-
-  const load = useCallback(async (term: string, targetPage: number) => {
-    const requestId = ++latestRequest.current;
-    const isStale = () => requestId !== latestRequest.current;
+  const [refresh, setRefresh] = useState(0);
+  const criteria = JSON.stringify([query, page, filter, sort, flag, refresh]);
+  const [previous, setPrevious] = useState(criteria);
+  // لا تظهر نتائج الطلب القديم أثناء انتظار البحث الجديد أو بعد فشل التحميل.
+  if (previous !== criteria) {
+    setPrevious(criteria);
     setLoading(true);
+    setResults([]);
+    setTotal(0);
+    setError(null);
+  }
+
+  const load = useCallback(async (term: string, targetPage: number, signal: AbortSignal) => {
     try {
       const url = term.trim().length >= 2
         ? `/api/patients?q=${encodeURIComponent(term.trim())}`
         : `/api/patients?page=${targetPage}&filter=${filter}&sort=${sort}${flag ? `&flag=${encodeURIComponent(flag)}` : ""}`;
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url, { cache: "no-store", signal });
       const payload = await response.json();
-      if (isStale()) return;
+      if (signal.aborted) return;
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
       if (Array.isArray(payload)) {
+        setProjection(null);
         setResults(payload as PatientSummary[]);
         setBrowsing(false);
       } else {
@@ -102,19 +121,23 @@ export default function PatientsPage() {
       }
       setError(null);
     } catch (loadError) {
-      if (isStale()) return;
+      if (signal.aborted) return;
+      setResults([]);
+      setTotal(0);
+      setProjection(null);
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     } finally {
-      if (!isStale()) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [filter, sort, flag]);
 
   // بحث بعد توقف الكتابة لا مع كل حرف: طلبٌ لكل حرف يُثقل الاتصال ويعيد نتيجة «مح»
   // بعد أن كتبت الاستقبال «محمد».
   useEffect(() => {
-    const timer = setTimeout(() => { void load(query, page); }, 300);
-    return () => clearTimeout(timer);
-  }, [query, page, load]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => { void load(query, page, controller.signal); }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, page, load, refresh]);
 
   const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
 
@@ -140,12 +163,13 @@ export default function PatientsPage() {
       {adding && canCreate ? (
         <NewPatientForm
           canonical={canonical}
+          openOnCreate={openOnCreate}
           onCreated={(patient) => {
-            // الهوية الموحّدة: ملف المريض لم يُنقل بعد، فيُعلن الإنشاء هنا وتُحدَّث القائمة.
-            if (!canonical) { window.location.href = `/patients/${patient.id}`; return; }
+            // إنشاء ملف لا يربط المريض تلقائيًا بالطبيب ذي النطاق الشخصي.
+            if (openOnCreate) { window.location.href = `/patients/${patient.id}`; return; }
             setAdding(false);
             setCreated(`أُنشئ ملف ${patient.fullName ?? ""} برقم ${patient.patientNumber ?? ""}.`);
-            void load(query, page);
+            setRefresh(version => version + 1);
           }}
           onCancel={() => setAdding(false)}
         />
@@ -208,7 +232,7 @@ export default function PatientsPage() {
         <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>
       ) : null}
 
-      {loading && results.length === 0 ? (
+      {error ? null : loading && results.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">جارٍ التحميل…</p>
       ) : filteredResults.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">
@@ -219,7 +243,7 @@ export default function PatientsPage() {
           {filteredResults.map((patient) => (
             <li key={patient.id} className="flex items-center gap-2">
               <PatientRowFrame href={`/patients/${patient.id}`}>
-                {patient.photoDocumentId ? (
+                {!canonical && patient.photoDocumentId ? (
                   <img src={`/api/documents/${patient.photoDocumentId}`} alt="" loading="lazy"
                     className="h-10 w-10 shrink-0 rounded-xl object-cover" />
                 ) : null}
@@ -255,7 +279,7 @@ export default function PatientsPage() {
                         موعد {patient.nextAppointment.date} {patient.nextAppointment.time}
                       </span>
                     ) : null}
-                    {(patient.balances ?? []).map((balance) => (
+                    {(!canonical || (browsing && projection?.balances === true)) && (patient.balances ?? []).map((balance) => (
                       <span key={balance.currency} className="rounded-lg border border-amber-200 bg-amber-50 px-1.5 text-amber-800">
                         عليه {formatMoney(balance.dueMinor, balance.currency)}
                       </span>
@@ -270,7 +294,7 @@ export default function PatientsPage() {
                 entityKind="patient"
                 entityId={patient.id}
                 entityLabel={`${patient.patientNumber} — ${patient.fullName}`}
-                onCompleted={() => void load(query, page)}
+                onCompleted={() => setRefresh(version => version + 1)}
               />
             </li>
           ))}
@@ -319,7 +343,8 @@ function PatientRowFrame({ href, children }: { href: string | null; children: Re
   return href ? <a href={href} className={className}>{children}</a> : <div className={className} data-testid="patient-row">{children}</div>;
 }
 
-function NewPatientForm({ canonical, onCreated, onCancel }: {
+function NewPatientForm({ canonical, openOnCreate, onCreated, onCancel }: {
+  openOnCreate: boolean;
   /** الهوية الموحّدة: لا رصيد سابق ولا ربط عائلة (لم يُنقلا بعد)، والمرشّحون لا يُكشفون إلا لمن نطاقه كل المرضى. */
   canonical: boolean;
   onCreated: (patient: { id: number; patientNumber?: string; fullName?: string }) => void;
@@ -514,7 +539,7 @@ function NewPatientForm({ canonical, onCreated, onCancel }: {
           disabled={busy || fullName.trim().length < 2}
           className="flex-1 rounded-xl bg-brand-orange py-2.5 text-sm font-extrabold text-white disabled:opacity-50"
         >
-          {busy ? "جارٍ الحفظ…" : "احفظ وافتح الملف"}
+          {busy ? "جارٍ الحفظ…" : openOnCreate ? "احفظ وافتح الملف" : "احفظ الملف"}
         </button>
         <button
           type="button"

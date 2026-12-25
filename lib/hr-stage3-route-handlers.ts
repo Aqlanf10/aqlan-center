@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { NO_STORE } from "./canonical-patient-http";
 import { runCanonicalReadSnapshot } from "./canonical-read-snapshot";
-import { ensureSchema, getPool, insertAuditRow } from "./db";
+import { ensureSchema, getPool, insertAuditRow, usesSharedLocalDatabaseConnection, type DbClient, type DbPool } from "./db";
 import { IdentityPreviewError } from "./hr-identity-preview";
 import { readHrIdentitySources } from "./hr-identity-sources";
 import { applyHrPersonIdentityPlan, reviewHrPersonIdentity, type PersonIdentityReceipt } from "./hr-person-identity";
@@ -24,7 +24,7 @@ import { bodyErrorResponse, readJsonBody } from "./http-body";
 import { JSON_BODY_LIMIT_BYTES } from "./security-limits";
 import { requireSession } from "./session";
 import { authorizeUserAccountMutation, resolveLiveStaffAccess } from "./staff-access-server";
-import type { VerifiedDurableSession } from "./staff-durable-session";
+import { revalidateVerifiedDurableSession, type VerifiedDurableSession } from "./staff-durable-session";
 import {
   liftUserLoginSuspension,
   loadOpenStaffServiceTerminationsWith,
@@ -43,7 +43,12 @@ import {
 import { staffAdmissionRefusal } from "./staff-capability-editor";
 import { currentStaffEntryMode } from "./staff-entry-mode";
 import { selectRequestStaffEnvelope } from "./staff-session-admission";
-import { withTransaction } from "./transactions";
+import { withIsolation } from "./transactions";
+import { staffLifecycleLockKey } from "./legacy-staff-schema.mjs";
+import { loadAdministrativeTargetState, loadExclusiveWriterAuthority, type AdministrativeTargetState } from "./staff-authority-proof-internal";
+import { hasStaffCapability, validateStaffAccountChange } from "./staff-capabilities";
+import { changeCanonicalUserLoginSuspension } from "./canonical-staff-suspension";
+import { changeCanonicalStaffServiceLifecycle } from "./canonical-staff-service-lifecycle";
 
 function json(data: unknown, status = 200): NextResponse {
   return NextResponse.json(data, { status, headers: NO_STORE });
@@ -226,7 +231,16 @@ export async function handleHrOnboardingPost(request: Request): Promise<NextResp
 
 // ─── /api/hr/identity-reconcile ──────────────────────────────────────────────
 
-async function applyCanonicalPersonIdentityPlan(
+async function identityTransactionId(client:DbClient):Promise<string> {
+  await client.query("SAVEPOINT staff_hr_identity_transaction_check");
+  await client.query("RELEASE SAVEPOINT staff_hr_identity_transaction_check");
+  const {rows}=await client.query<{xid:string;isolation:string}>("SELECT pg_current_xact_id()::text AS xid,current_setting('transaction_isolation') AS isolation");
+  if(rows.length!==1||rows[0].isolation!=="read committed")throw new Error("STAFF_OPERATION_TRANSACTION_REQUIRED");
+  return rows[0].xid;
+}
+
+export async function applyCanonicalPersonIdentityPlanIn(
+  pool: DbPool,
   handle: VerifiedDurableSession,
   input: { requestId: string; plan: unknown },
 ): Promise<PersonIdentityReceipt> {
@@ -245,13 +259,21 @@ async function applyCanonicalPersonIdentityPlan(
     : "apply";
   const intentDigest = identityDigest({ operation, plan: supplied });
 
-  const actor = await resolveCanonicalHrActor(handle, "hr.staff.manage");
-
-  return withTransaction(getPool(), async (client) => {
+  if (process.env.USE_LOCAL_DB === "true" || usesSharedLocalDatabaseConnection()) {
+    throw new Error("STAFF_OPERATION_EXCLUSIVE_CONNECTION_REQUIRED");
+  }
+  return withIsolation(pool, "READ COMMITTED", async (client) => {
+    const xid = await identityTransactionId(client);
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [staffLifecycleLockKey("public")]);
+    // Same lock order as canonical B2 onboarding: lifecycle, HR identity domain, rows.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('hr-person-identity-v1',0))");
+    const proof = await loadExclusiveWriterAuthority(client, handle, "hr.staff.manage", "public");
+    if (!hasStaffCapability(proof.access, "staff.profile.edit")) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
+    const actor = { userId: proof.user.id, username: proof.user.username, role: proof.user.role };
     if (!(await readPersonIdentitySchema(client))) {
       throw new IdentityPreviewError(503, "نموذج الهوية غير مسجل؛ التطبيق غير متاح.");
     }
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('hr-person-identity-v1',0))");
     await client.query("LOCK TABLE users,parties,hr_staff,hr_contracts,hr_payroll_items,payables IN SHARE MODE");
 
     const prior = (
@@ -265,6 +287,7 @@ async function applyCanonicalPersonIdentityPlan(
       if (prior.intent_digest !== intentDigest) {
         throw new IdentityPreviewError(409, "استُخدم مفتاح الطلب لمحتوى مختلف.");
       }
+      if (await identityTransactionId(client)!==xid || !revalidateVerifiedDurableSession(handle)) throw new Error("STAFF_OPERATION_SESSION_EXPIRED");
       return prior.response;
     }
     if (
@@ -281,6 +304,49 @@ async function applyCanonicalPersonIdentityPlan(
     }
     if (plan.steps.some((s) => s.action === "conflict")) {
       throw new IdentityPreviewError(409, "الخطة تتضمن تعارضات؛ لم يُطبّق أي قرار.");
+    }
+
+    // No account or clinician link affecting the owner, the actor itself, or a
+    // target outside the delegate's authority. An effective/future termination
+    // cannot be bypassed by moving an account to another HR profile.
+    const affected = new Set<number>();
+    const staffIds = new Set<number>();
+    const ownerParty = sources.accounts.find(account => account.id === proof.ownerUserId)?.partyId;
+    for (const [index, decision] of plan.decisions.entries()) {
+      const step = plan.steps[index]!;
+      if (step.action === "skip") continue;
+      if (decision.staffId !== null) {
+        staffIds.add(decision.staffId);
+        const priorStaff = sources.staff.find(staff => staff.id === decision.staffId);
+        if (priorStaff?.userId !== null && priorStaff?.userId !== undefined) affected.add(priorStaff.userId);
+        for (const link of sources.accountLinks ?? []) if (!link.closed && link.staffId === decision.staffId) affected.add(link.userId);
+        if ((sources.partyLinks ?? []).some(link => !link.closed && link.staffId === decision.staffId && link.partyId === ownerParty)) {
+          throw new IdentityPreviewError(403, "رابط جهة المالك المحمي لا يعدّل من هذا المسار.");
+        }
+      }
+      for (const userId of step.userIds) affected.add(userId);
+      if (decision.partyId !== null || decision.closePartyLinkId !== null) {
+        if (!hasStaffCapability(proof.access, "hr.payroll.manage")) throw new Error("STAFF_OPERATION_CAPABILITY_DENIED");
+        if (ownerParty !== null && ownerParty !== undefined && decision.partyId === ownerParty) throw new IdentityPreviewError(403, "جهة المالك المحمي لا تعدّل من هذا المسار.");
+      }
+    }
+    const userIds = [...affected].sort((a,b)=>a-b);
+    if (userIds.includes(proof.ownerUserId) || userIds.includes(actor.userId)) throw new IdentityPreviewError(403, "حساب المالك أو حسابك الشخصي محمي من تعديل روابط الهوية هنا.");
+    if (staffIds.size > 0 || userIds.length > 0) {
+      const open = await client.query(
+        `SELECT 1 FROM hr_service_terminations t JOIN hr_staff h ON h.id=t.staff_id
+          WHERE t.reactivated_at IS NULL AND (t.staff_id=ANY($1::int[]) OR h.user_id=ANY($2::int[])
+            OR EXISTS(SELECT 1 FROM hr_staff_account_links l WHERE l.staff_id=t.staff_id AND l.closed_at IS NULL AND l.user_id=ANY($2::int[]))) LIMIT 1`,
+          [[...staffIds], userIds],
+      );
+      if (open.rows.length) throw new IdentityPreviewError(409, "أغلق قرار إنهاء الخدمة من مساره المصرح أولًا؛ لا تعاد روابط حساب مرتبط بإنهاء خدمة مفتوح.");
+    }
+    const targets: AdministrativeTargetState[] = [];
+    for (const userId of userIds) {
+      const target = await loadAdministrativeTargetState(client,userId,"public","update");
+      const policy = validateStaffAccountChange(proof.access,{userId,ownerUserId:target.ownerUserId,isOwner:target.isOwner,document:target.document},["profile.edit"]);
+      if (!policy.ok) throw new IdentityPreviewError(403,"الحساب المطلوب خارج نطاق تفويضك.");
+      targets.push(target);
     }
 
     const runId = randomUUID();
@@ -396,6 +462,24 @@ async function applyCanonicalPersonIdentityPlan(
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
       [runId, actor.userId, operation, input.requestId, plan.planDigest, intentDigest, JSON.stringify(receipt)],
     );
+    // Rotate only the revision of each affected account, preserving grants and
+    // provider identity. The frozen trigger advances its epoch; old tokens do
+    // not acquire a new HR task/leave identity when a link changes.
+    for (const target of targets) {
+      const next=target.document.revision+1;
+      if (!Number.isSafeInteger(next)||next>2147483647) throw new IdentityPreviewError(409,"تعذّر تحديث مراجعة حساب مرتبط.");
+      const rows=await client.query<{epoch:string}>(`UPDATE users SET permissions=$2
+         WHERE id=$1 AND authorization_mode='canonical' AND authorization_epoch::text=$3
+         AND (permissions::jsonb->>'revision')::bigint=$4 RETURNING authorization_epoch::text AS epoch`,
+         [target.user.id,JSON.stringify({...target.document,revision:next}),target.user.authorizationEpoch,target.document.revision]);
+      if (rows.rows.length!==1||BigInt(rows.rows[0].epoch)!==BigInt(target.user.authorizationEpoch)+1n) throw new IdentityPreviewError(409,"تغيّرت مراجعة حساب مرتبط.");
+      await insertAuditRow(client,{action:"staff.account.update",entity:"user",entityId:target.user.id,
+        actor:actor.username,actorRole:actor.role,entityLabel:target.user.username,
+        details:{hrIdentityReconcile:runId,grantValuesUnchanged:true,sessionsRevoked:true}});
+      if ((await loadAdministrativeTargetState(client,target.user.id,"public","update")).document.revision!==next) throw new IdentityPreviewError(409,"تعذّر إثبات مراجعة الحساب.");
+    }
+    await loadExclusiveWriterAuthority(client,handle,"hr.staff.manage","public");
+    if (await identityTransactionId(client)!==xid || !revalidateVerifiedDurableSession(handle)) throw new Error("STAFF_OPERATION_SESSION_EXPIRED");
     return receipt;
   });
 }
@@ -454,7 +538,7 @@ export async function handleHrIdentityReconcilePost(request: Request): Promise<N
       if (body.confirmedPlan !== true) {
         return json({ code: "confirmation_required", message: "يلزم تأكيد الموافقة الصريحة على خطة التسوية." }, 400);
       }
-      const receipt = await applyCanonicalPersonIdentityPlan(selected.handle, {
+      const receipt = await applyCanonicalPersonIdentityPlanIn(getPool(), selected.handle, {
         requestId: typeof body.requestId === "string" ? body.requestId : "",
         plan: body.plan,
       });
@@ -590,17 +674,9 @@ export async function handleHrStaffLifecyclePost(
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
 
-  let actor: { userId: number; username: string; role: string };
-  if (selected.kind === "canonical") {
-    try {
-      const resolved = await resolveCanonicalHrActor(selected.handle, "hr.staff.manage");
-      actor = { userId: resolved.userId, username: resolved.username, role: resolved.role };
-    } catch (error) {
-      const refusal = staffAdmissionRefusal(error);
-      if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
-      return forbidden("إنهاء الخدمة وإعادة التفعيل للمدير المخوّل وحده.");
-    }
-  } else {
+  let actor: { userId: number; username: string; role: string } | null = null;
+  if (selected.kind !== "canonical") {
+    if ((await currentStaffEntryMode()) === "canonical") return unauthenticated();
     const session = await requireSession();
     if (!session) return unauthenticated();
     const access = await resolveLiveStaffAccess(session);
@@ -632,6 +708,12 @@ export async function handleHrStaffLifecyclePost(
   }
 
   try {
+    if (selected.kind === "canonical") {
+      const action=body.action===undefined?"terminate":body.action;
+      if(action!=="terminate"&&action!=="reactivate") return json({message:"الإجراء غير مدعوم."},400);
+      return json(await changeCanonicalStaffServiceLifecycle(selected.handle,{staffId,action,reason:body.reason,effectiveAt:body.effectiveAt,effectiveDate:body.effectiveDate,immediate:body.immediate===true}));
+    }
+    if (!actor) return unauthenticated();
     if (body.action === "reactivate") {
       const res = await reactivateStaffService(getPool(), {
         staffId,
@@ -656,6 +738,8 @@ export async function handleHrStaffLifecyclePost(
     if (error instanceof StaffLifecycleError) {
       return json({ code: error.code, message: error.message }, error.status);
     }
+    const refusal=staffAdmissionRefusal(error);
+    if(refusal)return json({code:refusal.code,message:refusal.message},refusal.status);
     return json({ message: "تعذّر تحديث حالة خدمة الموظف." }, 500);
   }
 }
@@ -669,39 +753,10 @@ export async function handleUserSuspensionPost(
   const selected = await selectRequestStaffEnvelope();
   if (selected.kind === "denied") return unauthenticated();
 
-  let actor: { userId: number; username: string; role: string };
-  if (selected.kind === "canonical") {
-    try {
-      const resolved = await withStaffOperation(
-        getPool(),
-        selected.handle,
-        "staff.permissions.edit",
-        async (client, op) => {
-          const identity = await staffOperationIdentity(client, op, "staff.permissions.edit");
-          const caps = await staffOperationCapabilities(
-            client,
-            op,
-            "staff.permissions.edit",
-            ["staff.accounts.disable"],
-          );
-          const isOwner = await staffOperationIsProtectedOwner(client, op, "staff.permissions.edit");
-          await assertStaffOperation(client, op, "staff.permissions.edit");
-          if (!isOwner && !caps.has("staff.accounts.disable")) {
-            return null;
-          }
-          return identity;
-        },
-      );
-      if (!resolved) {
-        return forbidden("تعليق الدخول الأمني للمدير المخوّل وحده.");
-      }
-      actor = { userId: resolved.userId, username: resolved.username, role: resolved.role };
-    } catch (error) {
-      const refusal = staffAdmissionRefusal(error);
-      if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
-      return forbidden("تعليق الدخول الأمني للمدير المخوّل وحده.");
-    }
-  } else {
+  let actor: { userId: number; username: string; role: string } | null = null;
+  if (selected.kind !== "canonical") {
+    // A legacy envelope is never accepted on a marked canonical database.
+    if ((await currentStaffEntryMode()) === "canonical") return unauthenticated();
     const session = await requireSession();
     if (!session) return unauthenticated();
     if (session.role !== "admin") {
@@ -736,6 +791,12 @@ export async function handleUserSuspensionPost(
   }
 
   try {
+    if (selected.kind === "canonical") {
+      const action = body.action === undefined ? "suspend" : body.action;
+      if (action !== "suspend" && action !== "unsuspend") return json({ message: "الإجراء غير مدعوم." }, 400);
+      return json(await changeCanonicalUserLoginSuspension(selected.handle, { targetUserId, action, reason: body.reason }));
+    }
+    if (!actor) return unauthenticated();
     if (body.action === "unsuspend") {
       const lifted = await liftUserLoginSuspension(getPool(), {
         targetUserId,
@@ -757,6 +818,8 @@ export async function handleUserSuspensionPost(
     if (error instanceof StaffLifecycleError) {
       return json({ code: error.code, message: error.message }, error.status);
     }
+    const refusal = staffAdmissionRefusal(error);
+    if (refusal) return json({ code: refusal.code, message: refusal.message }, refusal.status);
     return json({ message: "تعذّر تحديث حالة تعليق الدخول الأمني." }, 500);
   }
 }

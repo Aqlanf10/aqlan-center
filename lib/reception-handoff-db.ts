@@ -1,3 +1,4 @@
+import { sqlExcludeTrashedPatient, sqlExcludeTrashedVisit } from "./owner-hr-trash-sql";
 import { CLINIC_TIME_ZONE, ensureSchema, getPool, insertAuditRow, visitWalkout, type DbClient, type VisitActor, type VisitWalkout } from "./db";
 import { onClinicDaysSql } from "./clinic-day-sql";
 import { clinicDateString } from "./schedule";
@@ -77,6 +78,31 @@ export async function readReceptionHandoffWith(q: Pick<DbClient, "query">, visit
   if (!row || walkout.visitId !== row.id || walkout.patientId !== row.patient_id
     || walkout.signedAt !== row.signed_at.toISOString()) return null;
   return toHandoff(row, walkout);
+}
+
+/** Caller has admitted the front desk and all read groups on a canonical
+ * snapshot. Do not fall back to the pool-based legacy reader, even for statuses.
+ * null means all; [] is an own-scope actor without patients, never all. */
+export async function listHandoffsInSnapshot(q: Pick<DbClient, "query">, patientIds: number[] | null, throughDate?: string) {
+  const toDate = throughDate ?? clinicDateString(new Date(), CLINIC_TIME_ZONE);
+  if (!isHandoffDate(toDate)) throw new Error("Invalid signing date");
+  const fromDate = new Date(Date.parse(toDate + "T00:00:00Z") - 86_400_000).toISOString().slice(0, 10);
+  const { rows } = await q.query<HandoffRow>(
+    `${HANDOFF_SELECT}
+      WHERE v.signed_at IS NOT NULL AND ($4::int[] IS NULL OR v.patient_id = ANY($4::int[]))
+        AND ${sqlExcludeTrashedVisit("v.id")} AND ${sqlExcludeTrashedPatient("p.id")}
+        AND ${onClinicDaysSql("v.signed_at", "$1", "$2::date", "$3::date")}
+      ORDER BY v.signed_at DESC, v.id DESC`,
+    [CLINIC_TIME_ZONE, fromDate, toDate, patientIds],
+  );
+  const items: ReceptionHandoff[] = [];
+  for (const row of rows) {
+    const needsFinancialRead = row.handled_reason === null && !row.deferred && row.eligible_invoice_id !== null;
+    const walkout = needsFinancialRead ? await visitWalkout(row.id, q as DbClient) : null;
+    if (needsFinancialRead && !walkout) throw new Error("Handoff unavailable");
+    items.push(await toHandoff(row, walkout));
+  }
+  return { fromDate, toDate, clinicTimeZone: CLINIC_TIME_ZONE, items };
 }
 
 /** Signed visits remain visible in history; status never clears the patient's debt. */

@@ -73,7 +73,7 @@ it("HTTP: duplicate, unsafe or expanding URL parameters never select images, not
   }
 });
 async function openPair(page: Page) {
-  await journey.browserLogin(page, "own"); await page.goto(`${journey.baseUrl}/patients/${ids.patientId}`);
+  await journey.browserLogin(page, "own"); await page.goto(`${journey.baseUrl}/patients/${ids.patientId}?tab=files`);
   await page.getByRole("button", { name: "عرض دراسات السيفالومتري", exact: true }).click();
   await page.getByRole("button", { name: "مقارنة دراستين محفوظتين", exact: true }).click();
   const panel = page.getByTestId("canonical-ceph-comparison");
@@ -87,8 +87,13 @@ it("browser: 390px saved comparison and derived geometry show no hidden data or 
     const page = await context.newPage(), calls: string[] = [];
     page.on("request", request => { const p = new URL(request.url()).pathname; if (p.startsWith("/api/ceph/") || /\/api\/(media|documents)/.test(p)) calls.push(`${request.method()} ${p}`); });
     const panel = await openPair(page); expect(await panel.textContent()).toContain("SYN_OLD_MEASURE"); expect(await panel.textContent()).toContain("-1.875");
+    expect(await panel.textContent()).toContain("لا يثبت قابلية المقارنة السريرية إذا كانت الوحدة أو المعايرة التاريخية مجهولة");
     expect(await panel.getByTestId("canonical-ceph-pair-result").textContent()).not.toMatch(/SYN saved clinical note|SYN machine|SYN recorder|private.png/);
-    expect(await panel.locator("img,canvas,textarea,input[type=file],a").count()).toBe(0);
+    expect(await panel.locator("img,canvas,textarea,input[type=file]").count()).toBe(0);
+    const printLink = panel.getByRole("link", {name: "طباعة مقارنة السجلات المحفوظة", exact:true});
+    expect(await panel.locator("a").count()).toBe(1);
+    expect(await printLink.getAttribute("href")).toBe(`/print/ceph-compare?first=${ids.before}&second=${ids.after}`);
+
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     if (process.env.HR_EVIDENCE_DIR) { mkdirSync(process.env.HR_EVIDENCE_DIR, { recursive: true }); await page.screenshot({ path: join(process.env.HR_EVIDENCE_DIR, "ceph-saved-comparison-390.png"), fullPage: true }); }
     await panel.getByRole("button", { name: "تراكب المعالم المحفوظة", exact: true }).click(); await panel.getByRole("img", { name: "تراكب الخطوط المرجعية المحفوظة دون صورة الأشعة" }).waitFor();
@@ -126,4 +131,27 @@ it("browser: a late response cannot restore an earlier selection after a newer r
     await panel.getByRole("button", { name: "مقارنة القيم المحفوظة", exact: true }).click(); await panel.getByRole("alert").waitFor(); release!(); await page.waitForTimeout(200);
     expect(await panel.getByTestId("canonical-ceph-pair-result").count()).toBe(0);
   } finally { release?.(); await context.close(); }
+});
+
+it("browser: canonical print opens the exact saved pair and contains no private source images or notes", async () => {
+  const context = await journey.browser.newContext();
+  try {
+    const page = await context.newPage(), panel = await openPair(page);
+    const printLink = panel.getByRole("link", {name:"طباعة مقارنة السجلات المحفوظة",exact:true});
+    const [printed] = await Promise.all([page.waitForEvent("popup"), printLink.click()]);
+    await printed.getByTestId("canonical-ceph-print-comparison").waitFor();
+    const content = await printed.getByTestId("canonical-ceph-print-comparison").textContent();
+    expect(content).toContain("SYN_OLD_MEASURE"); expect(content).toContain("-1.875");
+    expect(await printed.locator(".sheet").textContent()).toContain("SYN_ONLY_BEFORE");
+    expect(await printed.locator(".sheet").textContent()).not.toMatch(/SYN saved clinical note|SYN machine|SYN recorder|private.png/);
+  } finally { await context.close(); }
+});
+it("HTTP: printing requires both admitted study records; even owner cannot print a mixed-patient pair", async () => {
+  const printUrl = (first: number, second: number) => `/print/ceph-compare?first=${first}&second=${second}`;
+  const own = await journey.login("own"), owner = await journey.login("owner"), adjacent = await journey.login("adjacent");
+  const printed = await journey.api(printUrl(ids.after, ids.before), own.cookie);
+  expect(printed.status).toBe(200); expect(await printed.text()).toContain("canonical-ceph-print-comparison");
+  for (const [path, cookie] of [[printUrl(ids.before,outside.after),owner.cookie],[printUrl(outside.before,outside.after),own.cookie],[printUrl(ids.before,ids.after),adjacent.cookie]]) {
+    const response=await journey.api(path,cookie); expect(response.status).toBe(404);expect(await response.text()).not.toContain("SYN private outside pair");
+  }
 });

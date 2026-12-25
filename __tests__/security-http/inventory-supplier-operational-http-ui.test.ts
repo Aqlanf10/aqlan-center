@@ -50,6 +50,7 @@ const ACCOUNTS = {
   manager: { username: "inv-manager", password: "Inv#Manager1", role: "reception", grants: MANAGER, doctor: false },
   requester: { username: "inv-requester", password: "Inv#Requester1", role: "doctor", doctor: true,
     grants: { "inventory.references.view": true, "inventory.requests.view": true, "inventory.requests.create": true, "inventory.custody.view": true, "inventory.custody.acknowledge": true, "inventory.custody.use": true } },
+  viewer:{username:"inv-read-only",password:"Inv#Reader1",role:"accountant",grants:{"inventory.requests.view":true,"inventory.orders.view":true},doctor:false},
   keeper: { username: "inv-keeper", password: "Inv#Keeper1", role: "reception", doctor: false,
     grants: { "inventory.references.view": true, "inventory.custody.view": true, "inventory.custody.dispatch": true } },
 } as const;
@@ -286,9 +287,11 @@ describe("canonical inventory & procurement journey", () => {
         return (await nav.getByRole("link").evaluateAll(links => links.map(a => new URL((a as HTMLAnchorElement).href).pathname))).filter(p => p !== "/");
       } finally { await context.close(); }
     };
-    expect(await pagesOf("requester")).toEqual(["/inventory", "/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
-    expect(await pagesOf("manager")).toEqual(["/inventory", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
-    expect(await pagesOf("keeper")).toEqual(["/inventory", "/inventory/custody", "/inventory/procurement/setup"]);
+    // The whole sidebar is exact, including independent, narrowly admitted
+    // destinations; do not filter away a newly leaked link as "not inventory".
+    expect(await pagesOf("requester")).toEqual(["/inventory", "/executive", "/account", "/inventory/procurement", "/inventory/custody", "/inventory/procurement/setup"]);
+    expect(await pagesOf("manager")).toEqual(["/inventory", "/executive", "/account", "/finance/parties", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/procurement/setup"]);
+    expect(await pagesOf("keeper")).toEqual(["/inventory", "/executive", "/account", "/inventory/custody", "/inventory/procurement/setup"]);
     const requester = await cookieOf("requester");
     expect((await api("/api/inventory", requester)).status).toBe(200);
     expect((await api("/api/inventory/value", requester)).status).toBe(403);
@@ -298,6 +301,57 @@ describe("canonical inventory & procurement journey", () => {
       await page.goto(`${baseUrl}/inventory/procurement/operations`);
       await page.getByTestId("canonical-workspace").waitFor();
     } finally { await context.close(); }
+    expect(await ddlLog()).toEqual([]);
+  });
+
+  it("independently admitted leadership and party pages never widen inventory grants", async () => {
+    for (const who of ["requester", "manager", "keeper"] as const) {
+      const cookie = await cookieOf(who);
+      for (const path of ["/api/executive/pulse?view=day", "/api/executive/pulse?view=tasks", "/api/hr/attendance", "/api/patients?q=INV"]) {
+        const response = await api(path, cookie);
+        expect(response.status, `${who} ${path}`).toBe(403);
+        expect(response.headers.get("cache-control"), path).toContain("no-store");
+      }
+      const balances = await api("/api/payables?view=party-balances-v1", cookie);
+      expect(balances.headers.get("cache-control")).toContain("no-store");
+      if (who === "manager") {
+        expect(balances.status).toBe(200);
+        expect(await balances.json()).toMatchObject({ view: "party-balances-v1", partyIdentities: expect.arrayContaining([expect.objectContaining({ id: supplierId })]) });
+      } else {
+        expect(balances.status, who).toBe(403);
+      }
+    }
+    const requester = await browserFor("requester", 390);
+    try {
+      const observed: string[] = [];
+      requester.page.on("request", r => { const url = new URL(r.url()); if (url.origin === baseUrl && url.pathname.startsWith("/api/")) observed.push(url.pathname); });
+      await requester.page.goto(baseUrl + "/executive");
+      const workspace = requester.page.getByTestId("leadership-workspace");
+      await workspace.waitFor();
+      const sections = workspace.getByRole("navigation", { name: "أقسام وحدة القيادة" });
+      expect(await sections.getByRole("button").count()).toBe(1);
+      await sections.getByRole("button", { name: "الفريق والمهام", exact: true }).waitFor();
+      expect(await workspace.getByRole("button", { name: /الحضور المسجّل/ }).count()).toBe(0);
+      expect(await workspace.getByRole("link", { name: "مركز التقارير" }).count()).toBe(0);
+      expect(await workspace.getByRole("navigation", { name: "مصادر الفريق" }).count()).toBe(0);
+      const inventory = requester.page.waitForResponse(r => new URL(r.url()).pathname === "/api/inventory" && r.request().method() === "GET");
+      await workspace.getByRole("button", { name: /تنبيهات المخزون/ }).click();
+      expect((await inventory).status()).toBe(200);
+      await workspace.getByTestId("leadership-inventory").getByText("صنف عند حد الطلب", { exact: false }).waitFor();
+      expect(observed.filter(path => path.startsWith("/api/executive/") || path.startsWith("/api/hr/") || path.startsWith("/api/patients") || path.startsWith("/api/lab") || path.startsWith("/api/payables"))).toEqual([]);
+      await requester.page.goto(baseUrl + "/finance/parties");
+      await requester.page.getByTestId("canonical-workspace").waitFor();
+      expect(await requester.page.getByTestId("party-native-balances").count()).toBe(0);
+    } finally { await requester.context.close(); }
+    const manager = await browserFor("manager", 1280);
+    try {
+      await manager.page.goto(baseUrl + "/finance/parties");
+      const parties = manager.page.getByTestId("party-native-balances");
+      await parties.getByTestId(`party-row-${supplierId}`).waitFor();
+      expect(await parties.getByText("INV supplier", { exact: true }).count()).toBe(1);
+      expect(await parties.getByText("جهة خارجية جديدة (مختبر / مورّد)", { exact: true }).count()).toBe(0);
+      expect(await parties.getByTestId("parties-hr-onboarding-link").count()).toBe(0);
+    } finally { await manager.context.close(); }
     expect(await ddlLog()).toEqual([]);
   });
 
@@ -320,6 +374,34 @@ describe("canonical inventory & procurement journey", () => {
       const response = await post("requester", operation(command, { document: { id: randomUUID(), version: 1, lines: [] }, transfer: { lines: [] }, reconciliation: {} }));
       expect(response.status, command).toBe(403);
     }
+    expect(await ddlLog()).toEqual([]);
+  });
+
+  it("read-only procurement needs no catalogue or supplier finance, and references without cost grant never show stock prices",async()=>{
+    await fixture();
+    const reader=await browserFor("viewer",390);
+    const requests:string[]=[];reader.page.on("request",r=>{if(r.url().startsWith(baseUrl+"/api/inventory/"))requests.push(r.url());});
+    try{
+      await reader.page.goto(baseUrl+"/inventory/procurement");
+      await reader.page.getByText("لا توجد طلبات في هذا النطاق.",{exact:true}).waitFor();
+      expect(await reader.page.getByText("طلب جديد",{exact:true}).count()).toBe(0);
+      expect(requests.some(url=>url.includes("view=catalog"))).toBe(false);
+      await reader.page.goto(baseUrl+"/inventory/procurement/operations");
+      await reader.page.getByRole("button",{name:"فحص واستلام ومطابقة هذا الأمر",exact:true}).first().click();
+      expect(await reader.page.getByTestId("supplier-finance-panel").count()).toBe(0);
+      expect(await reader.page.getByTestId("supplier-invoice-form").count()).toBe(0);
+      expect(await reader.page.getByRole("button",{name:"حفظ أمر الشراء",exact:true}).count()).toBe(0);
+      expect(await reader.page.getByRole("button",{name:"ترحيل الفحص والاستلام",exact:true}).count()).toBe(0);
+      expect(requests.some(url=>url.includes("view=supplier-finance"))).toBe(false);
+    }finally{await reader.context.close();}
+    const requester=await browserFor("requester",1280);
+    try{
+      const loaded=requester.page.waitForResponse(r=>new URL(r.url()).pathname==="/api/inventory"&&r.request().method()==="GET");
+      await requester.page.goto(baseUrl+"/inventory");expect((await loaded).status()).toBe(200);
+      expect(await requester.page.getByRole("button",{name:"احسب قيمة المخزون",exact:true}).count()).toBe(0);
+      expect(await requester.page.locator('a[href="/inventory/review"]').count()).toBe(0);
+    }finally{await requester.context.close();}
+    expect((await api("/api/inventory/value",await cookieOf("requester"))).status).toBe(403);
     expect(await ddlLog()).toEqual([]);
   });
 

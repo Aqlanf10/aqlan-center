@@ -1,3 +1,4 @@
+import { DRAFT_PLAN_LAYOUT_ELIGIBLE_SQL, PLAN_LAYOUT_REFUSAL, type PlanLayoutSnapshot } from "./plan-layout-policy";
 import { labCurrentReceiptSql } from "./lab-current-receipt-sql";
 import type { AppointmentDoctorFilter } from "./studio-appointment-scope";
 import { rotateResetStaffIdentityInTransaction } from "./staff-authority-lifecycle.mjs";
@@ -25677,6 +25678,9 @@ export async function updatePlanItemOn(client: DbClient, input: {
   /** (TD-06) من عدّل — سطر التدقيق في المعاملة نفسها. */
   actor: string;
   actorRole: string | null;
+  /** Canonical draft-only editing; legacy wrappers do not opt into this. */
+  canonicalDraftOnly?: boolean;
+  expectedLayout?: PlanLayoutSnapshot;
 }, admit?: (patientId: number) => Promise<void>): Promise<PlanGuard> {
   const plan = await lockPlan(client, input.planId, admit);
   if (!plan) { return { ok: false, message: "الخطة غير موجودة." }; }
@@ -25686,6 +25690,19 @@ export async function updatePlanItemOn(client: DbClient, input: {
     [input.itemId, input.planId],
   );
   if (!before) { return { ok: false, message: "البند غير موجود." }; }
+  if (input.canonicalDraftOnly) {
+    // Patient → plan → item locks. The scoped lookup above already refuses
+    // foreign item IDs. FK attachment writers cannot acquire a key share on
+    // these rows until this transaction commits.
+    const eligible = (await client.query<{ eligible: boolean }>(
+      `SELECT ${DRAFT_PLAN_LAYOUT_ELIGIBLE_SQL} AS eligible FROM plan_items i
+       JOIN treatment_plans p ON p.id=i.plan_id WHERE i.id=$1 AND p.id=$2`,
+      [input.itemId,input.planId])).rows[0]?.eligible;
+    if (eligible !== true) return { ok:false, message: PLAN_LAYOUT_REFUSAL };
+    const expected = input.expectedLayout;
+    if (expected && (expected.plannedVisitNumber !== before.planned_visit_number || expected.sessionCount !== before.session_count || expected.note !== before.note))
+      return { ok:false, message: "تغيّر البند منذ عرضه؛ أعد تحميل الخطة قبل التعديل." };
+  }
   const { rows: [financial] } = await client.query(`SELECT 1 FROM plan_items i WHERE i.id = $1
     AND ${PLAN_ITEM_FINANCIAL_LINEAGE_SQL} LIMIT 1`, [input.itemId]);
   if (financial && ((input.doctorId !== undefined && input.doctorId !== before.doctor_id)

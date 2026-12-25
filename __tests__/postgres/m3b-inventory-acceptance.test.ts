@@ -273,3 +273,21 @@ describe("M3b Inventory & Procurement Acceptance — P05, P14, and Sourced Patie
     expect(body.base.completeness).not.toBe("complete");
   });
 });
+
+it("a reference-only viewer can see stored quantities, never purchase prices or inventory valuation",async()=>{
+ const item=await db.createInventoryItem({name:"SYN priced stock reference",category:"synthetic",unit:"piece",minLevel:1,note:null,createdBy:"SYN-M3B"});
+ await fx.pool.query("INSERT INTO inventory_movements(item_id,kind,qty,unit_cost_minor,created_by) VALUES($1,'in',3,12345,'SYN-M3B')",[item.id]);
+ const list=await asActor("noCostViewer",()=>invRoutes.canonicalInventoryGet());
+ expect(list?.status).toBe(200);expect(list?.headers.get("cache-control")).toContain("no-store");
+ const listBody=await list!.json();expect(listBody.items.find((r:{id:number})=>r.id===item.id)).toMatchObject({balance:3});
+ expect(JSON.stringify(listBody)).not.toMatch(/unitCostMinor|valueMinor|costSnapshot/);
+ const detail=await asActor("noCostViewer",()=>invRoutes.canonicalInventoryItemGet(String(item.id)));
+ expect(detail?.status).toBe(200);expect(detail?.headers.get("cache-control")).toContain("no-store");
+ const detailBody=await detail!.json();expect(detailBody.movements).toHaveLength(1);expect(detailBody.movements[0]).toMatchObject({qty:3,kind:"in"});
+ expect(JSON.stringify(detailBody)).not.toMatch(/unitCostMinor|valueMinor|partyId|payableId|12345/);
+ const denied=await asActor("noCostViewer",()=>invRoutes.canonicalInventoryValueGet());
+ expect(denied?.status).toBe(403);expect(denied?.headers.get("cache-control")).toContain("no-store");
+ const priced=await asActor("scopedDoctorCost",()=>invRoutes.canonicalInventoryValueGet());
+ expect(priced?.status).toBe(200);
+ expect((await priced!.json()).items.find((r:{id:number})=>r.id===item.id)).toMatchObject({unitCostMinor:12345,valueMinor:37035,costStatus:"known"});
+});

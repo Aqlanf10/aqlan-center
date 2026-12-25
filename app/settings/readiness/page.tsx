@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
 import { Icon } from "@/components/Icon";
+import { useSession } from "@/components/SessionProvider";
+import { canonicalDestinationAllowed } from "@/lib/canonical-navigation";
 
 interface ReadinessCheck {
   id: string;
@@ -28,6 +30,11 @@ interface ReadinessData {
 }
 
 export default function ReadinessPage() {
+  const session = useSession();
+  const canonical = session?.canonical === true;
+  const allowed = (href: string) => !canonical || canonicalDestinationAllowed(href, session?.capabilities, session?.isOwner, {
+    patientScope: session?.patientScope, appointmentScope: session?.appointmentScope,
+  });
   const [data, setData] = useState<ReadinessData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +48,7 @@ export default function ReadinessPage() {
       setData(payload as ReadinessData);
       setError(null);
     } catch (err) {
+      setData(null);
       setError(err instanceof Error ? err.message : "تعذّر الفحص.");
     } finally {
       setLoading(false);
@@ -71,7 +79,7 @@ export default function ReadinessPage() {
           { href: "/settings/audit", label: "سجل التدقيق" },
           { href: "/settings/export", label: "النسخ والتصدير" },
           { href: "/settings/ai", label: "الذكاء الاصطناعي" },
-        ]}
+        ].filter(link => allowed(link.href))}
       />
 
       {loading && (
@@ -111,7 +119,7 @@ export default function ReadinessPage() {
                 <div>
                   <h2 className="text-lg font-black text-navy-900">
                     {data.summary.ready
-                      ? "النظام جاهز تماماً للتشغيل والخدمة السريرية"
+                      ? (canonical ? "لم يظهر فشل في الفحوص المنفذة؛ راجع التنبيهات والوظائف غير المتحققة" : "النظام جاهز تماماً للتشغيل والخدمة السريرية")
                       : "توجد بعض التنبيهات التي يُوصى بإكمالها قبل الإطلاق"}
                   </h2>
                   <p className="text-xs text-slate-600 font-medium mt-0.5">
@@ -194,7 +202,7 @@ export default function ReadinessPage() {
                           </div>
                         </div>
 
-                        {check.actionHref && (
+                        {check.actionHref && allowed(check.actionHref) && (
                           <Link
                             href={check.actionHref}
                             className="shrink-0 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-navy-50 hover:text-navy-900 hover:border-brand-navy transition-all"

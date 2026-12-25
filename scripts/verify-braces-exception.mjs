@@ -19,8 +19,12 @@ export async function fetchOfficialJson(url, fetchImpl = fetch) {
   const endpoint = url === GHSA_RECORD_URL ? "GitHub advisory record" : url === GHSA_MATCHES_URL ? "GitHub advisory search"
     : url === REGISTRY_URL ? "npm package metadata" : "unrecognized endpoint";
   invariant(endpoint !== "unrecognized endpoint", "unexpected official evidence endpoint");
-  const token = process.env.AQLAN_ADVISORY_READ_TOKEN;
-  if (githubAdvisory && token) headers.Authorization = `Bearer ${token}`;
+  if (githubAdvisory) {
+    // Only the CI quality job supplies an ephemeral read token. Ignore ambient local GitHub credentials.
+    const inQualityJob = process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_JOB === "quality";
+    const token = process.env.AQLAN_ADVISORY_READ_TOKEN || (inQualityJob ? process.env.GITHUB_TOKEN : undefined);
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   let response;
   try {
     response = await fetchImpl(url, { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });

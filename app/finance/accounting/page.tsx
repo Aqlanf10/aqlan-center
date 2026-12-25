@@ -10,6 +10,8 @@ import type { Account, AccountBalance, BalanceSheet, IncomeStatement } from "@/l
 import type { AccountLedgerRow, AccountPeriodSummary } from "@/lib/accounting-reports";
 import { PageHeader } from "@/components/PageHeader";
 import { financeLinks } from "@/components/financeLinks";
+import { canonicalFinanceScreenAccess } from "@/lib/canonical-finance-ui";
+import { FinanceNavigation } from "@/components/FinanceNavigation";
 import { useSession } from "@/components/SessionProvider";
 import { useClinicToday } from "@/components/SettingsProvider";
 
@@ -89,7 +91,11 @@ const CURRENCY_LABEL: Record<Currency, string> = { YER: "ريال يمني", SAR
 const ALL_CURRENCIES: Currency[] = ["YER", "SAR", "USD"];
 
 export default function AccountingPage() {
-  const readOnly = useSession()?.role === "accountant";
+  const session=useSession();
+  const access=session?.canonical ? canonicalFinanceScreenAccess(session) : null;
+  const canRead=access?.accounting ?? true;
+  const readOnly=access ? !access.journalPost : session?.role==="accountant";
+  const canRunCheck=!access && session?.role!=="accountant";
   // (TD-05) الأساس دستوري من الكود.
   const baseSetting = CLINIC_BASE_CURRENCY;
   const today = useClinicToday();
@@ -114,6 +120,7 @@ export default function AccountingPage() {
   const [start, end] = effectiveFrom <= effectiveTo ? [effectiveFrom, effectiveTo] : [effectiveTo, effectiveFrom];
 
   const load = useCallback(async (start: string, end: string) => {
+    if (!canRead) return;
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
@@ -130,26 +137,28 @@ export default function AccountingPage() {
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, []);
+  }, [canRead]);
 
   const [monitor, setMonitor] = useState<DailyTrialMonitor | null>(null);
   const [monitorRunning, setMonitorRunning] = useState(false);
 
   const loadMonitor = useCallback(async () => {
+    if (!canRead) return;
     try {
-      const endpoint = readOnly
+      const endpoint = !canRunCheck
         ? "/api/accounting/trial-balance-check"
         : "/api/accounting/trial-balance-check?ensureDaily=1";
       const response = await fetch(endpoint, { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) {setMonitor(null);return;}
       const payload = (await response.json()) as DailyTrialMonitor;
       setMonitor(payload);
     } catch {
       // يبقى الفحص اليومي مستقلاً عن تحميل فترة التقرير
     }
-  }, [readOnly]);
+  }, [canRead,canRunCheck]);
 
   const runManualCheck = async () => {
+    if (!canRunCheck) return;
     setMonitorRunning(true);
     try {
       const response = await fetch("/api/accounting/trial-balance-check", {
@@ -174,7 +183,7 @@ export default function AccountingPage() {
   useEffect(() => { void loadMonitor(); }, [loadMonitor]);
 
   useEffect(() => {
-    if (tab !== "ledger") return;
+    if (!canRead || tab !== "ledger") return;
     let cancelled = false;
     void (async () => {
       setLedgerLoading(true);
@@ -194,7 +203,7 @@ export default function AccountingPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [tab, account, currency, start, end]);
+  }, [tab, account, currency, start, end,canRead]);
   const currentFeed = feed?.from === start && feed.to === end;
   const currentLedger = ledgerFeed?.from === start && ledgerFeed.to === end
     && ledgerFeed.account === account && ledgerFeed.currency === currency ? ledgerFeed : null;
@@ -212,12 +221,14 @@ export default function AccountingPage() {
   const allBalanced = trialByCurrency.every((group) => group.balanced);
   const statement = feed?.statements.find((item) => item.currency === currency) ?? null;
 
+  if(!canRead) return <p role="alert">لا تملك صلاحية قراءة الدفاتر المحاسبية.</p>;
   return (
-    <main className="mx-auto max-w-4xl p-4 pb-24">
+    <main data-testid="canonical-accounting-workspace" className="mx-auto max-w-4xl p-4 pb-24">
+      {access && <FinanceNavigation currentHref="/finance/accounting"/>}
       <PageHeader
         title="الدفاتر المحاسبية"
         subtitle="قيد مزدوج · ميزان مراجعة · قائمة دخل · ميزانية"
-        links={financeLinks("/finance/accounting")}
+        links={access ? undefined : financeLinks("/finance/accounting")}
       />
 
       <div className="mb-3 flex flex-wrap gap-1.5">
@@ -286,7 +297,7 @@ export default function AccountingPage() {
                 ) : null}
               </p>
             </div>
-            {!readOnly ? (
+            {canRunCheck ? (
               <button
                 type="button"
                 disabled={monitorRunning}
@@ -361,13 +372,13 @@ export default function AccountingPage() {
             </button>
           ))}
         </div>
-        <a
+        {!access && <a
           href="/finance/expense-categories"
           className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 hover:bg-teal-100 transition shadow-2xs"
         >
           <span>⚡</span>
           <span>إعدادات الربط المحاسبي للمصروفات</span>
-        </a>
+        </a>}
       </div>
 
       {loading || (feed && !currentFeed) ? (
@@ -556,7 +567,7 @@ export default function AccountingPage() {
           </> : null}
         </section>
       ) : (
-        readOnly ? null : <ManualEntryForm accounts={feed.accounts} onSaved={() => load(start, end)} today={today} baseCurrency={feed.baseCurrency} />
+        readOnly ? null : <ManualEntryForm accounts={feed.accounts} onSaved={() => load(start, end)} today={today} baseCurrency={feed.baseCurrency} governed={!!access} />
       )}
     </main>
   );
@@ -595,8 +606,8 @@ function CurrencyTabs({ value, onChange, available }: {
 
 type DraftLine = { accountCode: string; currency: Currency; amount: string; side: "debit" | "credit" };
 
-function ManualEntryForm({ accounts, onSaved, today, baseCurrency }: {
-  accounts: Account[]; onSaved: () => void; today: string; baseCurrency: Currency;
+function ManualEntryForm({ accounts, onSaved, today, baseCurrency, governed=false }: {
+  accounts: Account[]; onSaved: () => void; today: string; baseCurrency: Currency; governed?:boolean;
 }) {
   const [date, setDate] = useState(today);
   const [description, setDescription] = useState("");
@@ -616,10 +627,11 @@ function ManualEntryForm({ accounts, onSaved, today, baseCurrency }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [uncertain,setUncertain]=useState(false);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy||uncertain) return;
     setBusy(true);
     try {
       const response = await fetch("/api/accounting", {
@@ -628,7 +640,11 @@ function ManualEntryForm({ accounts, onSaved, today, baseCurrency }: {
         body: JSON.stringify({ date, description, lines }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر الحفظ."); return; }
+      if (!response.ok) {
+        if(governed&&response.status>=500){setUncertain(true);setError("لم تتأكد نتيجة القيد؛ راجع دفتر الأستاذ قبل إعادة أي محاولة.");return;}
+        setError(payload?.message ?? "تعذّر الحفظ.");return;
+      }
+      if(governed&&(response.status!==201||!Number.isSafeInteger(payload?.id)||payload.id<=0)){setUncertain(true);setError("لم تتأكد نتيجة القيد؛ راجع دفتر الأستاذ قبل إعادة أي محاولة.");return;}
       setError(null);
       setSaved(true);
       setDescription("");
@@ -636,7 +652,8 @@ function ManualEntryForm({ accounts, onSaved, today, baseCurrency }: {
       setTimeout(() => setSaved(false), 2500);
       onSaved();
     } catch {
-      setError("تعذّر الاتصال بالخادم.");
+      if(governed){setUncertain(true);setError("انقطع الاتصال قبل إقرار الحفظ. راجع دفتر الأستاذ؛ لا تكرّر القيد.");}
+      else setError("تعذّر الاتصال بالخادم.");
     } finally {
       setBusy(false);
     }
@@ -717,7 +734,7 @@ function ManualEntryForm({ accounts, onSaved, today, baseCurrency }: {
         <p className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">حُفظ القيد ✓</p>
       ) : null}
 
-      <button type="submit" disabled={busy || !description.trim()}
+      <button type="submit" disabled={busy || uncertain || !description.trim()}
         className="w-full rounded-xl bg-navy-800 py-2.5 text-sm font-extrabold text-white disabled:opacity-50">
         احفظ القيد
       </button>

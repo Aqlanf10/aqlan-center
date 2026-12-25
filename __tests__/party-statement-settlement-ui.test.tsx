@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { partyStatementTotals, type PartyCurrencyTotals, type StatementExpenseLike } from "../lib/party-statement";
 import { CURRENCIES, formatMoney } from "../lib/money";
 
-const runtime = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, effect: null as null | (() => void),
+const runtime = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, refs: [] as {current: unknown}[], refCursor: 0, effect: null as null | (() => void),
   session: vi.fn(), statement: vi.fn(), getParty: vi.fn(), fetch: vi.fn() }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
@@ -14,6 +14,7 @@ vi.mock("react", async (original) => ({
     if (!(index in runtime.values)) runtime.values[index] = initial;
     return [runtime.values[index], (value: unknown) => { runtime.values[index] = value; }];
   },
+  useRef: (initial: unknown) => { const index = runtime.refCursor++; return runtime.refs[index] ?? (runtime.refs[index] = { current: initial }); },
   useCallback: (callback: unknown) => callback,
   useEffect: (effect: () => void) => { runtime.effect ??= effect; },
 }));
@@ -37,12 +38,12 @@ function configure(totals: PartyCurrencyTotals[], payments: StatementExpenseLike
   runtime.fetch.mockResolvedValue({ ok: true, json: async () => ({ ...statement, party: { name: "Synthetic supplier" }, baseCurrency: "YER" }) });
 }
 async function loadedScreen() {
-  runtime.cursor = 0; StatementPage(params); runtime.effect!();
+  runtime.cursor = 0; runtime.refCursor = 0; StatementPage(params); runtime.effect!();
   for (let i = 0; i < 20; i++) await Promise.resolve();
-  runtime.cursor = 0;
+  runtime.cursor = 0; runtime.refCursor = 0;
   return renderToStaticMarkup(StatementPage(params));
 }
-function screenTree() { runtime.cursor = 0; return StatementPage(params); }
+function screenTree() { runtime.cursor = 0; runtime.refCursor = 0; return StatementPage(params); }
 function nodes(tree: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(tree)) return tree.flatMap(nodes);
   if (!tree || typeof tree !== "object" || !("props" in tree)) return [];
@@ -51,7 +52,7 @@ function nodes(tree: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  runtime.values = []; runtime.cursor = 0; runtime.effect = null;
+  runtime.values = []; runtime.cursor = 0; runtime.refs = []; runtime.refCursor = 0; runtime.effect = null;
   runtime.session.mockResolvedValue({ username: "test", role: "admin" });
   runtime.getParty.mockResolvedValue({ id: 1, name: "Synthetic supplier", kind: "supplier", phone: null });
   const totals = partyStatementTotals(

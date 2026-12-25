@@ -13,7 +13,6 @@ import {
   familyMemberBalancesInSnapshot,
   familyMembersInDoctorScopeWith,
   getAppointmentWith,
-  getCephReferenceSetWith,
   getDocumentForDownloadWith,
   getExpenseWith,
   getPartyWith,
@@ -58,6 +57,7 @@ import { listPatientEndoWith } from "./endodontics-db";
 import { readSavedRepaymentAgreementWith } from "./debt-repayment-agreement-db";
 import { readCephStudyWith } from "./canonical-ceph-reads";
 import { compareCephPairWith } from "./canonical-ceph-pair-reads";
+import { projectCanonicalPlan } from "./canonical-plan-list";
 import { familyRoleLabel, familyTotals } from "./patient-families";
 import type { FamilyView, FamilyViewMember } from "./family-view";
 import type { Currency } from "./money";
@@ -433,19 +433,17 @@ export async function readCanonicalPlanPrint(
     session,
     "read:plans.list",
     async (q, scope) => {
-      const canSeeMoney =
-        scope.isProtectedOwner() ||
-        scope.granted("finance.patient-ledger.view") ||
-        scope.granted("finance.agreements.manage") ||
-        scope.granted("finance.invoices.view");
-      if (!canSeeMoney) return null;
+      const has = (capability: Parameters<typeof scope.granted>[0]) => scope.isProtectedOwner() || scope.granted(capability);
+      const grants = { clinical: has("clinical.plans.view"), prices: has("finance.invoices.view"), account: has("finance.patient-ledger.view") };
+      if (!grants.prices && !grants.account) return null;
       const [plan, settings] = await Promise.all([
         getPlanWith(q, id, today),
         getSettingsWith(q),
       ]);
       if (!plan) return null;
       if (!(await assertPatientInScope(q, scope, plan.patientId))) return null;
-      return { plan, settings };
+      if (grants.clinical && grants.prices && grants.account) return { kind: "full" as const, plan, settings };
+      return { kind: "partial" as const, plan: projectCanonicalPlan(plan, grants), grants, settings };
     },
     { errorPrefix: "PRINT_PLAN", maxBytes: PRINT_MAX_BYTES },
   );
@@ -461,12 +459,9 @@ export async function readCanonicalDebtRepaymentPrint(
     session,
     "read:plans.list",
     async (q, scope) => {
-      const canSeeMoney =
-        scope.isProtectedOwner() ||
-        scope.granted("finance.patient-ledger.view") ||
-        scope.granted("finance.agreements.manage") ||
-        scope.granted("finance.invoices.view");
-      if (!canSeeMoney) return null;
+      // Saved debt-repayment terms and settlements are the account group
+      // (owner decision G4-2 / slice 88), not the invoice-price grant.
+      if (!scope.isProtectedOwner() && !scope.granted("finance.patient-ledger.view")) return null;
       const agreement = await readSavedRepaymentAgreementWith(q as DbClient, arrangementId, version, today);
       if (!agreement) return null;
       if (!(await assertPatientInScope(q, scope, agreement.source.patient_id))) return null;
@@ -573,7 +568,9 @@ export async function readCanonicalDossierPrint(
           showFinance ? patientLedgerInSnapshot(patientId, q as DbClient).catch(() => null) : Promise.resolve(null),
           showFinance ? patientPlanCurrencies(patientId, q as DbClient).catch(() => null) : Promise.resolve(null),
           getSettingsWith(q),
-          listPatientEndoWith(q, patientId).catch(() => []),
+          // A failed read is not an empty clinical history. The dossier
+          // renders a visible incomplete-section warning for null.
+          listPatientEndoWith(q, patientId).catch(() => null),
         ]);
       return {
         patientData: { patient, visits, appointments },
@@ -664,7 +661,7 @@ export async function readCanonicalPostOpPrint(
         getSettingsWith(q),
       ]);
       if (!patient) return null;
-      return { patient, settings, actorUsername: scope.username };
+      return { patient, settings };
     },
     { errorPrefix: "PRINT_POST_OP", maxBytes: PRINT_MAX_BYTES },
   );
@@ -679,55 +676,13 @@ export async function readCanonicalCephStudyPrint(
     session,
     "read:ceph.study",
     async (q, scope) => {
-      const canonical = await readCephStudyWith(q, scope, studyId);
-      const [patient, settings, refSet] = await Promise.all([
-        getPatientWith(q, canonical.analysis.patientId),
+      const study = await readCephStudyWith(q, scope, studyId);
+      const [patient, settings] = await Promise.all([
+        getPatientWith(q, study.analysis.patientId),
         getSettingsWith(q),
-        getCephReferenceSetWith(q, canonical.analysis.refSet),
       ]);
-      return {
-        study: {
-          analysis: {
-            id: canonical.analysis.id,
-            patientId: canonical.analysis.patientId,
-            documentId: null,
-            orthoCaseId: null,
-            phase: canonical.analysis.phase,
-            status: canonical.analysis.status,
-            xrayDate: canonical.analysis.xrayDate,
-            device: canonical.analysis.device,
-            refSet: canonical.analysis.refSet,
-            note: canonical.analysis.note,
-            mmPerPixel: canonical.analysis.mmPerPixel,
-            calX1: canonical.analysis.calibration?.x1 ?? null,
-            calY1: canonical.analysis.calibration?.y1 ?? null,
-            calX2: canonical.analysis.calibration?.x2 ?? null,
-            calY2: canonical.analysis.calibration?.y2 ?? null,
-            calMm: canonical.analysis.calibration?.mm ?? null,
-            createdBy: canonical.analysis.createdBy,
-            createdAt: canonical.analysis.createdAt,
-            completedBy: canonical.analysis.completedBy,
-            completedAt: canonical.analysis.completedAt,
-          },
-          landmarks: canonical.landmarks,
-          measurements: canonical.measurements,
-          diagnosis: canonical.diagnosis
-            ? {
-                skeletal: canonical.diagnosis.skeletal,
-                dental: canonical.diagnosis.dental,
-                softTissue: canonical.diagnosis.softTissue,
-                note: canonical.diagnosis.note,
-                finalDx: canonical.diagnosis.finalDx,
-                createdBy: canonical.diagnosis.createdBy,
-                updatedAt: canonical.diagnosis.updatedAt,
-              }
-            : null,
-        },
-        patient,
-        refSet,
-        settings,
-        actorUsername: scope.username,
-      };
+      if (!patient) return null;
+      return { study, patient, settings };
     },
     { errorPrefix: "PRINT_CEPH_STUDY", maxBytes: PRINT_MAX_BYTES },
   );
@@ -743,36 +698,15 @@ export async function readCanonicalCephComparePrint(
     session,
     "read:ceph.compare",
     async (q, scope) => {
-      // يثبت صلاحية وقانونية الزوج والمريض في لقطة واحدة عبر المحرّك الموحّد
+      // Preserve the same chronological pair, saved code/value rows and
+      // missing historical norms as the canonical comparison API.
       const pair = await compareCephPairWith(q, scope, firstId, secondId);
-      const [firstStudy, secondStudy, patient, settings] = await Promise.all([
-        readCephStudyWith(q, scope, pair.before.id),
-        readCephStudyWith(q, scope, pair.after.id),
+      const [patient, settings] = await Promise.all([
         getPatientWith(q, pair.patientId),
         getSettingsWith(q),
       ]);
-      const toComparable = (s: typeof firstStudy) => ({
-        id: s.analysis.id,
-        patientId: s.analysis.patientId,
-        phase: s.analysis.phase,
-        xrayDate: s.analysis.xrayDate,
-        createdAt: s.analysis.createdAt,
-        status: s.analysis.status,
-        refSet: s.analysis.refSet,
-        measurements: s.measurements.map((m) => ({
-          code: m.code,
-          name: m.code,
-          value: m.value,
-          unit: "",
-          mean: null as number | null,
-        })),
-      });
-      return {
-        one: toComparable(firstStudy),
-        two: toComparable(secondStudy),
-        patient,
-        settings,
-      };
+      if (!patient) return null;
+      return { pair, patient, settings };
     },
     { errorPrefix: "PRINT_CEPH_COMPARE", maxBytes: PRINT_MAX_BYTES },
   );

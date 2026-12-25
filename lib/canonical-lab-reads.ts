@@ -77,7 +77,11 @@ export async function readCanonicalLabOrders(session: VerifiedDurableSession, pa
       labs,
       ...(labServices ? { labServices } : {}),
       ...directory,
-      projection: { costs },
+      projection: { costs,
+        bookingOrderIds: scope.granted("clinical.lab.order") && scope.granted("appointments.create")
+          ? orders.filter(order => scope.appointmentScope.kind === "all" || (scope.appointmentScope.kind === "own" && order.doctorId === scope.appointmentScope.clinicianPartyId)).map(order => order.id)
+          : [],
+      },
     };
   }, { errorPrefix: "STAFF_READ", maxBytes: 4 * 1024 * 1024 });
 }

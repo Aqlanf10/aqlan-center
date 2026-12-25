@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "@/components/SessionProvider";
+import { governedHr } from "@/lib/hr-navigation";
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, PowerOff, Printer, UserPlus } from "lucide-react";
@@ -51,7 +54,10 @@ const CONTRACT_ACTION_LABEL: Record<string, string> = {
   create: "إنشاء", update: "تعديل", pay_terms: "شروط الأجر", link_user: "ربط حساب", unlink_user: "فكّ حساب",
 };
 
-export function HrStaffPanel() {
+export function HrStaffPanel({ lifecycleReady = true }: { lifecycleReady?: boolean } = {}) {
+  const access = governedHr(useSession());
+  const canPay = access?.canPay ?? true;
+  const canOnboard = !access || (access.has("hr.staff.manage") && access.has("staff.accounts.create"));
   const navigation = useHrNavigation();
   const [localStaffId, setLocalStaffId] = useState<string>("");
   const profileId = navigation?.staffId ?? localStaffId;
@@ -71,10 +77,10 @@ export function HrStaffPanel() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("onboarding") === "1") {
+    if (canOnboard && params.get("onboarding") === "1") {
       setOnboardingOpen(true);
     }
-  }, []);
+  }, [canOnboard]);
 
   const load = useCallback(async () => {
     const sequence = ++readSequence.current;
@@ -128,7 +134,7 @@ export function HrStaffPanel() {
       HR_DEPARTMENT_LABEL[m.department],
       operationalStatusLabel(m),
       m.hireDate ?? "",
-      m.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[m.currentPay.terms.kind] : "يحتاج مراجعة",
+      !canPay ? "محجوب" : m.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[m.currentPay.terms.kind] : "يحتاج مراجعة",
       m.userId !== null ? "مرتبط" : "بلا حساب",
     ]);
     const esc = (v: string | number) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
@@ -177,7 +183,7 @@ export function HrStaffPanel() {
         <div className="rounded-xl border border-navy-100 bg-white p-3.5 text-right">
           <span className="block text-xs text-navy-500">شروط أجر تحتاج مراجعة</span>
           <span className={`mt-1 block font-mono text-2xl font-extrabold tabular-nums ${kpis.needsPayReview > 0 ? "text-amber-700" : "text-navy-900"}`}>
-            {loading ? "—" : kpis.needsPayReview}
+            {canPay ? (loading ? "—" : kpis.needsPayReview) : "محجوب"}
           </span>
         </div>
       </div>
@@ -206,7 +212,7 @@ export function HrStaffPanel() {
           <option value="suspended">موقوف</option>
           <option value="ended">منتهي</option>
         </select>
-        <button
+        {(access?.canExport ?? true) && <button
           type="button"
           onClick={exportStaffCsv}
           disabled={filteredStaff.length === 0}
@@ -214,7 +220,7 @@ export function HrStaffPanel() {
         >
           <Download className="h-3.5 w-3.5" />
           تصدير CSV
-        </button>
+        </button>}
         <Link
           href="/print/hr/staff"
           className="inline-flex items-center gap-1.5 rounded-xl border border-navy-200 bg-white px-3 py-2 text-xs font-bold text-navy-700 hover:bg-navy-50 whitespace-nowrap shrink-0"
@@ -222,7 +228,7 @@ export function HrStaffPanel() {
           <Printer className="h-3.5 w-3.5" />
           طباعة السجل
         </Link>
-        <button
+        {canOnboard && <button
           type="button"
           data-testid="open-unified-onboarding"
           onClick={() => setOnboardingOpen(true)}
@@ -230,7 +236,7 @@ export function HrStaffPanel() {
         >
           <UserPlus className="h-4 w-4" />
           إضافة موظف / طبيب
-        </button>
+        </button>}
         <button onClick={() => setEditor({ mode: "create" })}
           className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-sm font-bold text-white hover:bg-accent-600 whitespace-nowrap shrink-0">
           <UserPlus className="h-4 w-4" />
@@ -280,14 +286,14 @@ export function HrStaffPanel() {
                     </span>
                   </td>
                   <td className="p-3 text-xs tabular-nums">{fmtDate(member.hireDate)}</td>
-                  <td className="p-3 text-xs">{member.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[member.currentPay.terms.kind] : "نوع التعاقد يحتاج مراجعة"}</td>
+                  <td className="p-3 text-xs">{!canPay ? "محجوب" : member.currentPay?.terms ? HR_CONTRACT_KIND_LABEL[member.currentPay.terms.kind] : "نوع التعاقد يحتاج مراجعة"}</td>
                   <td className="p-3 text-xs tabular-nums">
-                    <CurrentPaySummary pay={member.currentPay} staffId={member.id} compact />
+                    {canPay ? <CurrentPaySummary pay={member.currentPay} staffId={member.id} compact /> : "محجوب"}
                   </td>
                   <td className="p-3 text-xs text-navy-600">{member.userId !== null ? "مرتبط" : "بلا حساب"}</td>
                   <td className="p-3 text-xs">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <button
+                      {lifecycleReady && (access?.has("staff.accounts.disable") ?? true) && <button
                         type="button"
                         data-testid={`staff-lifecycle-btn-${member.id}`}
                         onClick={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
@@ -295,13 +301,13 @@ export function HrStaffPanel() {
                       >
                         <PowerOff className="h-3 w-3" />
                         إنهاء / تفعيل الخدمة
-                      </button>
+                      </button>}
                       <OwnerRecordActionMenu
                         entityKind="hr_staff"
                         entityId={member.id}
                         entityLabel={member.fullName}
                         onCompleted={() => void load()}
-                        onTriggerAlternative={() => setLifecycleTarget({ id: member.id, fullName: member.fullName })}
+                        onTriggerAlternative={lifecycleReady ? () => setLifecycleTarget({ id: member.id, fullName: member.fullName }) : undefined}
                       />
                     </div>
                   </td>
@@ -321,15 +327,16 @@ export function HrStaffPanel() {
       {editor?.mode === "edit" && (
         <StaffEditorModal detail={editor.detail} onClose={() => setEditor(null)} onSaved={() => { setEditor(null); void load(); }} />
       )}
-      {onboardingOpen && (
+      {canOnboard && onboardingOpen && (
         <UnifiedOnboardingModal
+          governed={!!access}
           onClose={() => setOnboardingOpen(false)}
           onCompleted={() => {
             void load();
           }}
         />
       )}
-      {lifecycleTarget && (
+      {lifecycleReady && lifecycleTarget && (
         <StaffServiceLifecycleModal
           staffId={lifecycleTarget.id}
           fullName={lifecycleTarget.fullName}
@@ -350,13 +357,15 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const access = governedHr(useSession());
+  const canPay = access?.canPay ?? true;
   const existing = detail?.staff;
   const payEpoch = useHrReadEpoch();
   const [currentPay, setCurrentPay] = useState(existing?.currentPay);
   const [payReadPending, setPayReadPending] = useState(false);
-  const payLocked = Boolean(existing && (payReadPending || !currentPay || currentPay.profilePayLocked));
+  const payLocked = !canPay || Boolean(existing && (payReadPending || !currentPay || currentPay.profilePayLocked));
   useEffect(() => {
-    if (!existing) return;
+    if (!existing || !canPay) return;
     const abort = new AbortController();
     setPayReadPending(true);
     void (async () => {
@@ -370,7 +379,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
       finally { if (!abort.signal.aborted) setPayReadPending(false); }
     })();
     return () => abort.abort();
-  }, [existing, payEpoch]);
+  }, [existing, payEpoch, canPay]);
   const [fullName, setFullName] = useState(existing?.fullName ?? "");
   const [jobTitle, setJobTitle] = useState(existing?.jobTitle ?? "");
   const [department, setDepartment] = useState<HrDepartment>(existing?.department ?? "other");
@@ -379,6 +388,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   const [endDate, setEndDate] = useState(existing?.endDate ?? "");
   const [contractKind, setContractKind] = useState<HrContractKind>(existing?.contractKind ?? "commission");
   const requiresSalary = contractKind === "salary" || contractKind === "salary_commission";
+  const employmentFieldsReadOnly = Boolean(existing && (existing.operationalEmployment?.revision || (access && (existing.workStatus === "unconfirmed" || existing.contractKind === "unspecified"))));
   // الإدخال بوحدات المبلغ البشرية (1,500,000 ريال) لا وحداتٍ صغرى — التحويل بأدوات
   // المال المعتمدة حسب العملة (اليمني وحدة، والسعودي والدولار هللة/سنت).
   const [amount, setAmount] = useState(existing?.payTerms ? toInputAmount(existing.payTerms.amountMinor, (isApprovedCurrency(existing.payTerms.currency) ? existing.payTerms.currency : "YER")) : "");
@@ -396,29 +406,35 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
   const [linkReason, setLinkReason] = useState("");
 
   useEffect(() => {
-    if (!linkMode) return;
+    if (!linkMode || detail?.linkedUser) return;
     void (async () => {
       const response = await fetch("/api/users", { cache: "no-store" });
       if (!response.ok) { setError("تعذّر تحميل حسابات المستخدمين."); return; }
-      const users = (await response.json()) as { id: number; username: string; display_name: string; role: string }[];
-      setUserOptions(users.map((user) => ({
-        id: Number(user.id), username: user.username, displayName: user.display_name, role: user.role,
+      const users = (await response.json()) as {
+        id: number; username: string; role: string; display_name?: string; displayName?: string;
+        hrStaffId?: number | null; isActive?: boolean;
+      }[];
+      setUserOptions(users.filter(user => user.isActive !== false && user.hrStaffId == null).map((user) => ({
+        id: Number(user.id), username: user.username, displayName: user.displayName ?? user.display_name ?? user.username, role: user.role,
         linked: false,
       })));
     })();
-  }, [linkMode]);
+  }, [linkMode, detail?.linkedUser]);
 
   const buildBody = (): Record<string, unknown> | { error: string } => {
-    if (existing && (payReadPending || !currentPay)) return { error: "انتظر اكتمال التحقق من مصدر الأجر قبل حفظ الملف؛ لم تُرسل تغييرات." };
+    if (canPay && existing && (payReadPending || !currentPay)) return { error: "انتظر اكتمال التحقق من مصدر الأجر قبل حفظ الملف؛ لم تُرسل تغييرات." };
     const body: Record<string, unknown> = {
       fullName: fullName.trim(), jobTitle: jobTitle.trim(), department,
-      hireDate: hireDate || null,
-      endDate: endDate || null,
       ...(payLocked || (existing && contractKind === "unspecified") ? {} : { contractKind }),
       phone: phone.trim() || null, note: note.trim() || null,
     };
-    // حالة العمل تُرسل دائمًا: ما اختاره المستخدم هو ما يُحفظ (وفي الإنشاء والتعديل).
-    body.workStatus = workStatus;
+    // Canonical metadata-only edits never resubmit old employment facts. They may
+    // be undocumented or superseded by the separately governed history/lifecycle.
+    if (!access || !existing || !employmentFieldsReadOnly) {
+      if (!access || !existing || hireDate !== (existing.hireDate ?? "")) body.hireDate = hireDate || null;
+      if (!access || !existing || endDate !== (existing.endDate ?? "")) body.endDate = endDate || null;
+      if (!access || !existing || workStatus !== existing.workStatus) body.workStatus = workStatus;
+    }
     if (payLocked) {
       // Metadata edits must not resubmit the obsolete secondary wage snapshot.
     } else if (requiresSalary) {
@@ -521,8 +537,8 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
               </select>
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
-              {existing?.operationalEmployment?.revision ? "ملاحظة الحالة القديمة — التغيير من تاريخ العمل" : "حالة العمل"}
-              <select disabled={Boolean(existing?.operationalEmployment?.revision)} value={workStatus} onChange={(event) => setWorkStatus(event.target.value as HrWorkStatus)}
+              {employmentFieldsReadOnly ? "ملاحظة الحالة القديمة — التغيير من تاريخ العمل" : access ? "حالة العمل الإدارية" : "حالة العمل"}
+              <select disabled={employmentFieldsReadOnly} value={workStatus} onChange={(event) => setWorkStatus(event.target.value as HrWorkStatus)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal">
                 {(Object.keys(HR_WORK_STATUS_LABEL) as HrWorkStatus[]).map((status) => (
                   <option key={status} value={status}>{HR_WORK_STATUS_LABEL[status]}</option>
@@ -531,19 +547,20 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
               تاريخ الالتحاق
-              <input disabled={Boolean(existing?.operationalEmployment?.revision)} type="date" value={hireDate} onChange={(event) => setHireDate(event.target.value)}
+              <input disabled={employmentFieldsReadOnly} type="date" value={hireDate} onChange={(event) => setHireDate(event.target.value)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal ltr-nums" />
             </label>
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
               تاريخ الانتهاء
-              <input disabled={Boolean(existing?.operationalEmployment?.revision)} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)}
+              <input disabled={employmentFieldsReadOnly} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)}
                 className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal ltr-nums" />
             </label>
           </div>
 
-          {existing && <CurrentPaySummary pay={currentPay} staffId={existing.id} />}
-          {payLocked && <p className="rounded-xl bg-info-50 p-3 text-sm text-info-900">{currentPay?.profilePayLocked ? "شروط أجر الملف مقفلة لوجود عقد حاكم. لتغيير الأجر افتح «مراجعة العقد وإضافة ملحق» أعلاه؛ باقي بيانات الملف قابلة للتحرير." : "شروط الأجر مقفلة حتى يكتمل التحقق من مصدرها الحالي."}</p>}
-          <fieldset disabled={payLocked} className="rounded-xl border border-navy-100 p-3 disabled:opacity-60">
+          {access && <p className="mt-2 text-xs text-slate-600">حالة العمل الإدارية لا توقف تسجيل الدخول؛ قرار إنهاء أو إعادة تفعيل الخدمة له إجراء مستقل حسب صلاحيتك.</p>}
+          {canPay && existing && <CurrentPaySummary pay={currentPay} staffId={existing.id} />}
+          {canPay && payLocked && <p className="rounded-xl bg-info-50 p-3 text-sm text-info-900">{currentPay?.profilePayLocked ? "شروط أجر الملف مقفلة لوجود عقد حاكم. لتغيير الأجر افتح «مراجعة العقد وإضافة ملحق» أعلاه؛ باقي بيانات الملف قابلة للتحرير." : "شروط الأجر مقفلة حتى يكتمل التحقق من مصدرها الحالي."}</p>}
+          {canPay && <fieldset disabled={payLocked} className="rounded-xl border border-navy-100 p-3 disabled:opacity-60">
             <legend className="px-1 text-sm font-bold text-navy-900">نوع التعاقد وشروط الأجر</legend>
             <div className="grid gap-3">
               <div className="flex flex-wrap gap-3 text-sm">
@@ -595,7 +612,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
                 </div>
               )}
             </div>
-          </fieldset>
+          </fieldset>}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-semibold text-navy-800">
@@ -617,7 +634,7 @@ function StaffEditorModal({ detail, onClose, onSaved }: {
               className="rounded-xl border border-navy-200 px-3 py-2 text-sm font-normal" />
           </label>
 
-          {existing && (
+          {existing && (access?.canLink ?? true) && (
             <section aria-label="حساب الدخول" className="rounded-xl border border-navy-100 p-3 text-sm">
               <h3 className="mb-2 font-bold text-navy-900">حساب الدخول — اختياري وفريد</h3>
               {detail?.linkedUser ? (

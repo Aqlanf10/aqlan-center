@@ -49,11 +49,17 @@ describe("capability presentation", () => {
   expect([...toggleStaffCapability(on, "staff.view", false)]).toEqual([]);
  });
  it("navigation is a projection of current grants over accepted canonical pages only", () => {
-  expect(canonicalPagesFor([], false)).toEqual([]);
+  expect(canonicalPagesFor([], false).map(page=>page.href)).toEqual(["/account"]);
+  expect(canonicalPageFor("/account")?.authenticatedSelf).toBe(true);
+  expect(canonicalPageFor("/account/unknown")).toBeNull();
   const executive = canonicalPageFor("/executive")!;
   expect(canonicalPageAllowed(executive, [], false)).toBe(false);
-  expect(canonicalPageAllowed(executive, ["reports.operational.view"], false)).toBe(true);
-  expect(canonicalPageAllowed(executive, ["reports.financial.view"], false)).toBe(true);
+  expect(canonicalPageAllowed(executive, ["reports.operational.view"], false)).toBe(false);
+  expect(canonicalPageAllowed(executive, ["finance.profits.view"], false, {role:"doctor",patientScope:"own",appointmentScope:"own"})).toBe(false);
+  expect(canonicalPageAllowed(executive, ["finance.profits.view"], false, {role:"admin",patientScope:"all",appointmentScope:"all"})).toBe(true);
+  expect(canonicalPageAllowed(executive, ["inventory.references.view"], false)).toBe(true);
+  expect(canonicalPageAllowed(executive, ["reports.financial.view"], false, {role:"reception"})).toBe(false);
+  expect(canonicalPageAllowed(executive, ["reports.financial.view"], false, {role:"accountant"})).toBe(true);
   const receipt = canonicalPageFor("/print/receipt/22")!;
   expect(canonicalPageAllowed(receipt, ["finance.payments.view"], false, { patientScope: "all" })).toBe(false);
   expect(canonicalPageAllowed(receipt, ["finance.receipts.print-own"], false, { patientScope: "own" })).toBe(true);
@@ -62,12 +68,21 @@ describe("capability presentation", () => {
   const studioDirectory = canonicalPageFor("/settings/users")!;
   expect(canonicalPageAllowed(studioDirectory, [], false)).toBe(false);
   expect(canonicalPageAllowed(studioDirectory, ["staff.view"], false)).toBe(true);
-  expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/staff-access"]);
-  expect(canonicalPagesFor([], true).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/my-work", "/finance", "/finance/insurance", "/finance/insurance/settings", "/executive", "/staff-access", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
-  expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance"]);
-  expect(isCanonicalPage("/finance/reports")).toBe(false);
-  expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/inventory/custody"]);
+  expect(canonicalPagesFor(["staff.view"], false).map(p => p.href)).toEqual(["/settings/users", "/account"]);
+  expect(canonicalPagesFor([], true, {linkedClinician:true}).map(p => p.href)).toEqual(["/visits", "/appointments", "/requests", "/waiting-list", "/recall", "/patients", "/ortho", "/lab", "/hr", "/my-work", "/messages", "/reports", "/reports/daily-clinic", "/finance", "/finance/reports", "/finance/commissions", "/finance/accounting", "/finance/debts", "/finance/parties", "/finance/reconciliation", "/finance/fx", "/finance/expense-categories", "/finance/services", "/finance/lab-accounting", "/finance/opening", "/finance/plans", "/finance/insurance", "/finance/insurance/settings", "/executive", "/settings/ortho-privacy", "/settings/laboratories", "/settings/lab-pricing", "/settings/lab-services", "/settings", "/settings/appointment-services", "/settings/material-rates", "/settings/plan-templates", "/settings/service-materials", "/settings/backup", "/settings/readiness", "/settings/audit", "/settings/history", "/account", "/settings/owner-setup", "/inventory", "/inventory/review", "/inventory/procurement", "/inventory/procurement/review", "/inventory/procurement/operations", "/inventory/custody", "/inventory/procurement/setup"]);
+  expect(canonicalPagesFor([], true, {linkedClinician:false}).some(page=>page.href==="/my-work")).toBe(false);
+  expect(canonicalPagesFor(["finance.shifts.view"], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/finance", "/account"]);
+  expect(isCanonicalPage("/finance/reports")).toBe(true);
+  expect(canonicalPageAllowed(canonicalPageFor("/finance/reports")!, ["reports.financial.view"], false, {role:"reception"})).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor("/finance/reports")!, ["reports.financial.view"], false, {role:"accountant"})).toBe(true);
+  expect(canonicalPageAllowed(canonicalPageFor("/reports/daily-clinic")!, ["reports.financial.view"], false, {role:"admin"})).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor("/reports/daily-clinic")!, [], true)).toBe(true);
+  expect(canonicalPagesFor(["inventory.custody.view"], false).map(p => p.href)).toEqual(["/account", "/inventory/custody"]);
   expect(isCanonicalPage("/staff-access")).toBe(true);
+  expect(isCanonicalPage("/staff-access/unknown")).toBe(false);
+  expect(canonicalPageAllowed(canonicalPageFor("/staff-access")!, ["settings.view"], false)).toBe(false);
+  expect(canonicalPagesFor(["staff.view","settings.view"], false).map(page=>page.href)).not.toContain("/settings/users");
+  expect(canonicalPagesFor(["staff.view","settings.view"], false).map(page=>page.href)).toContain("/settings");
   expect(isCanonicalPage("/patients")).toBe(true);
   expect(isCanonicalPage("/visits")).toBe(true);
   // M2 slice 84: one visit's cockpit is a pattern-matched page gated by a clinical grant;
@@ -94,26 +109,28 @@ describe("capability presentation", () => {
  });
  it("a record page follows the record scope, never a grant or role label", () => {
   // Grants alone never show the patient list; a scope other than none does.
-  expect(canonicalPagesFor(["clinical.plans.view", "finance.patient-ledger.view"], false).map(p => p.href)).toEqual([]);
-  expect(canonicalPagesFor([], false, { patientScope: "none" }).map(p => p.href)).toEqual([]);
-  expect(canonicalPagesFor([], false, { patientScope: "own" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients"]);
+  expect(canonicalPagesFor(["clinical.plans.view", "finance.patient-ledger.view"], false).map(p => p.href)).toEqual(["/settings/plan-templates", "/account"]); // global non-patient catalogue only; the patient list remains denied
+  expect(canonicalPagesFor([], false, { patientScope: "none" }).map(p => p.href)).toEqual(["/account"]);
+  expect(canonicalPagesFor([], false, { patientScope: "own" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients", "/account"]);
   // The online booking queue needs appointments.create AND the whole appointment scope.
-  expect(canonicalPagesFor(["appointments.create"], false, { appointmentScope: "own" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list"]);
-  expect(canonicalPagesFor(["appointments.create"], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/requests", "/waiting-list"]);
-  expect(canonicalPagesFor([], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list"]);
+  expect(canonicalPagesFor(["appointments.create"], false, { appointmentScope: "own" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list", "/account"]);
+  expect(canonicalPagesFor(["appointments.create"], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/requests", "/waiting-list", "/account"]);
+  expect(canonicalPagesFor([], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list", "/account"]);
   // A parameterised page is never a menu entry, but follows the same scope rule.
   const file = canonicalPageFor("/patients/7")!;
   expect(canonicalPageAllowed(file, [], false, { patientScope: "own" })).toBe(true);
   expect(canonicalPageAllowed(file, ["clinical.plans.view"], false, { patientScope: "none" })).toBe(false);
   expect(canonicalPageAllowed(file, [], true)).toBe(true);
-  expect(canonicalPagesFor(["staff.view"], false, { patientScope: "all" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients", "/staff-access"]);
+  expect(canonicalPagesFor(["staff.view"], false, { patientScope: "all" }).map(p => p.href)).toEqual(["/visits", "/recall", "/patients", "/settings/users", "/account"]);
   // The appointment scope opens the appointments and the waiting list, never the patient list.
-  expect(canonicalPagesFor([], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list"]);
+  expect(canonicalPagesFor([], false, { appointmentScope: "all" }).map(p => p.href)).toEqual(["/appointments", "/waiting-list", "/account"]);
  });
  it("a nested page never inherits its parent's grant", () => {
   expect(canonicalPageFor("/inventory/procurement/operations")?.anyOf).toEqual(["inventory.orders.view"]);
   expect(canonicalPageFor("/inventory/procurement")?.anyOf).toEqual(["inventory.requests.view"]);
-  expect(canonicalPageFor("/inventory/procurement/review/x")?.anyOf).toEqual(["inventory.requests.approve"]);
+  expect(canonicalPageFor("/inventory/procurement/review")?.anyOf).toEqual(["inventory.requests.approve"]);
+  expect(canonicalPageFor("/inventory/procurement/review/x")).toBeNull();
+  expect(canonicalPageAllowed(canonicalPageFor("/inventory/procurement/review")!,["inventory.requests.view"],false)).toBe(false);
   const requester = canonicalPagesFor(["inventory.requests.view"], false);
   expect(requester.includes(canonicalPageFor("/inventory/procurement/operations")!)).toBe(false);
  });

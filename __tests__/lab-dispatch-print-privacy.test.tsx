@@ -6,7 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SETTING_DEFAULTS } from "../lib/settings";
 import { DISPATCH_PRIVATE_CANARIES, dispatchOrder } from "./fixtures/lab-dispatch";
 
-const mocks = vi.hoisted(() => ({ requireSession: vi.fn(), getLabOrderById: vi.fn(), getSettingsSafe: vi.fn(), canAccessPatient: vi.fn(), custody: vi.fn() }));
+const mocks = vi.hoisted(() => ({ select: vi.fn(), canonicalRead: vi.fn(), requireSession: vi.fn(), getLabOrderById: vi.fn(), getSettingsSafe: vi.fn(), canAccessPatient: vi.fn(), custody: vi.fn() }));
+vi.mock("@/lib/staff-session-admission", () => ({ selectRequestStaffEnvelope: mocks.select }));
+vi.mock("@/lib/canonical-lab-reads", () => ({ readCanonicalLabPrintContext: mocks.canonicalRead }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
 // Intentionally no getPatient export: the external page must not read demographics.
 vi.mock("@/lib/db", () => ({ getLabOrderById: mocks.getLabOrderById, getSettingsSafe: mocks.getSettingsSafe, getPool: () => ({}) }));
@@ -25,6 +27,7 @@ const assertPrivateAbsent = (html: string) => {
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
+  mocks.select.mockResolvedValue({ kind: "legacy" });
   mocks.requireSession.mockResolvedValue({ role: "admin", username: "synthetic", userId: 1 });
   mocks.getLabOrderById.mockResolvedValue(dispatchOrder());
   mocks.getSettingsSafe.mockResolvedValue(settings);
@@ -157,6 +160,15 @@ describe("actual lab document render privacy", () => {
     assertPrivateAbsent(html);
     expect(html).toContain("RX-381");
     expect(html).not.toContain("synthetic QR failure");
+  });
+
+  it("canonical print refusals never fall through to the legacy patient reader", async () => {
+    mocks.select.mockResolvedValue({ kind: "canonical", handle: {} });
+    mocks.canonicalRead.mockResolvedValue(null);
+    await expect(renderPage()).rejects.toThrow();
+    expect(mocks.canonicalRead).toHaveBeenCalledTimes(1);
+    expect(mocks.requireSession).not.toHaveBeenCalled();
+    expect(mocks.getLabOrderById).not.toHaveBeenCalled();
   });
 
   it("does not read an order without a staff session", async () => {

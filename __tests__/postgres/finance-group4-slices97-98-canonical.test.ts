@@ -12,6 +12,10 @@ assertRealPostgresUrl();
 stubPostgresEnv();
 vi.stubEnv("SESSION_SECRET", "synthetic-canonical-finance-g4-9798-xyz");
 
+import { NextRequest } from "next/server";
+import type { VerifiedDurableSession } from "../../lib/staff-durable-session";
+let activeEnvelope:{kind:"canonical";handle:VerifiedDurableSession}|{kind:"denied"}={kind:"denied"};
+vi.mock("../../lib/staff-session-admission",()=>({selectRequestStaffEnvelope:async()=>activeEnvelope}));
 const db = await import("../../lib/db");
 const ops = await import("../../lib/canonical-finance-operations");
 const acc = await import("../../lib/canonical-accounting-commissions");
@@ -46,6 +50,7 @@ const ACCOUNTS = {
       "finance.reconciliation.view": true,
     },
   },
+  labMappingReader: { username:"SYN-G497-LABMAP-READ",role:"accountant",grants:{"finance.reconciliation.view":true} },
   reconciler: {
     username: "SYN-G497-RECON",
     role: "accountant",
@@ -220,13 +225,23 @@ describe("Slice 97: parties, payables, expenses, categories, openings, FX & reco
       ).rejects.toMatchObject({ status: 403 });
 
       // Valid expense succeeds and writes atomic audit
-      const expense = await ops.commandCanonicalExpenseCreate(await fx.session("expCreator"), {
-        category: "materials",
-        payableId: payable.id,
-        currency: "YER",
-        amount: "5000",
-      });
+      expect(quote.quote?.payable).toBeTruthy();
+      const confirmed={
+        category:"materials",payableId:payable.id,currency:"YER",amount:"5000",
+        expected:{
+          paymentExchangeRate:quote.quote!.paymentExchangeRate,
+          payableExchangeRate:quote.quote!.payable!.exchangeRate,
+          payableSettledMinor:quote.quote!.payable!.settledMinor,
+          payableRemainingBeforeMinor:quote.quote!.payable!.remainingBeforeMinor,
+        },
+      };
+      const expense = await ops.commandCanonicalExpenseCreate(await fx.session("expCreator"),confirmed);
       expect(expense.amountMinor).toBe(5000);
+      // A retry following a lost acknowledgment cannot spend the same quoted
+      // amount again even when the invoice has a remaining balance.
+      await expect(ops.commandCanonicalExpenseCreate(await fx.session("expCreator"),confirmed))
+        .rejects.toMatchObject({code:"stale_quote",status:409});
+      expect(await q("SELECT id FROM expenses WHERE payable_id=$1",[payable.id])).toEqual([{id:expense.id}]);
 
       // Failing audit rolls back expense creation completely
       await fx.pool.query(
@@ -463,4 +478,77 @@ describe("Slice 98: accounting journal, financial summary report & commissions",
     );
     expect(listedOverrides.overrides.some((o: { id: number }) => o.id === createdOverride.override.id)).toBe(true);
   });
+});
+
+it("FX and expense categories HTTP: exact grants, no-store, no posting, malformed budgets never become zero",async()=>{
+  const fxRoute=await import("../../app/api/finance/fx/route");
+  const categories=await import("../../app/api/finance/expense-categories/route");
+  const request=(path:string,method="GET",body?:unknown)=>new NextRequest("http://localhost"+path,{method,...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+  const check=async(response:Response,status:number)=>{
+    expect(response.status).toBe(status);expect(response.headers.get("Cache-Control")).toContain("no-store");
+    return response.json();
+  };
+  try{
+    activeEnvelope={kind:"canonical",handle:await fx.session("reconciler")};
+    const before=await q("SELECT id FROM journal_manual ORDER BY id");
+    expect(await check(await fxRoute.GET(request("/api/finance/fx")),200)).toMatchObject({mode:"translation_only",positions:expect.any(Array)});
+    expect(await check(await fxRoute.POST(request("/api/finance/fx","POST",{currency:"USD"})),409)).toMatchObject({reason:"native_ledger"});
+    expect(await q("SELECT id FROM journal_manual ORDER BY id")).toEqual(before);
+    await check(await categories.GET(request("/api/finance/expense-categories")),403);
+    activeEnvelope={kind:"canonical",handle:await fx.session("expViewer")};
+    expect(await check(await categories.GET(request("/api/finance/expense-categories")),200)).toMatchObject({visibility:"full"});
+    await check(await fxRoute.GET(request("/api/finance/fx")),403);
+    await check(await categories.POST(request("/api/finance/expense-categories","POST",{name:"SYN denied",accountCode:"5502"})),403);
+    activeEnvelope={kind:"canonical",handle:await fx.session("finSettings")};
+    const created=await check(await categories.POST(request("/api/finance/expense-categories","POST",{key:"syn_budget_verification",name:"SYN budget verification",accountCode:"5502",monthlyBudgetMinor:12345})),200);
+    const id=created.category.id;
+    for(const malformed of ["bad","",null,-1,1.5]){
+      await check(await categories.PATCH(request("/api/finance/expense-categories","PATCH",{id,monthlyBudgetMinor:malformed})),400);
+    }
+    expect(await q("SELECT monthly_budget_minor::int AS n FROM expense_categories WHERE id=$1",[id])).toEqual([{n:12345}]);
+    await check(await categories.PATCH(request("/api/finance/expense-categories","PATCH",{updates:[{id,monthlyBudgetMinor:0}]})),200);
+    expect(await q("SELECT monthly_budget_minor::int AS n FROM expense_categories WHERE id=$1",[id])).toEqual([{n:0}]);
+  }finally{activeEnvelope={kind:"denied"};}
+});
+
+it("admits laboratory mapping read and edit independently, preserving journal and payable rows",async()=>{
+  const route=await import("../../app/api/finance/lab-accounting/route");
+  const read=async(key:Key)=>{activeEnvelope={kind:"canonical",handle:await fx.session(key)};return route.GET();};
+  const patch=async(key:Key,body:unknown)=>{activeEnvelope={kind:"canonical",handle:await fx.session(key)};return route.PATCH(new NextRequest("http://localhost/api/finance/lab-accounting",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify(body)}));};
+  try{
+    const denied=await read("labelOnly");expect(denied.status).toBe(403);expect(denied.headers.get("cache-control")).toContain("no-store");
+    const allowed=await read("labMappingReader");expect(allowed.status).toBe(200);
+    const payload=await allowed.json();expect(payload.mappings.find((m:{id:number})=>m.id===ctx.labPartyId)).toBeTruthy();
+    const before=await q("SELECT count(*)::int AS n FROM payables");
+    const refused=await patch("labMappingReader",{id:ctx.labPartyId,customAccountName:"SYN denied edit"});expect(refused.status).toBe(403);
+    const write=await patch("reconciler",{id:ctx.labPartyId,customAccountName:"SYN mapping title"});expect(write.status).toBe(200);
+    const reread=await read("labMappingReader");expect((await reread.json()).mappings.find((m:{id:number})=>m.id===ctx.labPartyId).customAccountName).toBe("SYN mapping title");
+    expect(await q("SELECT count(*)::int AS n FROM payables")).toEqual(before);
+  }finally{activeEnvelope={kind:"denied"}}
+});
+
+it("paginates complete scoped opening balances and independently reads native totals beyond 500",async()=>{
+  const openingRoute=await import("../../app/api/opening-balances/route");
+  const base=await ops.readCanonicalOpeningBalances(await fx.session("openingsAll"),params()) as {page:{total:number;patientCount:number};totalsByCurrency:Record<string,number>};
+  const ownBefore=await ops.readCanonicalOpeningBalances(await fx.session("openingsOwn"),params());
+  await q(`WITH inserted AS (
+    INSERT INTO patients(patient_number,full_name,primary_doctor_id)
+    SELECT 'SYN-OPEN-PAGE-'||g,'Synthetic opening paging '||g,$1 FROM generate_series(1,505) g RETURNING id
+  ) INSERT INTO patient_opening_balances(patient_id,currency,amount_minor,as_of_date,note,created_by)
+    SELECT id,'USD',12345,'2026-01-01','SYN','synthetic' FROM inserted`,[ctx.otherDoctorPartyId]);
+  const seen=new Set<string>(),total=base.page.total+505;
+  for(let offset=0;offset<total;offset+=100){
+    const result=await ops.readCanonicalOpeningBalances(await fx.session("openingsAll"),params({offset:String(offset)})) as {page:{total:number;patientCount:number;offset:number};totalsByCurrency:Record<string,number>;balances:{patientId:number;currency:string}[]};
+    expect(result.page.total).toBe(total);expect(result.page.patientCount).toBe(base.page.patientCount+505);expect(result.page.offset).toBe(offset);
+    expect(result.totalsByCurrency.USD).toBe((base.totalsByCurrency.USD??0)+505*12345);
+    for(const r of result.balances){const key=r.patientId+":"+r.currency;expect(seen.has(key)).toBe(false);seen.add(key);}
+  }
+  expect(seen.size).toBe(total);
+  expect(await ops.readCanonicalOpeningBalances(await fx.session("openingsOwn"),params())).toEqual(ownBefore);
+  activeEnvelope={kind:"canonical",handle:await fx.session("openingsOwn")};
+  try{
+    for(const query of ["history=bad","offset=-1","offset=0&offset=100","patientId=1"]){
+      const r=await openingRoute.GET(new Request("http://localhost/api/opening-balances?"+query));expect(r.status).toBe(400);expect(r.headers.get("cache-control")).toContain("no-store");
+    }
+  }finally{activeEnvelope={kind:"denied"}}
 });

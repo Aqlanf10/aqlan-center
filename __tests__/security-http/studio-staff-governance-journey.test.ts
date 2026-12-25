@@ -48,8 +48,13 @@ it("opens Studio's settings entry, filters staff, shows a verified clinician's s
   try {
     const page = await context.newPage();
     await journey.browserLogin(page, "owner");
-    await page.goto(journey.baseUrl + "/settings/users");
+    await page.goto(journey.baseUrl + "/settings");
+    await page.getByTestId("settings-pending-areas").getByRole("link", { name: "الطاقم والصلاحيات", exact: true }).click();
+    await page.waitForURL(/\/settings\/users$/);
+    expect(await page.locator('a[href="/staff-access"]').count()).toBe(0);
     await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
+    expect(await page.getByTestId("staff-accounts-list").count()).toBe(0);
+    expect(await page.getByRole("heading", { level: 1, name: "صلاحيات الطاقم وحوكمة الوحدات" }).count()).toBe(0);
     const directory = page.getByTestId("staff-directory");
     await directory.getByText(accounts.doctor.username).waitFor();
     await page.getByLabel("الدور", { exact: true }).selectOption("doctor");
@@ -124,4 +129,69 @@ it("revokes and grants in the Studio editor, enforces the new directory access, 
   } finally {
     await context.close();
   }
+});
+
+it("keeps directory-only access separate from settings, payroll and grant management, including old bookmarks", async () => {
+  const context = await journey.browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "ar" });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "reception");
+    await page.getByRole("link", { name: "صلاحيات الطاقم" }).first().click();
+    await page.waitForURL(/\/settings\/users$/);
+    await page.getByRole("heading", { name: accounts.doctor.display }).waitFor();
+    expect(await page.getByRole("button", { name: /الأذونات التفصيلية|تعديل الملف|لوحة صلاحيات الوحدات|النِسب والأتعاب/ }).count()).toBe(0);
+    expect(await page.locator('a[href="/settings"], [data-testid^="user-security-suspend-btn-"]').count()).toBe(0);
+    const duplicateAccountReads: string[] = [];
+    page.on("request", request => { if (new URL(request.url()).pathname === "/api/users") duplicateAccountReads.push(request.method()); });
+    await page.goto(journey.baseUrl + "/staff-access");
+    await page.getByTestId("staff-directory").getByText(accounts.doctor.username).waitFor();
+    expect(await page.getByTestId("embedded-staff-governance").count()).toBe(1);
+    expect(await page.getByTestId("staff-accounts-list").count()).toBe(0);
+    expect(duplicateAccountReads).toEqual([]);
+    expect(await page.getByTestId("capability-editor").count()).toBe(0);
+    expect(await page.getByTestId("staff-directory").getByRole("button").count()).toBe(0);
+    const { cookie } = await journey.login("reception");
+    expect((await journey.api("/api/settings", cookie)).status).toBe(403);
+    const accountsResponse = await journey.api("/api/users", cookie);
+    expect(accountsResponse.status).toBe(200);
+    for (const staff of await accountsResponse.json()) {
+      expect(staff).not.toHaveProperty("commissionConfig");
+      expect(staff).not.toHaveProperty("effectiveCommissionPolicy");
+    }
+    expect((await journey.api(`/api/staff-access/${journey.ids.doctor}`, cookie)).status).toBe(403);
+    const titled = await journey.login("admin");
+    expect((await journey.api("/api/users", titled.cookie)).status).toBe(403);
+  } finally {
+    await context.close();
+  }
+});
+
+it("sealed editor refuses an unexpected legacy target projection and never emits a legacy write", async () => {
+  const context = await journey.browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await journey.browserLogin(page, "owner");
+    await page.goto(journey.baseUrl + "/staff-access");
+    const path = `**/api/staff-access/${journey.ids.doctor}`;
+    const writes: string[] = [];
+    page.on("request", request => { if (new URL(request.url()).pathname === `/api/staff-access/${journey.ids.doctor}` && request.method() !== "GET") writes.push(request.method()); });
+    // Simulate accidental incompatible transport at the browser boundary. The
+    // genuine server remains canonical and its direct authority tests above stay intact.
+    await page.route(path, route => route.fulfill({ status: 200, json: {
+      actor: { userId: journey.ids.owner, isOwner: true, effective: { "staff.permissions.edit": true } },
+      target: { userId: journey.ids.doctor, username: accounts.doctor.username, displayName: accounts.doctor.display,
+        role: "doctor", isOwner: false, version: 1, clinicianPartyId: journey.parties.doctor, patientScope: "all", appointmentScope: "all",
+        effective: { "staff.permissions.edit": true } },
+    } }));
+    await page.getByTestId("staff-directory").locator("li", { hasText: accounts.doctor.username }).getByRole("button", { name: "الحساب والصلاحيات" }).click();
+    await page.getByText("تعذّر قراءة بيانات صلاحيات الموظف من الخادم.", { exact: true }).waitFor();
+    expect(await page.getByTestId("capability-editor").count()).toBe(0);
+    expect(writes).toEqual([]);
+    await page.unroute(path);
+    await page.getByTestId("embedded-staff-governance").getByRole("button", { name: "قائمة الحسابات" }).click();
+    await page.getByTestId("staff-accounts-list").getByRole("heading", { name: accounts.doctor.display }).waitFor();
+    await page.getByRole("button", { name: "لوحة صلاحيات الوحدات" }).click();
+    await page.getByTestId("staff-directory").locator("li", { hasText: accounts.doctor.username }).getByRole("button", { name: "الحساب والصلاحيات" }).click();
+    await page.getByTestId("capability-editor").getByText(accounts.doctor.display, { exact: true }).waitFor();
+  } finally { await context.close(); }
 });
