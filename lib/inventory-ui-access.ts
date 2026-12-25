@@ -6,6 +6,12 @@ import type { StaffCapability } from "./staff-capability-catalogue";
 export interface InventoryUiSession {
   readonly role?: string;
   readonly username?: string;
+  readonly userId?: number;
+  readonly id?: number;
+  readonly clinicianPartyId?: number | null;
+  readonly linkedClinician?: boolean;
+  readonly patientScope?: string;
+  readonly appointmentScope?: string;
   readonly canonical?: boolean;
   readonly isOwner?: boolean;
   readonly capabilities?: readonly string[];
@@ -19,7 +25,7 @@ export function inventoryCan(session: InventoryUiSession | null | undefined, ...
 
 /** A change of any effective grant invalidates the mounted data/command projections.
  * Equivalent grant ordering does not reload a workspace. */
-export const inventorySessionKey=(s:InventoryUiSession|null|undefined)=>JSON.stringify([s?.username,s?.role,s?.canonical===true,s?.isOwner===true,[...(s?.capabilities??[])].sort()]);
+export const inventorySessionKey=(s:InventoryUiSession|null|undefined)=>JSON.stringify([s?.username,s?.userId??s?.id,s?.role,s?.canonical===true,s?.isOwner===true,s?.clinicianPartyId,s?.linkedClinician,s?.patientScope,s?.appointmentScope,[...(s?.capabilities??[])].sort()]);
 /** Only canonical presentation/transport gates change; legacy flows retain their previous role rules. */
 export const inventoryAction=(s:InventoryUiSession|null|undefined,capability:StaffCapability)=>!!s&&(s.canonical!==true||inventoryCan(s,capability));
 export const inventoryCommandGrant=Object.freeze({
