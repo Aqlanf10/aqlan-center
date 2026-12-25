@@ -462,12 +462,25 @@ export async function canonicalInsurancePaymentsGet(request: Request): Promise<N
   if (selected.kind !== "canonical") return null;
 
   const url = new URL(request.url);
-  const companyId = url.searchParams.get("companyId") ? Number(url.searchParams.get("companyId")) : undefined;
-  const approvalId = url.searchParams.get("approvalId") ? Number(url.searchParams.get("approvalId")) : undefined;
-  const invoiceId = url.searchParams.get("invoiceId") ? Number(url.searchParams.get("invoiceId")) : undefined;
-  const currencyRaw = url.searchParams.get("currency");
-
+  // Never interpret an explicitly invalid record filter as its absence. In
+  // particular a truthy negative/fractional ID must not bypass the own scope
+  // check and then disappear from the SQL filter.
+  function singleton(name:string):string|undefined {
+    const values=url.searchParams.getAll(name);
+    if(values.length>1)throw new CanonicalInsuranceRefusal("invalid_filter",400,"مرشح كشف التأمين غير صالح.");
+    return values[0];
+  }
+  function positiveFilter(name:string):number|undefined {
+    const raw=singleton(name);
+    if(raw===undefined)return undefined;
+    if(!/^[1-9][0-9]{0,9}$/.test(raw)||Number(raw)>2147483647)throw new CanonicalInsuranceRefusal("invalid_filter",400,"معرّف مرشح كشف التأمين غير صالح.");
+    return Number(raw);
+  }
   try {
+    for(const name of url.searchParams.keys())if(!["companyId","approvalId","invoiceId","currency"].includes(name))throw new CanonicalInsuranceRefusal("invalid_filter",400,"مرشح كشف التأمين غير صالح.");
+    const companyId=positiveFilter("companyId"), approvalId=positiveFilter("approvalId"), invoiceId=positiveFilter("invoiceId");
+    const currencyRaw=singleton("currency");
+    if(currencyRaw!==undefined&&!isCurrency(currencyRaw))throw new CanonicalInsuranceRefusal("invalid_filter",400,"عملة مرشح كشف التأمين غير صالحة.");
     const payload = await runCanonicalReadSnapshot(
       selected.handle,
       "read:insurance.payments",
@@ -477,14 +490,15 @@ export async function canonicalInsurancePaymentsGet(request: Request): Promise<N
           if (scope.patientScope.kind === "none") {
             throw new CanonicalInsuranceRefusal("patient_scope_none", 403, "عرض سندات التأمين على مستوى العيادة يتطلب صلاحية التقارير المالية.");
           }
-          if (!invoiceId && !approvalId) {
+          if (invoiceId===undefined && approvalId===undefined) {
             throw new CanonicalInsuranceRefusal("clinic_wide_forbidden", 403, "عرض سندات التأمين على مستوى العيادة يتطلب صلاحية التقارير المالية.");
           }
-          if (invoiceId && Number.isSafeInteger(invoiceId) && invoiceId > 0) {
+          if (invoiceId!==undefined) {
             const { rows } = await q.query<{ patient_id: number }>("SELECT patient_id FROM invoices WHERE id = $1", [invoiceId]);
             if (!rows[0]) throw new CanonicalInsuranceRefusal("invoice_not_found", 404, "الفاتورة غير موجودة.");
             await assertPatientInScope(q, Number(rows[0].patient_id), scope.patientScope);
-          } else if (approvalId && Number.isSafeInteger(approvalId) && approvalId > 0) {
+          }
+          if (approvalId!==undefined) {
             const { rows } = await q.query<{ patient_id: number }>("SELECT patient_id FROM insurance_approvals WHERE id = $1", [approvalId]);
             if (!rows[0]) throw new CanonicalInsuranceRefusal("approval_not_found", 404, "الموافقة غير موجودة.");
             await assertPatientInScope(q, Number(rows[0].patient_id), scope.patientScope);
@@ -492,9 +506,9 @@ export async function canonicalInsurancePaymentsGet(request: Request): Promise<N
         }
         const payments = await listInsurancePayments(
           {
-            companyId: companyId && Number.isSafeInteger(companyId) && companyId > 0 ? companyId : undefined,
-            approvalId: approvalId && Number.isSafeInteger(approvalId) && approvalId > 0 ? approvalId : undefined,
-            invoiceId: invoiceId && Number.isSafeInteger(invoiceId) && invoiceId > 0 ? invoiceId : undefined,
+            companyId,
+            approvalId,
+            invoiceId,
             currency: isCurrency(currencyRaw) ? (currencyRaw as Currency) : undefined,
           },
           q,
