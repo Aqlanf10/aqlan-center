@@ -63,6 +63,7 @@ const ACCOUNTS = {
       "finance.payments.collect": true,
     },
   },
+  paymentDoctor:{username:"SYN-OI-PAYMENT-OWN",role:"doctor",doctor:true,patientScope:"own",grants:{"finance.payments.view":true}},
   invoiceDoctor: {username:"SYN-OI-INVOICE-OWN",role:"doctor",doctor:true,patientScope:"own",grants:{"finance.invoices.view":true}},
   ownInsuranceWriter: {username:"SYN-OI-INS-WRITER",role:"doctor",doctor:true,patientScope:"own",grants:{
     "reports.financial.view":true,"finance.invoices.view":true,"finance.invoices.cancel":true,"finance.payments.view":true,"finance.payments.collect":true,"finance.payments.refund":true,
@@ -289,6 +290,34 @@ describe("Canonical Insurance & OrthoCore acceptance on PostgreSQL 18", () => {
     const afterAccess=(await afterRefund!.json()).actionAccess;
     expect(afterAccess.refundPaymentIds).toEqual([]);
     expect(afterAccess.voidApprovalIds.sort((a:number,b:number)=>a-b)).toEqual([aprBody1.approval.id,unpaidId].sort((a,b)=>a-b));
+    // Two distinct patients: the physician's own receipts may be filtered, but
+    // malformed or duplicated record IDs cannot erase the SQL patient boundary.
+    await fx.pool.query("UPDATE patients SET primary_doctor_id=$1 WHERE id=$2",[fx.parties.paymentDoctor,patient.id]);
+    const outsider=await db.createPatient({fullName:"SYN outside payment patient",phone:"770001123",altPhone:null,gender:"male",birthYear:null,address:null,medicalAlert:null,note:null});
+    const outsideInvoice=(await fx.pool.query<{id:number}>(`INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      VALUES('SYN-INV-USD-OUTSIDE',$1,'USD',0,40000,'open','SYN-OI-OWNER') RETURNING id`,[outsider.id])).rows[0].id;
+    const outsideApproval=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsuranceApprovalsPost(jsonReq("http://localhost/api/insurance/approvals","POST",{insuranceCompanyId:company.id,invoiceId:outsideInvoice,approvalNumber:"SYN-APR-OUTSIDE",approvalDate:"2026-12-01",approvedMinor:20000,currency:"USD"},{"idempotency-key":"syn-ins-approval-outside"})));
+    expect(outsideApproval?.status).toBe(201);
+    const outsideApprovalId=(await outsideApproval!.json()).approval.id;
+    const outsidePayment=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsurancePaymentsPost(jsonReq("http://localhost/api/insurance/payments","POST",{approvalId:outsideApprovalId,kind:"payment",amountMinor:10000,currency:"USD",method:"transfer",paymentDate:"2026-12-02"},{"idempotency-key":"syn-ins-payment-outside"})));
+    expect(outsidePayment?.status).toBe(201);
+    const getPayments=async(actor:Key,query="")=>asActor(actor,()=>insRoutes.canonicalInsurancePaymentsGet(new Request("http://localhost/api/insurance/payments"+query)));
+    for(const query of ["?invoiceId=-1","?approvalId=1.5","?invoiceId=0","?invoiceId=abc","?approvalId=","?invoiceId=2147483648","?invoiceId=1&invoiceId=2","?currency=XXX","?companyId=-4","?unknown=1"]){
+      for(const actor of ["paymentDoctor","financeReporter"] as const){
+        const refused=await getPayments(actor,query);expect(refused?.status).toBe(400);expect(refused?.headers.get("cache-control")).toContain("no-store");expect(await refused!.json()).not.toHaveProperty("payments");
+      }
+    }
+    const noFilter=await getPayments("paymentDoctor");expect(noFilter?.status).toBe(403);expect(noFilter?.headers.get("cache-control")).toContain("no-store");
+    for(const query of [`?invoiceId=${outsideInvoice}`,`?approvalId=${outsideApprovalId}`,`?invoiceId=${invRow.id}&approvalId=${outsideApprovalId}`]){
+      const refused=await getPayments("paymentDoctor",query);expect(refused?.status).toBe(404);expect(await refused!.json()).not.toHaveProperty("payments");
+    }
+    for(const query of [`?invoiceId=${invRow.id}`,`?approvalId=${aprBody1.approval.id}`]){
+      const own=await getPayments("paymentDoctor",query);expect(own?.status).toBe(200);
+      const payments=(await own!.json()).payments;expect(payments).toHaveLength(2);expect(payments.every((p:{patientId:number})=>p.patientId===patient.id)).toBe(true);
+    }
+    const all=await getPayments("financeReporter");expect(all?.status).toBe(200);
+    expect(new Set((await all!.json()).payments.map((p:{patientId:number})=>p.patientId))).toEqual(new Set([patient.id,outsider.id]));
+
 
   });
 
