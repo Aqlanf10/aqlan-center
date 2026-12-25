@@ -7,6 +7,7 @@ import { CanonicalPlanRefusal, lockedAdmission, PLAN_MISSING, planPatient } from
 import { agreementPricedService, checkInvoiceAuthority, formatPriceOverrides, type InvoicePriceOverride } from "./invoice-pricing";
 import { CLINIC_BASE_CURRENCY, isCurrency, parseAmount, type Currency } from "./money";
 import type { BillingRule } from "./plans";
+import type { PlanLayoutSnapshot } from "./plan-layout-policy";
 import { foreignRatesFromSettings } from "./service-pricing";
 import { staffOperationCapabilities, staffOperationIdentity, withStaffOperation, type StaffOperationHandle } from "./staff-operation-runtime";
 import type { VerifiedDurableSession } from "./staff-durable-session";
@@ -96,6 +97,7 @@ export async function commandCanonicalPlanItemAdd(session: VerifiedDurableSessio
 
 export interface CanonicalPlanItemUpdate {
   itemId: number; plannedVisitNumber?: number; billingRule?: BillingRule; sessionCount?: number; doctorId?: number | null; note?: string | null;
+  expectedLayout?: PlanLayoutSnapshot;
 }
 
 /** PATCH /api/plans/[id]/items: the session layout of an item (not its price, quantity or status). */
@@ -103,7 +105,7 @@ export async function commandCanonicalPlanItemUpdate(session: VerifiedDurableSes
   return withStaffOperation(pool, session, ACTION, async (client, handle) => {
     const identity = await staffOperationIdentity(client, handle, ACTION);
     await planPatient(client, handle, ACTION, planId);
-    const result = await updatePlanItemOn(client, { planId, ...input, actor: identity.username, actorRole: identity.role },
+    const result = await updatePlanItemOn(client, { planId, ...input, canonicalDraftOnly: true, actor: identity.username, actorRole: identity.role },
       lockedAdmission(client, handle, ACTION, PLAN_MISSING));
     if (!result.ok) throw guardRefusal(result.message);
     return { ok: true as const };

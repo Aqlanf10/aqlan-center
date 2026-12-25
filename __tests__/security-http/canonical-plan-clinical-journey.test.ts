@@ -10,6 +10,7 @@ const ACCOUNTS = {
   all: { username: "canon-pc-all", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
   none: { username: "canon-pc-none", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
   adjacent: { username: "canon-pc-denied", role: "admin", display: "مدير بلا خطط", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  editor: { username: "canon-pc-editor", role: "doctor", doctor: true, display: "محرر مسودة", patientScope: "own", grants: { "clinical.plans.view": true, "clinical.plans.edit":true } },
   ledger: { username: "canon-pc-ledger", role: "accountant", display: "حساب فقط", patientScope: "all", grants: { "finance.patient-ledger.view": true } },
   prices: { username: "canon-pc-prices", role: "reception", display: "سعر فقط", patientScope: "all", grants: { "finance.invoices.view": true } },
   money: { username: "canon-pc-money", role: "accountant", display: "مالية فقط", patientScope: "all", grants: { "finance.patient-ledger.view": true, "finance.invoices.view": true } },
@@ -17,7 +18,7 @@ const ACCOUNTS = {
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
-const ids = { patient: 0, outside: 0, plan: 0, item: 0, outsidePlan: 0, fullPlan: 0 };
+const ids = { patient: 0, outside: 0, plan: 0, item: 0, outsidePlan: 0, fullPlan: 0, draftPatient:0,draftPlan:0,draftItem:0 };
 beforeAll(async () => {
   journey = await openCanonicalJourney({ portOffset: 50, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC','SYN clinical plan patient',$1) RETURNING id", [parties.own])).rows[0].id;
@@ -28,6 +29,9 @@ beforeAll(async () => {
     // assigned doctor of the fixture. A second distinct patient belongs to full.
     const fullPatient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC-FULL','SYN full print patient',$1) RETURNING id", [parties.full])).rows[0].id;
     ids.fullPlan = (await seedCanonicalClinicalPlan(q, fullPatient, parties.full)).plan;
+    ids.draftPatient=(await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC-DRAFT','SYN draft layout patient',$1) RETURNING id",[parties.editor])).rows[0].id;
+    ids.draftPlan=(await q.query("INSERT INTO treatment_plans(patient_id,title,total_minor,base_currency,start_date) VALUES($1,'SYN editable draft',40000,'YER','2026-11-01') RETURNING id",[ids.draftPatient])).rows[0].id;
+    ids.draftItem=(await q.query("INSERT INTO plan_items(plan_id,service_name,quantity,unit_price_minor,planned_visit_number,session_count) VALUES($1,'SYN layout item',1,40000,1,1) RETURNING id",[ids.draftPlan])).rows[0].id;
   } });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
@@ -162,4 +166,36 @@ it("HTTP: plan printing independently enforces account, prices, clinical and own
  const full=await journey.api(`/print/plan/${ids.fullPlan}`,(await journey.login("full")).cookie);
  expect(full.status).toBe(200);expect(await full.text()).toContain("current-plan-financial-summary");
  expect(await journey.ddlLog()).toEqual([]);
+});
+
+it("browser and HTTP: only admitted unused draft layout is writable; no money, foreign ID or stale layout overwrite",async()=>{
+ const context=await journey.browser.newContext({viewport:{width:390,height:844},locale:"ar"});try{
+ const page=await context.newPage(),editor=await journey.login("editor"),viewer=await journey.login("all");
+ const path=`/api/patients/${ids.draftPatient}/plans`,command=`/api/plans/${ids.draftPlan}/items`;
+ const viewOnly=await (await journey.api(path,viewer.cookie)).json();
+ expect(viewOnly.plans[0].items[0]).not.toHaveProperty("layoutEditable");
+ const before=await (await journey.api(path,editor.cookie)).json();
+ expect(before.plans[0].items[0]).toMatchObject({id:ids.draftItem,layoutEditable:true});
+ expect(JSON.stringify(before)).not.toMatch(/40000|Minor|price|currency|billing|installment|invoice|payment/i);
+ const send=(cookie:string, itemId:number,sessionCount:number,expectedLayout?:object)=>journey.api(command,cookie,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({itemId,sessionCount,expectedLayout})});
+ expect((await send(viewer.cookie,ids.draftItem,3)).status).toBe(403);
+ expect((await send(editor.cookie,ids.item,3)).status).toBe(409);
+ await journey.browserLogin(page,"editor");await page.goto(`${journey.baseUrl}/patients/${ids.draftPatient}?tab=treatment&sub=plans`);
+ const panel=page.getByTestId("canonical-clinical-plans");await page.getByRole("button",{name:"عرض الخطط السريرية",exact:true}).click();
+ await panel.getByRole("button",{name:"تعديل ترتيب المسودة",exact:true}).click();
+ const form=panel.getByTestId("canonical-plan-layout-editor");
+ await form.getByLabel("رقم الزيارة المخططة").fill("2");await form.getByLabel("عدد الجلسات المطلوبة").fill("3");await form.getByLabel("ملاحظة البند").fill("SYN draft note");
+ await form.getByRole("button",{name:"حفظ ترتيب المسودة",exact:true}).click();
+ await panel.getByTestId("canonical-plan-layout-notice").waitFor();expect(await panel.getByTestId("canonical-plan-layout-notice").textContent()).toBe("تم حفظ ترتيب البند.");
+ expect((await journey.db.query("SELECT planned_visit_number,session_count,note,unit_price_minor::int AS price FROM plan_items WHERE id=$1",[ids.draftItem])).rows[0]).toEqual({planned_visit_number:2,session_count:3,note:"SYN draft note",price:40000});
+ expect((await send(editor.cookie,ids.draftItem,4,{plannedVisitNumber:1,sessionCount:1,note:null})).status).toBe(409);
+ // A lost response is never sent again automatically.
+ await panel.getByRole("button",{name:"تعديل ترتيب المسودة",exact:true}).click();
+ await form.getByLabel("عدد الجلسات المطلوبة").fill("4");
+ let requests=0;await page.route(`**/api/plans/${ids.draftPlan}/items`,async route=>{requests++;await route.abort();});
+ await form.getByRole("button",{name:"حفظ ترتيب المسودة",exact:true}).click();
+ await panel.getByTestId("canonical-plan-layout-notice").waitFor();expect(await panel.getByTestId("canonical-plan-layout-notice").textContent()).toContain("لم يُعَد إرسال الطلب تلقائيًا");expect(requests).toBe(1);
+ expect((await journey.db.query("SELECT session_count FROM plan_items WHERE id=$1",[ids.draftItem])).rows[0].session_count).toBe(3);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ }finally{await context.close();}
 });
