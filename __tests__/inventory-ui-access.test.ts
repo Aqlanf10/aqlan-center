@@ -19,4 +19,10 @@ it("invalidates snapshots on scope-affecting grant or owner changes but not orde
  expect(inventorySessionKey({...s,capabilities:[...s.capabilities].reverse()})).toBe(inventorySessionKey(s));
  expect(inventorySessionKey({...s,capabilities:["inventory.custody.view"]})).not.toBe(inventorySessionKey(s));
  expect(inventorySessionKey({...s,isOwner:true})).not.toBe(inventorySessionKey(s));
+ const bound={...s,userId:12,clinicianPartyId:44,linkedClinician:true,patientScope:"own",appointmentScope:"own"};
+ expect(inventorySessionKey({...bound,userId:13})).not.toBe(inventorySessionKey(bound));
+ expect(inventorySessionKey({...bound,clinicianPartyId:45})).not.toBe(inventorySessionKey(bound));
+ expect(inventorySessionKey({...bound,linkedClinician:false})).not.toBe(inventorySessionKey(bound));
+ expect(inventorySessionKey({...bound,patientScope:"all"})).not.toBe(inventorySessionKey(bound));
+ expect(inventorySessionKey({...bound,appointmentScope:"all"})).not.toBe(inventorySessionKey(bound));
 });
