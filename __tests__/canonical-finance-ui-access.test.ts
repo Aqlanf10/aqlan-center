@@ -29,3 +29,9 @@ it("separates lab-account mapping read/edit from unrelated payments and journal 
   expect(access({role:"accountant",capabilities:["finance.reconciliation.manage"]})).toMatchObject({labAccounting:false,editLabAccounting:false});
   expect(access({role:"accountant",capabilities:["finance.reconciliation.view","finance.reconciliation.manage"]})).toMatchObject({labAccounting:true,editLabAccounting:true,settlePayable:false});
 });
+
+it("opens only the independently admitted opening balance tab",()=>{
+  expect(access({role:"accountant",patientScope:"none",capabilities:["finance.reconciliation.view"]})).toMatchObject({patientOpening:false,partyOpening:false});
+  expect(access({role:"doctor",patientScope:"own",capabilities:["finance.reconciliation.view"]})).toMatchObject({patientOpening:true,partyOpening:false});
+  expect(access({role:"accountant",capabilities:["finance.opening-balances.manage"]})).toMatchObject({patientOpening:false,partyOpening:true});
+});

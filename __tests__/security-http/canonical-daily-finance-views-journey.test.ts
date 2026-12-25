@@ -8,6 +8,8 @@ const ACCOUNTS={
   receptor:{username:"syn-daily-fin-reception",role:"reception",display:"استقبال",patientScope:"all",grants:{"reports.financial.view":true}},
   buyer:{username:"syn-daily-fin-buyer",role:"accountant",display:"مسؤول المورد",grants:{"finance.suppliers.view":true,"finance.payables.record":true,"finance.expenses.create":true,"finance.expenses.view":true}},
   supplierRead:{username:"syn-daily-fin-supplier-ro",role:"accountant",display:"قراءة المورد",grants:{"finance.suppliers.view":true}},
+  openingPatientReader:{username:"syn-daily-fin-opening-patient",role:"accountant",display:"قراءة أرصدة المرضى",patientScope:"all",grants:{"finance.reconciliation.view":true}},
+  openingPartyEditor:{username:"syn-daily-fin-opening-party",role:"accountant",display:"أرصدة الجهات",grants:{"finance.opening-balances.manage":true}},
   labMappingEditor:{username:"syn-daily-fin-labmap",role:"accountant",display:"محرر ربط المعمل",grants:{"finance.reconciliation.view":true,"finance.reconciliation.manage":true}},
   reconcileRead:{username:"syn-daily-fin-reconcile-ro",role:"accountant",display:"قراءة المطابقة",grants:{"finance.reconciliation.view":true}},
   reconcileOperator:{username:"syn-daily-fin-reconcile",role:"accountant",display:"مُطابق الصندوق",grants:{"finance.reconciliation.view":true,"finance.shifts.operate":true}},
@@ -218,6 +220,21 @@ it("lab mapping page preserves base currency meaning, separates editing and hold
         await tr.getByRole("button",{name:"حفظ",exact:true}).click();expect((await response).status()).toBe(200);
         expect((await j.db.query("SELECT custom_account_name FROM parties WHERE id=$1",[labMappingId])).rows[0].custom_account_name).toBe("SYN new GL mapping");
       }
+    }finally{await c.close()}
+  }
+});
+
+it("opening balances loads exactly the admitted tab with no hidden unauthorized requests",async()=>{
+  for(const [role,allowed,blocked] of [["openingPatientReader","/api/opening-balances","/api/party-openings"],["openingPartyEditor","/api/party-openings","/api/opening-balances"]] as const){
+    const c=await j.browser.newContext({viewport:{width:390,height:900},locale:"ar"});try{
+      const page=await c.newPage();await j.browserLogin(page,role);
+      const observed:string[]=[];page.on("request",r=>observed.push(new URL(r.url()).pathname));
+      const ready=page.waitForResponse(r=>new URL(r.url()).pathname===allowed);
+      await page.goto(j.baseUrl+"/finance/opening");expect((await ready).status()).toBe(200);
+      const tabs=page.getByRole("tab");expect(await tabs.count()).toBe(1);
+      expect(await tabs.first().innerText()).toContain(role==="openingPatientReader"?"أرصدة المرضى":"ديون المعامل");
+      expect(observed).not.toContain(blocked);
+      const login=await j.login(role);expect((await j.api(blocked,login.cookie)).status).toBe(403);
     }finally{await c.close()}
   }
 });

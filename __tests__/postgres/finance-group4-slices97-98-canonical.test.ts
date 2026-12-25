@@ -526,3 +526,29 @@ it("admits laboratory mapping read and edit independently, preserving journal an
     expect(await q("SELECT count(*)::int AS n FROM payables")).toEqual(before);
   }finally{activeEnvelope={kind:"denied"}}
 });
+
+it("paginates complete scoped opening balances and independently reads native totals beyond 500",async()=>{
+  const openingRoute=await import("../../app/api/opening-balances/route");
+  const base=await ops.readCanonicalOpeningBalances(await fx.session("openingsAll"),params()) as {page:{total:number;patientCount:number};totalsByCurrency:Record<string,number>};
+  const ownBefore=await ops.readCanonicalOpeningBalances(await fx.session("openingsOwn"),params());
+  await q(`WITH inserted AS (
+    INSERT INTO patients(patient_number,full_name,primary_doctor_id)
+    SELECT 'SYN-OPEN-PAGE-'||g,'Synthetic opening paging '||g,$1 FROM generate_series(1,505) g RETURNING id
+  ) INSERT INTO patient_opening_balances(patient_id,currency,amount_minor,as_of_date,note,created_by)
+    SELECT id,'USD',12345,'2026-01-01','SYN','synthetic' FROM inserted`,[ctx.otherDoctorPartyId]);
+  const seen=new Set<string>(),total=base.page.total+505;
+  for(let offset=0;offset<total;offset+=100){
+    const result=await ops.readCanonicalOpeningBalances(await fx.session("openingsAll"),params({offset:String(offset)})) as {page:{total:number;patientCount:number;offset:number};totalsByCurrency:Record<string,number>;balances:{patientId:number;currency:string}[]};
+    expect(result.page.total).toBe(total);expect(result.page.patientCount).toBe(base.page.patientCount+505);expect(result.page.offset).toBe(offset);
+    expect(result.totalsByCurrency.USD).toBe((base.totalsByCurrency.USD??0)+505*12345);
+    for(const r of result.balances){const key=r.patientId+":"+r.currency;expect(seen.has(key)).toBe(false);seen.add(key);}
+  }
+  expect(seen.size).toBe(total);
+  expect(await ops.readCanonicalOpeningBalances(await fx.session("openingsOwn"),params())).toEqual(ownBefore);
+  activeEnvelope={kind:"canonical",handle:await fx.session("openingsOwn")};
+  try{
+    for(const query of ["history=bad","offset=-1","offset=0&offset=100","patientId=1"]){
+      const r=await openingRoute.GET(new Request("http://localhost/api/opening-balances?"+query));expect(r.status).toBe(400);expect(r.headers.get("cache-control")).toContain("no-store");
+    }
+  }finally{activeEnvelope={kind:"denied"}}
+});

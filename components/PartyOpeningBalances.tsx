@@ -31,7 +31,9 @@ const emptyForm = {
   asOfDate: "", dueDate: "", reference: "", note: "", reason: "",
 };
 
-export function PartyOpeningBalances() {
+export function PartyOpeningBalances({governed=false}:{governed?:boolean}={}) {
+  const [loaded,setLoaded]=useState(false);
+  const [uncertain,setUncertain]=useState(false);
   const [payables, setPayables] = useState<OpeningPayable[]>([]);
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
   const [advances, setAdvances] = useState<Advance[]>([]);
@@ -44,20 +46,24 @@ export function PartyOpeningBalances() {
   const [correcting, setCorrecting] = useState<{ id: number; amount: string; reason: string } | null>(null);
 
   const load = useCallback(async () => {
+    if(governed){setLoaded(false);setCanEdit(false);setPayables([]);setAdjustments([]);setAdvances([]);setParties([]);setCorrecting(null);}
+
     try {
       const response = await fetch("/api/party-openings", { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload?.message ?? "تعذّر التحميل.");
+      if(governed&&(!Array.isArray(payload.payables)||!Array.isArray(payload.adjustments)||!Array.isArray(payload.advances)||!Array.isArray(payload.parties)||payload.canEdit!==true))throw new Error("تعذّر التحقق من الأرصدة السابقة.");
       setPayables(payload.payables ?? []);
       setAdjustments(payload.adjustments ?? []);
       setAdvances(payload.advances ?? []);
       setParties(payload.parties ?? []);
       setCanEdit(Boolean(payload.canEdit));
+      setLoaded(true);
       setError(null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "تعذّر التحميل.");
     }
-  }, []);
+  }, [governed]);
   useEffect(() => { void load(); }, [load]);
 
   /* لكل عملةٍ مجموعها: الدَّين السابق وما سُدّد منه وما بقي، والأرصدة المقدَّمة لنا — لا مزج. */
@@ -74,7 +80,7 @@ export function PartyOpeningBalances() {
   }).filter((row) => row.owed !== 0 || row.advance !== 0), [payables, advances]);
 
   const send = async (method: "POST" | "PATCH", body: Record<string, unknown>, done: string) => {
-    if (busy) return false;
+    if (busy||governed&&(!canEdit||!loaded||uncertain)) return false;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -83,11 +89,12 @@ export function PartyOpeningBalances() {
         method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) { setError(payload?.message ?? "تعذّر الحفظ."); return false; }
+      if (!response.ok) { if(governed&&[401,403].includes(response.status)){setLoaded(false);setCanEdit(false);setPayables([]);setAdjustments([]);setAdvances([]);setParties([]);setCorrecting(null);} if(governed&&response.status>=500)setUncertain(true); setError(payload?.message ?? "تعذّر الحفظ."); return false; }
       setNotice(done);
       await load();
       return true;
     } catch {
+      if(governed)setUncertain(true);
       setError("تعذّر الاتصال بالخادم.");
       return false;
     } finally {
@@ -111,6 +118,8 @@ export function PartyOpeningBalances() {
         هذا الرصيد، فينقص الصندوق والدَّين ولا يُحسب مصروفًا جديدًا.
       </p>
 
+      {governed&&!loaded&&!error&&<p role="status">جارٍ التحقق من الأرصدة السابقة…</p>}
+      {governed&&uncertain&&<p role="alert">لم تتأكد نتيجة الحفظ. لا تكرر العملية؛ راجع كشف الجهة أولًا.</p>}
       {error ? <p role="alert" className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700">{error}</p> : null}
       {notice ? <p className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800">{notice}</p> : null}
 
@@ -129,7 +138,7 @@ export function PartyOpeningBalances() {
         </div>
       ) : null}
 
-      {canEdit ? (
+      {canEdit&&!uncertain ? (
         <form onSubmit={submit} className="mb-4 grid gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:grid-cols-2">
           <div className="flex gap-2 sm:col-span-2" role="radiogroup" aria-label="نوع الرصيد">
             {([["payable", "دَينٌ علينا للجهة"], ["advance", "رصيدٌ مقدَّم لنا عند الجهة"]] as const).map(([kind, label]) => (
@@ -193,7 +202,7 @@ export function PartyOpeningBalances() {
         <p className="mb-4 rounded-2xl border border-slate-200 bg-white p-3 text-[11px] font-bold text-slate-500">الإدخال والتصحيح للمدير وحده.</p>
       )}
 
-      {payables.length === 0 && advances.length === 0 ? (
+      {(!governed||loaded) && payables.length === 0 && advances.length === 0 ? (
         <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-400">لا ديون سابقة مُدخلة للمعامل والموردين.</p>
       ) : null}
 
@@ -228,7 +237,7 @@ export function PartyOpeningBalances() {
                     ))}
                   </ul>
                 ) : null}
-                {canEdit ? (
+                {canEdit&&!uncertain ? (
                   correcting?.id === row.id ? (
                     <div className="mt-2 flex flex-wrap items-end gap-2">
                       <label className="text-[11px] font-bold text-slate-600">القيمة الصحيحة
@@ -271,7 +280,7 @@ export function PartyOpeningBalances() {
                 </div>
                 <p className="text-sm font-extrabold text-emerald-700">{formatMoney(row.amountMinor, row.currency)}</p>
               </div>
-              {canEdit && !row.voidedAt ? (
+              {canEdit&&!uncertain && !row.voidedAt ? (
                 <button type="button" disabled={busy}
                   onClick={async () => {
                     const reason = window.prompt("سبب إلغاء هذا الرصيد المقدَّم:");
