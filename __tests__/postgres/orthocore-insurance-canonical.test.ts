@@ -63,6 +63,11 @@ const ACCOUNTS = {
       "finance.payments.collect": true,
     },
   },
+  invoiceDoctor: {username:"SYN-OI-INVOICE-OWN",role:"doctor",doctor:true,patientScope:"own",grants:{"finance.invoices.view":true}},
+  ownInsuranceWriter: {username:"SYN-OI-INS-WRITER",role:"doctor",doctor:true,patientScope:"own",grants:{
+    "reports.financial.view":true,"finance.invoices.view":true,"finance.invoices.cancel":true,"finance.payments.view":true,"finance.payments.collect":true,"finance.payments.refund":true,
+  }},
+  companyManager: {username:"SYN-OI-COMPANY-MGR",role:"accountant",patientScope:"all",grants:{"reports.financial.view":true,"finance.parties.manage":true}},
   financeReporter: {
     username: "SYN-OI-FIN-REP",
     role: "accountant",
@@ -249,6 +254,42 @@ describe("Canonical Insurance & OrthoCore acceptance on PostgreSQL 18", () => {
       netCollectedMinor: 25000,
       remainingMinor: 15000,
     });
+    expect(recRes?.headers.get("cache-control")).toContain("no-store");
+    expect(recBody).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    const statementReq=()=>new Request(`http://localhost/api/insurance/receivables?companyId=${company.id}&currency=USD`);
+    for(const actor of ["invoiceDoctor","frontDeskBilling","delegatedAdmin"] as const){
+      const denied=await asActor(actor,()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+      expect(denied?.status).toBe(403);expect(denied?.headers.get("cache-control")).toContain("no-store");
+      const body=await denied!.json();expect(body).not.toHaveProperty("statements");expect(body).not.toHaveProperty("totalsByCurrency");
+    }
+    const manager=await asActor("companyManager",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(manager?.status).toBe(200);expect(await manager!.json()).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    const outside=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(outside?.status).toBe(200);expect(await outside!.json()).toMatchObject({actionAccess:{collectApprovalIds:[],voidApprovalIds:[],refundPaymentIds:[]}});
+    await fx.pool.query("UPDATE patients SET primary_doctor_id=$1 WHERE id=$2",[fx.parties.ownInsuranceWriter,patient.id]);
+    const payId=(await transferPay!.json()).payment.id;
+    const inside=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    expect(inside?.status).toBe(200);
+    expect(await inside!.json()).toMatchObject({actionAccess:{collectApprovalIds:[aprBody1.approval.id],voidApprovalIds:[],refundPaymentIds:[payId]}});
+    // The unpaid approval is separately voidable, not its already-collected sibling.
+    const otherInvoice=(await fx.pool.query<{id:number}>(`INSERT INTO invoices(invoice_number,patient_id,base_currency,discount_minor,total_minor,status,created_by)
+      VALUES('SYN-INV-USD-UNPAID',$1,'USD',0,10000,'open','SYN-OI-OWNER') RETURNING id`,[patient.id])).rows[0].id;
+    const unpaid=await asActor("frontDeskBilling",()=>insRoutes.canonicalInsuranceApprovalsPost(jsonReq("http://localhost/api/insurance/approvals","POST",{insuranceCompanyId:company.id,invoiceId:otherInvoice,approvalNumber:"SYN-APR-UNPAID",approvalDate:"2026-12-01",approvedMinor:10000,currency:"USD"},{"idempotency-key":"syn-ins-apr-unpaid"})));
+    expect(unpaid?.status).toBe(201);
+    const unpaidId=(await unpaid!.json()).approval.id;
+    const insideBoth=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    const actionAccess=(await insideBoth!.json()).actionAccess;
+    expect(actionAccess.collectApprovalIds.sort((a:number,b:number)=>a-b)).toEqual([aprBody1.approval.id,unpaidId].sort((a,b)=>a-b));
+    expect(actionAccess.voidApprovalIds).toEqual([unpaidId]);expect(actionAccess.refundPaymentIds).toEqual([payId]);
+    const refunded=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsurancePaymentsPost(jsonReq("http://localhost/api/insurance/payments","POST",{
+      approvalId:aprBody1.approval.id,kind:"refund",reversalOfId:payId,amountMinor:25000,currency:"USD",method:"transfer",paymentDate:"2026-12-03",
+    },{"idempotency-key":"syn-ins-fully-refunded"})));
+    expect(refunded?.status).toBe(201);
+    const afterRefund=await asActor("ownInsuranceWriter",()=>insRoutes.canonicalInsuranceReceivablesGet(statementReq()));
+    const afterAccess=(await afterRefund!.json()).actionAccess;
+    expect(afterAccess.refundPaymentIds).toEqual([]);
+    expect(afterAccess.voidApprovalIds.sort((a:number,b:number)=>a-b)).toEqual([aprBody1.approval.id,unpaidId].sort((a,b)=>a-b));
+
   });
 
   it("enforces OrthoCore patientScope, financial redaction, adjustment lock/reopen, and blind-entry assistant isolation", async () => {

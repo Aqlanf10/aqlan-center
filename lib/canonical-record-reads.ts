@@ -164,7 +164,7 @@ export const CANONICAL_RECORD_READS = Object.freeze({
   /** GET /api/insurance/payments: insurer settlement receipts and refunds. */
   "read:insurance.payments": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.payments.view", "reports.financial.view"] as const) }),
   /** GET /api/insurance/receivables: insurer AR reconciliation statement by currency. */
-  "read:insurance.receivables": Object.freeze({ record: null, need: Object.freeze([]), anyOf: Object.freeze(["finance.invoices.view", "reports.financial.view"] as const) }),
+  "read:insurance.receivables": Object.freeze({ record: null, need: Object.freeze(["reports.financial.view"] as const), anyOf: Object.freeze([]) }),
 } as const satisfies Readonly<Record<`read:${string}`, CanonicalRecordReadRule>>);
 
 export type CanonicalRecordRead = keyof typeof CANONICAL_RECORD_READS;
