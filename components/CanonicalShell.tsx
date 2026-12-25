@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useClinicName } from "./SettingsProvider";
-import { CanonicalTodayQueue } from "./today/CanonicalTodayQueue";
 import { useSessionActions } from "./SessionProvider";
 import { Icon, Logo, type IconName } from "./Icon";
 import { ROLE_LABEL, type Role } from "@/lib/roles";
 import { canonicalPageAllowed, canonicalPageFor, canonicalPagesFor, type CanonicalPage } from "@/lib/canonical-navigation";
+
+// The queue module initializes its sound preferences. Load it only on the
+// admitted Today home, not in unrelated or legacy patient workspaces.
+const CanonicalTodayQueue = lazy(() => import("./today/CanonicalTodayQueue").then(module => ({ default: module.CanonicalTodayQueue })));
 
 /** Visual order and language from the familiar clinic shell. The list is only
  * presentation: a destination comes from the canonical allowlist and is
@@ -173,7 +176,7 @@ export function CanonicalShell({ children, clinicTimeZone }: {
         </div>
         <div className="min-w-0 flex-1">
           {home && pages.some(page => page.href === "/visits") ? (
-            <main dir="rtl" className="min-w-0 flex-1"><CanonicalTodayQueue /></main>
+            <main dir="rtl" className="min-w-0 flex-1"><Suspense fallback={<p role="status" className="p-4 text-sm text-slate-600">جارٍ تحميل قائمة اليوم…</p>}><CanonicalTodayQueue /></Suspense></main>
           ) : ready ? children : (
             <section aria-labelledby="canonical-workspace-title" className="mx-auto max-w-7xl space-y-4 p-4 pb-16" data-testid="canonical-workspace">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">

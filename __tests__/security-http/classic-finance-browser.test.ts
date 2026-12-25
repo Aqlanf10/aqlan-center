@@ -8,8 +8,8 @@ import {join} from 'node:path';
 import {chromium,type Browser,type Page,type Route} from 'playwright';
 import type {SessionInfo} from '../../components/SessionProvider';
 let server:Server,browser:Browser,base:string,temp:string;
-const owner:SessionInfo={username:'SYN-owner',role:'admin',canonical:true,isOwner:true,capabilities:[],patientScope:'all'};
-const doctor:SessionInfo={username:'SYN-doctor',role:'doctor',canonical:true,isOwner:false,capabilities:['finance.commissions.view-own'],patientScope:'own',linkedClinician:true};
+const owner:SessionInfo={userId:101,username:'SYN-owner',role:'admin',canonical:true,isOwner:true,capabilities:[],patientScope:'all',appointmentScope:'all',clinicianPartyId:null};
+const doctor:SessionInfo={userId:102,username:'SYN-doctor',role:'doctor',canonical:true,isOwner:false,capabilities:['finance.commissions.view-own'],patientScope:'own',appointmentScope:'none',clinicianPartyId:1,linkedClinician:true};
 const row=(name='SYN own doctor',currency='YER',balance=1700)=>({doctorId:1,doctorName:name,commissionPercent:25,currency,accruedMinor:2200,earnedMinor:1700,paidMinor:0,dueMinor:1700,balanceMinor:balance,materialRateCostMinor:0,unratedCoveredMinor:0,netEarnedMinor:1700,materialRateApplied:false});
 const summary=(personal=false,rows=[row()])=>({rows,isPersonalOnly:personal,baseCurrency:'YER'});
 const json=(r:Route,data:unknown,status=200)=>r.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -27,7 +27,7 @@ async function page(session:SessionInfo,respond:(r:Route,u:URL)=>Promise<void>){
  const p=await browser.newPage();await p.addInitScript(s=>{window.financeSession=s;},session);
  await p.route('**/*',async r=>{const u=new URL(r.request().url());if(u.origin!==base)return r.abort();if(!u.pathname.startsWith('/api/'))return r.continue();
   if(r.request().method()!=='GET')throw Error('No write is authorized by this UI fixture');
-  if(u.pathname==='/api/auth/me')return json(r,session);
+  if(u.pathname==='/api/auth/me')return json(r,await p.evaluate(()=>window.financeSession));
   await respond(r,u);
  });return p;
 }
@@ -37,7 +37,8 @@ it('finance entry keeps existing shift controls and restores only approved Class
  await p.goto(base+'/finance');await expect.poll(()=>p.getByRole('button',{name:'تأكيد فتح وردية جديدة'}).count()).toBe(1);
  await p.getByRole('button',{name:'كل الأقسام',exact:true}).click();
  expect(await p.locator('a[href="/finance/commissions"]').count()).toBe(1);
- expect(await p.locator('a[href="/finance/accounting"],a[href="/finance/parties"]').count()).toBe(0);
+ expect(await p.locator('a[href="/finance/accounting"]').count()).toBe(1);
+ expect(await p.locator('a[href="/finance/parties"]').count()).toBe(1);
  expect(await p.locator('a[href="/finance/reports"]').count()).toBe(1);
  await p.close();
 });
@@ -50,7 +51,7 @@ it('Classic commission summary preserves separate currencies and navigates from 
  await expect.poll(()=>body(p)).toContain('SYN SAR');expect(await body(p)).toContain('SYN YER');
  expect(await p.getByRole('heading',{name:'عمولات الأطباء',exact:true}).count()).toBe(1);
  expect(await p.locator('a').filter({hasText:'اصرف من الصندوق بسند عمولة'}).count()).toBe(0);
- expect(await p.locator('a[href="/finance/parties"]').count()).toBe(0);
+ expect(await p.locator('a[href="/finance/parties"]').count()).toBe(1);
  const totals=p.locator('section').first();expect(await totals.innerText()).toContain('1,700');expect(await totals.innerText()).toContain('23.00');
  await p.close();
 });
@@ -104,7 +105,10 @@ it('legacy commission controls remain available without enabling them by a gover
  expect(await legacy.locator('a[href="/finance/parties"]').count()).toBe(1);expect(await legacy.getByRole('button',{name:/نسب خاصة بالحالات/}).count()).toBe(1);
  expect(await legacy.locator('a').filter({hasText:'اصرف من الصندوق بسند عمولة'}).count()).toBe(1);
  await legacy.close();
- const limited=await page({username:'SYN-admin',role:'admin',canonical:true,isOwner:false,capabilities:['finance.commissions.view-all'],patientScope:'all'},async r=>json(r,summary(false)));
+ const limited=await page({userId:103,username:'SYN-admin',role:'admin',canonical:true,isOwner:false,capabilities:['finance.commissions.view-all'],patientScope:'all',appointmentScope:'none',clinicianPartyId:null},async r=>json(r,summary(false)));
  await limited.goto(base+'/finance/commissions');await expect.poll(()=>body(limited)).toContain('SYN own doctor');
- expect(await limited.getByRole('button',{name:/نسب خاصة بالحالات/}).count()).toBe(0);await limited.close();
+ expect(await limited.getByRole('button',{name:/نسب خاصة بالحالات/}).count()).toBe(0);
+ await limited.getByRole('button',{name:'كل الأقسام',exact:true}).click();
+ expect(await limited.locator('a[href="/finance/accounting"],a[href="/finance/parties"]').count()).toBe(0);
+ expect(await limited.locator('a').filter({hasText:'اصرف من الصندوق بسند عمولة'}).count()).toBe(0);await limited.close();
 });
