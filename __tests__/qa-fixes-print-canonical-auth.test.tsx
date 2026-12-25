@@ -149,6 +149,14 @@ const ACTORS = {
       "finance.patient-ledger.view",
     ],
   }),
+  ledgerOnlyClerk: makeActor({
+    userId: 32, username: "syn_ledger_only", role: "reception", patientScope: "all",
+    grants: ["finance.patient-ledger.view"],
+  }),
+  doctorAWithBothMoney: makeActor({
+    userId: 14, username: "syn_doc_a_both", role: "doctor", clinicianPartyId: 11, patientScope: "own",
+    grants: ["clinical.plans.view", "finance.patient-ledger.view", "finance.invoices.view"],
+  }),
   doctorB: makeActor({
     userId: 22,
     username: "syn_doc_b",
@@ -918,9 +926,9 @@ vi.mock("@/lib/db", async () => {
     }),
     listPatientPlansWith: vi.fn(async () => []),
     getPlanWith: vi.fn(async (_q: unknown, id: number) => {
-      if (id !== 300) return null;
+      if (id !== 300 && id !== 302) return null;
       return {
-        id: 300,
+        id,
         patientId: 101,
         patientName: "مريض وهمي أول — د. أ",
         patientPhone: "777000101",
@@ -933,11 +941,16 @@ vi.mock("@/lib/db", async () => {
           remainingMinor: 200000,
         },
         startDate: "2027-01-01",
-        note: "خطة تقويم اصطناعية",
-        items: [],
+        note: "SYN-PRIVATE-PLAN-NOTE",
+        consentAt: id === 302 ? "2027-01-01" : null,
+        consentBy: id === 302 ? "SYN-PRIVATE-CONSENT-ACTOR" : null,
+        consentNote: id === 302 ? "SYN-PRIVATE-CONSENT-NOTE" : null,
+        items: id === 302 ? [{ id: 155, serviceName: "SYN-PRIVATE-HISTORIC-ITEM", toothCode: 16, totalMinor: 300000,
+          legacyAgreementId: 1, legacyAgreementStatus: "void", legacyCurrentConsentRequired: true }] : [],
+        itemsProgress: { count: id === 302 ? 1 : 0, doneCount: 0, totalMinor:300000, doneMinor: 0, remainingMinor: 300000 },
         installments: [
           {
-            id: 1,
+            id: 1, number: 1,
             label: "دفعة أولى",
             dueDate: "2027-01-01",
             amountMinor: 100000,
@@ -945,7 +958,7 @@ vi.mock("@/lib/db", async () => {
             status: "paid",
           },
           {
-            id: 2,
+            id: 2, number: 2,
             label: "قسط ثانٍ",
             dueDate: "2027-02-01",
             amountMinor: 200000,
@@ -1340,6 +1353,10 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     const planHtml = renderToStaticMarkup(await PlanAgreementPage({ params: Promise.resolve({ id: "300" }) }));
     expect(planHtml).toContain("SYN-ORTHO-PLAN-2027");
     expect(planHtml).toContain("300,000");
+    expect(planHtml).toContain("canonical-partial-plan-print");
+    expect(planHtml).toContain("partial-plan-account");
+    expect(planHtml).not.toContain("partial-plan-schedule");
+    expect(planHtml).not.toContain("SYN-PRIVATE-PLAN-NOTE");
 
     const debtElement = await PlanAgreementPage({
       params: Promise.resolve({ id: "301" }),
@@ -1353,6 +1370,57 @@ describe("NEW-01 + QA-04..QA-12: All 19 canonical print routes — positive cont
     expect(debtHtml).toContain("INV-DEBT-301");
     expect(debtHtml).toContain("مرجع جدول السداد: #301 · نسخة 2 · YER");
     expect(debtHtml).toContain("100,000 ر.ي");
+  });
+
+  it("10a. financial plan print separates ledger, prices, clinical and complete agreement groups exactly", async () => {
+    const regular = { params: Promise.resolve({ id: "300" }) };
+    const historical = { params: Promise.resolve({ id: "302" }) };
+    for (const actor of [ACTORS.ledgerOnlyClerk,ACTORS.invoiceOnlyClerk,ACTORS.fullAccountant]) {
+      setCanonicalActor(actor);
+      for (const request of [regular,historical]) {
+        const html=renderToStaticMarkup(await PlanAgreementPage(request));
+        expect(html).toContain("canonical-partial-plan-print");
+        expect(html).toContain("خطة مالية #");
+        expect(html).toContain("مرجع للقراءة فقط");
+        expect(html).toContain("300,000");
+        expect(html).not.toMatch(/SYN-ORTHO-PLAN-2027|SYN-PRIVATE-PLAN-NOTE|SYN-PRIVATE-CONSENT|SYN-PRIVATE-HISTORIC-ITEM/);
+        expect(html).not.toContain("legacy-plan-print-reference");
+        expect(html.includes("partial-plan-account")).toBe(actor!==ACTORS.invoiceOnlyClerk);
+        expect(html.includes("partial-plan-schedule")).toBe(actor!==ACTORS.ledgerOnlyClerk);
+      }
+    }
+    for(const actor of [ACTORS.owner,ACTORS.doctorAWithBothMoney]){
+      setCanonicalActor(actor);
+      const html=renderToStaticMarkup(await PlanAgreementPage(regular));
+      expect(html).toContain("current-plan-financial-summary");
+      expect(html).toContain("SYN-ORTHO-PLAN-2027");
+      expect(html).toContain("300,000");
+      expect(html).not.toContain("canonical-partial-plan-print");
+      const history=renderToStaticMarkup(await PlanAgreementPage(historical));
+      expect(history).toContain("legacy-plan-print-reference");
+      expect(history).toContain("SYN-PRIVATE-HISTORIC-ITEM");
+      expect(history).toContain("SYN-PRIVATE-CONSENT-NOTE");
+    }
+    // No matching money grant, even though clinical scope is present.
+    setCanonicalActor(ACTORS.doctorA);
+    for(const request of [regular,historical]) await expect(PlanAgreementPage(request)).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("10b. saved debt repayment requires ledger authority, current patient scope and the exact version", async () => {
+    const request={params:Promise.resolve({id:"301"}),searchParams:Promise.resolve({source:"debt-repayment",version:"2"})};
+    for(const actor of [ACTORS.invoiceOnlyClerk, ACTORS.doctorA, ACTORS.doctorB, ACTORS.receptionBasic]){
+      setCanonicalActor(actor);
+      await expect(PlanAgreementPage(request)).rejects.toThrow("NEXT_NOT_FOUND");
+    }
+    for(const actor of [ACTORS.ledgerOnlyClerk, ACTORS.owner]){
+      setCanonicalActor(actor);
+      const element=await PlanAgreementPage(request);
+      const rendered=typeof element.type==="function"?await (element.type as (p:unknown)=>Promise<typeof element>)(element.props):element;
+      const html=renderToStaticMarkup(rendered);
+      expect(html).toContain("INV-DEBT-301");
+      expect(html).toContain("100,000 ر.ي");
+      await expect(PlanAgreementPage({...request,searchParams:Promise.resolve({source:"debt-repayment",version:"3"})})).rejects.toThrow("NEXT_NOT_FOUND");
+    }
   });
 
   it("11. /print/prescription/[id] — renders stored Rx for prescribing doctor in scope, denies reception, out-of-scope doctor, cross-patient Rx ID, and legacy draft query keys", async () => {

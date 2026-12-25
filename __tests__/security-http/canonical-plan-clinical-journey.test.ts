@@ -10,16 +10,24 @@ const ACCOUNTS = {
   all: { username: "canon-pc-all", role: "reception", display: "قارئ خطط تجريبي", patientScope: "all", grants: { "clinical.plans.view": true } },
   none: { username: "canon-pc-none", role: "doctor", doctor: true, display: "بلا نطاق مرضى", patientScope: "none", grants: { "clinical.plans.view": true } },
   adjacent: { username: "canon-pc-denied", role: "admin", display: "مدير بلا خطط", patientScope: "all", grants: { "clinical.xrays.view": true } },
+  ledger: { username: "canon-pc-ledger", role: "accountant", display: "حساب فقط", patientScope: "all", grants: { "finance.patient-ledger.view": true } },
+  prices: { username: "canon-pc-prices", role: "reception", display: "سعر فقط", patientScope: "all", grants: { "finance.invoices.view": true } },
+  money: { username: "canon-pc-money", role: "accountant", display: "مالية فقط", patientScope: "all", grants: { "finance.patient-ledger.view": true, "finance.invoices.view": true } },
+  full: { username: "canon-pc-full", role: "doctor", doctor: true, display: "قارئ كامل", patientScope: "own", grants: { "clinical.plans.view": true, "finance.patient-ledger.view": true, "finance.invoices.view": true } },
 } as const;
 type Key = keyof typeof ACCOUNTS;
 let journey: CanonicalJourney<Key>;
-const ids = { patient: 0, outside: 0, plan: 0, item: 0 };
+const ids = { patient: 0, outside: 0, plan: 0, item: 0, outsidePlan: 0, fullPlan: 0 };
 beforeAll(async () => {
   journey = await openCanonicalJourney({ portOffset: 50, accounts: ACCOUNTS, ownerKey: "owner", async seed(q, _users, parties) {
     ids.patient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC','SYN clinical plan patient',$1) RETURNING id", [parties.own])).rows[0].id;
     ids.outside = (await q.query("INSERT INTO patients(patient_number,full_name) VALUES('SYN-PC-OUT','SYN outside plan patient') RETURNING id")).rows[0].id;
     Object.assign(ids, await seedCanonicalClinicalPlan(q, ids.patient, parties.own));
-    await seedCanonicalClinicalPlan(q, ids.outside);
+    ids.outsidePlan = (await seedCanonicalClinicalPlan(q, ids.outside)).plan;
+    // Full clinical+financial owner-scope witness without changing the existing
+    // assigned doctor of the fixture. A second distinct patient belongs to full.
+    const fullPatient = (await q.query("INSERT INTO patients(patient_number,full_name,primary_doctor_id) VALUES('SYN-PC-FULL','SYN full print patient',$1) RETURNING id", [parties.full])).rows[0].id;
+    ids.fullPlan = (await seedCanonicalClinicalPlan(q, fullPatient, parties.full)).plan;
   } });
 }, 300_000);
 afterAll(async () => { await journey?.close(); }, 60_000);
@@ -133,4 +141,25 @@ it("browser: stored clinical instants use the clinic day on an American device, 
     await context.close(); await journey.db.query("UPDATE treatment_plans SET created_at=$1,consent_at=$2 WHERE id=$3", [old.created_at, old.consent_at, ids.plan]);
     await journey.db.query("UPDATE plan_items SET done_at=$1 WHERE id=$2", [item.done_at, ids.item]);
   }
+});
+
+it("HTTP: plan printing independently enforces account, prices, clinical and own scope", async () => {
+ const path=`/print/plan/${ids.plan}`;
+ const whole = await journey.api(path,(await journey.login("owner")).cookie);
+ expect(whole.status).toBe(200); expect(await whole.text()).toContain("current-plan-financial-summary");
+ for(const key of ["ledger","prices","money"] as const){
+   const response=await journey.api(path,(await journey.login(key)).cookie);expect(response.status).toBe(200);
+   const body=await response.text(); expect(body).toContain("canonical-partial-plan-print");
+   expect(body).not.toMatch(/SYN clinical treatment plan|SYN saved clinical note|SYN recorded consent|SYN recorded service/);
+   expect(body.includes("partial-plan-account")).toBe(key!=="prices");
+   expect(body.includes("partial-plan-schedule")).toBe(key!=="ledger");
+   expect(body).not.toContain("current-plan-financial-summary");
+ }
+ for(const key of ["own","none","adjacent","full"] as const){
+   const denied=await journey.api(path,(await journey.login(key)).cookie);expect(denied.status).toBe(404);
+   expect(await denied.text()).not.toContain("SYN clinical treatment plan");
+ }
+ const full=await journey.api(`/print/plan/${ids.fullPlan}`,(await journey.login("full")).cookie);
+ expect(full.status).toBe(200);expect(await full.text()).toContain("current-plan-financial-summary");
+ expect(await journey.ddlLog()).toEqual([]);
 });

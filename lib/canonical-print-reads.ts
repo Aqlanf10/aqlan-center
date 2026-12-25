@@ -57,6 +57,7 @@ import { listPatientEndoWith } from "./endodontics-db";
 import { readSavedRepaymentAgreementWith } from "./debt-repayment-agreement-db";
 import { readCephStudyWith } from "./canonical-ceph-reads";
 import { compareCephPairWith } from "./canonical-ceph-pair-reads";
+import { projectCanonicalPlan } from "./canonical-plan-list";
 import { familyRoleLabel, familyTotals } from "./patient-families";
 import type { FamilyView, FamilyViewMember } from "./family-view";
 import type { Currency } from "./money";
@@ -432,19 +433,17 @@ export async function readCanonicalPlanPrint(
     session,
     "read:plans.list",
     async (q, scope) => {
-      const canSeeMoney =
-        scope.isProtectedOwner() ||
-        scope.granted("finance.patient-ledger.view") ||
-        scope.granted("finance.agreements.manage") ||
-        scope.granted("finance.invoices.view");
-      if (!canSeeMoney) return null;
+      const has = (capability: Parameters<typeof scope.granted>[0]) => scope.isProtectedOwner() || scope.granted(capability);
+      const grants = { clinical: has("clinical.plans.view"), prices: has("finance.invoices.view"), account: has("finance.patient-ledger.view") };
+      if (!grants.prices && !grants.account) return null;
       const [plan, settings] = await Promise.all([
         getPlanWith(q, id, today),
         getSettingsWith(q),
       ]);
       if (!plan) return null;
       if (!(await assertPatientInScope(q, scope, plan.patientId))) return null;
-      return { plan, settings };
+      if (grants.clinical && grants.prices && grants.account) return { kind: "full" as const, plan, settings };
+      return { kind: "partial" as const, plan: projectCanonicalPlan(plan, grants), grants, settings };
     },
     { errorPrefix: "PRINT_PLAN", maxBytes: PRINT_MAX_BYTES },
   );
@@ -460,12 +459,9 @@ export async function readCanonicalDebtRepaymentPrint(
     session,
     "read:plans.list",
     async (q, scope) => {
-      const canSeeMoney =
-        scope.isProtectedOwner() ||
-        scope.granted("finance.patient-ledger.view") ||
-        scope.granted("finance.agreements.manage") ||
-        scope.granted("finance.invoices.view");
-      if (!canSeeMoney) return null;
+      // Saved debt-repayment terms and settlements are the account group
+      // (owner decision G4-2 / slice 88), not the invoice-price grant.
+      if (!scope.isProtectedOwner() && !scope.granted("finance.patient-ledger.view")) return null;
       const agreement = await readSavedRepaymentAgreementWith(q as DbClient, arrangementId, version, today);
       if (!agreement) return null;
       if (!(await assertPatientInScope(q, scope, agreement.source.patient_id))) return null;
