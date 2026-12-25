@@ -31,15 +31,15 @@ it("ledger-only user sees the admitted invoice identity without invoice detail o
  expect(action(tree,"patient-account-collect")).toBeUndefined();
 });
 it("requires fresh account proof after a verified collect-only write acknowledgment, not hidden receipt details",async()=>{
- runtime.capabilities.push("finance.payments.collect");let tree=await start();(action(tree,"patient-account-collect")!.props.onClick as ()=>void)();
+ runtime.capabilities.push("finance.payments.collect");const initial=await start();(action(initial,"patient-account-collect")!.props.onClick as ()=>void)();
  let resolve!:(r:Response)=>void;fetchMock.mockImplementation(()=>new Promise(r=>{resolve=r}));
  const modal=all(render()).find(e=>e.type===CollectPaymentModal)!;
- (modal.props.onSuccess as (id:number)=>void)(701); tree=render();
- expect(text(tree)).not.toContain("سُجّلت الدفعة وحُدّث حساب المريض.");
- resolve(json({...account,balances:{...account.balances,SAR:{...zero,billedMinor:179,collectedMinor:100,dueMinor:79}}}));await settle();tree=render();
- expect(text(tree)).toContain("سُجّلت الدفعة وحُدّث حساب المريض.");
- expect(action(tree,"patient-account-collect")!.props.disabled).toBe(false);
- expect(all(tree).some(e=>String(e.props.href).startsWith("/print/receipt/"))).toBe(false);
+ (modal.props.onSuccess as (id:number)=>void)(701); const afterAck=render();
+ expect(text(afterAck)).not.toContain("سُجّلت الدفعة وحُدّث حساب المريض.");
+ resolve(json({...account,balances:{...account.balances,SAR:{...zero,billedMinor:179,collectedMinor:100,dueMinor:79}}}));await settle();const afterRefresh=render();
+ expect(text(afterRefresh)).toContain("سُجّلت الدفعة وحُدّث حساب المريض.");
+ expect(action(afterRefresh,"patient-account-collect")!.props.disabled).toBe(false);
+ expect(all(afterRefresh).some(e=>String(e.props.href).startsWith("/print/receipt/"))).toBe(false);
  expect(fetchMock.mock.calls.every(([url])=>url==="/api/patients/901/ledger")).toBe(true);
 });
 it("withholds completed feedback on a refused account refresh and never repeats the payment",async()=>{
