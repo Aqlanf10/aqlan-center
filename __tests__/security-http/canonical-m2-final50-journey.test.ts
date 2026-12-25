@@ -135,12 +135,13 @@ it("HTTP: enforces money visibility (rule 6615124926) and capability gates acros
       await page.goto(journey.baseUrl + "/settings/readiness");
       await page.getByRole("heading", {name: "جاهزية الإطلاق والتشغيل"}).waitFor();
       await page.getByText("لم تُعتمد مسارات إنشاء أو تنزيل النسخ", {exact: false}).waitFor();
-      expect(await page.locator("a[href='/settings/export'],a[href='/settings/backup'],a[href='/display'],a[href='/settings/ai']").count()).toBe(0);
+      expect(await page.locator("a[href='/settings/export'],a[href='/display'],a[href='/settings/ai']").count()).toBe(0);
+      if(key!=="owner") expect(await page.locator("a[href='/settings/backup']").count()).toBe(0);
     } finally {
       await page.close();
     }
   }
-  for (const path of ["/api/settings/backup", "/api/backup", "/api/backup/full", "/api/backup/documents", "/api/export?kind=patients"]) {
+  for (const path of ["/api/backup", "/api/backup/full", "/api/backup/documents", "/api/export?kind=patients"]) {
     expect((await journey.api(path, owner.cookie)).ok).toBe(false);
   }
 
@@ -311,4 +312,28 @@ it("native announcement settings display read-only records without edit actions"
    if(key==="costReader") expect(await page.getByRole("button",{name:"تحريك الإعلان للأعلى"}).count()).toBe(0);
   }finally{await page.close()}
  }
+},60000);
+
+it("native backup status is read-only for the protected canonical owner, never admin by role",async()=>{
+ const owner=await journey.login("owner"),delegate=await journey.login("opsCoord"),zero=await journey.login("adminZero");
+ const route="/api/settings/backup";
+ const result=await journey.api(route,owner.cookie);
+ expect(result.status).toBe(200);
+ expect(result.headers.get("cache-control")).toContain("no-store");
+ expect(await result.json()).toMatchObject({mode:"canonical-status-only",restoreVerified:false});
+ for(const user of [delegate,zero]){
+   const deny=await journey.api(route,user.cookie);expect(deny.status).toBe(403);expect(await deny.json()).not.toHaveProperty("policy");
+ }
+ for(const held of ["/api/settings/backup/run","/api/settings/backup/config","/api/settings/backup/restore","/api/settings/backup/device-restore","/api/settings/reset"]){
+   expect((await journey.api(held,owner.cookie,{method:"POST",body:JSON.stringify({})})).ok,held).toBe(false);
+ }
+ const page=await journey.browser.newPage({viewport:{width:390,height:844}});
+ try{
+   await journey.browserLogin(page,"owner");
+   await page.goto(journey.baseUrl+"/settings/backup");
+   await page.getByTestId("canonical-backup-status").waitFor();
+   expect(await page.getByRole("button",{name:/نسخ الآن|حذف النسخة|اختبار الاستعادة/}).count()).toBe(0);
+   expect(await page.locator('input[type=file],a[href^="/api/backup"],a[href^="/api/export"]').count()).toBe(0);
+ }finally{await page.close();}
+ expect(await journey.ddlLog()).toEqual([]);
 },60000);
